@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.3.0
+
+Nothing yet.
+
 ## 0.2.0
 
 - The main copy of a project's todo list is now the file `TODO.md` in the project, kept and committed by the agents, so the list outlives anything AIPM stores. `aipm todo sync` (tool `todo_sync`) mirrors it on the board and writes into it what you added or ticked off there; after a loss of data it fills the board again, with the same codes. Run `aipm install claude` or `aipm install codex` again to give your agents the new instructions. See [TODO.md and the board](README.md#todomd-and-the-board).

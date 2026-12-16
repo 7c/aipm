@@ -172,6 +172,14 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 
 **Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude` or `aipm install codex` again, which renews the instructions the agents get. [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
 
+**Another version**, also to go back to an earlier one: every version has [a tag of its own](https://github.com/7c/aipm/tags) and is installed by it, for example 0.1.0:
+
+```bash
+go install github.com/7c/aipm/cmd/aipm@v0.1.0
+```
+
+Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Version 0.1.0 was tried with data from 0.2.0 and works. `@latest` is the newest version, and `@main` what is being worked on since then.
+
 **Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code and Codex on this machine, and what each of the two got from AIPM. When something is out of step it says what to do:
 
 ```
