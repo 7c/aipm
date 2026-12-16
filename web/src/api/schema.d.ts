@@ -924,8 +924,9 @@ export interface paths {
         /** The project's todo list */
         get: operations["listTodos"];
         /**
-         * Mirror a todo list in one call (for agents that kept one in a file)
-         * @description Each entry is matched by its `ref` (the agent's own key) and created or updated. With `prune`, todos an agent mirrored earlier that are no longer in the list are removed. Todos of the human are never ticked off, reopened or removed this way. Sending the same list again changes nothing, also after its todos were ticked off.
+         * Mirror a todo list in one call (the TODO.md an agent keeps)
+         * @description Each entry is matched by its `ref` (the agent's own key, or the code of a todo such as T5) and created or updated. An entry whose code is not in use here is created with that code, so a list that outlived what AIPM had stored restores it. With `prune`, todos an agent mirrored earlier that are no longer in the list are removed. Todos of the human are never ticked off, reopened or removed this way.
+         *     The server remembers what the list said the last time. What is new in the list comes to the board; what was changed, ticked off or removed on the board stays that way while the list says what it said before. Compare the answer with the list to see what it lacks. Sending the same list again changes nothing.
          */
         put: operations["syncTodos"];
         /** Add a todo, for the human, for agents, or for anyone else */
@@ -1427,6 +1428,8 @@ export interface components {
             done_by?: string | null;
             /** @description How many times it was ticked off */
             done_count: number;
+            /** @description Whether a mirrored list (the project's TODO.md) ever had it */
+            listed: boolean;
             /** @description Free key and value pairs, for example a file, a link or a priority */
             metadata: {
                 [key: string]: string;
@@ -1474,16 +1477,23 @@ export interface components {
             done?: boolean;
         };
         TodoSyncEntry: {
+            /** @description Your own stable key for the entry, or the code of a todo (T5). A key of your own that looks like a code counts as your key first */
             ref: string;
+            /** @description The code of the todo it is (T5). Then that is what counts, and not the ref */
+            code?: string;
             title: string;
             notes?: string;
             owner?: string;
             recurrence?: components["schemas"]["TodoRecurrence"];
+            /** @description The list says that it does not come back. Without it, no recurrence means that the list says nothing about it */
+            clear_recurrence?: boolean;
             /**
              * Format: date-time
              * @description For a recurring todo its first due date: once it was ticked off, the next one is counted from then and this is not applied again
              */
             due_at?: string;
+            /** @description The list says that it has no due date; for a recurring todo this is ignored */
+            clear_due?: boolean;
             metadata?: {
                 [key: string]: string;
             };
@@ -1515,6 +1525,11 @@ export interface components {
         Health: {
             status: string;
             version: string;
+            /**
+             * @description What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
+             *     todo list is matched by code and compared with what it said before (`PUT …/todos`).
+             */
+            level?: number;
             /** Format: date-time */
             time: string;
             /**

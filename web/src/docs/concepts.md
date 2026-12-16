@@ -110,11 +110,12 @@ Nothing is scheduled, nothing repeats, and nothing is woken without its own clic
 
 ## Todos
 
-Each project has a todo list in its Todos tab. It replaces the TODO.md agents like to keep.
+Each project has a todo list in its Todos tab. The main copy is the file `TODO.md` in the project, which the agents keep and commit, so the list outlives AIPM. The board mirrors it.
 
 - Every todo is **for someone**: you, the agents, the system, or any other name.
 - A todo can **recur**. Ticking it off lets it rest; it is due again by itself.
 - A todo can carry **metadata**: keys and values such as a file, a link or a priority.
+- What you add, tick off or reword here reaches the file when an agent syncs it (`aipm todo sync`). Nothing you change here is undone by the file.
 - What is for you is yours to tick off. An agent can ask you for something and later reword or withdraw it, but cannot tick it off.
 
 ## Themes and stacks

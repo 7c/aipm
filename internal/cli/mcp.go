@@ -35,7 +35,8 @@ Rules:
 - When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
 - Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
-- Keep the project's todo list in AIPM, not in a TODO.md: todo_list to read it, todo_add for anything to do later (say who it is for: human, ai, system or another name; give "every" for chores that come back), todo_update to tick one off. If the project still has a TODO.md, mirror it once with todo_sync and stop maintaining the file. Todos for the human are theirs to tick off.
+- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: it is kept and committed like any other file, so nothing is lost when AIPM loses its data. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
+- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. If AIPM cannot be reached, keep the file all the same. Todos for the human are theirs to tick off. Every line with a box goes to the board: what must not be there (personal data, credentials) does not belong in one.
 Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped.`
 
 // noPrivate closes the description of every tool that takes words of the agent's own: a
@@ -57,6 +58,8 @@ var mcpWording = strings.NewReplacer(
 	"Report progress with: aipm item <path> in_progress|done -m \"note\"", "Report progress with the item_update tool.",
 	"(or run: aipm ack ", "(ids: ",
 	"To remove todos on purpose: aipm todo rm <code>...", "To remove todos on purpose, call todo_update with action remove.",
+	"with `aipm todo rm <code>`", "with todo_update (action remove)",
+	"with `aipm todo done <code>`", "with todo_update (action done)",
 )
 
 type mcpTools struct {
@@ -265,8 +268,8 @@ type todoUpdateIn struct {
 }
 
 type todoSyncIn struct {
-	Todos   []gen.TodoSyncEntry `json:"todos" jsonschema:"The whole list. Each entry needs ref (your stable key) and title; owner, recurrence, metadata, notes and done are optional"`
-	Prune   bool                `json:"prune,omitempty" jsonschema:"Remove todos you mirrored earlier that are no longer in the list"`
+	Todos   []gen.TodoSyncEntry `json:"todos,omitempty" jsonschema:"Leave out to mirror the project's TODO.md. Only where AIPM cannot read that file: the whole list, where each entry needs ref (its code such as T5, or your stable key) and title; owner, recurrence, metadata, notes and done are optional"`
+	Prune   bool                `json:"prune,omitempty" jsonschema:"With todos: remove todos you mirrored earlier that are no longer in the list"`
 	Project string              `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
 }
 
@@ -461,7 +464,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_list",
-		Description: "The project's todo list, grouped by who each todo is for (human, ai, system, others). The list lives in AIPM; do not keep a TODO.md beside it."},
+		Description: "The project's todo list as the board has it, grouped by who each todo is for (human, ai, system, others). The main copy is the project's TODO.md: todo_sync brings the two together."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in todoListIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
 				args := optArgs("--for", in.Owner)
@@ -473,7 +476,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
-		Description: "Add a todo: something to do later, for yourself (ai), for the human, for the system or for anyone else. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority." + noPrivate},
+		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority." + noPrivate},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
 				args := append([]string{"add", in.Title}, optArgs("--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note, "--item", in.Item, "--ref", in.Ref)...)
@@ -482,7 +485,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_update",
-		Description: "Tick a todo off (action done), open it again (reopen), change it (edit) or remove it (remove). A recurring todo that is done rests and comes back by itself. Todos for the human are theirs to tick off." + noPrivate},
+		Description: "Tick a todo off (action done), open it again (reopen), change it (edit) or remove it (remove). A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. Todos for the human are theirs to tick off." + noPrivate},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
 				switch in.Action {
@@ -502,9 +505,17 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_sync",
-		Description: "Mirror a whole todo list in one call, for example when moving a project off its TODO.md. Entries are matched by ref and created or updated; with prune, mirrored todos that are gone from the list are removed. Repeating the same list changes nothing. done counts for a recurring todo only when the mirror adds it: tick off later rounds with todo_update." + noPrivate},
+		Description: "Bring the project's TODO.md, the main copy of its todo list, and the board together. Call it without todos: it reads the file, changes the board to match, writes new codes and what was added or ticked off on the board into the file, and says what is left for you to change there. Without a TODO.md it writes one from the board. Every line with a box is sent as it is. " +
+			"Only where AIPM cannot read the file (it runs on another machine), give the whole list in todos: entries are matched by ref or code; what you changed since the last time counts, what was changed on the board stays; with prune, mirrored todos that are gone from the list are removed." + noPrivate},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in todoSyncIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
+				if in.Todos == nil {
+					args := []string{"sync"}
+					if in.Prune {
+						return errors.New("prune is for a list given in todos; a todo that is no longer in TODO.md is removed with todo_update (action remove)")
+					}
+					return a.cmdTodo(append(args, flagArgs(in.Project)...))
+				}
 				raw, err := json.Marshal(gen.TodoSync{Todos: in.Todos})
 				if err != nil {
 					return err

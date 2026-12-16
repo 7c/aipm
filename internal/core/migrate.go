@@ -51,6 +51,8 @@ var migrations = []string{
 	 ALTER TABLE human_sessions ADD COLUMN name TEXT NOT NULL DEFAULT '';
 	 ALTER TABLE human_sessions ADD COLUMN address TEXT;
 	 ALTER TABLE human_sessions ADD COLUMN admin TEXT NOT NULL DEFAULT '';` + browserIDsSQL,
+	// What the mirrored list (TODO.md) said about a todo the last time, as JSON; NULL: never in it.
+	`ALTER TABLE todos ADD COLUMN listed TEXT;`,
 }
 
 // browserIDsSQL gives browsers that signed in before they were listed an id and a name. It runs

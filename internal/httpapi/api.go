@@ -24,8 +24,12 @@ func val[T any](p *T) (v T) {
 	return v
 }
 
+// apiLevel is what clients can rely on (Health.level in the API contract says what each is).
+const apiLevel = 2
+
 func (a *api) GetHealth(ctx context.Context, _ gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {
-	out := gen.GetHealth200JSONResponse{Status: "ok", Version: a.s.svc.Version, Time: time.Now().UTC()}
+	level := apiLevel
+	out := gen.GetHealth200JSONResponse{Status: "ok", Version: a.s.svc.Version, Time: time.Now().UTC(), Level: &level}
 	if a.s.build != "" {
 		out.UiBuild = &a.s.build
 	}

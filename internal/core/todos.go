@@ -1,21 +1,25 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
 
-// Todos: the project's todo list, kept in AIPM instead of in a TODO.md.
+// Todos: the project's todo list on the board. Its main copy is the TODO.md in the project,
+// which agents keep and mirror here (SyncTodos), so the list outlives what AIPM stores.
 //
 // Every todo is for someone: the human, agents ("ai"), the system, or any other short name.
 // A todo may recur; ticking a recurring todo off lets it rest until it is due again. Each
@@ -34,7 +38,7 @@ const (
 	maxTodoNotes   = 8000
 	maxTodoMeta    = 20
 	maxMetaValue   = 500
-	maxTodosSynced = 500
+	maxTodosSynced = 2000 // a TODO.md keeps what is finished
 )
 
 var ownerAliases = map[string]string{
@@ -46,7 +50,18 @@ var ownerAliases = map[string]string{
 var (
 	ownerRe   = regexp.MustCompile(`^[a-z][a-z0-9 _-]{0,23}$`)
 	metaKeyRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
+	todoCode  = regexp.MustCompile(`^[Tt]([1-9][0-9]{0,5})$`)
 )
+
+// codeOf reads a ref that is the code of a todo: "T5" and 5, or "" when it is another key.
+func codeOf(ref string) (string, int) {
+	m := todoCode.FindStringSubmatch(ref)
+	if m == nil {
+		return "", 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return "T" + m[1], n
+}
 
 func normalizeOwner(raw string) (string, error) {
 	owner := strings.Join(strings.Fields(strings.ToLower(raw)), " ")
@@ -151,7 +166,7 @@ func RecurrenceWords(r *gen.TodoRecurrence) string {
 }
 
 const todoSelect = `SELECT t.id, t.project_id, p.handle, t.code, t.ref, t.title, t.notes, t.owner, t.recur_every, t.recur_unit,
-	t.due_at, t.done_at, t.done_by, t.done_count, t.metadata, i.path, i.title, t.created_by, t.created_at, t.updated_at
+	t.due_at, t.done_at, t.done_by, t.done_count, t.metadata, i.path, i.title, t.created_by, t.created_at, t.updated_at, t.listed IS NOT NULL
 	FROM todos t JOIN projects p ON p.id = t.project_id LEFT JOIN items i ON i.id = t.item_id`
 
 func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
@@ -163,7 +178,7 @@ func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 		meta, created, updated               string
 	)
 	if err := sc.Scan(&t.Id, &t.ProjectId, &t.ProjectHandle, &t.Code, &ref, &t.Title, &t.Notes, &t.Owner, &every, &unit,
-		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated); err != nil {
+		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated, &t.Listed); err != nil {
 		return t, err
 	}
 	t.Ref, t.DueAt, t.DoneAt, t.DoneBy = strPtr(ref), parseTSPtr(due), parseTSPtr(doneAt), strPtr(doneBy)
@@ -279,6 +294,7 @@ func (s *Service) todoItemID(ctx context.Context, t *txn, proj *projectRow, path
 
 type todoInput struct {
 	title, notes, owner, metadata, itemID, ref string
+	code                                       string // empty: the next one
 	recurrence                                 *gen.TodoRecurrence
 	due                                        *time.Time
 }
@@ -334,9 +350,13 @@ func (s *Service) checkTodoInput(ctx context.Context, t *txn, proj *projectRow, 
 }
 
 func (s *Service) insertTodo(ctx context.Context, t *txn, proj *projectRow, in todoInput, who Caller) (string, error) {
-	var seq int
-	if err := t.QueryRowContext(ctx, `UPDATE projects SET todo_seq = todo_seq + 1 WHERE id = ? RETURNING todo_seq`, proj.ID).Scan(&seq); err != nil {
-		return "", err
+	code := in.code
+	if code == "" {
+		var seq int
+		if err := t.QueryRowContext(ctx, `UPDATE projects SET todo_seq = todo_seq + 1 WHERE id = ? RETURNING todo_seq`, proj.ID).Scan(&seq); err != nil {
+			return "", err
+		}
+		code = fmt.Sprintf("T%d", seq)
 	}
 	now := s.now()
 	id := newID("tod")
@@ -350,7 +370,7 @@ func (s *Service) insertTodo(ctx context.Context, t *txn, proj *projectRow, in t
 	}
 	if _, err := t.ExecContext(ctx, `INSERT INTO todos (id, project_id, code, ref, title, notes, owner, recur_every, recur_unit, due_at,
 		metadata, item_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, proj.ID, fmt.Sprintf("T%d", seq), emptyNull(in.ref), in.title, in.notes, in.owner, every, unit, due,
+		id, proj.ID, code, emptyNull(in.ref), in.title, in.notes, in.owner, every, unit, due,
 		in.metadata, emptyNull(in.itemID), who.Name(), ts(now), ts(now)); err != nil {
 		return "", err
 	}
@@ -362,9 +382,12 @@ func (s *Service) emitTodo(ctx context.Context, t *txn, proj *projectRow, typ st
 	if !who.Human {
 		session = agentSession(who.Session)
 	}
+	data := map[string]any{"todo_id": td.Id, "code": td.Code, "owner": td.Owner}
+	if td.Ref != nil {
+		data["ref"] = *td.Ref
+	}
 	return t.emit(ctx, evt{Type: typ, Project: proj, Session: session, Actor: who.Name(),
-		Summary: fmt.Sprintf("Todo %s for %s %s", todoLabel(td), td.Owner, what),
-		Data:    map[string]any{"todo_id": td.Id, "code": td.Code, "owner": td.Owner}})
+		Summary: fmt.Sprintf("Todo %s for %s %s", todoLabel(td), td.Owner, what), Data: data})
 }
 
 // CreateTodo adds a todo for who, the authenticated caller.
@@ -619,9 +642,15 @@ func (s *Service) DeleteTodo(ctx context.Context, id string, who Caller) error {
 	})
 }
 
-// SyncTodos mirrors a list an agent keeps: entries are matched by ref, created or updated,
-// and with prune the mirrored ones that are gone are removed. What belongs to the human is
-// never ticked off, reopened or removed here.
+// SyncTodos mirrors a list an agent keeps, its TODO.md for one: entries are matched by ref or
+// by the code of a todo, created or updated, and with prune the mirrored ones that are gone are
+// removed.
+//
+// The list is the main copy, but people work on the board too. AIPM remembers what the list
+// said the last time, so it can tell on which side something changed: what is new in the list
+// comes here, and what was changed, ticked off or removed here stays that way while the list
+// still says what it said before. When both sides changed the same thing, the board keeps its
+// version. What belongs to the human is never ticked off, reopened or removed by an agent.
 func (s *Service) SyncTodos(ctx context.Context, projectRef string, in gen.TodoSync, who Caller) ([]gen.Todo, error) {
 	if len(in.Todos) > maxTodosSynced {
 		return nil, errBad("at most %d todos can be mirrored in one call", maxTodosSynced)
@@ -633,121 +662,55 @@ func (s *Service) SyncTodos(ctx context.Context, projectRef string, in gen.TodoS
 			return err
 		}
 		projectID = proj.ID
-		seen := map[string]bool{}
-		for _, e := range in.Todos {
-			ref := strings.TrimSpace(e.Ref)
-			if ref == "" {
-				return errBad("every mirrored todo needs a ref: your own stable key for it (todo %q has none)", e.Title)
+		refs, highest := map[string]bool{}, 0
+		for i := range in.Todos {
+			e := &in.Todos[i]
+			if e.Ref = strings.TrimSpace(e.Ref); e.Ref == "" {
+				return errBad("every mirrored todo needs a ref: your own stable key for it, or its code (todo %q has none)", e.Title)
 			}
-			if seen[ref] {
-				return errBad("ref %q is used twice in this list", ref)
+			key, code := e.Ref, e.Ref
+			if e.Code != nil {
+				code = strings.TrimSpace(*e.Code)
+				if c, _ := codeOf(code); c == "" {
+					return errBad("%q is not the code of a todo, such as T5 (todo %q)", *e.Code, e.Title)
+				}
+				key = "code " + strings.ToUpper(code)
 			}
-			seen[ref] = true
-			create := gen.TodoCreate{Title: e.Title, Notes: e.Notes, Owner: e.Owner, Recurrence: e.Recurrence, DueAt: e.DueAt,
-				Metadata: e.Metadata, Item: e.Item, Ref: &ref}
-			var id string
-			err := t.QueryRowContext(ctx, `SELECT id FROM todos WHERE project_id = ? AND ref = ?`, proj.ID, ref).Scan(&id)
-			existed := err == nil
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				checked, err := s.checkTodoInput(ctx, t, proj, create, who)
-				if err != nil {
-					return err
-				}
-				if id, err = s.insertTodo(ctx, t, proj, checked, who); err != nil {
-					return err
-				}
-				td, err := s.todoByID(ctx, t, id)
-				if err != nil {
-					return err
-				}
-				if err := s.emitTodo(ctx, t, proj, "todo.created", td, who, "added"); err != nil {
-					return err
-				}
-			case err != nil:
-				return err
-			default:
-				td, err := s.todoByID(ctx, t, id)
-				if err != nil {
-					return err
-				}
-				patch := gen.TodoPatch{Title: &e.Title, Notes: e.Notes, Owner: e.Owner, Recurrence: e.Recurrence, DueAt: e.DueAt, Metadata: e.Metadata}
-				if mayChange(td, who, false, false, true) != nil {
-					continue // the human's own todo: left exactly as it is
-				}
-				if td.Owner == ownerHuman && !who.Human {
-					patch.Owner = nil // stays with the human
-				}
-				if td.Recurrence != nil && td.DoneAt != nil {
-					// For a recurring todo the list's date is its first due date. Once it was
-					// done the next one is counted from then, so a repeated mirror keeps it.
-					patch.DueAt = nil
-				}
-				changed, err := s.applyTodoPatch(ctx, t, td, patch, who)
-				var refused *Error
-				if errors.As(err, &refused) && refused.Status == http.StatusForbidden {
-					continue // it would tick off or reopen the human's todo: left exactly as it is
-				}
-				if err != nil {
-					return err
-				}
-				if changed {
-					if td, err = s.todoByID(ctx, t, id); err != nil {
-						return err
-					}
-					if err := s.emitTodo(ctx, t, proj, "todo.updated", td, who, "changed"); err != nil {
-						return err
-					}
-				}
+			if refs[key] {
+				return errBad("ref %q is used twice in this list", e.Ref)
 			}
-			if e.Done != nil {
-				td, err := s.todoByID(ctx, t, id)
-				if err != nil {
-					return err
-				}
-				if mayChange(td, who, true, false, false) != nil {
-					continue
-				}
-				if existed && td.Recurrence != nil {
-					// A list cannot tell this round from the last one: ticking off
-					// a round of a recurring todo is todo_update's job, never a repeated mirror's.
-					continue
-				}
-				if !*e.Done && td.State == gen.TodoStateResting {
-					continue // done for this round, not for good: it comes back by itself
-				}
-				ticked, err := s.setTodoDone(ctx, t, td, *e.Done, who)
-				if err != nil {
-					return err
-				}
-				if ticked {
-					td, _ = s.todoByID(ctx, t, id)
-					typ, what := "todo.done", "done"
-					if !*e.Done {
-						typ, what = "todo.reopened", "reopened"
-					}
-					if err := s.emitTodo(ctx, t, proj, typ, td, who, what); err != nil {
-						return err
-					}
-				}
+			refs[key] = true
+			if _, n := codeOf(code); n > highest {
+				highest = n
 			}
 		}
-		if deref(in.Prune, false) {
-			// Mirrored by any agent session (sessions come and go, the list stays), never the human's.
-			mirrored, err := s.todosWhere(ctx, t, `t.project_id = ? AND t.ref IS NOT NULL AND t.created_by != 'human' AND t.owner != 'human'`, proj.ID)
-			if err != nil {
+		// A list that outlived what AIPM had stored brings its codes along; new todos count on from there.
+		if _, err := t.ExecContext(ctx, `UPDATE projects SET todo_seq = MAX(todo_seq, ?) WHERE id = ?`, highest, proj.ID); err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, e := range in.Todos {
+			if err := s.syncTodo(ctx, t, proj, e, who, seen); err != nil {
 				return err
 			}
-			for _, td := range mirrored {
-				if seen[deref(td.Ref, "")] {
-					continue
-				}
-				if _, err := t.ExecContext(ctx, `DELETE FROM todos WHERE id = ?`, td.Id); err != nil {
-					return err
-				}
-				if err := s.emitTodo(ctx, t, proj, "todo.deleted", td, who, "removed (no longer in the mirrored list)"); err != nil {
-					return err
-				}
+		}
+		if !deref(in.Prune, false) {
+			return nil
+		}
+		// Mirrored by any agent session (sessions come and go, the list stays), never the human's.
+		mirrored, err := s.todosWhere(ctx, t, `t.project_id = ? AND (t.ref IS NOT NULL OR t.listed IS NOT NULL) AND t.created_by != 'human' AND t.owner != 'human'`, proj.ID)
+		if err != nil {
+			return err
+		}
+		for _, td := range mirrored {
+			if seen[td.Id] {
+				continue
+			}
+			if _, err := t.ExecContext(ctx, `DELETE FROM todos WHERE id = ?`, td.Id); err != nil {
+				return err
+			}
+			if err := s.emitTodo(ctx, t, proj, "todo.deleted", td, who, "removed ("+leftTheList+")"); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -756,6 +719,266 @@ func (s *Service) SyncTodos(ctx context.Context, projectRef string, in gen.TodoS
 		return nil, err
 	}
 	return s.todosWhere(ctx, s.db, `t.project_id = ?`, projectID)
+}
+
+// leftTheList is how the history says that a todo went because the mirrored list lost it.
+const leftTheList = "no longer in the mirrored list"
+
+// syncTodo brings one entry of a mirrored list into AIPM and notes in seen which todo it is.
+func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.TodoSyncEntry, who Caller, seen map[string]bool) error {
+	ref, code := e.Ref, ""
+	if e.Code != nil { // then the ref says nothing
+		code, _ = codeOf(strings.TrimSpace(*e.Code))
+		ref = ""
+	} else {
+		code, _ = codeOf(ref)
+	}
+	td, existed, err := s.mirroredTodo(ctx, t, proj, ref, code)
+	if err != nil {
+		return err
+	}
+	if !existed {
+		if gone, err := s.removedOnBoard(ctx, t, proj, ref, code); err != nil || gone && !who.Human {
+			return err // removed on the board: it stays removed
+		}
+		checked, err := s.checkTodoInput(ctx, t, proj, gen.TodoCreate{Title: e.Title, Notes: e.Notes, Owner: e.Owner, Recurrence: e.Recurrence,
+			DueAt: e.DueAt, Metadata: e.Metadata, Item: e.Item, Ref: &ref}, who)
+		if err != nil {
+			return err
+		}
+		if checked.owner == ownerHuman && deref(e.Done, false) && !who.Human {
+			return nil // finished by the human, says the list: nothing to do, and not for an agent to say here
+		}
+		checked.code = code
+		id, err := s.insertTodo(ctx, t, proj, checked, who)
+		if err != nil {
+			return err
+		}
+		seen[id] = true
+		if td, err = s.todoByID(ctx, t, id); err != nil {
+			return err
+		}
+		if err := s.emitTodo(ctx, t, proj, "todo.created", td, who, "added"); err != nil {
+			return err
+		}
+		if deref(e.Done, false) {
+			if err := s.syncDone(ctx, t, proj, &td, true, who); err != nil {
+				return err
+			}
+		}
+		return s.rememberListed(ctx, t, td.Id, listedAs(e, nil))
+	}
+
+	if seen[td.Id] {
+		return errBad("%s is in this list twice: by its code and by its ref %q", todoLabel(td), deref(td.Ref, td.Code))
+	}
+	seen[td.Id] = true
+	before, err := s.lastListed(ctx, t, td.Id)
+	if err != nil {
+		return err
+	}
+	now := listedAs(e, before)
+	if err := s.rememberListed(ctx, t, td.Id, now); err != nil {
+		return err
+	}
+	if mayChange(td, who, false, false, true) != nil {
+		return nil // the human's own todo: left exactly as it is
+	}
+	patch, err := newInList(td, e, before, who)
+	if err != nil {
+		return err
+	}
+	changed, err := s.applyTodoPatch(ctx, t, td, patch, who)
+	var refused *Error
+	if errors.As(err, &refused) && refused.Status == http.StatusForbidden {
+		return nil // it would tick off or reopen the human's todo: left exactly as it is
+	}
+	if err != nil {
+		return err
+	}
+	if changed {
+		if td, err = s.todoByID(ctx, t, td.Id); err != nil {
+			return err
+		}
+		if err := s.emitTodo(ctx, t, proj, "todo.updated", td, who, "changed"); err != nil {
+			return err
+		}
+	}
+	// A list cannot tell one round of a recurring todo from the next: ticking off a round is
+	// todo_update's job, never a repeated mirror's.
+	if e.Done == nil || td.Recurrence != nil || mayChange(td, who, true, false, false) != nil {
+		return nil
+	}
+	saidBefore := before != nil && deref(before.Done, false)
+	if *e.Done == saidBefore {
+		return nil // the list says what it said before: the board may know better
+	}
+	return s.syncDone(ctx, t, proj, &td, *e.Done, who)
+}
+
+// syncDone ticks a todo off or reopens it because the mirrored list says so.
+func (s *Service) syncDone(ctx context.Context, t *txn, proj *projectRow, td *gen.Todo, done bool, who Caller) error {
+	ticked, err := s.setTodoDone(ctx, t, *td, done, who)
+	if err != nil || !ticked {
+		return err
+	}
+	if *td, err = s.todoByID(ctx, t, td.Id); err != nil {
+		return err
+	}
+	if done {
+		return s.emitTodo(ctx, t, proj, "todo.done", *td, who, "done")
+	}
+	return s.emitTodo(ctx, t, proj, "todo.reopened", *td, who, "reopened")
+}
+
+// mirroredTodo is the todo an entry of a mirrored list means: the one with its ref, else, when
+// the ref is a code, the one with that code.
+func (s *Service) mirroredTodo(ctx context.Context, t *txn, proj *projectRow, ref, code string) (gen.Todo, bool, error) {
+	for _, by := range []struct{ where, key string }{{`t.ref = ?`, ref}, {`t.code = ?`, code}} {
+		found, err := s.todosWhere(ctx, t, `t.project_id = ? AND `+by.where, proj.ID, by.key)
+		if err != nil {
+			return gen.Todo{}, false, err
+		}
+		if len(found) > 0 {
+			return found[0], true, nil
+		}
+	}
+	return gen.Todo{}, false, nil
+}
+
+// removedOnBoard reports whether the todo with this ref or code was removed by somebody, and
+// not because the list had lost it. A list that still has it must not bring it back.
+func (s *Service) removedOnBoard(ctx context.Context, t *txn, proj *projectRow, ref, code string) (bool, error) {
+	var summary string
+	err := t.QueryRowContext(ctx, `SELECT summary FROM events WHERE project_id = ? AND type = 'todo.deleted'
+		AND (json_extract(data, '$.ref') = ? OR json_extract(data, '$.code') = ?) ORDER BY seq DESC LIMIT 1`, proj.ID, ref, code).Scan(&summary)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && !strings.HasSuffix(summary, "("+leftTheList+")"), err
+}
+
+// listedAs is what a list has said about a todo once this entry is read: an entry that leaves
+// something out says nothing about it, so what was said before still counts.
+func listedAs(e gen.TodoSyncEntry, before *gen.TodoSyncEntry) gen.TodoSyncEntry {
+	e.Title = strings.Join(strings.Fields(e.Title), " ")
+	if before != nil {
+		e.Notes = cmp.Or(e.Notes, before.Notes)
+		e.Owner = cmp.Or(e.Owner, before.Owner)
+		if !deref(e.ClearRecurrence, false) {
+			e.Recurrence = cmp.Or(e.Recurrence, before.Recurrence)
+		}
+		if !deref(e.ClearDue, false) {
+			e.DueAt = cmp.Or(e.DueAt, before.DueAt)
+		}
+		e.Metadata = cmp.Or(e.Metadata, before.Metadata)
+		e.Done = cmp.Or(e.Done, before.Done)
+	}
+	e.ClearRecurrence, e.ClearDue = nil, nil // what is missing here the list does not have
+	return e
+}
+
+func (s *Service) lastListed(ctx context.Context, t *txn, id string) (*gen.TodoSyncEntry, error) {
+	var raw sql.NullString
+	if err := t.QueryRowContext(ctx, `SELECT listed FROM todos WHERE id = ?`, id).Scan(&raw); err != nil || !raw.Valid {
+		return nil, err
+	}
+	var e gen.TodoSyncEntry
+	if err := json.Unmarshal([]byte(raw.String), &e); err != nil {
+		return nil, fmt.Errorf("what the list said about todo %s: %w", id, err)
+	}
+	return &e, nil
+}
+
+func (s *Service) rememberListed(ctx context.Context, t *txn, id string, e gen.TodoSyncEntry) error {
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	_, err = t.ExecContext(ctx, `UPDATE todos SET listed = ? WHERE id = ?`, string(raw), id)
+	return err
+}
+
+func sameRhythm(a, b *gen.TodoRecurrence) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func sameTime(a, b *time.Time) bool {
+	return a == b || a != nil && b != nil && a.Truncate(time.Millisecond).Equal(b.Truncate(time.Millisecond)) // as they are stored
+}
+
+// newInList is what the list changes in a todo: what the entry says differently than the last
+// time, unless the board changed the same thing meanwhile. What the human mirrors counts as it
+// is. So does a todo that is in the list for the first time, but a todo that was made on the
+// board keeps what it has there: notes, details, a date, a rhythm.
+func newInList(td gen.Todo, e gen.TodoSyncEntry, before *gen.TodoSyncEntry, who Caller) (gen.TodoPatch, error) {
+	var out gen.TodoPatch
+	// takes decides for one part: whether the entry says it as before, and the board still has that.
+	takes := func(sameAsBefore, boardAsBefore bool) bool {
+		return before == nil || who.Human || !sameAsBefore && boardAsBefore
+	}
+	// own decides whether the board's part, which no list ever said, stays.
+	own := func(has bool) bool { return has && before == nil && td.Ref == nil && !who.Human }
+	if title := strings.Join(strings.Fields(e.Title), " "); takes(before != nil && title == before.Title, before != nil && td.Title == before.Title) {
+		out.Title = &e.Title
+	}
+	if e.Notes != nil {
+		was := ""
+		if before != nil {
+			was = strings.TrimSpace(deref(before.Notes, ""))
+		}
+		if !own(td.Notes != "") && takes(strings.TrimSpace(*e.Notes) == was, td.Notes == was) {
+			out.Notes = e.Notes
+		}
+	}
+	if e.Owner != nil && strings.TrimSpace(*e.Owner) != "" && (who.Human || td.Owner != ownerHuman) { // what is the human's stays with the human
+		owner, err := normalizeOwner(*e.Owner)
+		if err != nil {
+			return out, err
+		}
+		was := ""
+		if before != nil && before.Owner != nil {
+			was, _ = normalizeOwner(*before.Owner)
+		}
+		if takes(owner == was, was == "" || td.Owner == was) {
+			out.Owner = e.Owner
+		}
+	}
+	if e.Metadata != nil {
+		was := map[string]string{}
+		if before != nil {
+			was = deref(before.Metadata, was)
+		}
+		if !own(len(td.Metadata) > 0) && takes(maps.Equal(*e.Metadata, was), maps.Equal(td.Metadata, was)) {
+			out.Metadata = e.Metadata
+		}
+	}
+	var was gen.TodoSyncEntry
+	if before != nil {
+		was = *before
+	}
+	if e.Recurrence != nil || deref(e.ClearRecurrence, false) {
+		if !own(td.Recurrence != nil) && takes(sameRhythm(e.Recurrence, was.Recurrence), sameRhythm(td.Recurrence, was.Recurrence)) {
+			out.Recurrence = e.Recurrence
+			out.ClearRecurrence = ptr(e.Recurrence == nil)
+		}
+	}
+	// For a recurring todo the list's date is its first due date. Once it was done the next one
+	// is counted from then, so a repeated mirror keeps it.
+	stopped := td.Recurrence != nil && deref(out.ClearRecurrence, false)
+	switch {
+	case e.DueAt != nil && (td.Recurrence == nil || td.DoneAt == nil || stopped):
+		starts := td.Recurrence == nil && out.Recurrence != nil // a new chore begins on its date, not now
+		if !own(td.DueAt != nil) && takes(sameTime(e.DueAt, was.DueAt) && !starts, sameTime(td.DueAt, was.DueAt) || td.Recurrence != nil && was.DueAt == nil) {
+			out.DueAt = e.DueAt
+		}
+	case deref(e.ClearDue, false) && (td.Recurrence == nil || stopped):
+		// The date of a chore that stops coming back was the next round's, not the list's.
+		if stopped || takes(was.DueAt == nil, sameTime(td.DueAt, was.DueAt)) {
+			out.ClearDue = ptr(true)
+		}
+	}
+	return out, nil
 }
 
 // todoBrief is the todo part of the text agents get about a project.
@@ -775,7 +998,7 @@ func (s *Service) todoBrief(ctx context.Context, proj *projectRow) (string, erro
 			continue
 		}
 		if shown == 0 {
-			b.WriteString("\nTodos (kept in AIPM; use the todo tools, not a TODO.md):\n")
+			b.WriteString("\nTodos (the board's copy; the main copy is TODO.md, todo_sync brings them together):\n")
 		}
 		shown++
 		if shown > 15 {

@@ -516,8 +516,8 @@ upnext_flow desktop 1280 900 1
 upnext_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
-# Todos: the list lives in AIPM. The agent keeps it from the command line, the human in
-# the browser, and what belongs to the human only the human ticks off.
+# Todos: the agent keeps the list from the command line, the human in the browser, and what
+# belongs to the human only the human ticks off.
 todos_flow() {
   local label=$1 width=$2 height=$3 n=$4
   section "Todos, $label (${width}x${height})"
@@ -576,6 +576,57 @@ todos_flow() {
 
 todos_flow desktop 1280 900 1
 todos_flow phone 390 844 2
+
+# TODO.md is the main copy of that list: what the agent writes there shows on the board, what
+# the human does on the board arrives in the file, and the file fills a board that lost it.
+todo_file_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "TODO.md, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/filed$n" name="Filed $n"
+  mkdir -p "$dir/.git"
+  filed() { (cd "$dir" && AIPM_SESSION="claude:e2e-filed$n" "$BIN" "$@"); }
+  trow() { echo "$(q "todo-$1")"; }
+  filed project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  go "/p/$handle/todos"
+  eventually "the empty tab says where the list is kept" "$(q todos-empty)?.textContent.includes('TODO.md') === true"
+  no_sideways_scroll "the empty todos tab"
+  printf '# TODO\n\nKept in the repository.\n\n## For the human\n\n- [ ] Approve the budget\n\n## For agents\n\n- [ ] Make CI faster\n  It takes 20 minutes.\n- [ ] Write the guide\n' >"$dir/TODO.md"
+  contains "the agent mirrors its TODO.md" "$(filed todo sync)" "3 to be done"
+  eventually "its todos show without reload, under who they are for" "$(trow T1)?.dataset.owner === 'human' && $(trow T2)?.textContent.includes('Make CI faster') === true && $(trow T2)?.dataset.owner === 'ai'"
+  contains "the file has their codes" "$(cat "$dir/TODO.md")" "- [ ] Make CI faster (T2)"
+
+  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
+  eventually "the human ticks one off" "$(trow T2) === null"
+  ab fill '[data-testid="todo-title-input"]' "Call the bank" >/dev/null 2>&1 || ko "type a todo"
+  eventually "the add button wakes up for it" "$(q todo-add)?.disabled === false" 5
+  tap "todo-add"
+  eventually "and adds one" "$(trow T4)?.textContent.includes('Call the bank') === true"
+  js "$(trow T3).querySelector('[data-testid=todo-edit]').click(); true" >/dev/null
+  eventually "and opens one to reword it" "$(trow T3)?.querySelector('[data-testid=todo-edit-title]') !== null"
+  ab fill "[data-testid=\"todo-T3\"] [data-testid=\"todo-edit-title\"]" "Write the guide for admins" >/dev/null 2>&1 || ko "retitle a todo"
+  js "$(trow T3).querySelector('[data-testid=todo-save]').click(); true" >/dev/null
+  eventually "the new words show" "$(trow T3)?.textContent.includes('Write the guide for admins') === true"
+
+  local out; out=$(filed todo sync)
+  contains "the next sync tells the agent what the human reworded" "$out" "Write the guide for admins (T3)"
+  contains "the box is crossed in the file" "$(cat "$dir/TODO.md")" "- [x] Make CI faster (T2)"
+  contains "the human's new todo is in the file, under their heading" "$(grep -A4 '## For the human' "$dir/TODO.md" | tr '\n' '|')" "- [ ] Approve the budget (T1)|- [ ] Call the bank (T4)|"
+  contains "AIPM leaves the words of the file alone" "$(cat "$dir/TODO.md")" "- [ ] Write the guide (T3)"
+  eventually "and the board keeps the human's words" "$(trow T3)?.textContent.includes('Write the guide for admins') === true && $(trow T2) === null"
+
+  # A server that lost everything: the same folder, registered anew.
+  (cd "$dir" && AIPM_SESSION="claude:e2e-filed$n" "$BIN" project --new --name "$name again" >/dev/null)
+  handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  contains "a sync fills an empty board from the file" "$(filed todo sync)" "3 to be done"
+  go "/p/$handle/todos"
+  eventually "with the same codes" "$(trow T1)?.textContent.includes('Approve the budget') === true && $(trow T4)?.textContent.includes('Call the bank') === true && $(trow T3) !== null"
+  no_sideways_scroll "a board filled from the file"
+}
+
+todo_file_flow desktop 1280 900 1
+todo_file_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # A project is its id in AIPM.conf: it survives a move and a rename, and its place follows.

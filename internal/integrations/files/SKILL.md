@@ -24,8 +24,8 @@ AIPM is a local board where one human follows several projects and agent session
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
-| Something should be done later, by you or by someone else | Call `todo_add` and say who it is for (`human`, `ai`, `system`, or another name) |
-| You finish a todo | Call `todo_update` with action `done` |
+| Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
+| You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
 
 ## What never goes on the board
 
@@ -38,14 +38,35 @@ Instead, say what kind of thing it is and where it is kept: "the staging key in 
 
 When you need a secret from the human, ask them to put it in a file or a secret store and to tell you when it is there. Do not ask them to type it into an answer. If something slipped in, correct it and tell the human.
 
-## Todos live in AIPM, not in a TODO.md
+## The todo list is TODO.md
 
-The project's todo list is part of the board. Read it with `todo_list` (it is also in `status`).
+The main copy of the todo list is the file `TODO.md` at the project's root. It is kept and committed like any other file of the project, so the list survives even if AIPM loses its data. The board mirrors it for the human, who adds and ticks off todos there.
 
-- Every todo is for someone: `ai` (you and other agents), `human`, `system`, or any other short name. Add what only the human can do as a todo for `human`; you cannot tick those off, they can.
-- A chore that comes back gets `every` (`daily`, `weekly`, `monthly`, `3d`, `2w`). When you tick it off it rests and returns by itself.
-- Put details in `metadata` as keys and values: a file, a link, a priority.
-- If the project still has a TODO.md, mirror it once with `todo_sync` (give every entry a stable `ref`), tell the human, and stop maintaining the file.
+```markdown
+# TODO
+
+## For the human
+
+- [ ] Put the staging key in .env (T2)
+
+## For agents
+
+- [ ] Make CI faster (T4, due 2026-12-20)
+  It takes 20 minutes. Indented lines are notes.
+  - file=ci.yml
+- [ ] Update the dependencies (T5, every week)
+- [x] Write the guide (T6)
+```
+
+1. **Change the file first.** One line with a box per todo, under who it is for: `## For the human`, `## For agents`, `## For the system`. In brackets at the end: how often a chore comes back (`every week`, `every 3 days`) and when something is due. Bullets like `file=ci.yml` below it are its details. Cross the box when it is done.
+2. **Then call `todo_sync`** without a list (shell: `aipm todo sync`). It brings the file to the board and writes the code of each new todo behind it: leave the codes there. It also adds to the file what was added or ticked off on the board. What it lists under LEFT TO YOU is for you to change in the file, for example a todo the human reworded or removed.
+3. **When:** when you join a project, after every change of the list, and before you stop. Commit `TODO.md` with your work.
+
+- If there is no `TODO.md` yet, `todo_sync` writes it from the board. If the project has one in another form, put boxes before what is to be done; other text stays as it is and is not sent.
+- If AIPM cannot be reached, keep the file all the same and sync later.
+- Todos for the human are theirs to tick off, on the board. You cannot do it, also not through the file.
+- A chore that comes back keeps its empty box. Tick off a round with `todo_update` (action `done`); it rests and returns by itself.
+- Every line with a box goes to the board as it is. Keep personal data and credentials out of those lines.
 
 ## Names the human can read
 

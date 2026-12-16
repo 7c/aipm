@@ -63,8 +63,10 @@ func TestAJSONFileOfTheWrongShapeIsExplained(t *testing.T) {
 	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
 		t.Fatalf("project: %d %q", code, errOut)
 	}
-	if err := os.WriteFile(filepath.Join(f.dir, "PLAN.md"), []byte("# Stripe migration\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"PLAN.md", "PLAN.txt"} { // a list of todos may be Markdown when its name says so
+		if err := os.WriteFile(filepath.Join(f.dir, name), []byte("# Stripe migration\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	plan, todos := []string{"plan", "-f", "-"}, []string{"todo", "sync", "-f", "-"}
 	for name, c := range map[string]struct {
@@ -76,7 +78,7 @@ func TestAJSONFileOfTheWrongShapeIsExplained(t *testing.T) {
 		"a list of modules":        {plan, `[{"ref":"M1","title":"Schema changes"}]`, []string{"the input must be a JSON object, not a list", `{"title": "...",`, `"items": [`}},
 		"only text":                {plan, `"Stripe migration"`, []string{"must be a JSON object, not text", `"items": [`}},
 		"markdown":                 {[]string{"plan", "-f", "PLAN.md"}, "", []string{"PLAN.md is not JSON", "line 1", `"items": [`}},
-		"markdown for todos":       {[]string{"todo", "sync", "-f", "PLAN.md"}, "", []string{"PLAN.md is not JSON", `{"todos":[`}},
+		"markdown for todos":       {[]string{"todo", "sync", "-f", "PLAN.txt"}, "", []string{"PLAN.txt is not JSON", `{"todos":[`}},
 		"a comma too many":         {todos, "{\"todos\":[\n{\"ref\":\"ci\",\"title\":\"Make CI faster\"},\n]}", []string{"not JSON", "line 3", `{"todos":[`}},
 		"half a file":              {todos, `{"todos":[`, []string{"not JSON", `{"todos":[`}},
 		"nothing":                  {todos, " \n", []string{"is empty", `{"todos":[`}},

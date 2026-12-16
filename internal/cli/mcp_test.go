@@ -410,8 +410,65 @@ func TestMCPTodoTools(t *testing.T) {
 			t.Errorf("tool %s is not offered: %s", want, names)
 		}
 	}
-	if !strings.Contains(Instructions, "not in a TODO.md") {
-		t.Error("the instructions for agents do not say where todos live")
+}
+
+// Every agent is told by default that TODO.md is the main copy of the todo list, wherever it
+// reads about todos, and nothing tells it to keep the list only in AIPM.
+func TestAgentsAreToldToKeepTODOmd(t *testing.T) {
+	skill, err := os.ReadFile("../integrations/files/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, text := range map[string]string{"the MCP instructions": Instructions, "the skill": string(skill), "the session start": core.Protocol} {
+		for _, part := range []string{"TODO.md", "main copy", "todo_sync"} {
+			if !strings.Contains(text, part) {
+				t.Errorf("%s do not mention %q", where, part)
+			}
+		}
+		for _, old := range []string{"not in a TODO.md", "stop maintaining"} {
+			if strings.Contains(text, old) {
+				t.Errorf("%s still say %q", where, old)
+			}
+		}
+	}
+	f := newTodoFile(t, "# TODO", "- [ ] Make CI faster", "- [ ] Update the dependencies (weekly)")
+	cs := connectMCP(t, f.fixture, f.dir)
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if strings.HasPrefix(tool.Name, "todo_") && !strings.Contains(tool.Description, "TODO.md") {
+			t.Errorf("%s does not say what it has to do with TODO.md: %s", tool.Name, tool.Description)
+		}
+	}
+
+	// Without a list the tool mirrors the file, and speaks of tools, not of commands.
+	text, isErr := call(t, cs, "todo_sync", nil)
+	if isErr || !strings.Contains(text, "Make CI faster (T1)") || !strings.Contains(f.text(), "- [ ] Make CI faster (T1)\n") {
+		t.Fatalf("todo_sync: %v %q\n%s", isErr, text, f.text())
+	}
+	f.write("# TODO", "- [x] Update the dependencies (T2, every week)")
+	text, isErr = call(t, cs, "todo_sync", nil)
+	if isErr || !strings.Contains(text, "todo_update") || strings.Contains(text, "aipm todo") {
+		t.Fatalf("what is left, in terms of tools: %v %q", isErr, text)
+	}
+	if text, isErr = call(t, cs, "todo_list", nil); isErr || !strings.Contains(text, "Make CI faster (T1)") {
+		t.Fatalf("todo_list: %v %q", isErr, text)
+	}
+	// Over HTTP the tools run on the server, which must not read a file of its own.
+	server := NewMCPServer(Env{NoCwd: true, Version: "test", Getenv: func(k string) string { return map[string]string{"AIPM_URL": f.url}[k] }})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	remote, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	if text, isErr = call(t, remote, "todo_sync", map[string]any{"project": f.project.Handle}); !isErr || !strings.Contains(text, "todos") {
+		t.Fatalf("todo_sync on the server: %v %q", isErr, text)
 	}
 }
 

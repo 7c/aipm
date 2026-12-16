@@ -1114,12 +1114,18 @@ paths:
     put:
       tags: [todos]
       operationId: syncTodos
-      summary: Mirror a todo list in one call (for agents that kept one in a file)
+      summary: Mirror a todo list in one call (the TODO.md an agent keeps)
       description: >
-        Each entry is matched by its `ref` (the agent's own key) and created or updated. With
-        `prune`, todos an agent mirrored earlier that are no longer in the list are removed.
-        Todos of the human are never ticked off, reopened or removed this way. Sending the
-        same list again changes nothing, also after its todos were ticked off.
+        Each entry is matched by its `ref` (the agent's own key, or the code of a todo such as
+        T5) and created or updated. An entry whose code is not in use here is created with that
+        code, so a list that outlived what AIPM had stored restores it. With `prune`, todos an
+        agent mirrored earlier that are no longer in the list are removed. Todos of the human
+        are never ticked off, reopened or removed this way.
+
+        The server remembers what the list said the last time. What is new in the list comes
+        to the board; what was changed, ticked off or removed on the board stays that way while
+        the list says what it said before. Compare the answer with the list to see what it
+        lacks. Sending the same list again changes nothing.
       parameters:
         - { $ref: "#/components/parameters/SessionHeader" }
       requestBody:
@@ -1715,7 +1721,7 @@ components:
 
     Todo:
       type: object
-      required: [id, project_id, project_handle, code, title, notes, owner, state, metadata, done_count, created_by, created_at, updated_at]
+      required: [id, project_id, project_handle, code, title, notes, owner, state, metadata, done_count, listed, created_by, created_at, updated_at]
       properties:
         id: { type: string }
         project_id: { type: string }
@@ -1731,6 +1737,7 @@ components:
         done_at: { type: string, format: date-time, nullable: true, description: When it was (last) ticked off }
         done_by: { type: string, nullable: true, description: "`human` or the agent session that ticked it off" }
         done_count: { type: integer, description: How many times it was ticked off }
+        listed: { type: boolean, description: Whether a mirrored list (the project's TODO.md) ever had it }
         metadata:
           type: object
           description: Free key and value pairs, for example a file, a link or a priority
@@ -1776,12 +1783,15 @@ components:
       type: object
       required: [ref, title]
       properties:
-        ref: { type: string }
+        ref: { type: string, description: "Your own stable key for the entry, or the code of a todo (T5). A key of your own that looks like a code counts as your key first" }
+        code: { type: string, description: "The code of the todo it is (T5). Then that is what counts, and not the ref" }
         title: { type: string }
         notes: { type: string }
         owner: { type: string }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
+        clear_recurrence: { type: boolean, description: "The list says that it does not come back. Without it, no recurrence means that the list says nothing about it" }
         due_at: { type: string, format: date-time, description: "For a recurring todo its first due date: once it was ticked off, the next one is counted from then and this is not applied again" }
+        clear_due: { type: boolean, description: "The list says that it has no due date; for a recurring todo this is ignored" }
         metadata:
           type: object
           additionalProperties: { type: string }
@@ -1823,6 +1833,11 @@ components:
       properties:
         status: { type: string }
         version: { type: string }
+        level:
+          type: integer
+          description: |
+            What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
+            todo list is matched by code and compared with what it said before (`PUT …/todos`).
         time: { type: string, format: date-time }
         ui_build:
           type: string

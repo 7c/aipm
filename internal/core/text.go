@@ -15,7 +15,8 @@ const KeepPrivate = "Keep personal data and credentials out of everything you se
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"raise questions for the human with decision_ask, and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. Keep todos in AIPM with the todo tools, not in a TODO.md."
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"and call todo_sync to mirror it on the board and to get what the human did there."
 
 func lastRef(path string) string {
 	if i := strings.LastIndex(path, "/"); i >= 0 {

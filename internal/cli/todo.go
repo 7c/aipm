@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -17,8 +19,9 @@ import (
 	"github.com/7c/aipm/internal/core"
 )
 
-// The project's todo list lives in AIPM, not in a TODO.md. `aipm todo` is how an agent
-// (or a person in a terminal) reads and keeps it.
+// The main copy of a project's todo list is its TODO.md (todofile.go); the board in AIPM
+// mirrors it. `aipm todo` is how an agent, or a person in a terminal, reads the board's list
+// and works on it; `aipm todo sync` brings the two together.
 
 const todoUsage = `aipm todo [--for OWNER] [--all] [--json]                 what is to be done, grouped by who it is for
 aipm todo add "title" [--for human|ai|system|NAME] [--every daily|weekly|monthly|3d|2w|6m]
@@ -27,7 +30,8 @@ aipm todo done <code>...        tick off (a recurring todo rests and comes back)
 aipm todo reopen <code>...      open again
 aipm todo edit <code> [--title T] [--for OWNER] [--every RHYTHM | --once] [--due DATE | --no-due] [--note TEXT] [--meta key=value]...
 aipm todo rm <code>...          remove
-aipm todo sync -f todos.json|- [--prune]   mirror a whole list: ` + todosShape
+aipm todo sync                  mirror the project's TODO.md, the main copy of the list, on the board
+aipm todo sync -f TODO.md|todos.json|- [--prune]   mirror another file, or a list as JSON: ` + todosShape
 
 // todosShape is what a file with a todo list looks like.
 const todosShape = `{"todos":[{"ref":"key","title":"...","owner":"ai","done":false}]}`
@@ -244,6 +248,25 @@ func (a *app) todoByCode(ctx context.Context, handle, code string) (gen.Todo, er
 	return gen.Todo{}, fmt.Errorf("no todo %s in this project (see: aipm todo --all)", code)
 }
 
+// todoFilePath is the file that `aipm todo sync` reads: the one that was named, else the
+// TODO.md at the root of the project, as long as that is the project the caller means.
+func (a *app) todoFilePath(ctx context.Context, p *gen.Project, file string) (string, error) {
+	if a.NoCwd {
+		return "", errors.New("AIPM runs on the server here and cannot read the TODO.md of your project: give its list in todos, each entry with its code (T5) or a key of your own as ref")
+	}
+	if file != "" {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(a.Cwd, file)
+		}
+		_, err := os.Stat(file)
+		return file, err
+	}
+	if here, err := a.lookupHere(ctx); err != nil || here.Id != p.Id {
+		return "", fmt.Errorf("this directory is not the project %s (%s), so its TODO.md is not that project's. Say which file it is: aipm todo sync -f PATH/TODO.md --project %s", p.Name, p.Handle, p.Handle)
+	}
+	return findTodoFile(ProjectRoot(a.Cwd)), nil
+}
+
 func (a *app) cmdTodo(args []string) error {
 	flags, pos := parse(args, "for", "every", "due", "note", "meta", "item", "ref", "title", "f", "file", "project")
 	ctx := context.Background()
@@ -387,12 +410,18 @@ func (a *app) cmdTodo(args []string) error {
 		if file == "" {
 			file = first(flags, "file")
 		}
-		if file == "" {
-			return usageError(todoUsage)
-		}
 		prune, err := onOff(flags, "prune")
 		if err != nil {
 			return err
+		}
+		if file == "" || strings.EqualFold(filepath.Ext(file), ".md") {
+			if prune {
+				return usageError("--prune is for a list as JSON; todos that are no longer in a TODO.md are removed by their code: aipm todo rm <code>...")
+			}
+			if file, err = a.todoFilePath(ctx, p, file); err != nil {
+				return err
+			}
+			return a.syncTodoFile(ctx, p, file)
 		}
 		var in gen.TodoSync
 		if err := a.readJSONFile(file, "the todo list", todosShape, &in); err != nil {

@@ -742,6 +742,9 @@ type Event struct {
 
 // Health defines model for Health.
 type Health struct {
+	// Level What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
+	// todo list is matched by code and compared with what it said before (`PUT …/todos`).
+	Level  *int      `json:"level,omitempty"`
 	Status string    `json:"status"`
 	Time   time.Time `json:"time"`
 
@@ -1532,6 +1535,9 @@ type Todo struct {
 	ItemPath  *string    `json:"item_path,omitempty"`
 	ItemTitle *string    `json:"item_title,omitempty"`
 
+	// Listed Whether a mirrored list (the project's TODO.md) ever had it
+	Listed bool `json:"listed"`
+
 	// Metadata Free key and value pairs, for example a file, a link or a priority
 	Metadata map[string]string `json:"metadata"`
 
@@ -1617,6 +1623,15 @@ type TodoSync struct {
 
 // TodoSyncEntry defines model for TodoSyncEntry.
 type TodoSyncEntry struct {
+	// ClearDue The list says that it has no due date; for a recurring todo this is ignored
+	ClearDue *bool `json:"clear_due,omitempty"`
+
+	// ClearRecurrence The list says that it does not come back. Without it, no recurrence means that the list says nothing about it
+	ClearRecurrence *bool `json:"clear_recurrence,omitempty"`
+
+	// Code The code of the todo it is (T5). Then that is what counts, and not the ref
+	Code *string `json:"code,omitempty"`
+
 	// Done True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Use todo_update (PATCH /todos/{todo}) for that
 	Done *bool `json:"done,omitempty"`
 
@@ -1629,8 +1644,10 @@ type TodoSyncEntry struct {
 
 	// Recurrence How often a recurring todo comes back, counted from when it was last done
 	Recurrence *TodoRecurrence `json:"recurrence,omitempty"`
-	Ref        string          `json:"ref"`
-	Title      string          `json:"title"`
+
+	// Ref Your own stable key for the entry, or the code of a todo (T5). A key of your own that looks like a code counts as your key first
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
 }
 
 // TokenCreate defines model for TokenCreate.
@@ -11885,7 +11902,7 @@ type ServerInterface interface {
 	// Add a todo, for the human, for agents, or for anyone else
 	// (POST /api/v1/projects/{project}/todos)
 	CreateTodo(w http.ResponseWriter, r *http.Request, project ProjectRef, params CreateTodoParams)
-	// Mirror a todo list in one call (for agents that kept one in a file)
+	// Mirror a todo list in one call (the TODO.md an agent keeps)
 	// (PUT /api/v1/projects/{project}/todos)
 	SyncTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params SyncTodosParams)
 	// Take an instruction off the list
@@ -16421,7 +16438,7 @@ type StrictServerInterface interface {
 	// Add a todo, for the human, for agents, or for anyone else
 	// (POST /api/v1/projects/{project}/todos)
 	CreateTodo(ctx context.Context, request CreateTodoRequestObject) (CreateTodoResponseObject, error)
-	// Mirror a todo list in one call (for agents that kept one in a file)
+	// Mirror a todo list in one call (the TODO.md an agent keeps)
 	// (PUT /api/v1/projects/{project}/todos)
 	SyncTodos(ctx context.Context, request SyncTodosRequestObject) (SyncTodosResponseObject, error)
 	// Take an instruction off the list

@@ -226,6 +226,7 @@ describe("the todos tab", () => {
   it("explains itself when the list is empty", async () => {
     open({}, makeDetail({ project: makeProject({ todos_open: 0 }), todos: [] }));
     expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");
-    expect(screen.getByTestId("todos-empty").textContent).toContain("aipm todo");
+    expect(screen.getByTestId("todos-empty").textContent).toContain("aipm todo sync");
+    expect(screen.getByTestId("todos-empty").textContent).toContain("TODO.md");
   });
 });

@@ -52,7 +52,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ![Decisions: one waiting, one answered with its delivery trail](assets/screenshots/decisions.png)
 
-**Todos.** The project's todo list, grouped by who each todo is for: you, the agents, the system, anyone else. Recurring todos rest after they are done and come back by themselves; each todo can carry metadata such as a file or a priority. Agents keep their todos here instead of in a TODO.md.
+**Todos.** The project's todo list, grouped by who each todo is for: you, the agents, the system, anyone else. Recurring todos rest after they are done and come back by themselves; each todo can carry metadata such as a file or a priority. The main copy is the project's `TODO.md`, which the agents keep; the board and the file follow each other.
 
 ![Todos of a project, grouped by owner, with recurring ones resting](assets/screenshots/todos.png)
 
@@ -601,7 +601,7 @@ An answer goes straight into an agent's session, so it is not sent the instant y
 
 ## Todos
 
-Each project has a todo list, in its Todos tab. It replaces the TODO.md that agents like to keep: the list is in one place, the human sees it live, and both sides can work on it.
+Each project has a todo list, in its Todos tab. Its main copy is a plain file, `TODO.md` at the project's root: the agents keep it and commit it like any other file, so the list is in your repository and outlives anything AIPM stores. The board mirrors it, where you see it live, add to it and tick things off.
 
 - **Every todo is for someone**: you (`human`), the agents (`ai`), the `system`, or any other short name such as `qa`. The list is grouped that way, yours first.
 - **Todos can recur**: every day, every 2 weeks, every 3 months. Ticking a recurring todo off does not finish it; it rests ("done for now, back in 6d") and is due again by itself.
@@ -610,17 +610,51 @@ Each project has a todo list, in its Todos tab. It replaces the TODO.md that age
 
 One rule keeps the list honest: what is for you is yours to tick off. An agent can add a todo for you ("Put the staging key in .env") and reword or withdraw it, but it cannot tick it off, reopen it or give it to someone else, and it cannot touch a todo you wrote for yourself.
 
-Agents use the same list from the command line or through their tools:
+### TODO.md and the board
+
+```markdown
+# TODO
+
+## For the human
+
+- [ ] Put the staging key in .env (T2)
+
+## For agents
+
+- [ ] Make CI faster (T4, due 2026-12-20)
+  It takes 20 minutes. Indented lines are notes.
+  - file=ci.yml
+- [ ] Update the dependencies (T5, every week)
+- [x] Write the guide (T6)
+```
+
+A line with a box is a todo; all other text in the file is left alone and stays in the file. The headings say who the todos below them are for. The brackets at the end hold the todo's code, which AIPM writes there, and whatever else applies: `every week`, `every 3 days`, `due 2026-12-20`, `for qa`. Indented lines are notes, and bullets such as `file=ci.yml` are metadata.
+
+`aipm todo sync`, run in the project (agents: the `todo_sync` tool), brings the two together:
+
+| What happened | What the sync does |
+|---|---|
+| A line is new, reworded, crossed or opened again in the file | The board follows. A new todo's code is written behind its line |
+| You added a todo on the board | It is added to the file |
+| You ticked a todo off on the board | Its box is crossed in the file |
+| You reworded or removed a todo on the board | The board keeps your version, and the agent is told which line to change. AIPM never rewrites or deletes words in the file |
+| A line was taken out of the file | The todo stays on the board until it is removed there, and the agent is told so |
+| AIPM lost its data, or you start with a new server | The board is filled from the file again, with the same codes |
+| There is no `TODO.md` yet | It is written from the board |
+
+The instructions that AIPM installs tell agents to change the file first, to sync when they join a project, after every change and before they stop, and to commit the file. Agents with instructions from before version 0.2.0 keep their todos in AIPM only: run `aipm install claude` or `aipm install codex` once more on each machine after the update.
+
+Every line with a box is sent to the AIPM server as it is. Personal data and credentials do not belong in one.
+
+The board's list is also there on the command line:
 
 ```bash
 aipm todo                                         # what is to be done, grouped by who it is for
-aipm todo add "Update the dependencies" --every weekly --meta command="make deps"
-aipm todo add "Put the staging key in .env" --for human
-aipm todo done T1                                 # a recurring one rests and comes back
-aipm todo sync -f todos.json --prune              # mirror a whole list once, for example an old TODO.md ("aipm todo sync" shows the format)
+aipm todo sync                                    # mirror TODO.md, and get what happened on the board
+aipm todo add "Put the staging key in .env" --for human    # on the board; the next sync writes it into TODO.md
+aipm todo done T5                                 # a recurring one rests and comes back
+aipm todo sync -f todos.json --prune              # for scripts: {"todos":[{"ref":"key","title":"..."}]}
 ```
-
-The agent instructions that AIPM installs tell agents to keep their todos here and to stop maintaining a TODO.md.
 
 ## Up next
 

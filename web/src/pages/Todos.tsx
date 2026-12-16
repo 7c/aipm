@@ -267,8 +267,8 @@ function AddTodo({ actions }: { actions: Actions }) {
 
 /**
  * The project's todo list: what is to be done, by who it is for, with recurring todos that
- * rest after they are done and come back by themselves. Agents keep their todos here too,
- * instead of in a TODO.md.
+ * rest after they are done and come back by themselves. The main copy is the project's
+ * TODO.md, which agents keep and mirror here.
  */
 export function Todos() {
   const { detail, handle } = useProjectContext();
@@ -287,8 +287,8 @@ export function Todos() {
       {todos.length === 0 ? (
         <div data-testid="todos-empty">
           <Empty title="Nothing to do" doodle="clear">
-            Add what should be done, for you, for the agents or for anyone else. Agents keep their todos here too (
-            <Code>aipm todo add</Code>), instead of in a TODO.md.
+            Add what should be done, for you, for the agents or for anyone else. Agents keep the list in the project's{" "}
+            <Code>TODO.md</Code> and mirror it here (<Code>aipm todo sync</Code>).
           </Empty>
         </div>
       ) : (

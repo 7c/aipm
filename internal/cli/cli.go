@@ -106,7 +106,8 @@ For agents (run inside the project directory)
   aipm inbox                                                     show messages from the human not yet acknowledged
   aipm ack <message id>...                                       acknowledge messages you acted on
   aipm say "text"                                                one line on what you are doing now
-  aipm todo [add "title" | done T3 | reopen T3 | rm T3 | sync -f list.json]   the project's todo list (instead of a TODO.md)
+  aipm todo sync                                                 mirror the project's TODO.md, the main copy of its todo list, on the board
+  aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20"
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
@@ -323,6 +324,11 @@ func (a *app) lookup(ctx context.Context, flags map[string][]string) (*gen.Proje
 		}
 		return &d.Project, nil
 	}
+	return a.lookupHere(ctx)
+}
+
+// lookupHere finds the project the working directory belongs to, whatever project was named.
+func (a *app) lookupHere(ctx context.Context) (*gen.Project, error) {
 	if a.NoCwd {
 		return nil, errNoDirectory
 	}
