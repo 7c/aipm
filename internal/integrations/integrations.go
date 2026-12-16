@@ -107,6 +107,16 @@ func ClaudePlugin(o Options) map[string][]byte {
 	}
 }
 
+// ClaudeVersion reads which aipm wrote the plugin in dir; ok is false when there is none.
+func ClaudeVersion(dir string) (version string, ok bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, PluginName, ".claude-plugin", "plugin.json"))
+	var manifest struct{ Version string }
+	if err != nil || json.Unmarshal(raw, &manifest) != nil {
+		return "", false
+	}
+	return manifest.Version, true
+}
+
 // Write replaces dir with the given files.
 func Write(dir string, files map[string][]byte) error {
 	if err := os.RemoveAll(dir); err != nil {

@@ -1,9 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Decision, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
+import { Picker } from "../components/kit";
 import { makeDecision, makeSession } from "../test/fixtures";
 import { mockApi, renderApp, type Call } from "../test/harness";
 import { RoundsPage } from "./Rounds";
@@ -78,7 +80,7 @@ interface World {
   client: QueryClient;
 }
 
-function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockApi>[0] = {}): World {
+function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockApi>[0] = {}, beside?: ReactNode): World {
   const world = { stops: [...stops] } as World;
   const drop = (id: string) => {
     world.stops = world.stops.filter((s) => s.id !== id);
@@ -109,7 +111,16 @@ function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockA
     ...replies,
   });
   // Only /rounds shows the page, so leaving it unmounts the page as in the app.
-  world.client = renderApp(<RoundsPage undoMs={undoMs} />, { route: "/rounds", path: "/rounds" }).client;
+  world.client = renderApp(<RoundsPage undoMs={undoMs} />, {
+    route: "/rounds",
+    path: "/rounds",
+    wrap: (page) => (
+      <>
+        {beside}
+        {page}
+      </>
+    ),
+  }).client;
   world.user = userEvent.setup();
   return world;
 }
@@ -190,9 +201,55 @@ describe("rounds", () => {
   it("does nothing on a key that means nothing here", async () => {
     const w = start([question(webhooks)]);
     await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
-    await w.user.keyboard("7x");
+    await w.user.keyboard("7q");
     expect(stop().textContent).toContain("Keep Stripe v1 webhooks?");
     expect(screen.queryByTestId("round-undo")).toBeNull();
+  });
+
+  it("leaves the keys to a menu that is open", async () => {
+    const chosen: string[] = [];
+    const picker = (
+      <Picker label="Colour theme" testId="colour-theme" value="1 red" onChange={(v) => chosen.push(v)}
+        options={[{ value: "1 red", label: "1 red" }, { value: "2 blue", label: "2 blue" }]} />
+    );
+    const w = start([question(webhooks), question(database)], 60_000, {}, picker);
+    await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
+    await w.user.click(screen.getByTestId("colour-theme"));
+    await screen.findByRole("option", { name: "2 blue" });
+    await w.user.keyboard("2x");
+    expect(stop().textContent).toContain("Keep Stripe v1 webhooks?");
+    expect(screen.queryByTestId("round-undo")).toBeNull();
+    await w.user.keyboard("{Enter}");
+    expect(chosen).toEqual(["2 blue"]);
+    expect(stop().textContent).toContain("Keep Stripe v1 webhooks?");
+    // Closed, the keys are those of the round again.
+    await waitFor(() => expect(screen.queryByRole("option", { name: "2 blue" })).toBeNull());
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    await w.user.keyboard("2");
+    await waitFor(() => expect(stop().textContent).toContain("Which database for the index?"));
+  });
+
+  it("closes a question that was answered in the chat with C, which can be taken back", async () => {
+    const w = start([question(webhooks), question(database)], 60_000, {
+      "POST /api/v1/decisions/dismiss": { json: [{ ...webhooks, status: "dismissed", dismissed_as: "in_chat" }] },
+    });
+    await screen.findByText("Keep Stripe v1 webhooks?");
+    await w.user.keyboard("c");
+    await screen.findByText("Which database for the index?");
+    expect(screen.getByTestId("round-undo").textContent).toContain("I answered in the chat");
+    expect(sent(w, "/api/v1/decisions/dismiss")).toHaveLength(0);
+    await w.user.keyboard("z");
+    await screen.findByText("Keep Stripe v1 webhooks?");
+    // A note written before goes along, as it does with an answer.
+    await w.user.keyboard("n");
+    await w.user.type(screen.getByTestId("round-note"), "both of them{Enter}");
+    await w.user.keyboard("x");
+    await w.user.keyboard("{Escape}");
+    await waitFor(() => expect(sent(w, "/api/v1/decisions/dismiss")).toHaveLength(1));
+    expect(sent(w, "/api/v1/decisions/dismiss")[0]!.body).toEqual({ decisions: ["d4"], reason: "not_needed", note: "both of them" });
+    const summary = await screen.findByTestId("round-summary");
+    expect(summary.textContent).toContain("1 dismissed");
+    expect(within(screen.getByTestId("round-summary-dismissed")).getByText(/Not needed any more/)).toBeTruthy();
   });
 
   it("snoozes a question for an hour with S", async () => {
@@ -318,7 +375,7 @@ describe("rounds", () => {
   it("has a button for everything a key does", async () => {
     const w = start([question(webhooks), question(database)]);
     await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
-    for (const id of ["round-accept", "round-add-note", "round-snooze", "round-skip", "round-leave"]) {
+    for (const id of ["round-accept", "round-add-note", "round-in-chat", "round-not-needed", "round-snooze", "round-skip", "round-leave"]) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
     await w.user.click(screen.getAllByTestId("round-option")[1]!);

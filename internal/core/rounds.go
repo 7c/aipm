@@ -114,9 +114,10 @@ func (s *Service) GetCatchup(ctx context.Context) (gen.Catchup, error) {
 			rows.Close()
 			return out, err
 		}
-		// An answer the human's standing answer gave is news: the human did not give it.
+		// An answer the human's standing answer gave is news: the human did not give it. So is
+		// one that an agent recorded.
 		auto := typ == "decision.answered" && answeredByRule(data)
-		if !newsTypes[typ] && !auto {
+		if !newsTypes[typ] && !auto && (typ != "decision.answered" || actor == ownerHuman) {
 			continue
 		}
 		n := news[projectID]

@@ -240,6 +240,22 @@ func (a *api) AnswerDecision(ctx context.Context, r gen.AnswerDecisionRequestObj
 	return gen.AnswerDecision200JSONResponse(out), nil
 }
 
+func (a *api) DismissDecisions(ctx context.Context, r gen.DismissDecisionsRequestObject) (gen.DismissDecisionsResponseObject, error) {
+	out, err := a.s.svc.DismissDecisions(ctx, val(r.Body))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DismissDecisions200JSONResponse(out), nil
+}
+
+func (a *api) RecordChatAnswer(ctx context.Context, r gen.RecordChatAnswerRequestObject) (gen.RecordChatAnswerResponseObject, error) {
+	out, err := a.s.svc.RecordChatAnswer(ctx, r.Decision, val(r.Body), val(r.Params.XAIPMSession))
+	if err != nil {
+		return nil, err
+	}
+	return gen.RecordChatAnswer200JSONResponse(out), nil
+}
+
 func (a *api) WithdrawDecision(ctx context.Context, r gen.WithdrawDecisionRequestObject) (gen.WithdrawDecisionResponseObject, error) {
 	out, err := a.s.svc.WithdrawDecision(ctx, r.Decision, val(r.Params.XAIPMSession))
 	if err != nil {

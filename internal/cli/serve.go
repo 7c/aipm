@@ -32,11 +32,22 @@ func (a *app) home(flags map[string][]string) string {
 	if v := a.Getenv("AIPM_HOME"); v != "" {
 		return v
 	}
-	dir, err := os.UserHomeDir()
-	if err != nil {
+	dir := a.userHome()
+	if dir == "" {
 		dir = a.Cwd
 	}
 	return filepath.Join(dir, ".aipm")
+}
+
+// userHome is the home folder of whoever runs the command, empty when there is none.
+func (a *app) userHome() string {
+	for _, name := range []string{"HOME", "USERPROFILE"} {
+		if dir := a.Getenv(name); dir != "" {
+			return dir
+		}
+	}
+	dir, _ := os.UserHomeDir()
+	return dir
 }
 
 // adminToken reads the admin token, creating it on first use.

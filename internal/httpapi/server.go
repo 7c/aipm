@@ -71,7 +71,7 @@ func New(svc *core.Service, log *audit.Logger, opts Options) *Server {
 var humanOnly = map[string]bool{
 	"AnswerDecision": true, "CreateNote": true, "PatchProject": true, "DeleteProject": true, "WakeSession": true,
 	"PatchSettings": true, "ListTokens": true, "CreateToken": true, "RevokeToken": true,
-	"MarkCaughtUp": true, "SnoozeDecision": true,
+	"MarkCaughtUp": true, "SnoozeDecision": true, "DismissDecisions": true,
 	"AddToQueue": true, "PatchQueue": true, "PatchQueueEntry": true, "RemoveQueueEntry": true,
 	"SendOff":      true,
 	"ListPairings": true, "ApprovePairing": true, "RefusePairing": true, "CreateLoginLink": true,

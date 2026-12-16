@@ -62,7 +62,7 @@ func (f *fixture) runIn(cwd, stdin string, args ...string) (int, string, string)
 	var out, errb bytes.Buffer
 	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester"}
 	code := Run(Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Cwd: cwd,
-		Getenv: func(k string) string { return env[k] }, Version: "test"})
+		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	return code, out.String(), errb.String()
 }
 
@@ -437,7 +437,7 @@ func TestTheHookPipeSendsNoPromptsAndNoOutput(t *testing.T) {
 	in := `{"hook_event_name":"PostToolBatch","session_id":"abc","cwd":"` + dir + `","model":"m1","prompt":"private words","last_assistant_message":"private words","tool_calls":[{"output":"private words"}]}`
 	env := map[string]string{"AIPM_URL": srv.URL, "USER": "tester"}
 	code := Run(Env{Args: []string{"hook", "claude"}, Stdin: strings.NewReader(in), Stdout: io.Discard, Stderr: io.Discard, Cwd: dir,
-		Getenv: func(k string) string { return env[k] }, Version: "test"})
+		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	if code != 0 || !strings.Contains(got, `"session_id":"abc"`) || !strings.Contains(got, `"model":"m1"`) || !strings.Contains(got, `"cwd":"`+dir) {
 		t.Fatalf("the server should hear of the session: %d %s", code, got)
 	}

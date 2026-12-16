@@ -5,8 +5,11 @@ What is new in each version of AIPM, newest first. The version at the top may st
 ## 0.2.0
 
 - The main copy of a project's todo list is now the file `TODO.md` in the project, kept and committed by the agents, so the list outlives anything AIPM stores. `aipm todo sync` (tool `todo_sync`) mirrors it on the board and writes into it what you added or ticked off there; after a loss of data it fills the board again, with the same codes. Run `aipm install claude` or `aipm install codex` again to give your agents the new instructions. See [TODO.md and the board](README.md#todomd-and-the-board).
+- A question that you answered in the chat stops waiting on the board. The agent records what you said (`aipm close`, tool `decision_close`) and is reminded to whenever you type in a session that has open questions; you can close questions yourself with **Dismiss**, one or all of a project, and in rounds with C and X. See [Questions you answered in the chat](README.md#questions-you-answered-in-the-chat).
+- A key pressed in an open menu on the rounds no longer answers the question behind it.
 - Mirroring a list no longer undoes what you changed, ticked off or removed on the board.
 - Claude Code and Codex are found when they are only an extension in VS Code or Cursor, with no command on the `PATH`: by `aipm install`, by the offer after `aipm connect`, and when an ended session is woken.
+- `aipm version` shows everything that has a version: this command, the server, Claude Code and Codex on this machine and what they got from AIPM, in words, with what to do when something is out of step. `aipm install`, `aipm uninstall`, `aipm connect` and `aipm service` say the versions they deal with. A script that reads the version takes `aipm --version`, which still prints one line, or `aipm version --json`.
 - `aipm hook` typed by hand says what it is for instead of waiting for ever.
 - The README has a chapter on [secure access from other machines](README.md#secure-access-from-other-machines), with every way to set it up.
 

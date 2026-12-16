@@ -746,6 +746,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decisions/{decision}/chat-answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the answer the human gave in the conversation with an agent
+         * @description For agents: closes a question that the human answered in the chat instead of in AIPM. The answer is shown as recorded by the agent, and the human can still replace it. Also takes a question that the human dismissed as answered in the chat.
+         */
+        post: operations["recordChatAnswer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decisions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close open questions without an answer here (human only); the agent is told why
+         * @description All in one step, so an agent hears about them together. Questions that are not open any more are left as they are; when none is open the answer is 409. A dismissed question can still be answered.
+         */
+        post: operations["dismissDecisions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decisions/{decision}/snooze": {
         parameters: {
             query?: never;
@@ -776,7 +818,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Withdraw an open decision that is no longer needed */
+        /** Take back an open decision that is no longer needed (agents) */
         post: operations["withdrawDecision"];
         delete?: never;
         options?: never;
@@ -1813,8 +1855,23 @@ export interface components {
         ActivityReport: {
             text: string;
         };
-        /** @enum {string} */
-        DecisionStatus: "open" | "answered" | "withdrawn";
+        /**
+         * @description `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
+         * @enum {string}
+         */
+        DecisionStatus: "open" | "answered" | "withdrawn" | "dismissed";
+        /**
+         * @description `in_chat`: the human answered in the conversation with the agent; `not_needed`: the question needs no answer any more
+         * @enum {string}
+         */
+        DismissReason: "in_chat" | "not_needed";
+        DecisionDismiss: {
+            /** @description Ids of the questions */
+            decisions: string[];
+            reason: components["schemas"]["DismissReason"];
+            /** @description A word for the agent that goes along */
+            note?: string;
+        };
         DecisionOption: {
             key: string;
             label: string;
@@ -1856,10 +1913,10 @@ export interface components {
             /** Format: date-time */
             answered_at?: string | null;
             /**
-             * @description Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option
+             * @description Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
              * @enum {string|null}
              */
-            answered_by?: "human" | "standing_answer" | null;
+            answered_by?: "human" | "standing_answer" | "chat" | null;
             /**
              * Format: date-time
              * @description For an open question, when the project's standing answer will take the recommended option unless the human answers first
@@ -1871,6 +1928,10 @@ export interface components {
              * @description Left out of rounds until this time
              */
             snoozed_until?: string | null;
+            /** @description Why the human dismissed the question: `in_chat` or `not_needed` */
+            dismissed_as?: string | null;
+            /** Format: date-time */
+            dismissed_at?: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -1892,8 +1953,11 @@ export interface components {
             option?: string;
             text?: string;
         };
-        /** @enum {string} */
-        MessageKind: "answer" | "note";
+        /**
+         * @description `closed`: a question was closed without an answer in AIPM
+         * @enum {string}
+         */
+        MessageKind: "answer" | "note" | "closed";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -3342,6 +3406,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    recordChatAnswer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionAnswer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Decision"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    dismissDecisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionDismiss"];
+            };
+        };
+        responses: {
+            /** @description The questions that were closed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Decision"][];
                 };
             };
             400: components["responses"]["Error"];

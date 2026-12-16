@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/client"
 )
 
@@ -158,10 +159,7 @@ func (a *app) cmdService(args []string) error {
 	if goos == "" {
 		goos = runtime.GOOS
 	}
-	home := a.Getenv("HOME")
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := a.userHome()
 	var file string
 	switch goos {
 	case "darwin":
@@ -243,18 +241,16 @@ func (a *app) cmdService(args []string) error {
 			}
 		}
 		a.done("AIPM is installed as a background service and starts at every login.\n")
-		started := false
 		fmt.Fprintf(a.Stdout, "  address      %s\n  definition   %s\n  data         %s\n  audit logs   %s\n  output       %s\n",
 			st.ref(url), file, spec.dataDir, spec.logsDir, spec.output())
 		if cfg.PublicURL != "" {
 			fmt.Fprintf(a.Stdout, "  public       %s\n", st.ref(cfg.PublicURL))
 		}
-		if a.healthy(url) {
-			fmt.Fprintln(a.Stdout, st.ok("  The server is answering."))
-			started = true
-		}
-		if !started {
-			fmt.Fprintln(a.Stdout, st.warn("  The server is not answering yet. If another aipm server is using the address, stop it; the service keeps retrying."))
+		const another = "If another aipm server is using the address, stop it; the service keeps retrying."
+		if version, ok := a.healthy(url); !ok {
+			fmt.Fprintln(a.Stdout, st.warn("  The server is not answering yet. "+another))
+		} else if fmt.Fprintln(a.Stdout, st.ok("  The server is answering, version "+version+".")); version != a.Version {
+			fmt.Fprintln(a.Stdout, st.warn("  This command is "+a.Version+", so that is not the server it has just started. "+another))
 		}
 		if goos == "linux" {
 			fmt.Fprintln(a.Stdout, st.prose("Linux stops it when your last login on this machine ends. To keep it running, run `loginctl enable-linger` once."))
@@ -280,8 +276,15 @@ func (a *app) cmdService(args []string) error {
 			return exitError(1)
 		}
 		fmt.Fprintf(a.Stdout, "The background service is installed: %s\n", file)
-		if a.healthy(url) {
-			fmt.Fprintln(a.Stdout, st.ok("The server is answering at "+url))
+		if version, ok := a.healthy(url); ok && version == a.Version {
+			fmt.Fprintf(a.Stdout, "%s, version %s, %s\n", st.ok("The server is answering at "+url), version, a.compared(version))
+		} else if ok {
+			fmt.Fprintf(a.Stdout, "%s, version %s, %s (%s)\n", st.ok("The server is answering at "+url), version, a.compared(version), a.Version)
+			restart := "systemctl --user restart " + strings.TrimSuffix(serviceUnit, ".service")
+			if goos == "darwin" {
+				restart = "launchctl kickstart -k " + domain + "/" + serviceLabel
+			}
+			fmt.Fprintln(a.Stdout, st.prose("If you have just updated aipm, restart the service with:")+" "+st.command(restart))
 		} else {
 			fmt.Fprintln(a.Stdout, st.warn("The server is not answering at "+url))
 		}
@@ -290,8 +293,8 @@ func (a *app) cmdService(args []string) error {
 	return usageError(serviceUsage)
 }
 
-// healthy waits briefly for the server to answer.
-func (a *app) healthy(url string) bool {
+// healthy waits briefly for the server to answer, and says which version it is.
+func (a *app) healthy(url string) (version string, ok bool) {
 	wait := a.HealthWait
 	if wait == 0 {
 		wait = 5 * time.Second
@@ -307,11 +310,12 @@ func (a *app) healthy(url string) bool {
 	c := client.Client{Base: url, HTTP: hc}
 	deadline := time.Now().Add(wait)
 	for {
-		if c.Do(context.Background(), "GET", "/api/v1/health", nil, nil) == nil {
-			return true
+		var health gen.Health
+		if c.Do(context.Background(), "GET", "/api/v1/health", nil, &health) == nil {
+			return health.Version, true
 		}
 		if time.Now().After(deadline) {
-			return false
+			return "", false
 		}
 		time.Sleep(wait / 10)
 	}

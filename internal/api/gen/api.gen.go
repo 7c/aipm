@@ -73,6 +73,7 @@ func (e Attention) Valid() bool {
 const (
 	AnsweredByHuman          DecisionAnsweredBy = "human"
 	AnsweredByStandingAnswer DecisionAnsweredBy = "standing_answer"
+	AnsweredInChat           DecisionAnsweredBy = "chat"
 )
 
 // Valid indicates whether the value is a known member of the DecisionAnsweredBy enum.
@@ -82,6 +83,8 @@ func (e DecisionAnsweredBy) Valid() bool {
 		return true
 	case AnsweredByStandingAnswer:
 		return true
+	case AnsweredInChat:
+		return true
 	default:
 		return false
 	}
@@ -90,6 +93,7 @@ func (e DecisionAnsweredBy) Valid() bool {
 // Defines values for DecisionStatus.
 const (
 	Answered  DecisionStatus = "answered"
+	Dismissed DecisionStatus = "dismissed"
 	Open      DecisionStatus = "open"
 	Withdrawn DecisionStatus = "withdrawn"
 )
@@ -98,6 +102,8 @@ const (
 func (e DecisionStatus) Valid() bool {
 	switch e {
 	case Answered:
+		return true
+	case Dismissed:
 		return true
 	case Open:
 		return true
@@ -123,6 +129,24 @@ func (e DeliveryStatus) Valid() bool {
 	case Delivered:
 		return true
 	case Queued:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DismissReason.
+const (
+	DismissedInChat    DismissReason = "in_chat"
+	DismissedNotNeeded DismissReason = "not_needed"
+)
+
+// Valid indicates whether the value is a known member of the DismissReason enum.
+func (e DismissReason) Valid() bool {
+	switch e {
+	case DismissedInChat:
+		return true
+	case DismissedNotNeeded:
 		return true
 	default:
 		return false
@@ -204,6 +228,7 @@ func (e MeRole) Valid() bool {
 // Defines values for MessageKind.
 const (
 	Answer MessageKind = "answer"
+	Closed MessageKind = "closed"
 	Note   MessageKind = "note"
 )
 
@@ -211,6 +236,8 @@ const (
 func (e MessageKind) Valid() bool {
 	switch e {
 	case Answer:
+		return true
+	case Closed:
 		return true
 	case Note:
 		return true
@@ -621,7 +648,7 @@ type Decision struct {
 	AnswerText   *string    `json:"answer_text,omitempty"`
 	AnsweredAt   *time.Time `json:"answered_at,omitempty"`
 
-	// AnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option
+	// AnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
 	AnsweredBy *DecisionAnsweredBy `json:"answered_by,omitempty"`
 
 	// AskedBy Session that asked
@@ -633,9 +660,13 @@ type Decision struct {
 	Code         string     `json:"code"`
 
 	// Context Markdown background for the human
-	Context       string           `json:"context"`
-	CreatedAt     time.Time        `json:"created_at"`
-	Delivery      *Delivery        `json:"delivery,omitempty"`
+	Context   string    `json:"context"`
+	CreatedAt time.Time `json:"created_at"`
+	Delivery  *Delivery `json:"delivery,omitempty"`
+
+	// DismissedAs Why the human dismissed the question: `in_chat` or `not_needed`
+	DismissedAs   *string          `json:"dismissed_as,omitempty"`
+	DismissedAt   *time.Time       `json:"dismissed_at,omitempty"`
 	Id            string           `json:"id"`
 	ItemId        *string          `json:"item_id,omitempty"`
 	ItemPath      *string          `json:"item_path,omitempty"`
@@ -648,11 +679,13 @@ type Decision struct {
 	Question      string           `json:"question"`
 
 	// SnoozedUntil Left out of rounds until this time
-	SnoozedUntil *time.Time     `json:"snoozed_until,omitempty"`
-	Status       DecisionStatus `json:"status"`
+	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
+
+	// Status `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
+	Status DecisionStatus `json:"status"`
 }
 
-// DecisionAnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option
+// DecisionAnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
 type DecisionAnsweredBy string
 
 // DecisionAnswer Give an option key, free text, or both.
@@ -676,6 +709,18 @@ type DecisionCreate struct {
 	Question string  `json:"question"`
 }
 
+// DecisionDismiss defines model for DecisionDismiss.
+type DecisionDismiss struct {
+	// Decisions Ids of the questions
+	Decisions []string `json:"decisions"`
+
+	// Note A word for the agent that goes along
+	Note *string `json:"note,omitempty"`
+
+	// Reason `in_chat`: the human answered in the conversation with the agent; `not_needed`: the question needs no answer any more
+	Reason DismissReason `json:"reason"`
+}
+
 // DecisionOption defines model for DecisionOption.
 type DecisionOption struct {
 	Description *string `json:"description,omitempty"`
@@ -689,7 +734,7 @@ type DecisionSnooze struct {
 	Minutes *int `json:"minutes,omitempty"`
 }
 
-// DecisionStatus defines model for DecisionStatus.
+// DecisionStatus `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
 type DecisionStatus string
 
 // Delivery defines model for Delivery.
@@ -712,6 +757,9 @@ type DeliveryAttempt struct {
 
 // DeliveryStatus defines model for DeliveryStatus.
 type DeliveryStatus string
+
+// DismissReason `in_chat`: the human answered in the conversation with the agent; `not_needed`: the question needs no answer any more
+type DismissReason string
 
 // Error defines model for Error.
 type Error struct {
@@ -910,16 +958,18 @@ type Message struct {
 	Attempts []DeliveryAttempt `json:"attempts"`
 
 	// Body What the human wrote or chose
-	Body          string         `json:"body"`
-	CreatedAt     time.Time      `json:"created_at"`
-	DecisionCode  *string        `json:"decision_code,omitempty"`
-	DecisionId    *string        `json:"decision_id,omitempty"`
-	DeliveredAt   *time.Time     `json:"delivered_at,omitempty"`
-	DeliveredTo   *string        `json:"delivered_to,omitempty"`
-	DeliveredVia  *string        `json:"delivered_via,omitempty"`
-	Id            string         `json:"id"`
-	ItemPath      *string        `json:"item_path,omitempty"`
-	ItemTitle     *string        `json:"item_title,omitempty"`
+	Body         string     `json:"body"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DecisionCode *string    `json:"decision_code,omitempty"`
+	DecisionId   *string    `json:"decision_id,omitempty"`
+	DeliveredAt  *time.Time `json:"delivered_at,omitempty"`
+	DeliveredTo  *string    `json:"delivered_to,omitempty"`
+	DeliveredVia *string    `json:"delivered_via,omitempty"`
+	Id           string     `json:"id"`
+	ItemPath     *string    `json:"item_path,omitempty"`
+	ItemTitle    *string    `json:"item_title,omitempty"`
+
+	// Kind `closed`: a question was closed without an answer in AIPM
 	Kind          MessageKind    `json:"kind"`
 	ProjectHandle string         `json:"project_handle"`
 	ProjectId     string         `json:"project_id"`
@@ -930,7 +980,7 @@ type Message struct {
 	Text string `json:"text"`
 }
 
-// MessageKind defines model for MessageKind.
+// MessageKind `closed`: a question was closed without an answer in AIPM
 type MessageKind string
 
 // NoteCreate defines model for NoteCreate.
@@ -1679,6 +1729,15 @@ type ListDecisionsParams struct {
 	Status *DecisionStatus `form:"status,omitempty" json:"status,omitempty"`
 }
 
+// RecordChatAnswerParams defines parameters for RecordChatAnswer.
+type RecordChatAnswerParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // WithdrawDecisionParams defines parameters for WithdrawDecision.
 type WithdrawDecisionParams struct {
 	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
@@ -1888,8 +1947,14 @@ type UpdateTodoParams struct {
 // MarkCaughtUpJSONRequestBody defines body for MarkCaughtUp for application/json ContentType.
 type MarkCaughtUpJSONRequestBody = CatchupMark
 
+// DismissDecisionsJSONRequestBody defines body for DismissDecisions for application/json ContentType.
+type DismissDecisionsJSONRequestBody = DecisionDismiss
+
 // AnswerDecisionJSONRequestBody defines body for AnswerDecision for application/json ContentType.
 type AnswerDecisionJSONRequestBody = DecisionAnswer
+
+// RecordChatAnswerJSONRequestBody defines body for RecordChatAnswer for application/json ContentType.
+type RecordChatAnswerJSONRequestBody = DecisionAnswer
 
 // SnoozeDecisionJSONRequestBody defines body for SnoozeDecision for application/json ContentType.
 type SnoozeDecisionJSONRequestBody = DecisionSnooze
@@ -2068,6 +2133,11 @@ type ClientInterface interface {
 	// ListDecisions request
 	ListDecisions(ctx context.Context, params *ListDecisionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DismissDecisionsWithBody request with any body
+	DismissDecisionsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	DismissDecisions(ctx context.Context, body DismissDecisionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDecision request
 	GetDecision(ctx context.Context, decision DecisionId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2075,6 +2145,11 @@ type ClientInterface interface {
 	AnswerDecisionWithBody(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	AnswerDecision(ctx context.Context, decision DecisionId, body AnswerDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordChatAnswerWithBody request with any body
+	RecordChatAnswerWithBody(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	RecordChatAnswer(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SnoozeDecisionWithBody request with any body
 	SnoozeDecisionWithBody(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2397,6 +2472,30 @@ func (c *Client) ListDecisions(ctx context.Context, params *ListDecisionsParams,
 	return c.Client.Do(req)
 }
 
+func (c *Client) DismissDecisionsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissDecisionsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DismissDecisions(ctx context.Context, body DismissDecisionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissDecisionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) GetDecision(ctx context.Context, decision DecisionId, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetDecisionRequest(c.Server, decision)
 	if err != nil {
@@ -2423,6 +2522,30 @@ func (c *Client) AnswerDecisionWithBody(ctx context.Context, decision DecisionId
 
 func (c *Client) AnswerDecision(ctx context.Context, decision DecisionId, body AnswerDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAnswerDecisionRequest(c.Server, decision, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RecordChatAnswerWithBody(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordChatAnswerRequestWithBody(c.Server, decision, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RecordChatAnswer(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordChatAnswerRequest(c.Server, decision, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3693,6 +3816,46 @@ func NewListDecisionsRequest(server string, params *ListDecisionsParams) (*http.
 	return req, nil
 }
 
+// NewDismissDecisionsRequest calls the generic DismissDecisions builder with application/json body
+func NewDismissDecisionsRequest(server string, body DismissDecisionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDismissDecisionsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewDismissDecisionsRequestWithBody generates requests for DismissDecisions with any type of body
+func NewDismissDecisionsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/decisions/dismiss")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetDecisionRequest generates requests for GetDecision
 func NewGetDecisionRequest(server string, decision DecisionId) (*http.Request, error) {
 	var err error
@@ -3770,6 +3933,68 @@ func NewAnswerDecisionRequestWithBody(server string, decision DecisionId, conten
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRecordChatAnswerRequest calls the generic RecordChatAnswer builder with application/json body
+func NewRecordChatAnswerRequest(server string, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRecordChatAnswerRequestWithBody(server, decision, params, "application/json", bodyReader)
+}
+
+// NewRecordChatAnswerRequestWithBody generates requests for RecordChatAnswer with any type of body
+func NewRecordChatAnswerRequestWithBody(server string, decision DecisionId, params *RecordChatAnswerParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "decision", decision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/decisions/%s/chat-answer", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -6610,6 +6835,11 @@ type ClientWithResponsesInterface interface {
 	// ListDecisionsWithResponse request
 	ListDecisionsWithResponse(ctx context.Context, params *ListDecisionsParams, reqEditors ...RequestEditorFn) (*ListDecisionsResponse, error)
 
+	// DismissDecisionsWithBodyWithResponse request with any body
+	DismissDecisionsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DismissDecisionsResponse, error)
+
+	DismissDecisionsWithResponse(ctx context.Context, body DismissDecisionsJSONRequestBody, reqEditors ...RequestEditorFn) (*DismissDecisionsResponse, error)
+
 	// GetDecisionWithResponse request
 	GetDecisionWithResponse(ctx context.Context, decision DecisionId, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error)
 
@@ -6617,6 +6847,11 @@ type ClientWithResponsesInterface interface {
 	AnswerDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerDecisionResponse, error)
 
 	AnswerDecisionWithResponse(ctx context.Context, decision DecisionId, body AnswerDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerDecisionResponse, error)
+
+	// RecordChatAnswerWithBodyWithResponse request with any body
+	RecordChatAnswerWithBodyWithResponse(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RecordChatAnswerResponse, error)
+
+	RecordChatAnswerWithResponse(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*RecordChatAnswerResponse, error)
 
 	// SnoozeDecisionWithBodyWithResponse request with any body
 	SnoozeDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SnoozeDecisionResponse, error)
@@ -6990,6 +7225,32 @@ func (r ListDecisionsResponse) StatusCode() int {
 	return 0
 }
 
+type DismissDecisionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]Decision
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DismissDecisionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DismissDecisionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetDecisionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7033,6 +7294,31 @@ func (r AnswerDecisionResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r AnswerDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RecordChatAnswerResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Decision
+	JSON400      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RecordChatAnswerResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RecordChatAnswerResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -8510,6 +8796,23 @@ func (c *ClientWithResponses) ListDecisionsWithResponse(ctx context.Context, par
 	return ParseListDecisionsResponse(rsp)
 }
 
+// DismissDecisionsWithBodyWithResponse request with arbitrary body returning *DismissDecisionsResponse
+func (c *ClientWithResponses) DismissDecisionsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DismissDecisionsResponse, error) {
+	rsp, err := c.DismissDecisionsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissDecisionsResponse(rsp)
+}
+
+func (c *ClientWithResponses) DismissDecisionsWithResponse(ctx context.Context, body DismissDecisionsJSONRequestBody, reqEditors ...RequestEditorFn) (*DismissDecisionsResponse, error) {
+	rsp, err := c.DismissDecisions(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissDecisionsResponse(rsp)
+}
+
 // GetDecisionWithResponse request returning *GetDecisionResponse
 func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decision DecisionId, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error) {
 	rsp, err := c.GetDecision(ctx, decision, reqEditors...)
@@ -8534,6 +8837,23 @@ func (c *ClientWithResponses) AnswerDecisionWithResponse(ctx context.Context, de
 		return nil, err
 	}
 	return ParseAnswerDecisionResponse(rsp)
+}
+
+// RecordChatAnswerWithBodyWithResponse request with arbitrary body returning *RecordChatAnswerResponse
+func (c *ClientWithResponses) RecordChatAnswerWithBodyWithResponse(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RecordChatAnswerResponse, error) {
+	rsp, err := c.RecordChatAnswerWithBody(ctx, decision, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRecordChatAnswerResponse(rsp)
+}
+
+func (c *ClientWithResponses) RecordChatAnswerWithResponse(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*RecordChatAnswerResponse, error) {
+	rsp, err := c.RecordChatAnswer(ctx, decision, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRecordChatAnswerResponse(rsp)
 }
 
 // SnoozeDecisionWithBodyWithResponse request with arbitrary body returning *SnoozeDecisionResponse
@@ -9477,6 +9797,60 @@ func ParseListDecisionsResponse(rsp *http.Response) (*ListDecisionsResponse, err
 	return response, nil
 }
 
+// ParseDismissDecisionsResponse parses an HTTP response from a DismissDecisionsWithResponse call
+func ParseDismissDecisionsResponse(rsp *http.Response) (*DismissDecisionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DismissDecisionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Decision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDecisionResponse parses an HTTP response from a GetDecisionWithResponse call
 func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9544,6 +9918,53 @@ func ParseAnswerDecisionResponse(rsp *http.Response) (*AnswerDecisionResponse, e
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRecordChatAnswerResponse parses an HTTP response from a RecordChatAnswerWithResponse call
+func ParseRecordChatAnswerResponse(rsp *http.Response) (*RecordChatAnswerResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RecordChatAnswerResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
@@ -11764,16 +12185,22 @@ type ServerInterface interface {
 	// Decisions across all projects
 	// (GET /api/v1/decisions)
 	ListDecisions(w http.ResponseWriter, r *http.Request, params ListDecisionsParams)
+	// Close open questions without an answer here (human only); the agent is told why
+	// (POST /api/v1/decisions/dismiss)
+	DismissDecisions(w http.ResponseWriter, r *http.Request)
 	// One decision with its answer and how the answer was delivered
 	// (GET /api/v1/decisions/{decision})
 	GetDecision(w http.ResponseWriter, r *http.Request, decision DecisionId)
 	// Answer a decision; queues an inbox message for the agent
 	// (POST /api/v1/decisions/{decision}/answer)
 	AnswerDecision(w http.ResponseWriter, r *http.Request, decision DecisionId)
+	// Record the answer the human gave in the conversation with an agent
+	// (POST /api/v1/decisions/{decision}/chat-answer)
+	RecordChatAnswer(w http.ResponseWriter, r *http.Request, decision DecisionId, params RecordChatAnswerParams)
 	// Leave an open decision out of rounds for a while (human only); 0 minutes brings it back
 	// (POST /api/v1/decisions/{decision}/snooze)
 	SnoozeDecision(w http.ResponseWriter, r *http.Request, decision DecisionId)
-	// Withdraw an open decision that is no longer needed
+	// Take back an open decision that is no longer needed (agents)
 	// (POST /api/v1/decisions/{decision}/withdraw)
 	WithdrawDecision(w http.ResponseWriter, r *http.Request, decision DecisionId, params WithdrawDecisionParams)
 	// Activity log, newest first
@@ -12069,6 +12496,20 @@ func (siw *ServerInterfaceWrapper) ListDecisions(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// DismissDecisions operation middleware
+func (siw *ServerInterfaceWrapper) DismissDecisions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissDecisions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDecision operation middleware
 func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Request) {
 
@@ -12110,6 +12551,55 @@ func (siw *ServerInterfaceWrapper) AnswerDecision(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AnswerDecision(w, r, decision)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordChatAnswer operation middleware
+func (siw *ServerInterfaceWrapper) RecordChatAnswer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "decision" -------------
+	var decision DecisionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "decision", r.PathValue("decision"), &decision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decision", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RecordChatAnswerParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordChatAnswer(w, r, decision, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14061,8 +14551,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/catchup", wrapper.GetCatchup)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/catchup/mark", wrapper.MarkCaughtUp)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/decisions", wrapper.ListDecisions)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/dismiss", wrapper.DismissDecisions)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/decisions/{decision}", wrapper.GetDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/answer", wrapper.AnswerDecision)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/chat-answer", wrapper.RecordChatAnswer)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/snooze", wrapper.SnoozeDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/withdraw", wrapper.WithdrawDecision)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/events", wrapper.ListEvents)
@@ -14263,6 +14755,59 @@ func (response ListDecisions200JSONResponse) VisitListDecisionsResponse(w http.R
 	return json.NewEncoder(w).Encode(response)
 }
 
+type DismissDecisionsRequestObject struct {
+	Body *DismissDecisionsJSONRequestBody
+}
+
+type DismissDecisionsResponseObject interface {
+	VisitDismissDecisionsResponse(w http.ResponseWriter) error
+}
+
+type DismissDecisions200JSONResponse []Decision
+
+func (response DismissDecisions200JSONResponse) VisitDismissDecisionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DismissDecisions400JSONResponse struct{ ErrorJSONResponse }
+
+func (response DismissDecisions400JSONResponse) VisitDismissDecisionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DismissDecisions403JSONResponse Error
+
+func (response DismissDecisions403JSONResponse) VisitDismissDecisionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DismissDecisions404JSONResponse Error
+
+func (response DismissDecisions404JSONResponse) VisitDismissDecisionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DismissDecisions409JSONResponse Error
+
+func (response DismissDecisions409JSONResponse) VisitDismissDecisionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetDecisionRequestObject struct {
 	Decision DecisionId `json:"decision"`
 }
@@ -14337,6 +14882,52 @@ func (response AnswerDecision404JSONResponse) VisitAnswerDecisionResponse(w http
 type AnswerDecision409JSONResponse Error
 
 func (response AnswerDecision409JSONResponse) VisitAnswerDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RecordChatAnswerRequestObject struct {
+	Decision DecisionId `json:"decision"`
+	Params   RecordChatAnswerParams
+	Body     *RecordChatAnswerJSONRequestBody
+}
+
+type RecordChatAnswerResponseObject interface {
+	VisitRecordChatAnswerResponse(w http.ResponseWriter) error
+}
+
+type RecordChatAnswer200JSONResponse Decision
+
+func (response RecordChatAnswer200JSONResponse) VisitRecordChatAnswerResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RecordChatAnswer400JSONResponse struct{ ErrorJSONResponse }
+
+func (response RecordChatAnswer400JSONResponse) VisitRecordChatAnswerResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RecordChatAnswer404JSONResponse Error
+
+func (response RecordChatAnswer404JSONResponse) VisitRecordChatAnswerResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RecordChatAnswer409JSONResponse Error
+
+func (response RecordChatAnswer409JSONResponse) VisitRecordChatAnswerResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
 
@@ -16300,16 +16891,22 @@ type StrictServerInterface interface {
 	// Decisions across all projects
 	// (GET /api/v1/decisions)
 	ListDecisions(ctx context.Context, request ListDecisionsRequestObject) (ListDecisionsResponseObject, error)
+	// Close open questions without an answer here (human only); the agent is told why
+	// (POST /api/v1/decisions/dismiss)
+	DismissDecisions(ctx context.Context, request DismissDecisionsRequestObject) (DismissDecisionsResponseObject, error)
 	// One decision with its answer and how the answer was delivered
 	// (GET /api/v1/decisions/{decision})
 	GetDecision(ctx context.Context, request GetDecisionRequestObject) (GetDecisionResponseObject, error)
 	// Answer a decision; queues an inbox message for the agent
 	// (POST /api/v1/decisions/{decision}/answer)
 	AnswerDecision(ctx context.Context, request AnswerDecisionRequestObject) (AnswerDecisionResponseObject, error)
+	// Record the answer the human gave in the conversation with an agent
+	// (POST /api/v1/decisions/{decision}/chat-answer)
+	RecordChatAnswer(ctx context.Context, request RecordChatAnswerRequestObject) (RecordChatAnswerResponseObject, error)
 	// Leave an open decision out of rounds for a while (human only); 0 minutes brings it back
 	// (POST /api/v1/decisions/{decision}/snooze)
 	SnoozeDecision(ctx context.Context, request SnoozeDecisionRequestObject) (SnoozeDecisionResponseObject, error)
-	// Withdraw an open decision that is no longer needed
+	// Take back an open decision that is no longer needed (agents)
 	// (POST /api/v1/decisions/{decision}/withdraw)
 	WithdrawDecision(ctx context.Context, request WithdrawDecisionRequestObject) (WithdrawDecisionResponseObject, error)
 	// Activity log, newest first
@@ -16675,6 +17272,37 @@ func (sh *strictHandler) ListDecisions(w http.ResponseWriter, r *http.Request, p
 	}
 }
 
+// DismissDecisions operation middleware
+func (sh *strictHandler) DismissDecisions(w http.ResponseWriter, r *http.Request) {
+	var request DismissDecisionsRequestObject
+
+	var body DismissDecisionsJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DismissDecisions(ctx, request.(DismissDecisionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissDecisions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissDecisionsResponseObject); ok {
+		if err := validResponse.VisitDismissDecisionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetDecision operation middleware
 func (sh *strictHandler) GetDecision(w http.ResponseWriter, r *http.Request, decision DecisionId) {
 	var request GetDecisionRequestObject
@@ -16727,6 +17355,40 @@ func (sh *strictHandler) AnswerDecision(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AnswerDecisionResponseObject); ok {
 		if err := validResponse.VisitAnswerDecisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RecordChatAnswer operation middleware
+func (sh *strictHandler) RecordChatAnswer(w http.ResponseWriter, r *http.Request, decision DecisionId, params RecordChatAnswerParams) {
+	var request RecordChatAnswerRequestObject
+
+	request.Decision = decision
+	request.Params = params
+
+	var body RecordChatAnswerJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RecordChatAnswer(ctx, request.(RecordChatAnswerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RecordChatAnswer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RecordChatAnswerResponseObject); ok {
+		if err := validResponse.VisitRecordChatAnswerResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

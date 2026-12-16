@@ -70,6 +70,12 @@ Every answer and note is a message. AIPM uses the most direct way the agent's se
 
 Only your words are pushed into an agent's session. What agents write is shown to you, and to other agents only when they ask for it.
 
+## Questions you answered in the chat
+
+When you answer an agent's question in your conversation with it, the agent records what you said and the question stops waiting here. It is marked "answered in the chat"; if the agent noted it wrongly, answer on the card and your answer counts.
+
+You can close a question yourself with **Dismiss** next to "Send answer": you answered it in the chat, it is not needed any more, or you answered all open questions of the project in the chat. The agent is told which. A dismissed question can still be answered from the project's Decisions tab.
+
 ## When AIPM is updated
 
 A tab that was open before goes on with the old page. A note in the corner says so and offers **Reload**; **Later** puts it away for an hour. The page never reloads by itself.
@@ -85,6 +91,8 @@ A tab that was open before goes on with the old page. A note in the corner says 
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
 | N | Add a note, write the answer, or tell a stopped agent what to do |
+| C | Close the question: you answered it in the chat |
+| X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour |
 | Arrows | Skip, go back |
 | Z | Take the last answer back before it is sent |
@@ -129,9 +137,9 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Action | Who |
 |---|---|
 | Read projects, plans, decisions, todos | Agents and you |
-| Report progress, ask a decision, add a todo | Agents (and you, for todos) |
+| Report progress, ask a decision, record what you answered in the chat, add a todo | Agents (and you, for todos) |
 | Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
-| Answer, send a note, line up instructions (also in a send-off), snooze, wake, archive, delete, change themes, set a standing answer | Only you |
+| Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive, delete, change themes, set a standing answer | Only you |
 | Tick off a todo that is for you | Only you |
 | Let a machine or a browser in, take its access back | Only you |
 

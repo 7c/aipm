@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { errorMessage, type Decision, type Message } from "../api/client";
-import { useAnswerDecision } from "../api/queries";
+import { useAnswerDecision, useDismissDecisions } from "../api/queries";
 import { cx } from "../lib/cx";
+import { DISMISS, type DismissReason } from "../lib/dismiss";
 import { itemUrl } from "../lib/items";
 import { autoAnswerLine, STANDING_EXPLAINED } from "../lib/standing";
 import { agentLabel } from "../lib/status";
@@ -12,24 +13,38 @@ import { themeScope } from "../lib/themes";
 import { fmtDateTime, Since } from "../lib/time";
 import { AgentFace, type Mood } from "./Bot";
 import { DeliveryTrail } from "./DeliveryTrail";
+import { DismissMenu } from "./DismissMenu";
 import { Fold, toast } from "./kit";
 import { Markdown } from "./Markdown";
 import { Button, ErrorNote, Pill, Ref, TAP, Titled } from "./ui";
 
 /** Options to pick from, an optional note, one explicit send: nothing is sent by a stray tap. */
-function AnswerForm({ decision }: { decision: Decision }) {
+function AnswerForm({ decision, openInProject }: { decision: Decision; openInProject?: string[] }) {
   const answer = useAnswerDecision();
+  const dismiss = useDismissDecisions();
   const [option, setOption] = useState<string | null>(null);
   const [text, setText] = useState("");
   const hasOptions = decision.options.length > 0;
   const trimmed = text.trim();
-  const canSend = !answer.isPending && (option !== null || trimmed.length > 0);
+  const canSend = !answer.isPending && !dismiss.isPending && (option !== null || trimmed.length > 0);
 
   const send = () => {
     if (!canSend) return;
     answer.mutate(
       { id: decision.id, option: option ?? undefined, text: trimmed || undefined },
       { onSuccess: () => toast.success("Answer sent", { description: "It is on its way to the agent." }) },
+    );
+  };
+
+  const close = (ids: string[], reason: DismissReason) => {
+    const several = ids.length > 1;
+    dismiss.mutate(
+      // What is written here is about this question, so it does not go along with the others.
+      { ids, reason, note: several ? undefined : trimmed || undefined },
+      {
+        onSuccess: () =>
+          toast.success(several ? `${ids.length} questions closed` : "Question closed", { description: DISMISS[reason].hint }),
+      },
     );
   };
 
@@ -86,9 +101,38 @@ function AnswerForm({ decision }: { decision: Decision }) {
         <Button kind="answer" disabled={!canSend} onClick={send} data-testid="answer-submit" className="max-sm:w-full">
           {answer.isPending ? "Sending…" : "Send answer"}
         </Button>
+        {decision.status === "open" && (
+          <DismissMenu
+            decision={decision}
+            openInProject={openInProject ?? [decision.id]}
+            disabled={answer.isPending || dismiss.isPending}
+            onDismiss={close}
+          />
+        )}
       </div>
       {answer.isError && <ErrorNote>{errorMessage(answer.error)}</ErrorNote>}
+      {dismiss.isError && <ErrorNote>{errorMessage(dismiss.error)}</ErrorNote>}
     </div>
+  );
+}
+
+const WHO_ANSWERED = {
+  human: "You answered: ",
+  standing_answer: "Your standing answer took: ",
+  chat: "What the agent noted from the chat: ",
+};
+
+/**
+ * The form for a question that is closed although the human never answered it here: one they
+ * dismissed, or one whose answer an agent wrote down for them.
+ */
+function AnswerAfterAll({ decision, label }: { decision: Decision; label: string }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <AnswerForm decision={decision} />;
+  return (
+    <Button small data-testid="dc-answer-after-all" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setOpen(true)}>
+      {label}
+    </Button>
   );
 }
 
@@ -98,7 +142,7 @@ function AnswerSummary({ decision }: { decision: Decision }) {
   return (
     <div className="text-sm" data-testid="dc-answer">
       <span className="text-muted">
-        {decision.answered_by === "standing_answer" ? "Your standing answer took: " : "You answered: "}
+        {WHO_ANSWERED[decision.answered_by ?? "human"]}
       </span>
       {choice && <span className="font-display font-semibold">{choice}</span>}
       {decision.answer_text && (
@@ -129,16 +173,20 @@ interface Props {
   /** Drawn inside the roadmap, under the item it is about: that one need not be named again. */
   gate?: boolean;
   focused?: boolean;
+  /** Ids of all open questions of the project, to close them together. */
+  openInProject?: string[];
   /** Colour theme of the decision's project, so the question is recognised by its colour. */
   theme?: string | null;
 }
 
 /** An agent's question as a speech bubble, with the answer form or the answer and its delivery trail. */
-export function DecisionCard({ decision, message, showProject, planCode, gate, focused, theme }: Props) {
+export function DecisionCard({ decision, message, showProject, planCode, gate, focused, openInProject, theme }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const open = decision.status === "open";
+  const dismissed = decision.status === "dismissed";
+  const inChat = decision.status === "answered" && decision.answered_by === "chat";
   const longContext = decision.context.length > 320;
-  const mood: Mood = open ? "asking" : decision.status === "answered" ? "happy" : "offline";
+  const mood: Mood = open ? "asking" : decision.status === "answered" ? "happy" : dismissed ? "idle" : "offline";
   const who = asker(decision);
 
   useEffect(() => {
@@ -210,10 +258,18 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                 <Pill tone="info" title={STANDING_EXPLAINED} data-testid="dc-auto-answered">
                   answered by your standing answer
                 </Pill>
+              ) : inChat ? (
+                <Pill tone="ok" title="You answered in the conversation; the agent wrote down what you said" data-testid="dc-chat-answered">
+                  answered in the chat
+                </Pill>
               ) : decision.status === "answered" ? (
                 <Pill tone="ok">answered</Pill>
+              ) : dismissed ? (
+                <Pill tone="faint">dismissed</Pill>
               ) : (
-                <Pill tone="faint">withdrawn</Pill>
+                <Pill tone="faint" title="The agent took the question back">
+                  withdrawn
+                </Pill>
               )}
             </span>
           </div>
@@ -240,15 +296,21 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
               {autoAnswerLine(decision)}
             </p>
           )}
-          {open && <AnswerForm decision={decision} />}
+          {open && <AnswerForm decision={decision} openInProject={openInProject} />}
 
-          {decision.status === "answered" && (
+          {(decision.status === "answered" || dismissed) && (
             <div className="space-y-2 border-t-2 border-dashed border-line pt-2">
-              <AnswerSummary decision={decision} />
-              {decision.delivery && (
+              {dismissed ? (
+                <p className="text-sm text-muted" data-testid="dc-dismissed">
+                  {DISMISS[decision.dismissed_as === "in_chat" ? "in_chat" : "not_needed"].done}
+                </p>
+              ) : (
+                <AnswerSummary decision={decision} />
+              )}
+              {decision.delivery && !inChat && (
                 <DeliveryTrail
-                  startLabel="Answered"
-                  startAt={decision.answered_at}
+                  startLabel={dismissed ? "Dismissed" : "Answered"}
+                  startAt={dismissed ? decision.dismissed_at : decision.answered_at}
                   status={decision.delivery.status}
                   via={decision.delivery.via ?? message?.delivered_via}
                   session={decision.delivery.session ?? message?.delivered_to}
@@ -257,6 +319,8 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                   attempts={message?.attempts}
                 />
               )}
+              {dismissed && <AnswerAfterAll decision={decision} label="Answer here after all" />}
+              {inChat && <AnswerAfterAll decision={decision} label="Not what you said? Answer here" />}
             </div>
           )}
         </div>

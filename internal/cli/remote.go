@@ -371,6 +371,10 @@ func (a *app) showConnection(home string) {
 		return
 	}
 	fmt.Fprintf(a.Stdout, "  state    %s\n", describeMe(st, me, rc.URL))
+	var health gen.Health
+	if err := c.Do(context.Background(), "GET", "/api/v1/health", nil, &health); err == nil && health.Version != "" {
+		fmt.Fprintf(a.Stdout, "  version  %s, %s (%s)\n", st.bold(health.Version), a.compared(health.Version), a.Version)
+	}
 }
 
 // describeMe says who this machine is to the server at base.

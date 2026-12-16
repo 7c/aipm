@@ -864,6 +864,60 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /api/v1/decisions/{decision}/chat-answer:
+    parameters:
+      - { $ref: "#/components/parameters/DecisionId" }
+    post:
+      tags: [decisions]
+      operationId: recordChatAnswer
+      summary: Record the answer the human gave in the conversation with an agent
+      description: >-
+        For agents: closes a question that the human answered in the chat instead of in AIPM. The answer is
+        shown as recorded by the agent, and the human can still replace it. Also takes a question that the
+        human dismissed as answered in the chat.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionAnswer" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decision" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/decisions/dismiss:
+    post:
+      tags: [decisions, human]
+      operationId: dismissDecisions
+      summary: Close open questions without an answer here (human only); the agent is told why
+      description: >-
+        All in one step, so an agent hears about them together. Questions that are not open any more are left
+        as they are; when none is open the answer is 409. A dismissed question can still be answered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionDismiss" }
+      responses:
+        "200":
+          description: The questions that were closed
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Decision" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /api/v1/decisions/{decision}/snooze:
     parameters:
       - { $ref: "#/components/parameters/DecisionId" }
@@ -893,7 +947,7 @@ paths:
     post:
       tags: [decisions]
       operationId: withdrawDecision
-      summary: Withdraw an open decision that is no longer needed
+      summary: Take back an open decision that is no longer needed (agents)
       parameters:
         - { $ref: "#/components/parameters/SessionHeader" }
       responses:
@@ -2167,7 +2221,27 @@ components:
 
     DecisionStatus:
       type: string
-      enum: [open, answered, withdrawn]
+      description: "`dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent"
+      enum: [open, answered, withdrawn, dismissed]
+
+    DismissReason:
+      type: string
+      description: "`in_chat`: the human answered in the conversation with the agent; `not_needed`: the question needs no answer any more"
+      enum: [in_chat, not_needed]
+      x-enum-varnames: [DismissedInChat, DismissedNotNeeded]
+
+    DecisionDismiss:
+      type: object
+      required: [decisions, reason]
+      properties:
+        decisions:
+          type: array
+          description: Ids of the questions
+          minItems: 1
+          maxItems: 200
+          items: { type: string }
+        reason: { $ref: "#/components/schemas/DismissReason" }
+        note: { type: string, description: A word for the agent that goes along }
 
     DecisionOption:
       type: object
@@ -2221,9 +2295,9 @@ components:
         answered_by:
           type: string
           nullable: true
-          enum: [human, standing_answer]
-          x-enum-varnames: [AnsweredByHuman, AnsweredByStandingAnswer]
-          description: Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option
+          enum: [human, standing_answer, chat]
+          x-enum-varnames: [AnsweredByHuman, AnsweredByStandingAnswer, AnsweredInChat]
+          description: Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
         auto_answer_at:
           type: string
           format: date-time
@@ -2231,6 +2305,8 @@ components:
           description: For an open question, when the project's standing answer will take the recommended option unless the human answers first
         delivery: { $ref: "#/components/schemas/Delivery" }
         snoozed_until: { type: string, format: date-time, nullable: true, description: Left out of rounds until this time }
+        dismissed_as: { type: string, nullable: true, description: "Why the human dismissed the question: `in_chat` or `not_needed`" }
+        dismissed_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
 
     DecisionCreate:
@@ -2256,7 +2332,8 @@ components:
 
     MessageKind:
       type: string
-      enum: [answer, note]
+      description: "`closed`: a question was closed without an answer in AIPM"
+      enum: [answer, note, closed]
 
     DeliveryAttempt:
       type: object

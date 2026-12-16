@@ -763,6 +763,12 @@ func (l *linking) connected(how, who string, mayAsk bool) error {
 		return nil
 	}
 	fmt.Fprintf(l.Stdout, "Saved in %s. Every aipm command, hook and tool on this machine now reports there.\n", remotePath(l.home))
+	// The same goes for what this command does from here on.
+	l.app.transport = l.transport
+	l.app.c = &client.Client{Base: l.to.URL, Token: l.to.Token, Session: l.c.Session, Via: l.c.Via, HTTP: l.httpc(30 * time.Second)}
+	if server := l.askServer(); server.Answers {
+		fmt.Fprintf(l.Stdout, "The server runs aipm %s, %s (%s).\n", l.st.bold(server.Version), l.compared(server.Version), l.Version)
+	}
 	l.setUpAgents(mayAsk)
 	return nil
 }

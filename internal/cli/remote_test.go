@@ -271,7 +271,7 @@ func (f *remoteFixture) run(env map[string]string, stdin string, args ...string)
 		full[k] = v
 	}
 	code := Run(Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Cwd: f.dir,
-		Getenv: func(k string) string { return full[k] }, Version: "test"})
+		Getenv: func(k string) string { return full[k] }, Version: "test", LookPath: nowhere})
 	return code, out.String(), errb.String()
 }
 

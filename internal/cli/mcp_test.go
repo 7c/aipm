@@ -27,7 +27,7 @@ func connectMCP(t *testing.T, f *fixture, cwd string) *mcp.ClientSession {
 // connectMCPWith does the same with exactly the given environment.
 func connectMCPWith(t *testing.T, cwd string, env map[string]string) *mcp.ClientSession {
 	t.Helper()
-	server := NewMCPServer(Env{Cwd: cwd, Getenv: func(k string) string { return env[k] }, Version: "test"})
+	server := NewMCPServer(Env{Cwd: cwd, Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	st, ct := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := server.Connect(ctx, st, nil); err != nil {
@@ -315,7 +315,7 @@ func TestMCPToolsFindTheirSessionWhenTheAgentGivesNoId(t *testing.T) {
 	}
 
 	// Without a hint about which agent runs the tools, nothing is guessed.
-	plain := NewMCPServer(Env{Cwd: f.dir, Getenv: func(k string) string { return env[k] }, Version: "test"})
+	plain := NewMCPServer(Env{Cwd: f.dir, Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	st2, ct2 := mcp.NewInMemoryTransports()
 	plain.Connect(ctx, st2, nil)
 	cs2, _ := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct2, nil)

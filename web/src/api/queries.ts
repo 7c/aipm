@@ -1,4 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { DismissReason } from "../lib/dismiss";
 import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas } from "./client";
 
 export const keys = {
@@ -445,6 +446,16 @@ export function useAnswerDecision() {
           body: { option: v.option, text: v.text },
         }),
       ),
+    onSuccess: refresh,
+  });
+}
+
+/** Closes open questions without an answer here; the agents are told why. */
+export function useDismissDecisions() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { ids: string[]; reason: DismissReason; note?: string }) =>
+      unwrap(api.POST("/api/v1/decisions/dismiss", { body: { decisions: v.ids, reason: v.reason, note: v.note } })),
     onSuccess: refresh,
   });
 }

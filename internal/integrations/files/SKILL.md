@@ -23,6 +23,7 @@ AIPM is a local board where one human follows several projects and agent session
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
@@ -82,6 +83,8 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 4. Keep working on anything that does not depend on the answer.
 5. The answer reaches your session on its own when the AIPM hooks are installed. If they are not, call `inbox_wait`.
 6. When you have acted on the answer, call `inbox_ack`.
+7. The human may answer in the chat instead, as you are talking anyway. Then call `decision_close` with the code and what they said, before you go on, so that the question does not keep waiting for them on the board. Record only what they really said; the board shows it as recorded by you, and they can correct it. Never close a question they have not answered, except with `not_needed` when nobody needs the answer any more.
+8. "They already answered it in the chat" in a message from AIPM means the human closed the question on the board themselves. Find their answer in the conversation, go by it, and record it with `decision_close`. If it is not there, ask.
 
 ## Without the tools
 
@@ -97,6 +100,8 @@ aipm plan -f plan.json            # or: aipm plan -f plan.json --revise PL1
 aipm item M2/P1 in_progress -m "started on the retry logic"
 aipm item M2/P1 done -m "retries with backoff, covered by tests"
 aipm ask "Keep v1 webhooks?" --item M2 --option keep="Keep v1" --option drop="Drop v1" --recommend drop
+aipm close D4 --answer "Drop v1"   # the human said so in the chat
+aipm close D4 --not-needed         # nobody needs the answer any more
 aipm wait                          # blocks until the human answers; run it in the background if you can
 aipm inbox
 aipm ack msg_abc123

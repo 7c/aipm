@@ -26,7 +26,7 @@ The pictures show a demo with four made-up projects. They are taken from the rea
 
 **Home.** The card on top says what changed in each project since you last looked. Under it, questions from all agents can be answered right there, and one card per project says what is being worked on, how far the plan is, and whether it waits on you. Each project can have its own colour theme so you spot it at a glance.
 
-**Rounds.** One run through everything that needs you, one thing at a time: press a number to choose an option, Enter to take the agent's recommendation, N to add a note, S to snooze for an hour. It ends with a summary that says whether each answer has reached its agent. Start it with R on the home screen.
+**Rounds.** One run through everything that needs you, one thing at a time: press a number to choose an option, Enter to take the agent's recommendation, N to add a note, C when you answered in the chat already, S to snooze for an hour. It ends with a summary that says whether each answer has reached its agent. Start it with R on the home screen.
 
 ![Rounds: one question at a time, one key per answer](assets/screenshots/rounds.png)
 
@@ -48,7 +48,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 |---|---|
 | ![Board of one project](assets/screenshots/board.png) | ![Board across all projects](assets/screenshots/board-all.png) |
 
-**Decisions.** Every question with the agent's options and recommendation. After you answer, the trail shows when the answer was delivered into the agent's session and when the agent acknowledged it.
+**Decisions.** Every question with the agent's options and recommendation. After you answer, the trail shows when the answer was delivered into the agent's session and when the agent acknowledged it. You said it in the chat with the agent instead? **Dismiss** closes the question, or all of the project's at once; see [Questions you answered in the chat](#questions-you-answered-in-the-chat).
 
 ![Decisions: one waiting, one answered with its delivery trail](assets/screenshots/decisions.png)
 
@@ -170,7 +170,29 @@ aipm service uninstall
 
 The audit logs of the service go to `logs/` in the directory you installed it from (change with `--logs`). The service takes the same `--addr`, `--tls-cert`, `--tls-key`, `--auth`, `--plain-http` and `--public-url` as `aipm serve`, and refuses what the server would refuse. On Linux this has not been tried on a real machine yet; a user's services end with the last login of that user; `loginctl enable-linger` keeps them running.
 
-**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude` or `aipm install codex` again, which renews the instructions the agents get. `aipm version` says which version a command is, the Docs page says which one the server runs, and [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
+**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude` or `aipm install codex` again, which renews the instructions the agents get. [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
+
+**Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code and Codex on this machine, and what each of the two got from AIPM. When something is out of step it says what to do:
+
+```
+aipm 0.2.0
+  /home/you/go/bin/aipm
+
+SERVER
+  0.1.0, older than this command
+  https://aipm.example.com
+
+AGENTS ON THIS MACHINE
+  Claude Code  2.1.323
+               /home/you/.local/bin/claude
+               AIPM plugin 0.1.0, older than this command
+
+WHAT TO DO
+  The server runs the older 0.1.0. Update aipm on its machine too, and restart it there.
+  What Claude Code has of AIPM was written by another version. Renew it with: aipm install claude
+```
+
+`aipm install`, `aipm connect` and `aipm service status` say the versions they deal with too. A version such as `0.1.1-0.20260102030405-0123456789ab` or `0.2.0-dev+1a2b3c4` is a build between two versions; `aipm version` puts it in words. For scripts there is `aipm version --json`, and `aipm --version`, which prints one line and asks nobody.
 
 **Build it yourself** from a copy of this repository (this needs Node 22.12 or newer too, for the web UI):
 
@@ -558,6 +580,24 @@ Every answer is tried on the first rung that applies to the session, and the UI 
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
+## Questions you answered in the chat
+
+You are often talking to the agent anyway, and answer its question right there. The question must not go on waiting on the board then, so both sides can close it.
+
+**The agent does it by itself.** Whenever you type something in a session that has open questions, AIPM reminds the agent of them. It records what you said with the `decision_close` tool (or `aipm close D4 --answer "Drop v1"`), and the question leaves your screens without a reload. The board shows it as "answered in the chat", with what the agent noted. If that is not what you said, answer on the card: your answer counts and goes to the agent. A question that nobody needs any more the agent takes back (`aipm close D4 --not-needed`).
+
+**You do it with Dismiss**, next to "Send answer":
+
+| Entry | What the agent is told |
+|---|---|
+| I answered in the chat | To go by what you said there, and to ask you there if it does not find it |
+| Not needed any more | To go on without an answer, and that this is no yes to any of the options |
+| I answered all 5 in the chat | The same for every open question of the project, in one go |
+
+What you typed into the note goes along. The work a question held up goes on, and a dismissed question can still be answered from the project's Decisions tab. Only you can dismiss. What an agent records is never passed on to other sessions as your words.
+
+The agents on each machine need the new instructions for this: run `aipm install claude` or `aipm install codex` there again after the update.
+
 ## The web UI
 
 - **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision, answerable in place; a live card per project.
@@ -588,6 +628,8 @@ Rounds is for coming back to several projects after a break. It has two parts.
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
 | N | Add a note to the answer, write the answer when there are no options, or tell a stopped agent what to do |
+| C | Close the question: you answered it in the chat |
+| X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour; it comes back by itself |
 | Right arrow, left arrow | Skip for now, go back |
 | Z | Take the last answer back before it is sent |

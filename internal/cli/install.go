@@ -36,27 +36,29 @@ func (a *app) runCommand(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// agentProgram is how to start the program of an agent, "claude" or "codex": by its name when the
-// PATH has it, else by where it is.
-func (a *app) agentProgram(name string) (string, error) {
+// findAgent says where the program of an agent is, "claude" or "codex", and whether its name is
+// enough to start it.
+func (a *app) findAgent(name string) (path string, onPath bool, err error) {
 	lookPath := a.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	home := a.Getenv("HOME")
-	if home == "" {
-		home = a.Getenv("USERPROFILE")
-	}
-	onPath := false
-	program, err := integrations.FindAgent(name, home, func(name string) (string, error) {
+	path, err = integrations.FindAgent(name, a.userHome(), func(name string) (string, error) {
 		found, err := lookPath(name)
 		onPath = err == nil
 		return found, err
 	})
+	return path, onPath, err
+}
+
+// agentProgram is how to start the program of an agent: by its name when the PATH has it, else
+// by where it is.
+func (a *app) agentProgram(name string) (string, error) {
+	path, onPath, err := a.findAgent(name)
 	if onPath {
 		return name, nil
 	}
-	return program, err
+	return path, err
 }
 
 // claudeProgram is agentProgram for Claude Code, with words for a person when there is none.
@@ -121,6 +123,7 @@ func (a *app) uninstallClaude() error {
 		{[]string{"plugin", "uninstall", id}, "not found in installed plugins"},
 		{[]string{"plugin", "marketplace", "remove", integrations.MarketplaceName}, "marketplace '" + integrations.MarketplaceName + "' not found"},
 	}
+	version, _ := integrations.ClaudeVersion(a.claudeDir(nil))
 	removed := false
 	for _, step := range steps {
 		out, err := a.runCommand(claude, step.args...)
@@ -134,9 +137,17 @@ func (a *app) uninstallClaude() error {
 		fmt.Fprintln(a.Stdout, a.look().dim("AIPM is not installed in Claude Code; nothing to remove."))
 		return nil
 	}
-	a.done("AIPM removed from Claude Code. Running sessions keep it until they restart.\n")
+	a.done("%s removed from Claude Code. Running sessions keep it until they restart.\n", aipmOf(version))
 	return nil
 }
+
+// claudeDir is where the plugin for Claude Code is kept.
+func (a *app) claudeDir(flags map[string][]string) string {
+	return filepath.Join(a.home(flags), "integrations", "claude")
+}
+
+// aipmOf names AIPM with its version, when that is known.
+func aipmOf(version string) string { return strings.TrimSpace("AIPM " + version) }
 
 // claudeFailure says which claude command failed and why: what it printed, or the error
 // itself when it printed nothing.
@@ -154,7 +165,16 @@ func (a *app) installClaude(flags map[string][]string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(a.home(flags), "integrations", "claude")
+	dir := a.claudeDir(flags)
+	claude, missing := a.claudeProgram()
+	path, _, _ := a.findAgent("claude")
+	// The files stay behind when the plugin is removed, so Claude Code knows better what it had.
+	before, setUp := integrations.ClaudeVersion(dir)
+	if missing == nil && first(flags, "print") == "" {
+		if had := a.claudeSetUp(path); had.SetUp != nil {
+			before, setUp = had.Version, had.is()
+		}
+	}
 	files := integrations.ClaudePlugin(opts)
 	if err := integrations.Write(dir, files); err != nil {
 		return err
@@ -168,7 +188,6 @@ func (a *app) installClaude(flags map[string][]string) error {
 	pluginDir := filepath.Join(dir, integrations.PluginName)
 
 	st := a.look()
-	claude, missing := a.claudeProgram()
 	if first(flags, "print") != "" {
 		if missing != nil {
 			claude = "claude"
@@ -203,9 +222,7 @@ func (a *app) installClaude(flags map[string][]string) error {
 		}
 	}
 	fmt.Fprintf(a.Stdout, "%s (hooks, MCP tools and skill) from %s\n", st.ok("AIPM is installed in Claude Code"), dir)
-	if claude != "claude" {
-		fmt.Fprintf(a.Stdout, "  with %s\n", st.dim(claude))
-	}
+	a.showInstalled("Claude Code", path, "plugin", a.writtenBefore(setUp, before))
 	fmt.Fprintln(a.Stdout, st.prose("It takes effect in every new Claude Code session, in a terminal and in an editor. Remove it with: aipm uninstall claude"))
 	return nil
 }

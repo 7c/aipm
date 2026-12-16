@@ -11,10 +11,7 @@ import (
 type codexPaths struct{ hooks, config, skill string }
 
 func (a *app) codexPaths() codexPaths {
-	home := a.Getenv("HOME")
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := a.userHome()
 	codexHome := a.Getenv("CODEX_HOME")
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
@@ -61,6 +58,7 @@ func (a *app) installCodex(flags map[string][]string) error {
 	if err != nil {
 		return err
 	}
+	setUp, before, _ := integrations.CodexSetUp(oldHooks, string(oldConfig))
 	config, note := integrations.MergeCodexConfig(string(oldConfig), opts)
 
 	st := a.look()
@@ -88,6 +86,8 @@ func (a *app) installCodex(flags map[string][]string) error {
 	if note != "" {
 		fmt.Fprintln(a.Stdout, st.warn("  Note: "+note))
 	}
+	path, _, _ := a.findAgent("codex")
+	a.showInstalled("Codex", path, "hooks+tools", a.writtenBefore(setUp, before))
 	fmt.Fprintln(a.Stdout, st.warn("Codex runs new hooks only once you trust them: when it starts and offers to review them, choose Trust all (or open /hooks and press t)."))
 	fmt.Fprintln(a.Stdout, st.dim("Verified with Codex 0.169 (interactive) and 0.170 (codex exec).")+st.prose(" Remove it with: aipm uninstall codex"))
 	return nil
@@ -95,6 +95,7 @@ func (a *app) installCodex(flags map[string][]string) error {
 
 func (a *app) uninstallCodex() error {
 	p := a.codexPaths()
+	version := a.codexSetUp().Version
 	if old, err := readOrEmpty(p.hooks); err != nil {
 		return err
 	} else if old != nil {
@@ -116,6 +117,6 @@ func (a *app) uninstallCodex() error {
 	if err := os.RemoveAll(filepath.Dir(p.skill)); err != nil {
 		return err
 	}
-	a.done("AIPM removed from Codex.\n")
+	a.done("%s removed from Codex.\n", aipmOf(version))
 	return nil
 }

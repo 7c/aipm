@@ -1,10 +1,12 @@
 import type { CatchupProject, Decision, DecisionOption, RoundStop } from "../api/client";
+import type { DismissReason } from "./dismiss";
 import { fmtDuration } from "./time";
 
 /** What a key press or a swipe asks for at one stop of the rounds. */
 export type RoundAction =
   | { type: "choose"; option: string }
   | { type: "note" }
+  | { type: "dismiss"; reason: DismissReason }
   | { type: "snooze" }
   | { type: "skip" }
   | { type: "back" }
@@ -32,6 +34,10 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
     }
     case "n":
       return decision && !decision.allow_text ? null : { type: "note" };
+    case "c":
+      return decision ? { type: "dismiss", reason: "in_chat" } : null;
+    case "x":
+      return decision ? { type: "dismiss", reason: "not_needed" } : null;
     case "s":
       return decision ? { type: "snooze" } : null;
     case "ArrowRight":
@@ -76,7 +82,7 @@ export function catchupParts(p: CatchupProject): string[] {
   if (p.worked_seconds >= 60) parts.push(`worked ${fmtDuration(p.worked_seconds)}`);
   if (p.waited_seconds >= 60) parts.push(`waited on you ${fmtDuration(p.waited_seconds)}`);
   if (p.questions_asked > 0) {
-    // Not open any more is answered or withdrawn; the count does not say which.
+    // Not open any more is answered, withdrawn or dismissed; the count does not say which.
     const open = p.questions_open > 0 ? `${p.questions_open} still open` : "none still open";
     parts.push(`asked ${plural(p.questions_asked, "question")}, ${open}`);
   }

@@ -113,11 +113,13 @@ func RemoveCodexHooks(existing []byte) ([]byte, error) {
 const (
 	blockStart = "# >>> aipm (managed by `aipm install codex`; remove with `aipm uninstall codex`)"
 	blockEnd   = "# <<< aipm"
+	// versionLine says which aipm wrote the block, for whoever asks later.
+	versionLine = "# version "
 )
 
 func codexBlock(o Options) string {
 	var b strings.Builder
-	b.WriteString(blockStart + "\n[mcp_servers.aipm]\n")
+	b.WriteString(blockStart + "\n" + versionLine + o.Version + "\n[mcp_servers.aipm]\n")
 	fmt.Fprintf(&b, "command = %q\nargs = [\"mcp\", \"--agent\", \"codex\"]\n", o.Bin)
 	// Waiting for the human's answer is a long tool call.
 	b.WriteString("tool_timeout_sec = 600\n")
@@ -142,6 +144,34 @@ func cutBlock(config string) (before, after string, found bool) {
 	}
 	rest := config[start+end+len(blockEnd):]
 	return config[:start], strings.TrimPrefix(rest, "\n"), true
+}
+
+// CodexSetUp reads from the files of Codex whether AIPM is set up there and by which version:
+// empty when that version did not write it down. ours is false when there is no block of AIPM
+// in config.toml, because the human wrote the entry.
+func CodexSetUp(hooks []byte, config string) (setUp bool, version string, ours bool) {
+	before, after, ours := cutBlock(config)
+	if ours {
+		block := config[len(before) : len(config)-len(after)]
+		for _, line := range strings.Split(block, "\n") {
+			if v, ok := strings.CutPrefix(line, versionLine); ok {
+				version = strings.TrimSpace(v)
+			}
+		}
+	}
+	_, events, err := parseHooks(hooks)
+	if err != nil {
+		return ours, version, ours
+	}
+	for _, v := range events {
+		groups, _ := v.([]any)
+		for _, g := range groups {
+			if isOurs(g) {
+				return true, version, ours
+			}
+		}
+	}
+	return ours, version, ours
 }
 
 // MergeCodexConfig adds the AIPM MCP server to a Codex config.toml inside a marked block.

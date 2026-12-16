@@ -290,6 +290,10 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "status")
 	id := regexp.MustCompile(`msg_\w+`).FindString(stripANSI(inbox))
 	run(0, "ack", id)
+	run(0, "ask", "Which limit?", "--option", "day=Per day")
+	run(0, "ask", "Which colour?")
+	run(0, "close", "D2", "--option", "day", "--answer", "but stop at 300")
+	run(0, "close", "D3", "--not-needed")
 	run(0, "todo")
 	run(0, "todo", "add", "Update the dependencies", "--every", "weekly")
 	run(0, "todo", "add", "Give me the staging key", "--for", "system", "--meta", "file=README.md")
@@ -365,6 +369,21 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 			m.e.GOOS, m.e.HealthWait = "linux", time.Millisecond
 			m.env["AIPM_URL"] = "http://127.0.0.1:1"
 		}, args...)
+	}
+	// What runs and what is installed: all well, and all out of step.
+	for _, version := range []string{"0.2.0", "0.1.0"} {
+		url := aServer(t, version)
+		for _, args := range [][]string{{"version"}, {"service", "install"}, {"service", "status"}, {"service", "uninstall"}} {
+			elsewhere(strings.Join(args, " ")+", server "+version, 0, func(m *machine) {
+				m.e.GOOS, m.e.HealthWait, m.e.Version, m.env["AIPM_URL"] = "linux", time.Millisecond, "0.2.0", url
+				m.e.LookPath = installed
+				m.runner.says = map[string]string{"/usr/bin/claude --version": "2.1.323 (Claude Code)", "/usr/bin/aipm --version": "aipm " + version,
+					"/usr/bin/claude plugin list --json": strings.ReplaceAll(pluginList, "VERSION", version)}
+				if args[0] == "service" {
+					m.e.Args = append(args, "--addr", strings.TrimPrefix(url, "http://"))
+				}
+			}, args...)
+		}
 	}
 	elsewhere("install claude, no Claude Code there", 1, func(m *machine) {
 		m.e.LookPath = func(string) (string, error) { return "", errors.New("not found") }

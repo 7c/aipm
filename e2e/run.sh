@@ -69,7 +69,8 @@ section "Server"
 SERVER=$!
 for _ in $(seq 1 50); do curl -fsS "$URL/api/v1/health" >/dev/null 2>&1 && break; sleep 0.1; done
 check "the binary serves the API" curl -fsS "$URL/api/v1/health"
-check "the server says the version the command has" test "aipm $(curl -fsS "$URL/api/v1/health" | json version)" = "$("$BIN" version)"
+check "the server says the version the command has" test "aipm $(curl -fsS "$URL/api/v1/health" | json version)" = "$("$BIN" --version)"
+contains "the version command finds this server and says it fits" "$(AIPM_URL="$URL" "$BIN" version)" "the same as this command"
 contains "the binary serves the embedded web UI" "$(curl -fsS "$URL/")" "<title>AIPM</title>"
 contains "the binary serves its API contract" "$(curl -fsS "$URL/api/openapi.yaml" | head -1)" "openapi: 3"
 
@@ -734,6 +735,100 @@ standing_flow desktop 1280 900 1
 standing_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
+# Questions that are not answered on the board: the human said it in the chat, or nobody needs
+# it any more. Both sides can close them, and the agent's hook reminds it to.
+closing_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Questions answered in the chat, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/closing$n" name="Closing $n" out
+  mkdir -p "$dir/.git"
+  desk() { (cd "$dir" && AIPM_SESSION="claude:e2e-closing$n" "$BIN" "$@"); }
+  agent_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-closing$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
+  desk project --name "$name" >/dev/null
+  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  card() { echo "document.querySelector('[data-testid=decision-$1][data-project=\"$handle\"]')"; }
+  # press <code> <part of the card>: a button of this project's card, as other projects may ask too.
+  press() {
+    eventually "$3" "(b => { document.querySelectorAll('[data-press]').forEach(e => e.removeAttribute('data-press')); if (!b || b.disabled) return false;
+      b.setAttribute('data-press', ''); b.scrollIntoView({ block: 'center' }); return true })($(card "$1")?.querySelector('[data-testid=$2]'))" 5
+    ab click '[data-press]' >/dev/null 2>&1 || ko "press $2 of $1"
+  }
+  desk plan -f - >/dev/null <<'JSON'
+{"title":"Buy a few names","items":[{"ref":"M1","title":"Safe ground"},{"ref":"M2","title":"Dry run"}]}
+JSON
+  agent_hook SessionStart >/dev/null
+  desk item M1 in_progress >/dev/null
+  desk ask "Which name for the agent?" --item M1 --option "magpie=Magpie" --option "truffle=Truffle" >/dev/null
+  desk ask "A limit per day?" --option "day=Per day" --option "total=In total" >/dev/null
+  desk ask "Which colour?" >/dev/null
+  desk ask "Which font?" >/dev/null
+  desk ask "Which size?" >/dev/null
+
+  go "/"
+  eventually "the questions wait on home" "$(card D1) !== null && $(card D5) !== null"
+  press D1 dismiss-menu "a question has a Dismiss menu"
+  eventually "it offers the chat, no need, and all of them" "['dismiss-in_chat', 'dismiss-not_needed', 'dismiss-all'].every(id => document.querySelector('[data-testid=' + id + ']')?.getClientRects().length > 0)" 5
+  eventually "the menu fits on the screen" "(r => r.left >= 0 && r.right <= innerWidth)(document.querySelector('[data-testid=dismiss-all]').closest('[role=menu]').getBoundingClientRect())" 5
+  [ "$width" -lt 600 ] && eventually "its entries are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=dismiss-]')].filter(e => e.getClientRects().length > 0 && e.closest('[role=menu]')).every(e => e.getBoundingClientRect().height >= 44)" 3
+  ab screenshot "$ART/dismiss-menu-$label.png" >/dev/null 2>&1
+  tap "dismiss-in_chat"
+  eventually "a question answered in the chat leaves Needs you" "$(card D1) === null && $(card D2) !== null"
+  no_sideways_scroll "home with questions to close"
+  contains "the work it held up goes on" "$(desk status)" "working] Safe ground (M1)"
+  out=$(agent_hook UserPromptSubmit)
+  contains "the agent hears that the answer is in the chat" "$out" "they already answered it in the chat"
+  contains "and is reminded of the questions still open" "$out" "Still waiting on the human on the board: D2"
+  contains "it records what the human said" "$(desk close D1 --answer "magpie")" "Answer from the chat: Magpie"
+
+  # The agent closes one by itself: the card goes without a reload.
+  desk close D2 --answer "per day, at most 300 a week" >/dev/null
+  eventually "a question the agent closes leaves the screen by itself" "$(card D2) === null && $(card D3) !== null"
+  desk close D3 --not-needed >/dev/null
+  eventually "so does one it takes back" "$(card D3) === null && $(card D4) !== null"
+
+  go "/p/$handle/decisions"
+  eventually "the history says where the answer came from" "$(card D1)?.querySelector('[data-testid=dc-chat-answered]') !== null && $(card D1)?.querySelector('[data-testid=dc-answer]')?.textContent.includes('Magpie') === true"
+  eventually "and keeps the human's own words" "$(card D2)?.querySelector('[data-testid=dc-answer]')?.textContent.includes('per day, at most 300 a week') === true"
+  press D4 dismiss-menu "the same menu is on the project's page"
+  tap "dismiss-all"
+  eventually "all open questions are closed in one go" "$(q decisions-open)?.textContent.includes('Nothing is waiting on you') === true && $(card D5)?.dataset.status === 'dismissed'"
+  toasts_gone "the confirmation"
+  no_sideways_scroll "closed questions"
+  ab screenshot "$ART/dismissed-$label.png" >/dev/null 2>&1
+
+  # Second thoughts: a question that was dismissed still takes an answer.
+  press D5 dc-answer-after-all "a dismissed question can be answered after all"
+  eventually "the form is there again" "$(card D5)?.querySelector('[data-testid=answer-text]') != null" 5
+  ab fill '[data-testid="answer-text"]' "Sixteen ($n)" >/dev/null 2>&1 || ko "type the late answer"
+  eventually "it can be sent" "$(q answer-submit)?.disabled === false" 5
+  tap "answer-submit"
+  eventually "and it counts as answered" "$(card D5)?.dataset.status === 'answered'"
+  contains "the agent receives the late answer" "$(desk inbox)" "Sixteen ($n)"
+
+  # In rounds it is one key.
+  desk ask "One more thing ($n)?" >/dev/null
+  go "/rounds"
+  eventually "a round starts" "$(q round-stop) !== null"
+  for _ in 1 2 3 4 5 6 7 8; do # older questions of other projects come first
+    [ "$(js "$(q round-stop)?.textContent.includes('One more thing ($n)?') === true")" = "true" ] && break
+    tap "round-skip"; sleep 0.3
+  done
+  eventually "the question is a stop of the round" "$(q round-stop)?.textContent.includes('One more thing ($n)?') === true"
+  no_sideways_scroll "rounds with the buttons to close a question"
+  if [ "$width" -ge 600 ]; then ab press c >/dev/null 2>&1; else
+    eventually "the buttons to close are comfortable tap targets" "['round-in-chat', 'round-not-needed'].every(id => document.querySelector('[data-testid=' + id + ']')?.getBoundingClientRect().height >= 44)" 3
+    tap "round-in-chat"
+  fi
+  eventually "closing it ends the round or goes on" "$(q round-stop)?.textContent.includes('One more thing ($n)?') !== true"
+  go "/p/$handle/decisions"
+  eventually "and the question is closed" "$(card D6)?.dataset.status === 'dismissed'"
+}
+
+closing_flow desktop 1280 900 1
+closing_flow phone 360 740 2
+
+# ---------------------------------------------------------------------------------------
 # Send-off: before leaving, the human sees what will stop each agent, fixes it in place and
 # lines one instruction up in the projects they tick. The agents' hooks go through the real
 # hook pipe; nothing is woken for real (that would start an agent), only asked about.
@@ -844,7 +939,7 @@ docs_flow() {
   js "[...document.querySelectorAll('[data-testid=nav-docs]')].find(e => e.getClientRects().length > 0).click(); true" >/dev/null
   eventually "Docs opens on the concepts" "location.pathname === '/docs' && $(q docs-concepts)?.textContent.includes('How your words reach the agent') === true"
   eventually "the concepts cover rounds, up next and todos" "['Catching up and rounds','Up next','Todos','Who may do what'].every(t => [...document.querySelectorAll('[data-testid=docs-concepts] h2')].some(h => h.textContent === t))"
-  eventually "the docs say which version runs" "$(q server-version)?.textContent === 'This server runs $("$BIN" version | sed 's/^aipm/AIPM/').'"
+  eventually "the docs say which version runs" "$(q server-version)?.textContent === 'This server runs $("$BIN" --version | sed 's/^aipm/AIPM/').'"
   no_sideways_scroll "docs concepts"
   eventually "no word in its tables is broken in the middle" "$(whole_words '[data-testid=docs-concepts] .md th, [data-testid=docs-concepts] .md td')"
   if [ "$width" -lt 600 ]; then

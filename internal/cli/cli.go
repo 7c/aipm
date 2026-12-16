@@ -102,6 +102,8 @@ For agents (run inside the project directory)
   aipm plan -f plan.json|- [--revise PL1]                        submit a plan, or revise an existing one
   aipm item <path> [status] [-m note]                            report on a module or phase, for example: aipm item M2/P1 done
   aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT]
+  aipm close D1 --answer "what they said"                        the human answered in the chat: record it, so the question stops waiting
+  aipm close D1 --not-needed                                     take a question back that needs no answer any more
   aipm wait [--timeout SECONDS]                                  block until the human answers or sends a note
   aipm inbox                                                     show messages from the human not yet acknowledged
   aipm ack <message id>...                                       acknowledge messages you acted on
@@ -116,6 +118,8 @@ Integration
   aipm mcp                                                       MCP server on stdio
   aipm install <claude|codex> [--print]                          install hooks, MCP entry and skill for an agent
   aipm uninstall <claude|codex>                                  remove them again
+  aipm version [--json]                                          what is installed here and what runs, and whether it fits together
+  aipm --version                                                 this command's version only, for scripts
 
 Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped
 Environment: AIPM_URL (default ` + DefaultURL + `), AIPM_TOKEN, AIPM_CA, AIPM_PROJECT, AIPM_SESSION, AIPM_HOME, AIPM_LOGS,
@@ -165,13 +169,13 @@ func Run(e Env) int {
 		"wait": a.cmdWait, "inbox": a.cmdInbox, "ack": a.cmdAck, "say": a.cmdSay, "resolve": a.cmdResolve,
 		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
-		"todo": a.cmdTodo, "todos": a.cmdTodo,
+		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
 	}
 	switch cmd {
 	case "help", "-h", "--help":
 		fmt.Fprint(e.Stdout, st.help(usage))
 		return 0
-	case "version", "--version":
+	case "--version": // one line, for scripts; `aipm version` tells more
 		fmt.Fprintln(e.Stdout, st.heading("aipm"), e.Version)
 		return 0
 	}

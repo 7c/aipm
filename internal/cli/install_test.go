@@ -6,16 +6,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 type fakeRunner struct {
-	calls []string
+	mu    sync.Mutex
+	calls []string          // what changes something
+	asked []string          // what only looks
+	says  map[string]string // the answers to who only looks; none is a program that does not know
 	fail  map[string]string // command prefix -> output of a failing run
 }
 
 func (r *fakeRunner) run(name string, args ...string) (string, error) {
 	line := name + " " + strings.Join(args, " ")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if strings.HasSuffix(line, " --version") || strings.HasSuffix(line, " plugin list --json") {
+		r.asked = append(r.asked, line)
+		if said, ok := r.says[line]; ok {
+			return said, nil
+		}
+		return "", errors.New("exit status 1")
+	}
 	r.calls = append(r.calls, line)
 	for prefix, out := range r.fail {
 		if strings.HasPrefix(line, prefix) {
@@ -31,7 +44,7 @@ func runInstall(t *testing.T, home string, r *fakeRunner, args ...string) (int, 
 	env := map[string]string{"AIPM_HOME": home}
 	code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
 		Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run,
-		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil }})
+		LookPath: installed, Transport: noServer{}})
 	return code, out.String(), errb.String()
 }
 
@@ -43,7 +56,7 @@ func TestInstallClaudeFromAnEditorExtension(t *testing.T) {
 		env := map[string]string{"HOME": home}
 		code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
 			Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run,
-			LookPath: func(string) (string, error) { return "", errors.New("not found") }})
+			LookPath: nowhere, Transport: noServer{}})
 		return code, out.String(), errb.String()
 	}
 	if code, _, errOut := install("install", "claude"); code != 1 || len(r.calls) != 0 ||
@@ -194,7 +207,11 @@ func runCodex(t *testing.T, home string, args ...string) (int, string, string) {
 	env := map[string]string{"HOME": home, "AIPM_HOME": filepath.Join(home, ".aipm")}
 	code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
 		Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm",
-		RunCommand: func(string, ...string) (string, error) { return "", errors.New("must not run anything") }})
+		LookPath: nowhere, Transport: noServer{},
+		RunCommand: func(name string, args ...string) (string, error) {
+			t.Errorf("must not run anything: %s %v", name, args)
+			return "", errors.New("must not run anything")
+		}})
 	return code, out.String(), errb.String()
 }
 

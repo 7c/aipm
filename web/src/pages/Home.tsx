@@ -11,7 +11,7 @@ import { Fold } from "../components/kit";
 import { SessionChip } from "../components/SessionChip";
 import { buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, SectionTitle, StackChips, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
-import { dialogIsOpen, isTyping } from "../lib/pageKeys";
+import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { sortProjects, stackCounts } from "../lib/projects";
 import { agentLabel, ATTENTION, PLAN_STATUS } from "../lib/status";
 import { themeScope } from "../lib/themes";
@@ -313,7 +313,7 @@ export function Home() {
     const onKey = (e: KeyboardEvent) => {
       const to = HOME_KEYS[e.key.toLowerCase()];
       if (!to || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (isTyping(e.target) || dialogIsOpen()) return;
+      if (isTyping(e.target) || inOverlay(e.target) || dialogIsOpen()) return;
       navigate(to);
     };
     window.addEventListener("keydown", onKey);
@@ -368,6 +368,7 @@ export function Home() {
                 key={d.id}
                 decision={d}
                 showProject
+                openInProject={decisions.filter((o) => o.project_id === d.project_id).map((o) => o.id)}
                 theme={projects.find((p) => p.handle === d.project_handle)?.theme}
               />
             ))}

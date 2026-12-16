@@ -268,8 +268,8 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 		if waitMode {
 			return nil
 		}
-		inject := func(msgs []gen.Message, lead string) {
-			text := strings.TrimSpace(lead + "\n\n" + inboxText(msgs))
+		inject := func(msgs []gen.Message, lead, trail string) {
+			text := strings.TrimSpace(strings.TrimSpace(lead+"\n\n"+inboxText(msgs)) + "\n\n" + trail)
 			if text == "" {
 				return
 			}
@@ -296,7 +296,7 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err != nil {
 				return err
 			}
-			inject(msgs, lead)
+			inject(msgs, lead, "")
 			// A session is open now: the list continues if something can wake it. What goes
 			// out is not put into this start context, which would not start a turn.
 			_, err = s.releaseNext(ctx, t, proj, "")
@@ -316,9 +316,13 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err != nil {
 				return err
 			}
-			if len(msgs) > 0 {
-				inject(msgs, "")
+			trail := ""
+			if event == "UserPromptSubmit" {
+				if trail, err = s.openQuestions(ctx, t, proj, sid); err != nil {
+					return err
+				}
 			}
+			inject(msgs, "", trail)
 		case "Stop":
 			if proj != nil {
 				msgs, err := s.takeTx(ctx, t, proj, sid, "stop-gate", false)

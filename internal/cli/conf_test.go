@@ -204,7 +204,7 @@ func TestAnOlderServerThatIgnoresTheIDLeavesAIPMConfAlone(t *testing.T) {
 	var out, errb bytes.Buffer
 	env := map[string]string{"AIPM_URL": old.URL, "USER": "tester"}
 	code := Run(Env{Args: []string{"project"}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, Cwd: dir,
-		Getenv: func(k string) string { return env[k] }, Version: "test"})
+		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	if code != 1 || !strings.Contains(errb.String(), "older") {
 		t.Fatalf("an answer for another project must be an error that names the likely cause: %d %q %q", code, out.String(), errb.String())
 	}

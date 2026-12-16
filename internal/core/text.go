@@ -45,6 +45,63 @@ func renderAnswer(proj *projectRow, d gen.Decision, chosen *gen.DecisionOption, 
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// closeHint tells an agent to close the questions that the human answers in the conversation.
+const closeHint = "If the human answers one of these in the chat, close it with the aipm decision_close tool and what they said " +
+	"(or run: aipm close D1 --answer \"...\"), so that it does not keep waiting on the board. If nobody needs the answer any more, close it as not needed."
+
+// renderDismissed is the text an agent receives when the human closes a question without an
+// answer on the board.
+func renderDismissed(proj *projectRow, d gen.Decision, reason gen.DismissReason, note string) string {
+	var b strings.Builder
+	if reason == gen.DismissedInChat {
+		fmt.Fprintf(&b, "[AIPM] The human closed decision %s for project %s on the board: they already answered it in the chat.\n", d.Code, proj.label())
+	} else {
+		fmt.Fprintf(&b, "[AIPM] The human dismissed decision %s for project %s: the answer is not needed any more.\n", d.Code, proj.label())
+	}
+	fmt.Fprintf(&b, "Question: %s\n", d.Question)
+	if note != "" {
+		fmt.Fprintf(&b, "Comment: %s\n", note)
+	}
+	if reason == gen.DismissedInChat {
+		fmt.Fprintf(&b, "Go by what they said there, and record it for the board with the aipm decision_close tool (or run: aipm close %s --answer \"...\"). "+
+			"If you do not find their answer in the conversation, ask them there.", d.Code)
+	} else {
+		b.WriteString("They chose none of the options, so do not take this as a yes to any of them. Go on without it; if you cannot, tell them why in the chat.")
+	}
+	return b.String()
+}
+
+// renderRecorded and renderWithdrawn tell the session that asked a question that another session
+// closed it. What that session wrote is not passed on: only the human's words are.
+func renderRecorded(proj *projectRow, d gen.Decision, chosen *gen.DecisionOption, words, closedBy string) string {
+	who, orYou := closerWords(closedBy)
+	text := fmt.Sprintf("[AIPM] Decision %s for project %s was closed by %s: it reports that the human answered in a conversation.\nQuestion: %s\n",
+		d.Code, proj.label(), who, d.Question)
+	switch {
+	case chosen == nil:
+		text += "The answer is in their own words and on the board. If you need it, ask the human."
+	case words != "":
+		text += fmt.Sprintf("Reported answer: %s (option %q). They also added something, which is on the board: ask the human about it before you act.", chosen.Label, chosen.Key)
+	default:
+		text += fmt.Sprintf("Reported answer: %s (option %q). If much depends on it, check with the human.", chosen.Label, chosen.Key)
+	}
+	return text + orYou
+}
+
+func renderWithdrawn(proj *projectRow, d gen.Decision, closedBy string) string {
+	who, orYou := closerWords(closedBy)
+	return fmt.Sprintf("[AIPM] Decision %s for project %s was taken back by %s: nobody will answer it.\nQuestion: %s\n"+
+		"If you still need the answer, ask again.", d.Code, proj.label(), who, d.Question) + orYou
+}
+
+// closerWords names who closed a question, for the session that asked it.
+func closerWords(closedBy string) (who, orYou string) {
+	if closedBy == "" {
+		return "an agent that did not say which session it is", " If that was you, there is nothing to do."
+	}
+	return "another session", ""
+}
+
 // renderNote is the text an agent receives for a free-form note from the human.
 func renderNote(proj *projectRow, item *itemRow, body string) string {
 	about := ""
@@ -104,6 +161,9 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 			b.WriteString(questionAbout(*d.ItemTitle+" ("+lastRef(*d.ItemPath)+")", d.Blocking))
 		}
 		b.WriteString("\n")
+	}
+	if len(open) > 0 {
+		b.WriteString(closeHint + "\n")
 	}
 	if len(proj.Stacks) == 0 {
 		b.WriteString("This project has no stack tags yet. Call project_open with stacks set to its one to three dominant stacks " +

@@ -55,7 +55,14 @@ describe("keys in rounds", () => {
     expect(keyAction("ArrowLeft", question())).toEqual({ type: "back" });
     expect(keyAction("Escape", idle)).toEqual({ type: "leave" });
     expect(keyAction("z", question())).toEqual({ type: "undo" });
-    expect(keyAction("x", question())).toBeNull();
+    expect(keyAction("q", question())).toBeNull();
+  });
+
+  it("closes a question with C or X, and nothing else", () => {
+    expect(keyAction("c", question())).toEqual({ type: "dismiss", reason: "in_chat" });
+    expect(keyAction("X", question())).toEqual({ type: "dismiss", reason: "not_needed" });
+    expect(keyAction("c", idle)).toBeNull();
+    expect(keyAction("x", idle)).toBeNull();
   });
 
   it("only snoozes questions", () => {

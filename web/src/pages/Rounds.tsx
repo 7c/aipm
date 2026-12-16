@@ -8,6 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { toast } from "../components/kit";
 import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
+import { DISMISS } from "../lib/dismiss";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { keyAction, recommendedOption, swipeAction, type RoundAction } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
@@ -15,7 +16,7 @@ import { agentLabel, mechanismLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { fmtDuration } from "../lib/time";
 
-type Result = "answered" | "noted" | "snoozed" | "skipped";
+type Result = "answered" | "noted" | "dismissed" | "snoozed" | "skipped";
 
 /** What the human did at one stop. */
 interface Outcome {
@@ -251,6 +252,23 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
         case "note":
           setNote({ stop: stop.id, text: "" });
           break;
+        case "dismiss": {
+          const d = stop.decision;
+          if (!d) break;
+          const { reason } = action;
+          const label = [DISMISS[reason].label, attached].filter(Boolean).join(" — ");
+          record(stop, "dismissed", label);
+          sendLater(stop.id, label, () =>
+            unwrap(
+              api.POST("/api/v1/decisions/dismiss", {
+                body: { decisions: [d.id], reason, note: attached || undefined },
+                keepalive: true,
+              }),
+            ),
+          );
+          advance();
+          break;
+        }
         case "snooze": {
           const d = stop.decision;
           if (!d) break;
@@ -279,7 +297,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           break;
       }
     },
-    [advance, answer, at, attached, finished, flush, forgetDrafts, isOpen, navigate, order, outcomes, record, refresh, stop],
+    [advance, answer, at, attached, finished, flush, forgetDrafts, isOpen, navigate, order, outcomes, record, refresh, sendLater, stop],
   );
 
   const submitNote = useCallback(() => {
@@ -432,7 +450,9 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
             <div>
               <h1 className="text-xl leading-tight font-semibold">Rounds done</h1>
               <p className="text-sm text-muted">
-                {by("answered").length + by("noted").length} sent, {by("snoozed").length} snoozed, {by("skipped").length} skipped.
+                {by("answered").length + by("noted").length} sent,{" "}
+                {by("dismissed").length > 0 && `${by("dismissed").length} dismissed, `}
+                {by("snoozed").length} snoozed, {by("skipped").length} skipped.
               </p>
             </div>
           </div>
@@ -442,6 +462,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
             return `You answered: ${o.label} · ${deliveryWords(d)}`;
           })}
           {group("Notes sent", by("noted"), "round-summary-noted", (o) => `You wrote: ${o.label}`)}
+          {group("Closed without an answer here", by("dismissed"), "round-summary-dismissed", (o) => o.label)}
           {group("Snoozed", by("snoozed"), "round-summary-snoozed", (o) => `Comes back ${o.label.replace("for", "in")}`)}
           {group("Skipped, still waiting", by("skipped"), "round-summary-skipped", () => "")}
           <div className="flex flex-wrap gap-2">
@@ -638,9 +659,27 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
               </Button>
             ))}
           {d && (
-            <Button data-testid="round-snooze" className="max-md:min-h-11" onClick={() => act({ type: "snooze" })}>
-              Snooze 1 hour <Key>S</Key>
-            </Button>
+            <>
+              <Button
+                data-testid="round-in-chat"
+                title={DISMISS.in_chat.hint}
+                className="max-md:min-h-11"
+                onClick={() => act({ type: "dismiss", reason: "in_chat" })}
+              >
+                Answered in the chat <Key>C</Key>
+              </Button>
+              <Button
+                data-testid="round-not-needed"
+                title={DISMISS.not_needed.hint}
+                className="max-md:min-h-11"
+                onClick={() => act({ type: "dismiss", reason: "not_needed" })}
+              >
+                Not needed <Key>X</Key>
+              </Button>
+              <Button data-testid="round-snooze" className="max-md:min-h-11" onClick={() => act({ type: "snooze" })}>
+                Snooze 1 hour <Key>S</Key>
+              </Button>
+            </>
           )}
           <span className="ml-auto flex gap-2">
             {at > 0 && (

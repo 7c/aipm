@@ -15,9 +15,17 @@ export function dialogIsOpen(): boolean {
   return document.querySelector('[data-slot$="dialog-backdrop"][data-open]') !== null;
 }
 
+/** A menu or the list of a select is open: letters and numbers look for an entry in it, Enter takes one. */
+function inMenu(target: EventTarget | null): boolean {
+  return (
+    (target instanceof Element && target.closest("[role=menu], [role=listbox]") !== null) ||
+    document.querySelector(":is([role=menu], [role=listbox])[data-open]") !== null
+  );
+}
+
 /** The key was pressed in something that lies on top of the page without being a dialog. */
 export function inOverlay(target: EventTarget | null): boolean {
-  return inPairingCard(target) || (target instanceof Element && target.closest("[data-testid=update-notice]") !== null);
+  return inMenu(target) || inPairingCard(target) || (target instanceof Element && target.closest("[data-testid=update-notice]") !== null);
 }
 
 /** The key was pressed in the card of a request to be let in. */

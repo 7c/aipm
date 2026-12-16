@@ -19,7 +19,7 @@ func (f *fixture) runWith(extra map[string]string, args ...string) (int, string,
 		env[k] = v
 	}
 	code := Run(Env{Args: args, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, Cwd: f.dir,
-		Getenv: func(k string) string { return env[k] }, Version: "test"})
+		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	return code, out.String(), errb.String()
 }
 

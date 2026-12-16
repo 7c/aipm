@@ -75,6 +75,11 @@ func (s *Service) messagesWhere(ctx context.Context, db q, proj *projectRow, whe
 
 // createMessage queues a message from the human for the project's agents.
 func (s *Service) createMessage(ctx context.Context, t *txn, proj *projectRow, kind, decisionID, itemID, body, text, target string) (string, error) {
+	return s.queueMessage(ctx, t, proj, ownerHuman, kind, decisionID, itemID, body, text, target)
+}
+
+// queueMessage queues a message that actor, the human or AIPM itself, has for the agents.
+func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, actor, kind, decisionID, itemID, body, text, target string) (string, error) {
 	id := newID("msg")
 	text = text + "\n" + messageFooter(id)
 	if _, err := t.ExecContext(ctx, `INSERT INTO messages (id, project_id, kind, decision_id, item_id, body, text, target_session, status, created_at)
@@ -83,10 +88,13 @@ func (s *Service) createMessage(ctx context.Context, t *txn, proj *projectRow, k
 		return "", err
 	}
 	summary := "Note for the agent queued: " + clip(body, 120)
-	if kind == kindAnswer {
+	switch kind {
+	case kindAnswer:
 		summary = "Answer queued for the agent: " + clip(body, 120)
+	case kindClosed:
+		summary = "The agent will be told about a closed question: " + clip(body, 120)
 	}
-	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: "human",
+	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: actor,
 		Summary: summary, Data: map[string]any{"message_id": id, "kind": kind}}); err != nil {
 		return "", err
 	}
@@ -179,8 +187,11 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 			}
 			m.Status, m.DeliveredAt, m.DeliveredVia, m.DeliveredTo = gen.Delivered, &now, &via, emptyPtr(session)
 			what := "Note"
-			if m.Kind == gen.Answer {
+			switch m.Kind {
+			case gen.Answer:
 				what = "Answer to " + deref(m.DecisionCode, "decision")
+			case gen.Closed:
+				what = "The end of " + deref(m.DecisionCode, "decision")
 			}
 			if err := t.emit(ctx, evt{Type: "message.delivered", Project: proj, Decision: deref(m.DecisionId, ""),
 				Session: sessionField(session), Actor: "system",

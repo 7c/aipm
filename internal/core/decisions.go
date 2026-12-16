@@ -15,11 +15,11 @@ import (
 const decisionSelect = `SELECT d.id, d.project_id, p.handle, p.name, d.code, d.question, d.context, d.options, d.allow_text,
 	d.blocking, d.status, d.plan_id, d.item_id, i.path, i.title, d.asked_by, d.answer_option, d.answer_text, d.answered_at, d.created_at,
 	d.snoozed_until, m.id, m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at,
-	d.answered_by, p.archived, p.standing_after, COALESCE(p.standing_since, '')
+	d.answered_by, d.dismissed_as, d.dismissed_at, p.archived, p.standing_after, COALESCE(p.standing_since, '')
 	FROM decisions d
 	JOIN projects p ON p.id = d.project_id
 	LEFT JOIN items i ON i.id = d.item_id
-	LEFT JOIN messages m ON m.decision_id = d.id AND m.kind = 'answer'`
+	LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE decision_id = d.id ORDER BY created_at DESC, rowid DESC LIMIT 1)`
 
 func scanDecision(sc scanner) (gen.Decision, error) {
 	var (
@@ -28,14 +28,14 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 		plan, item, itemPath, itemTitle, askedBy         sql.NullString
 		ansOpt, ansText, answeredAt, snoozed             sql.NullString
 		msgID, msgStatus, msgVia, msgTo, msgAt, msgAcked sql.NullString
-		answeredBy                                       sql.NullString
+		answeredBy, dismissedAs, dismissedAt             sql.NullString
 		archived                                         bool
 		standingAfter                                    sql.NullInt64
 		standingSince                                    string
 	)
 	if err := sc.Scan(&d.Id, &d.ProjectId, &d.ProjectHandle, &d.ProjectName, &d.Code, &d.Question, &d.Context, &options,
 		&d.AllowText, &d.Blocking, &d.Status, &plan, &item, &itemPath, &itemTitle, &askedBy, &ansOpt, &ansText, &answeredAt, &created,
-		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &answeredBy, &archived, &standingAfter, &standingSince); err != nil {
+		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &answeredBy, &dismissedAs, &dismissedAt, &archived, &standingAfter, &standingSince); err != nil {
 		return d, err
 	}
 	d.Options = []gen.DecisionOption{}
@@ -48,10 +48,14 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 	}
 	if d.Status == gen.Answered {
 		by := gen.AnsweredByHuman // answers from before standing answers existed were all the human's
-		if answeredBy.String == string(gen.AnsweredByStandingAnswer) {
-			by = gen.AnsweredByStandingAnswer
+		switch other := gen.DecisionAnsweredBy(answeredBy.String); other {
+		case gen.AnsweredByStandingAnswer, gen.AnsweredInChat:
+			by = other
 		}
 		d.AnsweredBy = &by
+	}
+	if d.Status == gen.Dismissed {
+		d.DismissedAs, d.DismissedAt = strPtr(dismissedAs), parseTSPtr(dismissedAt)
 	}
 	var since time.Time
 	if standingSince != "" {
@@ -259,7 +263,30 @@ func (s *Service) releaseItem(ctx context.Context, t *txn, proj *projectRow, ite
 	return s.setItemStatus(ctx, t, proj, plan, it, back, nil, by)
 }
 
-// AnswerDecision records the human's answer and queues it for the agent (human action).
+// answerGiven reads an answer to a question: the option it names, and the words. Words that only
+// repeat the option are none.
+func answerGiven(d gen.Decision, in gen.DecisionAnswer) (chosen *gen.DecisionOption, text string, err error) {
+	option := strings.TrimSpace(deref(in.Option, ""))
+	if option != "" {
+		for i := range d.Options {
+			if strings.EqualFold(d.Options[i].Key, option) {
+				chosen = &d.Options[i]
+			}
+		}
+		if chosen == nil {
+			return nil, "", errBad("option %q is not one of the choices", option)
+		}
+	}
+	text = strings.TrimSpace(deref(in.Text, ""))
+	if chosen != nil && (strings.EqualFold(text, chosen.Key) || strings.EqualFold(text, strings.TrimSpace(chosen.Label))) {
+		text = ""
+	}
+	return chosen, text, nil
+}
+
+// AnswerDecision records the human's answer and queues it for the agent (human action). It also
+// takes a question that the human dismissed, and one whose answer an agent recorded: what the
+// human said is for the human to say.
 func (s *Service) AnswerDecision(ctx context.Context, ref string, in gen.DecisionAnswer) (gen.Decision, error) {
 	var out gen.Decision
 	err := s.write(ctx, func(t *txn) error {
@@ -267,27 +294,22 @@ func (s *Service) AnswerDecision(ctx context.Context, ref string, in gen.Decisio
 		if err != nil {
 			return err
 		}
-		if d.Status != gen.Open {
+		recorded := d.AnsweredBy != nil && *d.AnsweredBy == gen.AnsweredInChat
+		if d.Status != gen.Open && d.Status != gen.Dismissed && !recorded {
 			return errConflict("decision %s is already %s", d.Code, d.Status)
 		}
-		option, text := strings.TrimSpace(deref(in.Option, "")), strings.TrimSpace(deref(in.Text, ""))
-		if option == "" && text == "" {
-			return errBad("choose an option or write an answer")
+		chosen, text, err := answerGiven(d, in)
+		if err != nil {
+			return err
 		}
-		var chosen *gen.DecisionOption
-		if option != "" {
-			for i := range d.Options {
-				if strings.EqualFold(d.Options[i].Key, option) {
-					chosen = &d.Options[i]
-				}
-			}
-			if chosen == nil {
-				return errBad("option %q is not one of the choices", option)
-			}
-			option = chosen.Key
+		if chosen == nil && text == "" {
+			return errBad("choose an option or write an answer")
 		}
 		if text != "" && !d.AllowText && chosen == nil {
 			return errBad("this decision only accepts one of its options")
+		}
+		if err := s.overtake(ctx, t, d.Id); err != nil {
+			return err
 		}
 		proj, err := s.projectByRef(ctx, t, d.ProjectId)
 		if err != nil {
@@ -313,17 +335,10 @@ func (s *Service) answer(ctx context.Context, t *txn, proj *projectRow, d gen.De
 	if rule != nil {
 		by, actor = gen.AnsweredByStandingAnswer, "system"
 	}
-	if _, err := t.ExecContext(ctx, `UPDATE decisions SET status = 'answered', answer_option = ?, answer_text = ?, answered_at = ?, answered_by = ?
-		WHERE id = ?`, emptyNull(option), emptyNull(text), ts(s.now()), string(by), d.Id); err != nil {
+	if err := s.storeAnswer(ctx, t, d.Id, option, text, by); err != nil {
 		return err
 	}
-	body := text
-	if chosen != nil {
-		body = chosen.Label
-		if text != "" {
-			body += " — " + text
-		}
-	}
+	body := answerWords(chosen, text)
 	summary, data := fmt.Sprintf("Decision %s answered: %s", d.Code, body), map[string]any{"code": d.Code}
 	msgText := ""
 	if rule != nil {
@@ -346,6 +361,23 @@ func (s *Service) answer(ctx context.Context, t *txn, proj *projectRow, d gen.De
 	return err
 }
 
+func (s *Service) storeAnswer(ctx context.Context, t *txn, id, option, text string, by gen.DecisionAnsweredBy) error {
+	_, err := t.ExecContext(ctx, `UPDATE decisions SET status = 'answered', answer_option = ?, answer_text = ?, answered_at = ?, answered_by = ?,
+		dismissed_as = NULL, dismissed_at = NULL WHERE id = ?`, emptyNull(option), emptyNull(text), ts(s.now()), string(by), id)
+	return err
+}
+
+// answerWords is an answer in one line: "Drop v1 — no customers left".
+func answerWords(chosen *gen.DecisionOption, text string) string {
+	switch {
+	case chosen == nil:
+		return text
+	case text == "":
+		return chosen.Label
+	}
+	return chosen.Label + " — " + text
+}
+
 // WithdrawDecision closes an open decision that the agent no longer needs.
 func (s *Service) WithdrawDecision(ctx context.Context, ref, session string) (gen.Decision, error) {
 	session = agentSession(session) // what is not a session id names nobody
@@ -363,6 +395,9 @@ func (s *Service) WithdrawDecision(ctx context.Context, ref, session string) (ge
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `UPDATE decisions SET status = 'withdrawn' WHERE id = ?`, d.Id); err != nil {
+			return err
+		}
+		if err := s.tellAsker(ctx, t, proj, d, session, renderWithdrawn(proj, d, session)); err != nil {
 			return err
 		}
 		if err := t.emit(ctx, evt{Type: "decision.withdrawn", Project: proj, Decision: d.Id, Session: sessionField(session),

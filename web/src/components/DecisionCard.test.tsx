@@ -132,6 +132,101 @@ describe("an open decision", () => {
   });
 });
 
+describe("dismissing a question", () => {
+  const DISMISS = "POST /api/v1/decisions/dismiss";
+  function open(card = <DecisionCard decision={makeDecision()} />, reply: Parameters<typeof mockApi>[0][string] = { json: [] }) {
+    const calls = mockApi({ [DISMISS]: reply });
+    renderApp(card);
+    const user = userEvent.setup();
+    return { user, posts: () => calls.filter((c) => c.method === "POST") };
+  }
+
+  it("says that it was answered in the chat, in two presses", async () => {
+    const { user, posts } = open();
+    // Heard without the card around it, the button still says which question it is about.
+    expect(screen.getByTestId("dismiss-menu").getAttribute("aria-label")).toMatch(/^Dismiss: .{5,} \(D4\)$/);
+    await user.click(screen.getByTestId("dismiss-menu"));
+    expect(posts()).toHaveLength(0);
+    const entry = await screen.findByTestId("dismiss-in_chat");
+    expect(entry.textContent).toContain("I answered in the chat");
+    expect(screen.queryByTestId("dismiss-all")).toBeNull();
+    await user.click(entry);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({ decisions: ["d4"], reason: "in_chat" });
+    expect(await screen.findByText("Question closed")).toBeTruthy();
+  });
+
+  it("takes what was typed along when the question is not needed any more", async () => {
+    const { user, posts } = open();
+    await user.type(screen.getByTestId("answer-text"), " we drop the feature ");
+    await user.click(screen.getByTestId("dismiss-menu"));
+    await user.click(await screen.findByTestId("dismiss-not_needed"));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({ decisions: ["d4"], reason: "not_needed", note: "we drop the feature" });
+  });
+
+  it("closes all open questions of the project at once", async () => {
+    const { user, posts } = open(<DecisionCard decision={makeDecision()} openInProject={["d4", "d5", "d6"]} />);
+    await user.type(screen.getByTestId("answer-text"), "only about this one");
+    await user.click(screen.getByTestId("dismiss-menu"));
+    const all = await screen.findByTestId("dismiss-all");
+    expect(all.textContent).toContain("I answered all 3 in the chat");
+    expect(all.textContent).toContain("payments-api");
+    await user.click(all);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({ decisions: ["d4", "d5", "d6"], reason: "in_chat" });
+    expect(await screen.findByText("3 questions closed")).toBeTruthy();
+  });
+
+  it("shows why it did not work and keeps the form", async () => {
+    const { user } = open(undefined, { status: 409, json: { error: { code: "conflict", message: "decision D4 is already answered" } } });
+    await user.click(screen.getByTestId("dismiss-menu"));
+    await user.click(await screen.findByTestId("dismiss-in_chat"));
+    expect((await screen.findByTestId("error-note")).textContent).toBe("decision D4 is already answered");
+    expect(screen.getByTestId("answer-form")).toBeTruthy();
+  });
+
+  it("says afterwards why it was closed, and still takes an answer", async () => {
+    const calls = mockApi({ [ANSWER]: { json: makeDecision({ status: "answered" }) } });
+    renderApp(
+      <DecisionCard
+        decision={makeDecision({
+          status: "dismissed",
+          dismissed_as: "not_needed",
+          dismissed_at: "2026-11-19T10:05:00Z",
+          delivery: { message_id: "m1", status: "queued", via: null, session: null, at: null },
+        })}
+      />,
+    );
+    const user = userEvent.setup();
+    const card = screen.getByTestId("decision-D4");
+    expect(card.getAttribute("data-status")).toBe("dismissed");
+    expect(within(card).getByTestId("dc-dismissed").textContent).toBe("You said that this needs no answer any more.");
+    expect(within(card).getByTestId("delivery-trail").textContent).toContain("Dismissed");
+    expect(screen.queryByTestId("answer-form")).toBeNull();
+    await user.click(screen.getByTestId("dc-answer-after-all"));
+    expect(screen.queryByTestId("dismiss-menu")).toBeNull();
+    await user.click(screen.getByTestId("option-keep"));
+    await user.click(screen.getByTestId("answer-submit"));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ option: "keep" });
+  });
+
+  it("marks an answer that the agent wrote down, and lets the human correct it", async () => {
+    mockApi({});
+    renderApp(
+      <DecisionCard decision={makeDecision({ status: "answered", answer_option: "drop", answered_by: "chat", answered_at: "2026-11-19T10:05:00Z" })} />,
+    );
+    expect(screen.getByTestId("dc-chat-answered").textContent).toBe("answered in the chat");
+    expect(screen.getByTestId("dc-answer").textContent).toBe("What the agent noted from the chat: Drop v1");
+    expect(screen.queryByTestId("delivery-trail")).toBeNull();
+    const correct = screen.getByTestId("dc-answer-after-all");
+    expect(correct.textContent).toBe("Not what you said? Answer here");
+    await userEvent.setup().click(correct);
+    expect(screen.getByTestId("answer-form")).toBeTruthy();
+  });
+});
+
 describe("an answered decision", () => {
   const answered = makeDecision({
     status: "answered",

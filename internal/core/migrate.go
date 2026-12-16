@@ -53,6 +53,9 @@ var migrations = []string{
 	 ALTER TABLE human_sessions ADD COLUMN admin TEXT NOT NULL DEFAULT '';` + browserIDsSQL,
 	// What the mirrored list (TODO.md) said about a todo the last time, as JSON; NULL: never in it.
 	`ALTER TABLE todos ADD COLUMN listed TEXT;`,
+	`ALTER TABLE decisions ADD COLUMN dismissed_as TEXT;
+	 ALTER TABLE decisions ADD COLUMN dismissed_at TEXT;
+	 CREATE INDEX IF NOT EXISTS idx_messages_decision ON messages (decision_id);`,
 }
 
 // browserIDsSQL gives browsers that signed in before they were listed an id and a name. It runs

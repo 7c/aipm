@@ -32,6 +32,7 @@ const (
 
 	kindAnswer = "answer"
 	kindNote   = "note"
+	kindClosed = "closed" // a question was closed without an answer in AIPM
 )
 
 var itemStatuses = map[string]bool{

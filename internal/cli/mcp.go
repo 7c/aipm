@@ -34,6 +34,7 @@ Rules:
 - Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks". Bare codes are rejected.
 - When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
+- When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more.
 - Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
 - The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: it is kept and committed like any other file, so nothing is lost when AIPM loses its data. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
 - Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. If AIPM cannot be reached, keep the file all the same. Todos for the human are theirs to tick off. Every line with a box goes to the board: what must not be there (personal data, credentials) does not belong in one.
@@ -58,6 +59,8 @@ var mcpWording = strings.NewReplacer(
 	"Report progress with: aipm item <path> in_progress|done -m \"note\"", "Report progress with the item_update tool.",
 	"(or run: aipm ack ", "(ids: ",
 	"To remove todos on purpose: aipm todo rm <code>...", "To remove todos on purpose, call todo_update with action remove.",
+	"; aipm status lists the open ones", "; the status tool lists the open ones",
+	"or close the question with --not-needed", "or close the question with not_needed",
 	"with `aipm todo rm <code>`", "with todo_update (action remove)",
 	"with `aipm todo done <code>`", "with todo_update (action done)",
 )
@@ -219,6 +222,14 @@ type askIn struct {
 	// NonBlocking marks a question the agent can keep working without.
 	NonBlocking bool   `json:"non_blocking,omitempty" jsonschema:"Set true when you can keep working without the answer. With a recommendation, the human's standing answer for the project (if they set one) may answer it for them."`
 	Project     string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type closeIn struct {
+	Decision  string `json:"decision" jsonschema:"The code of the question, for example D4"`
+	Answer    string `json:"answer,omitempty" jsonschema:"What the human said in the chat, in their words: the label of an option, or their own answer in a sentence"`
+	Option    string `json:"option,omitempty" jsonschema:"Key of the option they chose, when answer carries something they added"`
+	NotNeeded bool   `json:"not_needed,omitempty" jsonschema:"Set true instead of an answer when the question needs none any more"`
+	Project   string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
 }
 
 type waitIn struct {
@@ -427,6 +438,22 @@ func NewMCPServer(env Env) *mcp.Server {
 					d.Blocking = ptr(false)
 				}
 				return a.askDecision(projectFlags(in.Project), d)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "decision_close",
+		Description: "Close a question that still waits on the board. Use it as soon as the human answers one of your open questions in the chat instead of in AIPM: give their answer, and only what they really said. " +
+			"It is shown as recorded by you. With not_needed the question is taken back without an answer." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in closeIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				if given := strings.TrimSpace(in.Answer+in.Option) != ""; given == in.NotNeeded {
+					return errors.New("give either answer, what the human said in the chat, or not_needed")
+				}
+				args := append([]string{in.Decision}, optArgs("--answer", in.Answer, "--option", in.Option)...)
+				if in.NotNeeded {
+					args = append(args, "--not-needed")
+				}
+				return a.cmdClose(append(args, flagArgs(in.Project)...))
 			})
 		})
 

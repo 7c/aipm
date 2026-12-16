@@ -377,7 +377,7 @@ shot tokens --full
 ab open "$RURL/" >/dev/null 2>&1
 settle "$(text 'Web shop')"
 asks agent macbook 100.64.0.7 >/dev/null
-settle "document.querySelector('[data-testid=pairing-approve]')?.disabled === false"
+settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySelector('[data-testid=pairing-approve]'))"
 shot pairing
 
 section "Result"

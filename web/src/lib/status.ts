@@ -112,7 +112,7 @@ export function mechanismLabel(via: string | null | undefined): string {
   return repeated ? `${label}, repeated` : label;
 }
 
-const DECISION_WORDS: Record<string, string> = { open: "waiting on you", answered: "answered", withdrawn: "withdrawn" };
+const DECISION_WORDS: Record<string, string> = { open: "waiting on you", answered: "answered", withdrawn: "withdrawn", dismissed: "dismissed" };
 
 /** Plain words for any status string the resolver returns (item, plan, project or decision). */
 export function statusWords(status: string): string {
