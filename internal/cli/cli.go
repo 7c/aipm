@@ -914,6 +914,12 @@ func (a *app) cmdHook(args []string) int {
 	if len(pos) != 1 {
 		return 0
 	}
+	if a.isTerminal(a.Stdin) {
+		// No agent does this: somebody typed it, and would wait for an event that never comes.
+		fmt.Fprintf(a.Stderr, "%s\n", a.errLook().prose(fmt.Sprintf("aipm hook is for the agent itself, which sends it an event on stdin. "+
+			"To connect an agent, run: aipm install %s", pos[0])))
+		return 1
+	}
 	raw, err := io.ReadAll(io.LimitReader(a.Stdin, 8<<20))
 	if err != nil {
 		return 0

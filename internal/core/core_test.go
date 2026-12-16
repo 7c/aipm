@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -945,6 +946,31 @@ func TestWakeUsesEachAgentsOwnResumeCommand(t *testing.T) {
 	run := (*runs)[0]
 	if run.name != "/usr/local/bin/codex" || strings.Join(run.args, "|") != "exec|resume|--skip-git-repo-check|t1|"+WakePrompt {
 		t.Fatalf("codex resume: %+v", run)
+	}
+}
+
+// Claude Code and Codex may be there only as extensions of an editor.
+func TestWakeFindsAnAgentInsideAnEditor(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	claude := filepath.Join(home, ".vscode/extensions/anthropic.claude-code-2.1.348-linux-x64/resources/native-binary/claude")
+	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.LookPath("claude"); err != nil || got != claude {
+		t.Errorf("found %q (%v), want %s", got, err, claude)
+	}
+	if got, err := s.LookPath("codex"); err == nil {
+		t.Errorf("found a codex that is not there: %s", got)
 	}
 }
 

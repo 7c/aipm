@@ -410,6 +410,19 @@ func TestProjectStacksFromTheCLI(t *testing.T) {
 	}
 }
 
+// Somebody who types the command by hand would wait for ever: the event comes from the agent.
+func TestHookTypedByHandExplainsItself(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		var out, errb bytes.Buffer
+		stdin := strings.NewReader("")
+		code := Run(Env{Args: []string{"hook", agent}, Stdin: stdin, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(),
+			Getenv: func(string) string { return "" }, IsTerminal: func(s any) bool { return s == any(stdin) }})
+		if code != 1 || out.String() != "" || !strings.Contains(errb.String(), "aipm install "+agent) {
+			t.Errorf("%s: %d %q %q", agent, code, out.String(), errb.String())
+		}
+	}
+}
+
 // The hook pipe sends what the server needs to know about the session, and not what was said in it.
 func TestTheHookPipeSendsNoPromptsAndNoOutput(t *testing.T) {
 	var got string

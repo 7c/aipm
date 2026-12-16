@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math/rand"
 	"os"
@@ -329,6 +330,9 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 		t.Helper()
 		m := r.machine(args...)
 		m.env["AIPM_COLOR"] = colour
+		if strings.HasSuffix(args[0], "install") {
+			m.e.LookPath = installed
+		}
 		if set != nil {
 			set(m)
 		}
@@ -362,6 +366,9 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 			m.env["AIPM_URL"] = "http://127.0.0.1:1"
 		}, args...)
 	}
+	elsewhere("install claude, no Claude Code there", 1, func(m *machine) {
+		m.e.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	}, "install", "claude")
 	elsewhere("uninstall claude, not installed", 0, func(m *machine) {
 		m.runner.fail = map[string]string{"claude plugin uninstall": "not found in installed plugins", "claude plugin marketplace": "Marketplace 'aipm-local' not found"}
 	}, "uninstall", "claude")
@@ -375,6 +382,9 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	keep("serve", 0, 0, m.out.String(), "")
 	return steps
 }
+
+// installed is a machine that has every agent.
+func installed(name string) (string, error) { return "/usr/bin/" + name, nil }
 
 func TestEveryCommandIsColouredAndSaysTheSame(t *testing.T) {
 	coloured, plain := everyCommand(t, "always"), everyCommand(t, "never")
@@ -531,6 +541,7 @@ func TestWhatMachinesReadIsNeverColoured(t *testing.T) {
 			for k, v := range env {
 				m.env[k] = v
 			}
+			m.e.LookPath = installed
 			m.start().ends(0)
 			if len(args) == 3 { // the headings are for a person, the files between them are shown as they are
 				clean("install codex --print", strings.Join(strings.Split(m.out.String(), "\n")[1:8], "\n"), `"hooks"`)

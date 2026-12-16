@@ -21,6 +21,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/integrations"
 )
 
 //go:embed schema.sql
@@ -130,7 +131,7 @@ func Open(opts Options) (*Service, error) {
 		announced:    map[string]bool{},
 		linger:       map[string]*time.Timer{},
 		Exec:         execDetached,
-		LookPath:     exec.LookPath,
+		LookPath:     findAgent,
 		credsChanged: make(chan struct{}),
 	}
 	s.pairings.init()
@@ -138,6 +139,12 @@ func Open(opts Options) (*Service, error) {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
 	return s, nil
+}
+
+// findAgent finds the program of an agent, also where only an editor has it.
+func findAgent(name string) (string, error) {
+	home, _ := os.UserHomeDir()
+	return integrations.FindAgent(name, home, exec.LookPath)
 }
 
 // Close releases the database.

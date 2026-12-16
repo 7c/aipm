@@ -30,8 +30,51 @@ func runInstall(t *testing.T, home string, r *fakeRunner, args ...string) (int, 
 	var out, errb bytes.Buffer
 	env := map[string]string{"AIPM_HOME": home}
 	code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
-		Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run})
+		Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run,
+		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil }})
 	return code, out.String(), errb.String()
+}
+
+// In VS Code and Cursor Claude Code is inside the extension, and no "claude" is on the PATH.
+func TestInstallClaudeFromAnEditorExtension(t *testing.T) {
+	home, r := t.TempDir(), &fakeRunner{}
+	install := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		env := map[string]string{"HOME": home}
+		code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
+			Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run,
+			LookPath: func(string) (string, error) { return "", errors.New("not found") }})
+		return code, out.String(), errb.String()
+	}
+	if code, _, errOut := install("install", "claude"); code != 1 || len(r.calls) != 0 ||
+		!strings.Contains(errOut, "Claude Code was not found") || !strings.Contains(errOut, "PATH") {
+		t.Fatalf("no Claude Code at all: %d calls=%v %q", code, r.calls, errOut)
+	}
+	if code, _, errOut := install("uninstall", "claude"); code != 1 || !strings.Contains(errOut, "Claude Code was not found") {
+		t.Fatalf("nothing to uninstall it with: %d %q", code, errOut)
+	}
+
+	claude := filepath.Join(home, ".vscode-server/extensions/anthropic.claude-code-2.1.348-linux-x64/resources/native-binary/claude")
+	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := install("install", "claude")
+	if code != 0 || len(r.calls) != 2 || !strings.HasPrefix(r.calls[0], claude+" plugin marketplace add ") || !strings.HasPrefix(r.calls[1], claude+" plugin install ") {
+		t.Fatalf("install: %d calls=%v %q", code, r.calls, errOut)
+	}
+	if !strings.Contains(out, claude) {
+		t.Errorf("it should say which Claude Code it used:\n%s", out)
+	}
+	if code, out, _ = install("install", "claude", "--print"); code != 0 || !strings.Contains(out, claude+" plugin install ") {
+		t.Errorf("the commands to type must work as they stand: %d\n%s", code, out)
+	}
+	r.calls = nil
+	if code, _, errOut = install("uninstall", "claude"); code != 0 || len(r.calls) != 2 || !strings.HasPrefix(r.calls[0], claude+" plugin uninstall ") {
+		t.Fatalf("uninstall: %d calls=%v %q", code, r.calls, errOut)
+	}
 }
 
 func TestInstallClaudePrintOnlyWritesFiles(t *testing.T) {

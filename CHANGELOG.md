@@ -2,6 +2,12 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.2.0
+
+- Claude Code and Codex are found when they are only an extension in VS Code or Cursor, with no command on the `PATH`: by `aipm install`, by the offer after `aipm connect`, and when an ended session is woken.
+- `aipm hook` typed by hand says what it is for instead of waiting for ever.
+- The README has a chapter on [secure access from other machines](README.md#secure-access-from-other-machines), with every way to set it up.
+
 ## 0.1.0
 
 The first public version.

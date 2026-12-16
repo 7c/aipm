@@ -85,8 +85,25 @@ check() {
 contains() { case "$2" in *"$3"*) ok "$1" ;; *) ko "$1" "expected to find: $3 — got: $(echo "$2" | head -c 300)" ;; esac; }
 
 # tap <testid>: scrolls it to the middle of the screen first, as a person does with a control that
-# is under the navigation at the bottom of a phone, and presses it.
-tap() { js "$(q "$1")?.scrollIntoView({ block: 'center' }); true" >/dev/null; ab click "[data-testid=\"$1\"]" >/dev/null 2>&1 || { ko "tap $1" "$(ab click "[data-testid=\"$1\"]" 2>&1 | tail -1)"; return 1; }; }
+# is under the navigation at the bottom of a phone, and presses it once it stands still. A menu
+# opens small and grows to its size (its library marks it data-starting-style until that begins);
+# pressed before it is open, the entry beside the one that was meant is hit.
+tap() {
+  local place=$(q "$1") now="" last=none _
+  js "$place?.scrollIntoView({ block: 'center' }); true" >/dev/null
+  for _ in $(seq 1 25); do
+    now=$(js "(el => {
+      if (!el) return 'gone';
+      const moving = el.closest('[data-starting-style], [data-ending-style]') || document.getAnimations().some(a =>
+        a.playState === 'running' && a.effect?.target?.contains(el) && a.effect.getComputedTiming().endTime !== Infinity);
+      const r = el.getBoundingClientRect();
+      return moving ? 'moving' : [r.left, r.top, r.width].map(Math.round).join();
+    })($place)")
+    case "$now" in *moving*) ;; "$last") break ;; esac
+    last=$now
+  done
+  ab click "[data-testid=\"$1\"]" >/dev/null 2>&1 || { ko "tap $1" "$(ab click "[data-testid=\"$1\"]" 2>&1 | tail -1)"; return 1; }
+}
 go() { ab open "$URL$1" >/dev/null 2>&1; }
 q() { echo "document.querySelector('[data-testid=\"$1\"]')"; }
 

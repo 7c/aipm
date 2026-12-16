@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -33,6 +34,39 @@ func (a *app) runCommand(name string, args ...string) (string, error) {
 	}
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+// agentProgram is how to start the program of an agent, "claude" or "codex": by its name when the
+// PATH has it, else by where it is.
+func (a *app) agentProgram(name string) (string, error) {
+	lookPath := a.LookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	home := a.Getenv("HOME")
+	if home == "" {
+		home = a.Getenv("USERPROFILE")
+	}
+	onPath := false
+	program, err := integrations.FindAgent(name, home, func(name string) (string, error) {
+		found, err := lookPath(name)
+		onPath = err == nil
+		return found, err
+	})
+	if onPath {
+		return name, nil
+	}
+	return program, err
+}
+
+// claudeProgram is agentProgram for Claude Code, with words for a person when there is none.
+func (a *app) claudeProgram() (string, error) {
+	program, err := a.agentProgram("claude")
+	if err != nil {
+		return "", errors.New("Claude Code was not found on this machine: no claude on the PATH, in ~/.local/bin, or in the extensions of VS Code or Cursor. " +
+			"If it is somewhere else, add its directory to the PATH and run this again")
+	}
+	return program, nil
 }
 
 func (a *app) integrationOptions() (integrations.Options, error) {
@@ -75,6 +109,10 @@ func (a *app) cmdUninstall(args []string) error {
 // uninstallClaude removes the plugin and its local marketplace from Claude Code. A part
 // that is already gone is skipped, so running it twice is not an error.
 func (a *app) uninstallClaude() error {
+	claude, err := a.claudeProgram()
+	if err != nil {
+		return err
+	}
 	id := integrations.PluginName + "@" + integrations.MarketplaceName
 	steps := []struct {
 		args []string
@@ -85,7 +123,7 @@ func (a *app) uninstallClaude() error {
 	}
 	removed := false
 	for _, step := range steps {
-		out, err := a.runCommand("claude", step.args...)
+		out, err := a.runCommand(claude, step.args...)
 		if err == nil {
 			removed = true
 		} else if !strings.Contains(strings.ToLower(out), step.gone) {
@@ -101,7 +139,7 @@ func (a *app) uninstallClaude() error {
 }
 
 // claudeFailure says which claude command failed and why: what it printed, or the error
-// itself when it printed nothing (claude is not on the PATH).
+// itself when it printed nothing.
 func claudeFailure(step []string, out string, err error) error {
 	if out == "" {
 		out = err.Error()
@@ -130,15 +168,23 @@ func (a *app) installClaude(flags map[string][]string) error {
 	pluginDir := filepath.Join(dir, integrations.PluginName)
 
 	st := a.look()
+	claude, missing := a.claudeProgram()
 	if first(flags, "print") != "" {
+		if missing != nil {
+			claude = "claude"
+		}
+		typed := shellWord(claude)
 		fmt.Fprintf(a.Stdout, "Plugin files written to %s\n", st.bold(dir))
 		for _, name := range names {
 			fmt.Fprintf(a.Stdout, "  %s\n", name)
 		}
 		fmt.Fprintf(a.Stdout, "\nTo install for every Claude Code session:\n  %s\n  %s\n",
-			st.command("claude plugin marketplace add "+dir), st.command("claude plugin install "+id))
-		fmt.Fprintf(a.Stdout, "\nTo try it in one session only:\n  %s\n", st.command("claude --plugin-dir "+pluginDir))
+			st.command(typed+" plugin marketplace add "+shellWord(dir)), st.command(typed+" plugin install "+id))
+		fmt.Fprintf(a.Stdout, "\nTo try it in one session only:\n  %s\n", st.command(typed+" --plugin-dir "+shellWord(pluginDir)))
 		return nil
+	}
+	if missing != nil {
+		return missing
 	}
 
 	steps := []struct {
@@ -148,15 +194,18 @@ func (a *app) installClaude(flags map[string][]string) error {
 		{[]string{"plugin", "install", id}, []string{"plugin", "update", id}},
 	}
 	for _, step := range steps {
-		out, err := a.runCommand("claude", step.args...)
+		out, err := a.runCommand(claude, step.args...)
 		if err != nil && strings.Contains(strings.ToLower(out), "already") {
-			out, err = a.runCommand("claude", step.fallback...)
+			out, err = a.runCommand(claude, step.fallback...)
 		}
 		if err != nil {
 			return claudeFailure(step.args, out, err)
 		}
 	}
 	fmt.Fprintf(a.Stdout, "%s (hooks, MCP tools and skill) from %s\n", st.ok("AIPM is installed in Claude Code"), dir)
-	fmt.Fprintln(a.Stdout, st.prose("It takes effect in every new Claude Code session. Remove it with: aipm uninstall claude"))
+	if claude != "claude" {
+		fmt.Fprintf(a.Stdout, "  with %s\n", st.dim(claude))
+	}
+	fmt.Fprintln(a.Stdout, st.prose("It takes effect in every new Claude Code session, in a terminal and in an editor. Remove it with: aipm uninstall claude"))
 	return nil
 }

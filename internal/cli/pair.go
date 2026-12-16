@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -776,13 +775,9 @@ func (l *linking) setUpAgents(mayAsk bool) {
 		install       func(map[string][]string) error
 	}
 	all := []agent{{"claude", "Claude Code", l.installClaude}, {"codex", "Codex", l.installCodex}}
-	lookPath := l.LookPath
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
 	var found []agent
 	for _, ag := range all {
-		if _, err := lookPath(ag.program); err == nil {
+		if _, err := l.agentProgram(ag.program); err == nil {
 			found = append(found, ag)
 		}
 	}

@@ -1,0 +1,74 @@
+package integrations
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// agentPlaces is where an agent's program is in the home directory when it is not on the PATH:
+// where its own installer puts it, and inside its extension for VS Code, Cursor and their
+// relatives (~/.vscode, ~/.vscode-server, ~/.cursor, …), which bring their own copy of it.
+var agentPlaces = map[string]struct {
+	installed []string
+	extension string // its directory, up to the version
+	program   string // in there
+}{
+	"claude": {[]string{".local/bin/claude", ".claude/local/claude"}, "anthropic.claude-code-", "resources/native-binary/claude"},
+	"codex":  {[]string{".local/bin/codex"}, "openai.chatgpt-", "bin/*/codex"},
+}
+
+// FindAgent finds the program of an agent, "claude" or "codex": the one on the PATH, else the
+// one its installer left in the home directory, else that of the newest extension of any
+// editor. An extension's directory goes with its next update, so the answer is for now only.
+func FindAgent(name, home string, onPath func(string) (string, error)) (string, error) {
+	found, err := onPath(name)
+	if err == nil {
+		return found, nil
+	}
+	places, known := agentPlaces[name]
+	if !known || home == "" {
+		return "", err
+	}
+	root := os.DirFS(home)
+	runs := func(file string) bool {
+		info, err := fs.Stat(root, file)
+		return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+	}
+	for _, file := range places.installed {
+		if runs(file) {
+			return filepath.Join(home, filepath.FromSlash(file)), nil
+		}
+	}
+	best, newest := "", []int(nil)
+	inside, _ := fs.Glob(root, path.Join(".*/extensions", places.extension+"*", places.program))
+	for _, file := range inside {
+		version := versionIn(strings.Split(file, "/")[2][len(places.extension):])
+		if runs(file) && (best == "" || slices.Compare(version, newest) > 0) {
+			best, newest = file, version
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("%w, and neither in the home directory nor in an editor's extensions", err)
+	}
+	return filepath.Join(home, filepath.FromSlash(best)), nil
+}
+
+// versionIn reads the numbers at the start of "2.1.348-linux-x64".
+func versionIn(text string) []int {
+	text, _, _ = strings.Cut(text, "-")
+	var out []int
+	for _, part := range strings.Split(text, ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			break
+		}
+		out = append(out, n)
+	}
+	return out
+}

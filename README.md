@@ -16,7 +16,7 @@ aipm serve                     # then open http://127.0.0.1:7717
 aipm install claude            # in another terminal: Claude Code reports to it from now on (or: codex)
 ```
 
-More in [Quick start](#quick-start).
+More in [Quick start](#quick-start). Agents on several machines, or AIPM on your phone? See [Secure access from other machines](#secure-access-from-other-machines).
 
 ![Home: open questions from the agents on top, every project below](assets/screenshots/home.png)
 
@@ -78,7 +78,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 |---|---|
 | ![Docs: concepts](assets/screenshots/docs-concepts.png) | ![Docs: API reference with one endpoint opened](assets/screenshots/docs-api.png) |
 
-**From other machines.** Started on an address other machines can reach, the server lets nobody in without your word. `aipm connect` on another machine shows a code; the same code appears in your open AIPM with a button to approve it. A new browser is let in the same way.
+**From other machines.** Started on an address other machines can reach, the server lets nobody in without your word. `aipm connect` on another machine shows a code; the same code appears in your open AIPM with a button to approve it. A new browser is let in the same way. How to set it up: [Secure access from other machines](#secure-access-from-other-machines).
 
 | A machine asks | Sign in | Who has access |
 |---|---|---|
@@ -124,6 +124,8 @@ aipm install codex             # same for Codex; trust the hooks once when Codex
 aipm install claude --print    # only write the files and show the commands
 claude --plugin-dir ~/.aipm/integrations/claude/aipm    # or try it in one session
 ```
+
+From version 0.2.0 on, Claude Code and Codex are also found when they are only an extension in VS Code or Cursor and there is no `claude` or `codex` command.
 
 From then on every new agent session keeps AIPM current on its own while it works in a project directory. You can also drive it by hand. Write a plan (`aipm plan` alone shows the format):
 
@@ -179,6 +181,336 @@ make open           # opens the UI
 ```
 
 `aipm help` lists all commands; in a copy of the repository, `make` lists all quick actions.
+
+## Secure access from other machines
+
+On its own machine AIPM asks nobody to sign in: `aipm serve` answers only there, on `127.0.0.1`. Most people want more: agents on a laptop, a build server and a rented machine that all report to one AIPM, and a phone to answer them from. For that the server runs in **remote mode**: every caller has to show who it is, and what they say to each other is encrypted on the way.
+
+There are no user names and no passwords, only two kinds of access:
+
+| | You | Agents |
+|---|---|---|
+| Who | Every browser you sign in | Every machine your agents work on |
+| How they get in | A link from the server, or the approval of a browser that is signed in already | `aipm connect` on that machine shows a code, you approve it in your browser |
+| What they hold | A session cookie, for 30 days | A token of their own, until you revoke it |
+| What they may do | Everything | Read all projects and report work. Never answer for you, change settings or let anybody in |
+
+In this chapter: [in five minutes](#in-five-minutes) · [five ways to reach the server](#five-ways-to-reach-the-server) · [your browsers](#sign-your-browsers-in) · [your machines](#connect-your-machines) · [scripts, CI and containers](#scripts-ci-and-containers) · [API and MCP](#the-api-and-mcp-with-a-token) · [take access back](#see-who-has-access-and-take-it-back) · [all settings](#all-settings) · [what protects it](#what-protects-it) · [when it does not work](#when-it-does-not-work)
+
+### In five minutes
+
+You need a server the other machines can reach, with `aipm` on it and nothing else, and a certificate for its name. (No certificate? [Other ways](#five-ways-to-reach-the-server) need none.)
+
+**1. On the server**, start AIPM with the certificate and the address people will use:
+
+```bash
+aipm serve --addr 0.0.0.0:7717 --tls-cert fullchain.pem --tls-key privkey.pem \
+  --public-url https://aipm.example.com:7717
+```
+
+**2. Sign your browser in.** In a second terminal on the server:
+
+```bash
+aipm login
+```
+
+```
+SIGN A BROWSER IN
+  Open this link in the browser you want to use AIPM in:
+
+  https://aipm.example.com:7717/#login=aipm_ask_…
+
+  It works once, until 11:34 (10 minutes). Whoever opens it acts as you, so keep it to yourself.
+```
+
+**3. On every machine your agents work on**, [install aipm](#quick-start) and connect it:
+
+```bash
+aipm connect aipm.example.com:7717
+```
+
+```
+ASKING TO BE LET IN
+  server   https://aipm.example.com:7717
+  as       laptop
+
+APPROVE IT IN AIPM
+  Open https://aipm.example.com:7717 in a browser that is signed in. A card there shows this code:
+
+      WDJB-MJHT
+
+  Approve only the card that shows this code.
+```
+
+**4. Compare the two codes and press Approve** in the browser:
+
+![A request from a machine, with its code](assets/screenshots/pairing.png)
+
+The machine receives its token, saves it, and offers to set up Claude Code and Codex. From then on every agent session there reports to your server:
+
+```
+✔ Connected to https://aipm.example.com:7717 as agent token laptop
+Saved in /home/dev/.aipm/remote.json. Every aipm command, hook and tool on this machine now reports there.
+
+SET UP YOUR AGENTS
+  Set up Claude Code to report here? [Y/n]
+```
+
+### Five ways to reach the server
+
+Pick the first one that fits. The rest of the chapter is the same for all of them.
+
+| You have | Use |
+|---|---|
+| Tailscale, WireGuard or another VPN between your machines | [A VPN](#a-vpn): no certificate needed |
+| A domain, and nginx, Caddy or the like on the server | [A reverse proxy](#a-reverse-proxy): the proxy does the encryption |
+| A domain and its certificate, no web server | [TLS in AIPM itself](#tls-in-aipm-itself) |
+| A network at home or in the office, no domain | [A certificate of your own](#a-certificate-of-your-own) |
+| Only SSH to the server | [An SSH tunnel](#an-ssh-tunnel): nothing is opened to the network |
+
+To keep the server running in the background, give the same settings to `aipm service install` instead of `aipm serve`.
+
+#### A VPN
+
+The VPN encrypts already, so plain HTTP is enough inside it. AIPM wants to hear that this is on purpose, with `--plain-http`:
+
+```bash
+# on the server, with its address in the VPN
+aipm serve --addr 100.64.0.7:7717 --plain-http --public-url http://100.64.0.7:7717
+
+# on the other machines: write http://, because without it aipm expects https
+aipm connect http://100.64.0.7:7717
+```
+
+Use the VPN address and not `0.0.0.0`: the server then does not answer on any other network it is in. Agents on the server's own machine still find it at `127.0.0.1`. Both commands warn that the traffic is in clear text; inside the VPN that is fine. Browsers offer notifications only on `https` addresses, so with this setup the alerts of the web UI stay off.
+
+#### A reverse proxy
+
+AIPM stays on `127.0.0.1` and the proxy on the same machine talks to the world:
+
+```bash
+aipm serve --auth --public-url https://aipm.example.com
+```
+
+**Never leave out `--auth` behind a proxy.** To AIPM every request from the proxy comes from its own machine, and without remote mode those are let in without a question. (`--public-url` turns remote mode on too; with both, a mistake in one does not open the door.)
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name aipm.example.com;
+    ssl_certificate     /etc/ssl/aipm/fullchain.pem;
+    ssl_certificate_key /etc/ssl/aipm/privkey.pem;
+
+    client_max_body_size 16m;                        # plans are uploaded in one piece
+
+    location / {
+        proxy_pass http://127.0.0.1:7717;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;                # AIPM compares it with the page's address
+        proxy_set_header X-Forwarded-Proto $scheme;      # so the cookie is sent over https only
+        proxy_set_header X-Forwarded-For $remote_addr;   # who asks, shown when you approve
+
+        proxy_buffering off;                         # live events and waiting agents
+        proxy_read_timeout 1h;                       # keep a request open for long
+        proxy_send_timeout 1h;
+    }
+}
+```
+
+Caddy gets the certificate by itself and sends the right headers without being told:
+
+```
+aipm.example.com {
+    reverse_proxy 127.0.0.1:7717
+}
+```
+
+AIPM needs an address of its own, such as `aipm.example.com`; it does not work under a path such as `example.com/aipm`. Keep the proxy on the same machine: AIPM believes what a proxy says about the caller only from there.
+
+#### TLS in AIPM itself
+
+```bash
+aipm serve --addr 0.0.0.0:7717 --tls-cert fullchain.pem --tls-key privkey.pem \
+  --public-url https://aipm.example.com:7717
+```
+
+Give the file with the whole chain (`fullchain.pem` with Let's Encrypt), or other machines may not trust it. The certificate is read once at the start, so restart AIPM after it was renewed. Agents on the server's own machine go on with `http://127.0.0.1:7717`: the same port answers plain HTTP to this machine, and to nobody else.
+
+#### A certificate of your own
+
+For a network without a domain, make a certificate that names the address the other machines use, by name, by number or both:
+
+```bash
+# on the server
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=aipm \
+  -addext "subjectAltName=DNS:aipm.home.example,IP:192.0.2.7" -keyout key.pem -out cert.pem
+aipm serve --addr 0.0.0.0:7717 --tls-cert cert.pem --tls-key key.pem --public-url https://192.0.2.7:7717
+
+# on every other machine, with a copy of cert.pem (never of key.pem)
+aipm connect 192.0.2.7:7717 --ca ~/aipm-cert.pem
+```
+
+`aipm connect` remembers where the certificate file is, so leave it there. Browsers do not know this certificate: each warns once, until you accept it or add `cert.pem` to the certificates the device trusts.
+
+#### An SSH tunnel
+
+Nothing is opened to the network; whoever can log in to the server with SSH can reach AIPM:
+
+```bash
+# on the server
+aipm serve --auth
+
+# on the other machine: the first command stays open
+ssh -N -L 7717:127.0.0.1:7717 you@server.example.com
+aipm connect http://127.0.0.1:7717
+```
+
+`http://127.0.0.1:7717` is then your AIPM in the browser of that machine too, and the link from `aipm login` works there as it is. If port 7717 is taken there, use another one on that side, for example `-L 7718:127.0.0.1:7717` and `aipm connect http://127.0.0.1:7718`, and put it into the sign-in link too.
+
+### Sign your browsers in
+
+**The first one** gets in with the link from `aipm login`, run on the server by the user AIPM runs as. If the server uses another port or data directory, the server prints the exact command when it starts, for example `AIPM_URL=http://127.0.0.1:8000 aipm login --data /srv/aipm`. Without `--public-url` the link has `127.0.0.1` in it: for another device, put the address you use there in its place.
+
+**Every other one**, your phone for example, needs nothing but its browser: open the address, press "Ask a browser that is signed in", and approve the code in a browser that is. The new browser is then you, with everything you can do, so AIPM marks the request "Full access" and asks twice.
+
+**Without another browser or a terminal on the server at hand**, the admin token does it, typed on the sign-in page. It is in the file `token` in the server's data directory (`aipm token` says where). Whoever has it is you, so treat it like a password and do not give it to agents.
+
+![Sign-in page](assets/screenshots/sign-in.png)
+
+### Connect your machines
+
+`aipm connect <address>` is needed once per machine and user. The address is the one you open AIPM at; `https` is meant unless you write `http://`.
+
+```bash
+aipm connect aipm.example.com                      # shows a code and waits up to ten minutes
+aipm connect aipm.example.com --name "build box"   # the name you see in AIPM; the host name otherwise
+aipm connect                                       # where is this machine connected, and does it work?
+aipm install claude                                # Claude Code on this machine reports there (or: codex)
+aipm disconnect                                    # forget the server and the token on this machine
+```
+
+All commands, hooks and tools of that user then use this connection by themselves. What was in an AIPM on that machine before stays there and is not moved; register its projects on the new server with `aipm project --new` in each directory.
+
+Agents can run `aipm connect` too: they show you the code, and you approve it. Agents on the server's own machine need nothing of this: the server keeps a token for them.
+
+### Scripts, CI and containers
+
+Where nobody can compare a code, make a token by hand, on the server or on the Agent tokens page of the web UI. Its value is shown once:
+
+```bash
+aipm token add "nightly build"
+```
+
+```bash
+# saved on that machine, like after a pairing
+aipm connect aipm.example.com --token aipm_…
+printf '%s\n' "$AIPM_TOKEN" | aipm connect aipm.example.com     # the same, without the token in the process list
+
+# or nothing saved: two variables are enough for every command
+export AIPM_URL=https://aipm.example.com AIPM_TOKEN=aipm_…
+aipm item M2/P1 done -m "deployed to staging"
+```
+
+`AIPM_URL` and `AIPM_TOKEN` win over a saved connection. `AIPM_CA` names the certificate file for a [certificate of your own](#a-certificate-of-your-own).
+
+In a script that a shell reads from standard input (`curl … | bash`), write `aipm connect <address> </dev/null`: the command looks for a token there and would otherwise take the next line of your script.
+
+### The API and MCP with a token
+
+Every request carries the token in the `Authorization` header:
+
+```bash
+export AIPM_URL=https://aipm.example.com AIPM_TOKEN=aipm_…
+
+curl -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/me          # who am I?
+# {"auth_required":true,"name":"nightly build","role":"agent"}
+curl -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/projects
+curl -N -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/events/stream   # live events
+```
+
+The whole API is described at `/api/docs` on your server.
+
+An agent that cannot have the `aipm` command can use the tools over HTTP:
+
+```bash
+claude mcp add --transport http aipm https://aipm.example.com/mcp --header "Authorization: Bearer aipm_…"
+codex mcp add aipm --url https://aipm.example.com/mcp --bearer-token-env-var AIPM_TOKEN
+```
+
+Prefer `aipm connect` and `aipm install` where you can. Over HTTP alone there are no hooks, so your answer reaches the agent only when it looks for it, and the agent has to name its project in every call because the server cannot see its directory.
+
+### See who has access, and take it back
+
+The Agent tokens page ("Tokens" in the header) lists every machine and every signed-in browser, with the address it came from:
+
+![Agent tokens and signed-in browsers](assets/screenshots/tokens.png)
+
+| What happened | What to do |
+|---|---|
+| A machine is gone, sold or not trusted any more | Revoke its token on that page, or on the server: `aipm token list`, then `aipm token revoke tok_…` |
+| A browser or phone is lost | "Sign out" beside it, on the same page |
+| You do not know who has what, or the admin token got out | Delete the file `token` in the server's data directory and restart AIPM. It makes a new admin token, and every browser has to sign in again. Agent tokens stay valid; revoke those you do not know |
+
+All of it works at once, also for connections that are open at that moment.
+
+### All settings
+
+For the server, `aipm serve` and `aipm service install`:
+
+| Flag | Meaning |
+|---|---|
+| `--addr HOST:PORT` | Where to listen, `127.0.0.1:7717` by default. Any address other machines can reach turns remote mode on (also `AIPM_ADDR`) |
+| `--tls-cert FILE --tls-key FILE` | Encrypt with this certificate. Turns remote mode on |
+| `--plain-http` | Allow an address other machines can reach without a certificate. Only inside a VPN or behind a proxy that encrypts |
+| `--auth` | Remote mode on `127.0.0.1` too: for a reverse proxy or an SSH tunnel |
+| `--public-url URL` | The address people use, without a path. Sign-in links are made with it, and browsers can ask to be let in only there. Turns remote mode on (also `AIPM_PUBLIC_URL`) |
+
+For every other machine:
+
+| Variable | Meaning |
+|---|---|
+| `AIPM_URL` | The server to use, instead of the saved one |
+| `AIPM_TOKEN` | The token to use, instead of the saved one |
+| `AIPM_CA` | A certificate file to trust, instead of the saved one |
+| `AIPM_HOME` | Another directory than `~/.aipm`, for a second connection of the same user |
+
+And the files, all in `~/.aipm` and readable by their owner only:
+
+| File | Where | What it is |
+|---|---|---|
+| `token` | server | The admin token. Whoever has it is you |
+| `agent-token` | server | The token of the agents on the server's own machine |
+| `remote.json` | other machines | The server's address, this machine's token and the certificate file |
+
+### What protects it
+
+- **No access without your word.** A request lasts ten minutes, gives its access once, and is forgotten when the server restarts. Knowing the code helps nobody: the access goes only to the machine or browser that asked. One address can ask 20 times in ten minutes, all together 60 times.
+- **Approve only a code you see on a screen in front of you.** No agent needs you to let a browser in. If an agent, a message or a web page asks for that, refuse.
+- **An agent never becomes you.** Its token cannot answer questions, send notes, line up instructions, delete projects or let others in, whatever it claims to be.
+- **Tokens do not travel where they should not.** Without a certificate the server refuses to start on an address others can reach, unless you say `--plain-http`. A saved token is sent only to the server it was saved for, and never along a redirect.
+- **Little to steal on the server.** Agent tokens and browser sessions are stored as hashes. The cookie cannot be read by scripts, is never sent along from other websites, and over `https` goes over `https` only.
+- **Web pages cannot use your browser against you.** Requests from pages of other origins are refused, and no page can show AIPM in a frame to trick you into pressing Approve.
+- **Everything is written down.** The [audit log](#audit-log) has every request, also refused ones, with the address it came from and the name of the token. Tokens, sign-in links and cookies are never in it.
+
+### When it does not work
+
+| You see | What it means |
+|---|---|
+| `… can be reached from other machines, so tokens must not travel in clear text` | The server wants `--tls-cert` and `--tls-key`, or `--plain-http` if a VPN or a proxy encrypts |
+| `… speaks plain HTTP, so what is sent there can be read on the way` | The server has no TLS. In a VPN, write the address with `http://` |
+| `this machine does not trust the certificate of …` | A certificate of your own: copy it over and add `--ca cert.pem`. With a bought or Let's Encrypt one: give the server the file with the whole chain |
+| `the certificate of … does not name this address` | Connect by a name that is in the certificate, or make one with the right `subjectAltName` |
+| `Cannot reach … from this machine` | Wrong address, a firewall, the server listens on `127.0.0.1` only, or the VPN is off |
+| `… answers, but it is not an AIPM server` | Another program answers there; look at the port, or at `server_name` in the proxy |
+| `this AIPM server asks for credentials` (HTTP 401) | This machine is not connected yet, or its token was revoked: `aipm connect <address>` |
+| `requests from other origins are refused` (HTTP 403) | The proxy does not pass the `Host` header on |
+| `open AIPM at … to sign in there` | You opened another address than the one in `--public-url` |
+| The page says "reconnecting" all the time | The proxy holds answers back or cuts them off: switch its buffering off and its timeouts up |
+| `the code has run out …` or `The server no longer knows this request` | Ten minutes are over, or the server was restarted. Run the command again |
+| `Claude Code was not found on this machine` | It is neither on the `PATH` nor in `~/.local/bin` nor an extension of VS Code or Cursor. Version 0.1.0 looked only on the `PATH` |
 
 ## Concepts
 
@@ -336,54 +668,10 @@ What is sent is only what is in the box when you press the button, and it become
 
 Agents identify their session with the `X-AIPM-Session` header (`<agent>:<native id>`, for example `claude:3f2a9c1e-5b7d`); the CLI and the MCP server set it from the agent's environment. The header names a session and nothing else: it never makes a caller the human, and a value that is not a session id (`human`, `system`, something that reads like a command-line flag) is refused with an error that says what a session id looks like.
 
-## Using it from other machines
-
-By default the server only answers on its own machine and asks nobody for credentials. To let agents on other machines report to it, or to open the UI from your phone, start it on an address they can reach. From then on it asks **every** caller for credentials.
-
-```bash
-# on the server
-aipm serve --addr 0.0.0.0:7717 --tls-cert cert.pem --tls-key key.pem
-aipm login                                  # prints a link that signs your first browser in, once
-
-# on every machine agents work on, once
-aipm connect aipm.example.com:7717
-```
-
-For a network of your own, a certificate you make yourself is enough. It has to name the address the other machines use, and they get a copy of `cert.pem`:
-
-```bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=aipm \
-  -addext "subjectAltName=DNS:aipm.example.com,IP:192.0.2.7" -keyout key.pem -out cert.pem
-aipm connect aipm.example.com:7717 --ca cert.pem
-```
-
-`aipm connect` shows a code such as `WDJB-MJHT` and waits. AIPM, open in a browser that is signed in, shows who asks, from which address, and the code. Compare the two codes and press Approve: the machine receives a token of its own, saves it, and offers to set up Claude Code and Codex. The other machine needs an `aipm` that knows pairing too; with an older one, use a token (below).
-
-A new browser works the same way: open the address, press "Ask a browser that is signed in", and approve the code in the other browser. That browser is then you, with everything you can do, so AIPM marks such a request as full access and asks twice.
-
-| Who | Gets in with |
-|---|---|
-| You, in the browser | A link from `aipm login` on the server, the approval of a browser that is already signed in, or the admin token typed on the sign-in page (it is in the file `token` in the server's data directory; `aipm token` says where). The browser then holds a session cookie, not the token. Sign out in the header; the Agent tokens page lists every signed-in browser and signs any of them out. |
-| Agents on another machine | An agent token of that machine, which `aipm connect <address>` receives when you approve it. For scripts and machines nobody sits at, make one with `aipm token add <name>` or on the Agent tokens page (header, or Cmd+K) and pass it: `aipm connect <address> --token aipm_…`. `aipm connect` saves the server's address and the token; every command, hook and tool on that machine then uses them. In a script that a shell reads from standard input (`curl … \| bash`), write `aipm connect <address> </dev/null`: it looks for a token there and would take the next line of the script. |
-| Agents on the server's own machine | Nothing to set up: the server keeps a token for them in its data directory. With TLS on, the same port also answers plain HTTP to this machine only, so they keep `http://127.0.0.1:7717`; with `--addr` set to one specific address, the server also listens on `127.0.0.1` for them. |
-
-- An agent token never makes its holder the human: it cannot answer, send notes or change settings.
-- Asking opens nothing. A request lasts ten minutes, gives its access once, and is forgotten when the server restarts. Seeing or guessing the code does not help anyone: the access goes only to the machine or browser that asked. One address can make 20 requests in ten minutes, everybody together 60.
-- **Approve only a code you see on a screen in front of you.** No agent needs you to approve a browser; if an agent, a message or a web page asks for that, refuse.
-- Tokens are stored as hashes. A value is shown once; revoke a token on the tokens page or with `aipm token revoke <id>`.
-- Revoking a token or signing out takes effect at once, also for a live event stream that is already open: the server closes it instead of sending it one more event.
-- A browser stays signed in only as long as the admin token it signed in with. To sign every browser out (a lost phone, a leaked token), delete `token` from the server's data directory and restart the server: it makes a new admin token, and only that one signs in.
-- A saved token is only ever sent to the server it was saved for.
-- An address other machines can reach needs TLS: give `--tls-cert` and `--tls-key`, or pass `--plain-http` on purpose when TLS is added in front (a reverse proxy) or the network is private (a VPN, an SSH tunnel). For a self-signed certificate, clients trust it with `aipm connect … --ca cert.pem` (or `AIPM_CA`).
-- `--auth` asks for credentials on a local address too. **It is needed behind a reverse proxy on the same machine**: without it, every caller looks local to the server and is let in.
-- Behind a proxy, also give `--public-url https://aipm.example.com` (or `AIPM_PUBLIC_URL`), the address people use: a host with a port if it needs one, no path, because AIPM only works at the root of an address. `aipm login` then prints links that work from other devices, and browsers can ask to be let in only on that address. The proxy must pass `Host`, `X-Forwarded-Proto` and `X-Forwarded-For` (set to the caller's address, not appended to what the caller sent), and must not buffer answers or cut them off early: the live stream stays open.
-- With `--tls-cert`, the port tells TLS from plain HTTP by the first byte. Plain HTTP is answered only on connections from this machine, and still needs credentials (the local agent token); from anywhere else it gets 400. Nothing in clear text leaves the machine.
-
 ## Safety
 
 - Without remote mode the server listens on `127.0.0.1` only. It refuses requests with a foreign `Host` or `Origin`, so a web page cannot drive it.
-- In remote mode every API and MCP request needs credentials (see above); looking like the web UI is not enough.
-- In remote mode no web page can show AIPM inside a frame, so nobody can trick you into pressing Approve.
+- In remote mode every API and MCP request needs credentials; looking like the web UI is not enough. See [What protects it](#what-protects-it).
 - Letting machines and browsers in, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
 - Text supplied by agents is rendered sanitized.
 - The plugin tells every agent by default to keep personal data and credentials out of what it sends, and to say where a secret is kept instead. That is an instruction, not a filter: AIPM does not search what arrives.
@@ -437,7 +725,7 @@ make screenshots   # retake the pictures in this README from a demo server
 
 ### Contributing
 
-Issues and pull requests are welcome. AIPM is developed in a private repository and published here one version at a time, so this repository has one commit per release. A change you propose is taken over by hand and comes out with the next version.
+Issues and pull requests are welcome. AIPM is developed in a private repository; its public part is copied here after every change, and versions are tagged. A change you propose is therefore taken over by hand and comes back with one of the next commits.
 
 What every change needs:
 
@@ -446,7 +734,7 @@ What every change needs:
 - **A phone.** Every screen works at 360 to 430 px wide without sideways scrolling, with tap targets of at least 44 px.
 - **Names before codes.** People read "Billing webhooks (M20)", never only "M20".
 - **Only the human's words go into agent sessions.** What agents write is shown, never passed on as an instruction.
-- **One binary.** Nothing is needed at run time besides `aipm`. The built web UI in `internal/webui/dist` is renewed with every release; leave it out of a pull request.
+- **One binary.** Nothing is needed at run time besides `aipm`. The built web UI in `internal/webui/dist` is renewed with every copy; leave it out of a pull request.
 
 ## Status
 

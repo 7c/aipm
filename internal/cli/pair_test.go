@@ -1152,6 +1152,30 @@ func TestSettingUpTheAgents(t *testing.T) {
 	}
 }
 
+// On a machine where Claude Code is only the extension of an editor, it is offered all the same.
+func TestConnectOffersAnAgentInsideAnEditor(t *testing.T) {
+	f := newRemoteFixture(t)
+	claude := filepath.Join(f.home, ".cursor-server/extensions/anthropic.claude-code-2.1.258-linux-x64/resources/native-binary/claude")
+	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := f.machine("connect", f.url)
+	stdin := strings.NewReader("\n")
+	m.e.Stdin, m.e.IsTerminal = stdin, func(any) bool { return true }
+	m.e.ForgetTyped = func(any) {}
+	m.e.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	m.start()
+	f.approve()
+	m.ends(0)
+	m.says("Set up Claude Code to report here?")
+	if calls := strings.Join(m.runner.calls, "\n"); !strings.Contains(calls, claude+" plugin install ") {
+		t.Errorf("ran: %s\n%s", calls, m.out)
+	}
+}
+
 // A key pressed while the machine waited for the human is no answer to a question that was not
 // on the screen yet.
 func TestWhatWasTypedWhileWaitingIsNoAnswer(t *testing.T) {
