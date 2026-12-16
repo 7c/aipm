@@ -1,0 +1,88 @@
+import type { CatchupProject, Decision, DecisionOption, RoundStop } from "../api/client";
+import { fmtDuration } from "./time";
+
+/** What a key press or a swipe asks for at one stop of the rounds. */
+export type RoundAction =
+  | { type: "choose"; option: string }
+  | { type: "note" }
+  | { type: "snooze" }
+  | { type: "skip" }
+  | { type: "back" }
+  | { type: "undo" }
+  | { type: "leave" };
+
+export function recommendedOption(decision: Decision | undefined): DecisionOption | undefined {
+  return decision?.options.find((o) => o.recommended);
+}
+
+/**
+ * One key, one action. Numbers choose an option, Enter takes the agent's recommendation.
+ * Keys that mean nothing at this stop return null, so a slip of the finger does nothing.
+ */
+export function keyAction(key: string, stop: RoundStop): RoundAction | null {
+  const decision = stop.kind === "question" ? stop.decision : undefined;
+  if (/^[1-9]$/.test(key)) {
+    const option = decision?.options[Number(key) - 1];
+    return option ? { type: "choose", option: option.key } : null;
+  }
+  switch (key.length === 1 ? key.toLowerCase() : key) {
+    case "Enter": {
+      const option = recommendedOption(decision);
+      return option ? { type: "choose", option: option.key } : null;
+    }
+    case "n":
+      return decision && !decision.allow_text ? null : { type: "note" };
+    case "s":
+      return decision ? { type: "snooze" } : null;
+    case "ArrowRight":
+      return { type: "skip" };
+    case "ArrowLeft":
+      return { type: "back" };
+    case "z":
+      return { type: "undo" };
+    case "Escape":
+      return { type: "leave" };
+  }
+  return null;
+}
+
+/** How far a finger must travel sideways before a swipe counts. */
+export const SWIPE_DISTANCE = 80;
+
+/** On a phone: right takes the agent's recommendation, left skips for now. */
+export function swipeAction(dx: number, stop: RoundStop): RoundAction | null {
+  if (dx <= -SWIPE_DISTANCE) return { type: "skip" };
+  if (dx >= SWIPE_DISTANCE) {
+    const option = recommendedOption(stop.kind === "question" ? stop.decision : undefined);
+    return option ? { type: "choose", option: option.key } : null;
+  }
+  return null;
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function listed(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** What happened in one project since the human last looked, as short phrases. */
+export function catchupParts(p: CatchupProject): string[] {
+  const parts: string[] = [];
+  if (p.modules_done.length > 0) parts.push(`Finished ${listed(p.modules_done.map((m) => `${m.title} (${m.path})`))}`);
+  if (p.phases_done > 0) parts.push(`${plural(p.phases_done, "phase")} done`);
+  if (p.worked_seconds >= 60) parts.push(`worked ${fmtDuration(p.worked_seconds)}`);
+  if (p.waited_seconds >= 60) parts.push(`waited on you ${fmtDuration(p.waited_seconds)}`);
+  if (p.questions_asked > 0) {
+    // Not open any more is answered or withdrawn; the count does not say which.
+    const open = p.questions_open > 0 ? `${p.questions_open} still open` : "none still open";
+    parts.push(`asked ${plural(p.questions_asked, "question")}, ${open}`);
+  }
+  if (p.auto_answered.length > 0) {
+    parts.push(`your standing answer took ${listed(p.auto_answered.map((a) => `${a.answer} for ${a.question} (${a.code})`))}`);
+  }
+  if (parts.length === 0) parts.push(plural(p.events, "update"));
+  return parts;
+}

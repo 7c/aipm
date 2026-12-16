@@ -1,0 +1,318 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import type { Overview } from "../api/client";
+import { askConfirm } from "../components/kit";
+import { routes } from "../router";
+import { makeDecision, makeProject, makeSession } from "../test/fixtures";
+import { mockApi, newQueryClient } from "../test/harness";
+
+const working = makeSession({ id: "claude:aa110000", native_id: "aa110000", state: "working" });
+const listening = makeSession({ id: "codex:0199a213", agent: "codex", native_id: "0199a213", state: "idle", listening: true });
+const stuck = makeSession({
+  id: "claude:77aa0000",
+  native_id: "77aa0000",
+  project_id: null,
+  project_handle: null,
+  cwd: "/tmp/scratch",
+  state: "attention",
+  attention_reason: "permission to run npm install",
+});
+
+const overview: Overview = {
+  projects: [
+    makeProject({ id: "p4", handle: "0x0d2", name: "docs-site", attention: "done", now: null, sessions: [] }),
+    makeProject({ id: "p3", handle: "0x7aa", name: "search", attention: "working", sessions: [working] }),
+    makeProject({
+      id: "p1",
+      handle: "0x995",
+      name: "payments-api",
+      attention: "needs_you",
+      open_decisions: 1,
+      waiting_since: "2026-11-19T10:00:00Z",
+      sessions: [listening],
+    }),
+    makeProject({ id: "p5", handle: "0xb41", name: "mobile-app", attention: "empty", now: null, active_plan: null, sessions: [] }),
+  ],
+  decisions: [
+    makeDecision({ id: "d2", code: "D2", project_handle: "0x3c1", project_name: "infra-remote", question: "Postgres 16 or 17?", options: [] }),
+    makeDecision(),
+  ],
+  untracked_sessions: [stuck],
+  last_seq: 12,
+};
+
+function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = {}) {
+  const calls = mockApi({ "GET /api/v1/overview": { json: data }, ...extra });
+  const router = createMemoryRouter(routes, { initialEntries: ["/"] });
+  render(
+    <QueryClientProvider client={newQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { calls, router, user: userEvent.setup() };
+}
+
+describe("home", () => {
+  it("lists open decisions in the server's order, each naming its project", async () => {
+    open();
+    const strip = await screen.findByTestId("needs-you");
+    const cards = within(strip).getAllByTestId(/^decision-/);
+    expect(cards.map((c) => `${c.getAttribute("data-project")}/${c.getAttribute("data-testid")}`)).toEqual([
+      "0x3c1/decision-D2",
+      "0x995/decision-D4",
+    ]);
+    expect(within(cards[0]!).getByTestId("dc-project").textContent).toBe("infra-remote0x3c1");
+  });
+
+  it("counts an agent stuck at a terminal prompt among what needs you", async () => {
+    open();
+    const strip = await screen.findByTestId("needs-you");
+    expect(strip.getAttribute("data-count")).toBe("3");
+    const wait = within(strip).getByTestId("terminal-wait");
+    expect(wait.textContent).toContain("Claude is waiting for you in its terminal");
+    expect(wait.textContent).toContain("permission to run npm install");
+  });
+
+  it("orders project cards by who needs you, and shows each one's state", async () => {
+    open();
+    const projects = await screen.findByTestId("projects");
+    const cards = within(projects).getAllByTestId(/^project-/);
+    expect(cards.map((c) => c.getAttribute("data-testid"))).toEqual([
+      "project-0x995",
+      "project-0x7aa",
+      "project-0xb41",
+      "project-0x0d2",
+    ]);
+    const first = cards[0]!;
+    expect(first.getAttribute("href")).toBe("/p/0x995");
+    expect(within(first).getByTestId("attention-pill").textContent).toBe("needs you");
+    expect(within(first).getByTestId("now-line").textContent).toBe("Now: Webhook handlers (M6) › Retry logic (P2)");
+    expect(within(first).getByTestId("progress-bar").getAttribute("data-done")).toBe("5");
+    expect(within(first).getByTestId("open-decisions-line").textContent).toMatch(/^1 decision waiting on you for /);
+    expect(first.textContent).toContain("Stripe migration");
+    expect(first.textContent).toContain("PL1");
+  });
+
+  it("shows each session's agent, state and whether it is listening", async () => {
+    open();
+    const card = await screen.findByTestId("project-0x995");
+    const chip = within(card).getByTestId("session-chip");
+    expect(chip.getAttribute("data-state")).toBe("idle");
+    expect(chip.getAttribute("data-listening")).toBe("true");
+    expect(chip.textContent).toContain("Codex");
+    expect(chip.textContent).toContain("listening");
+    expect(within(screen.getByTestId("project-0x7aa")).getByTestId("session-chip").getAttribute("data-listening")).toBe("false");
+  });
+
+  it("lists untracked sessions with their directory", async () => {
+    open();
+    const untracked = await screen.findByTestId("untracked-sessions");
+    expect(untracked.textContent).toContain("/tmp/scratch");
+    expect(within(untracked).getByTestId("session-chip").getAttribute("data-state")).toBe("attention");
+  });
+
+  it("puts the number of open decisions in the tab title and the header", async () => {
+    open();
+    await screen.findByTestId("needs-you");
+    await waitFor(() => expect(document.title).toBe("(2) AIPM"));
+    expect(screen.getByTestId("needs-you-count").textContent).toBe("2need you");
+    expect(screen.getByTestId("live-indicator").getAttribute("data-state")).toBe("connecting");
+  });
+
+  it("answers a decision in place", async () => {
+    const { user, calls } = open(overview, {
+      "POST /api/v1/decisions/d2/answer": { json: makeDecision({ id: "d2", code: "D2", status: "answered" }) },
+    });
+    const card = within(await screen.findByTestId("needs-you")).getByTestId("decision-D2");
+    await user.type(within(card).getByTestId("answer-text"), "17");
+    await user.click(within(card).getByTestId("answer-submit"));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ text: "17" }));
+    expect(calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/decisions/d2/answer");
+  });
+
+  it("shows on a project's card how many instructions are lined up next", async () => {
+    open({
+      ...overview,
+      projects: [makeProject({ id: "p3", handle: "0x7aa", name: "search", up_next: 3 }), makeProject({ id: "p4", handle: "0x0d2", name: "docs-site" })],
+    });
+    const card = await screen.findByTestId("project-0x7aa");
+    expect(within(card).getByTestId("card-up-next").textContent).toBe("3 lined up next");
+    expect(within(screen.getByTestId("project-0x0d2")).queryByTestId("card-up-next")).toBeNull();
+  });
+
+  it("says all clear and explains how projects appear when there is nothing yet", async () => {
+    open({ projects: [], decisions: [], untracked_sessions: [], last_seq: 0 });
+    expect((await screen.findByTestId("needs-you-empty")).textContent).toContain("All clear.");
+    expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
+    expect(screen.getByTestId("empty-state").textContent).toContain("aipm install claude");
+    expect(screen.queryByTestId("untracked-sessions")).toBeNull();
+    await waitFor(() => expect(document.title).toBe("AIPM"));
+    expect(screen.queryByTestId("needs-you-count")).toBeNull();
+  });
+
+  it("says the server cannot be reached", async () => {
+    open(overview, { "GET /api/v1/overview": { status: 500, json: { error: { code: "boom", message: "Database is locked." } } } });
+    expect((await screen.findByTestId("error-note")).textContent).toBe("Database is locked.");
+  });
+
+  it("goes to the send-off from the Heading out button and the key L", async () => {
+    const { router, user } = open();
+    await user.click(await screen.findByTestId("heading-out"));
+    expect(router.state.location.pathname).toBe("/sendoff");
+    await router.navigate("/");
+    await screen.findByTestId("needs-you");
+    await user.keyboard("l");
+    expect(router.state.location.pathname).toBe("/sendoff");
+  });
+
+  it("does not leave for the send-off when L is typed into a field", async () => {
+    const { router, user } = open();
+    await screen.findByTestId("needs-you");
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.focus();
+    await user.keyboard("l");
+    field.remove();
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("leaves for nothing while a question is open on top of the page", async () => {
+    const { router } = open();
+    await screen.findByTestId("needs-you");
+    void askConfirm({ title: "Really?", description: "", confirmLabel: "Yes" });
+    await screen.findByTestId("confirm-dialog");
+    fireEvent.keyDown(screen.getByTestId("confirm-dialog"), { key: "l" });
+    fireEvent.keyDown(screen.getByTestId("confirm-dialog"), { key: "r" });
+    expect(router.state.location.pathname).toBe("/");
+    fireEvent.click(screen.getByTestId("confirm-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("confirm-dialog")).toBeNull());
+    fireEvent.keyDown(document.body, { key: "l" });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sendoff"));
+  });
+
+  it("opens the palette from the header", async () => {
+    const { user } = open();
+    await screen.findByTestId("needs-you");
+    expect(screen.queryByTestId("palette")).toBeNull();
+    await user.click(screen.getByTestId("palette-open"));
+    expect(await screen.findByTestId("palette-input")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByTestId("palette-result").length).toBeGreaterThan(0));
+  });
+});
+
+describe("themes and stacks on the home screen", () => {
+  const themed: Overview = {
+    ...overview,
+    projects: overview.projects.map((p) =>
+      p.handle === "0x995" ? { ...p, theme: "berry", stacks: ["go", "react"] } : p,
+    ),
+  };
+
+  function openThemed(route = "/", settingsTheme = "ocean") {
+    const calls = mockApi({
+      "GET /api/v1/overview": { json: themed },
+      "GET /api/v1/settings": { json: { theme: settingsTheme, themes: ["sunny", "ocean", "forest", "berry", "tangerine", "grape", "slate"] } },
+      "PATCH /api/v1/settings": (call) => ({ json: { theme: (call.body as { theme: string }).theme, themes: [] } }),
+      "GET /api/v1/projects/0x995": { status: 404, json: { error: { code: "not_found", message: "no" } } },
+      "GET /api/v1/events": { json: [] },
+    });
+    const router = createMemoryRouter(routes, { initialEntries: [route] });
+    render(
+      <QueryClientProvider client={newQueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return { calls, router, user: userEvent.setup() };
+  }
+
+  it("shows what a project is built with", async () => {
+    openThemed();
+    const card = await screen.findByTestId("project-0x995");
+    expect(within(card).getAllByTestId("stack-chip").map((c) => c.textContent)).toEqual(["go", "react"]);
+    expect(within(await screen.findByTestId("project-0x7aa")).queryByTestId("stack-chip")).toBeNull();
+  });
+
+  it("colours a project's card and its questions in the project's own theme", async () => {
+    openThemed();
+    const card = await screen.findByTestId("project-0x995");
+    expect(card.getAttribute("data-theme-name")).toBe("berry");
+    expect(card.style.getPropertyValue("--primary")).toContain("#a61b5e");
+    // Its question in "Needs you" carries the same colours, so it is recognised at a glance.
+    const question = screen.getByTestId("decision-D4");
+    expect(question.getAttribute("data-theme-name")).toBe("berry");
+    expect(question.style.getPropertyValue("--bg")).toContain("#fde8f2");
+    // A project without a theme of its own just uses the global one.
+    const plain = screen.getByTestId("project-0x7aa");
+    expect(plain.getAttribute("data-theme-name")).toBeNull();
+    expect(plain.style.getPropertyValue("--primary")).toBe("");
+  });
+
+  it("puts the global theme on the page and lets the human change it", async () => {
+    const { user, calls } = openThemed();
+    await waitFor(() => expect(document.documentElement.dataset.palette).toBe("ocean"));
+    expect(document.documentElement.style.getPropertyValue("--bg")).toContain("#e3f3fb");
+
+    await user.click(await screen.findByTestId("colour-theme"));
+    await user.click(await screen.findByTestId("colour-theme-option-forest"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && c.path === "/api/v1/settings")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ theme: "forest" });
+    await waitFor(() => expect(document.documentElement.dataset.palette).toBe("forest"));
+  });
+
+  it("remembers the colours so the next page load paints them at once", async () => {
+    openThemed();
+    await waitFor(() => expect(localStorage.getItem("aipm.colours")).toContain("ocean"));
+    const cache = JSON.parse(localStorage.getItem("aipm.colours")!);
+    expect(cache.global.name).toBe("ocean");
+    expect(cache.projects["0x995"].name).toBe("berry");
+    expect(cache.projects["0x995"].vars["--bg"]).toContain("light-dark(");
+  });
+});
+
+describe("filtering projects by stack", () => {
+  const tagged: Overview = {
+    ...overview,
+    projects: overview.projects.map((p) => {
+      if (p.handle === "0x995") return { ...p, stacks: ["go", "react"] };
+      if (p.handle === "0x7aa") return { ...p, stacks: ["rust"] };
+      if (p.handle === "0x0d2") return { ...p, stacks: ["react"] };
+      return p;
+    }),
+  };
+  const shown = () => screen.getAllByTestId(/^project-0x/).map((c) => c.getAttribute("data-testid"));
+
+  it("offers the stacks in use, most used first, with how many projects each has", async () => {
+    open(tagged);
+    const bar = await screen.findByTestId("stack-filter");
+    const text = (key: string) => within(bar).getByTestId(`stack-filter-${key}`).textContent;
+    expect(within(bar).getAllByTestId(/^stack-filter-/).map((b) => b.getAttribute("data-testid"))).toEqual([
+      "stack-filter-all",
+      "stack-filter-react",
+      "stack-filter-go",
+      "stack-filter-rust",
+    ]);
+    expect(text("all")).toBe("All4");
+    expect(text("react")).toBe("react2");
+    expect(text("rust")).toBe("rust1");
+  });
+
+  it("shows only the projects built with the chosen stack, and the link remembers it", async () => {
+    const { user, router } = open(tagged);
+    await user.click(await screen.findByTestId("stack-filter-react"));
+    await waitFor(() => expect(shown().sort()).toEqual(["project-0x0d2", "project-0x995"]));
+    expect(router.state.location.search).toBe("?stack=react");
+    expect(screen.getByTestId("stack-filter-react").getAttribute("data-active")).toBe("true");
+    await user.click(screen.getByTestId("stack-filter-all"));
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("is not shown when no project has stack tags", async () => {
+    open();
+    await screen.findByTestId("projects");
+    expect(screen.queryByTestId("stack-filter")).toBeNull();
+  });
+});

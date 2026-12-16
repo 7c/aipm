@@ -1,0 +1,437 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import type { Decision, Item, Plan } from "../api/client";
+import { DecisionCard } from "../components/DecisionCard";
+import { Chevron } from "../components/kit";
+import { Button, Code, Empty, Panel, Pill, ProgressBar, Titled } from "../components/ui";
+import { cx } from "../lib/cx";
+import { ancestorPaths, childProgress, decisionsByItem, flatten, hasLiveWork, isHere } from "../lib/items";
+import { isWaiting, ITEM_STATUS, PLAN_STATUS } from "../lib/status";
+import {
+  filterCounts,
+  filterItems,
+  filterLabel,
+  parseStatusFilter,
+  STATUS_FILTERS,
+  type FilteredItem,
+  type StatusFilter,
+} from "../lib/statusFilter";
+import { LiveDuration } from "../lib/time";
+import { PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
+
+/*
+ * One row is a grid. On a phone the title takes the full width and the status pill and both
+ * timers sit on a second line; from 768px up they are columns beside the title.
+ */
+const GRID =
+  "grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 md:grid-cols-[minmax(0,1fr)_9.5rem_4.5rem_6.5rem] md:items-start";
+const INDENT = "pl-[calc(var(--depth)*14px)] md:pl-[calc(var(--depth)*22px)]";
+
+interface TreeState {
+  filtered: boolean;
+  highlight: string | null;
+  gates: Map<string, Decision[]>;
+  planCode: string;
+  isOpen: (item: Item) => boolean;
+  setOpen: (item: Item, open: boolean) => void;
+}
+
+function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const meta = ITEM_STATUS[item.status];
+  const here = isHere(item);
+  const highlighted = tree.highlight === item.path;
+  const gates = tree.gates.get(item.id) ?? [];
+  const running = item.status === "in_progress";
+  const waiting = isWaiting(item.status);
+
+  useEffect(() => {
+    if (highlighted) ref.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [highlighted]);
+
+  return (
+    <div
+      ref={ref}
+      id={`item-${item.path}`}
+      data-testid={`item-${item.path}`}
+      data-status={item.status}
+      data-depth={item.depth}
+      data-here={here ? "true" : undefined}
+      data-highlighted={highlighted ? "true" : undefined}
+      data-context={(item as FilteredItem).context ? "true" : undefined}
+      style={{ "--depth": Math.max(0, item.depth - 1) } as CSSProperties}
+      className={cx(
+        "border-t-2 border-dashed border-line",
+        here && "bg-info-soft",
+        (item as FilteredItem).context && "opacity-75",
+        highlighted && "flash outline-3 -outline-offset-3 outline-accent",
+      )}
+    >
+      <div className={cx(GRID, "px-3 py-2")}>
+        <div className={cx("col-span-3 min-w-0 md:col-span-1", INDENT)}>
+          {title}
+          {item.summary && <p className="mt-0.5 pl-6 text-xs text-muted">{item.summary}</p>}
+          {item.note && (
+            <p className="mt-0.5 pl-6 text-xs text-muted" data-testid="row-note">
+              <span className="font-medium text-fg">Latest note:</span> {item.note}
+            </p>
+          )}
+        </div>
+        <div className={cx("md:pt-0.5 md:pl-0", "max-md:pl-[calc(var(--depth)*14px+1.5rem)]")}>
+          <Pill tone={meta.tone} pulse={meta.pulse} data-testid="status-pill" data-status={item.status}>
+            {meta.label}
+          </Pill>
+        </div>
+        <div className="text-xs tabular-nums md:pt-1 md:text-right md:text-sm" data-testid="row-active">
+          <span className="text-muted md:hidden">active </span>
+          <LiveDuration
+            className={running ? "font-semibold text-info" : "text-muted"}
+            base={item.active_seconds}
+            since={item.status_since}
+            running={running}
+          />
+        </div>
+        <div className="text-xs tabular-nums md:pt-1 md:text-right md:text-sm" data-testid="row-waiting">
+          <span className="text-muted md:hidden">waiting </span>
+          <LiveDuration
+            className={waiting ? "font-semibold text-warn" : "text-muted"}
+            base={item.waiting_seconds}
+            since={item.status_since}
+            running={waiting}
+          />
+        </div>
+      </div>
+      {gates.length > 0 && (
+        <div className={cx("space-y-3 px-3 pt-1 pb-3", "pl-[calc(var(--depth)*14px+0.75rem)] md:pl-[calc(var(--depth)*22px+2.25rem)]")}>
+          {gates.map((d) => (
+            <DecisionCard key={d.id} decision={d} gate planCode={tree.planCode} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TitleLine({ item, planCode }: { item: Item; planCode: string }) {
+  const here = isHere(item);
+  // Under a filter some phases are hidden; the count still describes all of them.
+  const shown = item as FilteredItem;
+  const kids = shown.kids ?? childProgress(item);
+  const hidden = shown.hiddenChildren ?? 0;
+  const settled = item.status === "done" || item.status === "skipped";
+  return (
+    <span className={cx("flex min-w-0 flex-wrap items-baseline gap-x-2 text-left", settled && "text-muted")}>
+      <Titled
+        title={item.title}
+        code={item.ref}
+        codeTitle={`${item.path} in plan ${planCode}`}
+        className={cx(
+          item.depth === 1 ? "font-display text-[15px] font-semibold" : "text-sm",
+          item.status === "skipped" && "line-through",
+        )}
+      />
+      {here && (
+        <span
+          data-testid="you-are-here"
+          className="rounded-full border-[1.5px] border-ink bg-info-fill px-1.5 font-display text-[10px] font-bold tracking-wide whitespace-nowrap text-onfill uppercase"
+        >
+          you are here
+        </span>
+      )}
+      {kids.total > 0 && (
+        <span className="text-xs font-normal whitespace-nowrap text-muted tabular-nums">
+          {kids.done}/{kids.total} {item.depth === 1 ? "phases" : "steps"}
+          {hidden > 0 && <span data-testid="hidden-count"> · {hidden} hidden</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A module or phase. One with children is a disclosure: its title opens and closes them. */
+function Branch({ item, tree }: { item: Item; tree: TreeState }) {
+  if (item.children.length === 0) {
+    return (
+      <Row
+        item={item}
+        tree={tree}
+        title={
+          <div className="flex min-w-0 gap-1 max-md:min-h-8 max-md:items-center">
+            <span className="w-5 shrink-0" />
+            <TitleLine item={item} planCode={tree.planCode} />
+          </div>
+        }
+      />
+    );
+  }
+  return (
+    <Collapsible open={tree.isOpen(item)} onOpenChange={(open) => tree.setOpen(item, open)}>
+      <Row
+        item={item}
+        tree={tree}
+        title={
+          <CollapsibleTrigger
+            data-testid="row-toggle"
+            className="group flex w-full min-w-0 items-start gap-1 rounded-lg text-left max-md:items-center"
+          >
+            <span className="grid size-5 shrink-0 place-items-center">
+              <Chevron className="transition-transform group-data-open:rotate-90" />
+            </span>
+            <TitleLine item={item} planCode={tree.planCode} />
+          </CollapsibleTrigger>
+        }
+      />
+      <CollapsiblePanel>
+        {item.children.map((child) => (
+          <Branch key={child.id} item={child} tree={tree} />
+        ))}
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+function Tree({
+  plan,
+  items,
+  filtered,
+  highlight,
+  gates,
+}: {
+  plan: Plan;
+  items: Item[];
+  filtered: boolean;
+  highlight: string | null;
+  gates: Map<string, Decision[]>;
+}) {
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const forced = useMemo(() => new Set(highlight ? ancestorPaths(highlight) : []), [highlight]);
+  const parents = useMemo(() => flatten(items).filter((it) => it.children.length > 0), [items]);
+
+  const tree: TreeState = {
+    filtered,
+    highlight,
+    gates,
+    planCode: plan.code,
+    // Under a filter everything is open, so what matched is in view.
+    isOpen: (item) => overrides[item.path] ?? (filtered || forced.has(item.path) || hasLiveWork(item)),
+    setOpen: (item, open) => setOverrides((o) => ({ ...o, [item.path]: open })),
+  };
+  const setAll = (open: boolean) => setOverrides(Object.fromEntries(parents.map((p) => [p.path, open])));
+
+  return (
+    <Panel className="overflow-hidden" data-testid="roadmap">
+      <div className={cx(GRID, "bg-neutral-fill px-3 py-1.5 font-display text-xs font-semibold text-fg")}>
+        <div className="col-span-3 flex flex-wrap items-center gap-x-2 md:col-span-1">
+          <span>Modules and phases</span>
+          {parents.length > 0 && (
+            <span className="flex items-center gap-1">
+              <Button small kind="ghost" className="text-fg" data-testid="expand-all" onClick={() => setAll(true)}>
+                expand all
+              </Button>
+              <Button small kind="ghost" className="text-fg" data-testid="collapse-all" onClick={() => setAll(false)}>
+                collapse all
+              </Button>
+            </span>
+          )}
+        </div>
+        <div className="max-md:hidden">Status</div>
+        <div className="text-right max-md:hidden" title="Time spent in progress">
+          Active
+        </div>
+        <div className="text-right max-md:hidden" title="Time spent waiting on a decision or blocked">
+          Waiting on you
+        </div>
+      </div>
+      {items.map((item) => (
+        <Branch key={item.id} item={item} tree={tree} />
+      ))}
+    </Panel>
+  );
+}
+
+function ClearItem() {
+  const [params, setParams] = useSearchParams();
+  return (
+    <Button
+      small
+      kind="ghost"
+      onClick={() => {
+        const next = new URLSearchParams(params);
+        next.delete("item");
+        setParams(next, { replace: true });
+      }}
+    >
+      Clear
+    </Button>
+  );
+}
+
+/**
+ * The status filters above the roadmap. The choice lives in `?status=` so a filtered view
+ * can be linked and survives a reload.
+ */
+function StatusFilterBar({
+  items,
+  value,
+  onChange,
+}: {
+  items: Item[];
+  value: StatusFilter;
+  onChange: (next: StatusFilter) => void;
+}) {
+  const counts = useMemo(() => filterCounts(items), [items]);
+  return (
+    <div className="mb-3 flex min-w-0 items-center gap-2">
+      <span className="shrink-0 font-display text-sm font-medium text-muted max-sm:sr-only">Show</span>
+      <SegmentedControl
+        value={value}
+        onValueChange={(next) => onChange(parseStatusFilter(next))}
+        aria-label="Filter the roadmap by status"
+        data-testid="status-filter"
+        data-value={value}
+        className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-1"
+      >
+        {STATUS_FILTERS.map((f) => (
+          <SegmentedControlItem
+            key={f.key}
+            value={f.key}
+            title={f.hint}
+            data-testid={`filter-${f.key}`}
+            data-active={value === f.key ? "true" : undefined}
+            className={cx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-ink px-2.5 py-0.5 font-display text-xs font-semibold whitespace-nowrap max-md:min-h-11 max-md:px-3.5",
+              value === f.key ? "bg-primary text-onprimary shadow-[2px_2px_0_var(--color-ink)]" : "bg-panel text-fg",
+              counts[f.key] === 0 && value !== f.key && "opacity-60",
+            )}
+          >
+            {f.label}
+            <span className="rounded-full bg-black/10 px-1.5 text-[11px] tabular-nums">{counts[f.key]}</span>
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+    </div>
+  );
+}
+
+export function Roadmap() {
+  const { detail, handle } = useProjectContext();
+  const [params, setParams] = useSearchParams();
+  const highlight = params.get("item");
+  const filter = parseStatusFilter(params.get("status"));
+  const plan = useSelectedPlan(detail);
+  const setFilter = (next: StatusFilter) => {
+    const q = new URLSearchParams(params);
+    if (next === "all") q.delete("status");
+    else q.set("status", next);
+    setParams(q, { replace: true });
+  };
+
+  const openDecisions = useMemo(() => detail.decisions.filter((d) => d.status === "open"), [detail.decisions]);
+  const gates = useMemo(() => decisionsByItem(openDecisions), [openDecisions]);
+
+  if (!plan) {
+    return (
+      <Empty title="No plan yet" doodle="plan">
+        The roadmap appears when the agent uploads its plan with the <Code>plan_submit</Code> tool: a title, a goal, and
+        modules with phases, each with a human title. Ask the agent in this project to “submit the plan to AIPM”.
+      </Empty>
+    );
+  }
+
+  const all = flatten(plan.items);
+  const itemIds = new Set(all.map((it) => it.id));
+  const loose = openDecisions.filter(
+    (d) => (!d.item_id || !itemIds.has(d.item_id)) && (!d.plan_id || d.plan_id === plan.id),
+  );
+  const meta = PLAN_STATUS[plan.status];
+  const missing = highlight !== null && !all.some((it) => it.path === highlight);
+  const shown = filterItems(plan.items, filter);
+  const hiddenByFilter =
+    highlight !== null && !missing && filter !== "all" && !flatten(shown).some((it) => it.path === highlight);
+  const showAll = (
+    <Button small kind="ghost" data-testid="filter-clear" onClick={() => setFilter("all")}>
+      Show everything
+    </Button>
+  );
+
+  return (
+    <div>
+      <PlanSwitcher detail={detail} selected={plan} />
+
+      <Panel className="mb-4 p-3.5" data-testid="plan-header" data-plan={plan.code}>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <h2 className="text-lg leading-tight font-semibold">
+            <Titled title={plan.title} code={plan.code} codeTitle="Plan code" />
+          </h2>
+          <Pill tone={meta.tone} data-testid="plan-status" data-status={plan.status}>
+            {meta.label}
+          </Pill>
+          {plan.doc_version > 0 && (
+            <Link
+              to={`/p/${handle}/document?plan=${plan.code}`}
+              data-testid="plan-document-link"
+              className="text-xs font-medium text-accent underline max-md:inline-flex max-md:min-h-11 max-md:items-center sm:ml-auto"
+            >
+              Read the plan document (version {plan.doc_version})
+            </Link>
+          )}
+        </div>
+        {plan.goal && <p className="mt-1 max-w-3xl text-sm text-muted">{plan.goal}</p>}
+        <div className="mt-2.5 flex max-w-md items-center gap-2">
+          <ProgressBar done={plan.progress.done} total={plan.progress.total} />
+          <span className="shrink-0 font-display text-xs font-medium tabular-nums">
+            {plan.progress.done}/{plan.progress.total} modules done
+          </span>
+        </div>
+      </Panel>
+
+      {loose.length > 0 && (
+        <div className="mb-4 space-y-4">
+          {loose.map((d) => (
+            <DecisionCard key={d.id} decision={d} planCode={plan.code} />
+          ))}
+        </div>
+      )}
+
+      {plan.items.length === 0 ? (
+        <Empty title="This plan has no modules yet" doodle="plan">
+          The agent adds them with <Code>plan_submit</Code> or by syncing items. Until then there is nothing to track.
+        </Empty>
+      ) : (
+        <>
+          <StatusFilterBar items={plan.items} value={filter} onChange={setFilter} />
+          {hiddenByFilter && (
+            <p className="mb-2 flex flex-wrap items-center gap-1 text-xs text-muted" data-testid="filter-hides-item">
+              The linked item <Code>{highlight}</Code> is hidden by the “{filterLabel(filter)}” filter. {showAll}
+            </p>
+          )}
+          {shown.length === 0 ? (
+            <Panel className="flex flex-wrap items-center gap-2 p-4 text-sm" data-testid="filter-empty">
+              <span>
+                Nothing in this plan is <b>{filterLabel(filter).toLowerCase()}</b> right now.
+              </span>
+              {showAll}
+            </Panel>
+          ) : (
+            <Tree
+              key={plan.id}
+              plan={plan}
+              items={shown}
+              filtered={filter !== "all"}
+              highlight={hiddenByFilter ? null : highlight}
+              gates={gates}
+            />
+          )}
+        </>
+      )}
+
+      {missing && (
+        <p className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted" data-testid="missing-item">
+          No item <Code>{highlight}</Code> in this plan. <ClearItem />
+        </p>
+      )}
+    </div>
+  );
+}

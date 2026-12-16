@@ -1,0 +1,526 @@
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas } from "./client";
+
+export const keys = {
+  overview: ["overview"] as const,
+  board: ["board"] as const,
+  projectAll: ["project"] as const,
+  project: (handle: string) => ["project", handle] as const,
+  eventsAll: ["events"] as const,
+  events: (scope: string) => ["events", scope] as const,
+  docAll: ["doc"] as const,
+  doc: (planId: string, version?: number) => ["doc", planId, version ?? "latest"] as const,
+  archived: ["projects", "archived"] as const,
+  settings: ["settings"] as const,
+  me: ["me"] as const,
+  health: ["health"] as const,
+  tokens: ["tokens"] as const,
+  pairings: ["pairings"] as const,
+  browsers: ["browsers"] as const,
+  catchup: ["catchup"] as const,
+  rounds: ["rounds"] as const,
+  sendoff: ["sendoff"] as const,
+  decisionAll: ["decision"] as const,
+  decision: (id: string) => ["decision", id] as const,
+};
+
+/** Who the browser is to this server, and whether the server asks for credentials at all. */
+export function useMe() {
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: () => unwrap(api.GET("/api/v1/me")),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/**
+ * Which build of the web UI the server has by now. Asked every few minutes while the tab is looked
+ * at, when the human comes back to it, and (like everything) when the live stream is open again,
+ * which is seconds after the server was restarted.
+ */
+export function useUiBuild(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.health,
+    queryFn: () => unwrap(api.GET("/api/v1/health")),
+    select: (health) => health.ui_build ?? null,
+    refetchInterval: 5 * 60_000,
+    refetchOnWindowFocus: "always",
+    enabled,
+  });
+}
+
+/** The version of AIPM the server runs; nothing until it is known. */
+export function useServerVersion() {
+  return useQuery({
+    queryKey: keys.health,
+    queryFn: () => unwrap(api.GET("/api/v1/health")),
+    select: (health) => health.version,
+    retry: false,
+  });
+}
+
+/** True while the app has to wait for the human to sign in (a server in remote mode). */
+export function isLockedOut(me: Schemas["Me"] | undefined): boolean {
+  return me?.auth_required === true && me.role !== "human";
+}
+
+/** This browser was let in: open the app, and load what it could not see before. */
+function letIn(qc: QueryClient, me: Schemas["Me"]) {
+  // Who asked to be let in before this browser was signed out is not who asks now.
+  void qc.resetQueries({ queryKey: keys.pairings });
+  qc.setQueryData(keys.me, me);
+  void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+}
+
+/**
+ * Asks the server again who this browser is, and opens the app when it has been let in
+ * meanwhile. Asked directly and not through the cache, where an answer from before the
+ * sign-in may still be on its way.
+ */
+export async function openIfLetIn(qc: QueryClient, signal = inTime()): Promise<boolean> {
+  const me = await unwrap(api.GET("/api/v1/me", { signal }));
+  if (isLockedOut(me)) return false;
+  await qc.cancelQueries({ queryKey: keys.me });
+  letIn(qc, me);
+  return true;
+}
+
+export function useSignIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => unwrap(api.POST("/api/v1/login", { body: { token } })),
+    onSuccess: (me) => letIn(qc, me),
+  });
+}
+
+/** Ask for this browser to be signed in; somebody signed in approves it. */
+export function askToSignIn() {
+  return unwrap(api.POST("/api/v1/pairings", { body: { kind: "browser" } }));
+}
+
+/** How that request stands; the server holds the answer for up to `wait` seconds. Once it is
+ * approved the answer brings the session cookie. */
+export function collectSignIn(secret: string, wait: number, signal?: AbortSignal) {
+  return unwrap(api.POST("/api/v1/pairings/collect", { body: { secret, wait }, signal }));
+}
+
+export function giveUpSignIn(secret: string) {
+  return unwrap(api.POST("/api/v1/pairings/cancel", { body: { secret }, signal: inTime() }));
+}
+
+export function useSignOut() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/logout")),
+    onSuccess: () => {
+      qc.setQueryData<Schemas["Me"]>(keys.me, (old) => ({ auth_required: old?.auth_required ?? true, role: "none" }));
+      // Nothing of the signed-in session stays in the browser's memory.
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+    },
+  });
+}
+
+/** Tokens for agents on other machines: list, make (the value comes back once), revoke. */
+export function useTokens(enabled = true) {
+  return useQuery({ queryKey: keys.tokens, queryFn: () => unwrap(api.GET("/api/v1/tokens")), retry: false, enabled });
+}
+
+export function useTokenActions() {
+  const qc = useQueryClient();
+  const refresh = () => void qc.invalidateQueries({ queryKey: keys.tokens });
+  return {
+    create: useMutation({
+      mutationFn: (name: string) => unwrap(api.POST("/api/v1/tokens", { body: { name } })),
+      onSuccess: refresh,
+    }),
+    revoke: useMutation({
+      mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/tokens/{token}", { params: { path: { token: id } } })),
+      onSuccess: refresh,
+    }),
+  };
+}
+
+/** Browsers signed in as the human. */
+export function useBrowsers(enabled: boolean) {
+  return useQuery({ queryKey: keys.browsers, queryFn: () => unwrap(api.GET("/api/v1/browsers")), retry: false, enabled });
+}
+
+export function useSignOutBrowser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/browsers/{browser}", { params: { path: { browser: id } } })),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.browsers }),
+  });
+}
+
+/** Polling is only a safety net; the live stream invalidates these as events arrive. */
+const FALLBACK_POLL = 30_000;
+
+/**
+ * Who asked to be let in during the last ten minutes, and what became of it. A request that
+ * runs out is simply gone from the list and nothing announces that, so the list is read
+ * again at that moment.
+ */
+export function usePairings(enabled: boolean) {
+  const qc = useQueryClient();
+  const unfinished = qc.getQueryData<Pairing[]>(keys.pairings)?.some((p) => p.state === "waiting" || p.state === "approved");
+  return useQuery({
+    queryKey: keys.pairings,
+    queryFn: () => unwrap(api.GET("/api/v1/pairings")),
+    refetchInterval: (q) => Math.min(FALLBACK_POLL, ...(q.state.data ?? []).map((p) => p.expires_in * 1000 + 500)),
+    // The title of a hidden tab counts who waits, so the end of a request matters there too.
+    refetchIntervalInBackground: unfinished ?? false,
+    retry: false,
+    enabled,
+  });
+}
+
+/** Approve or refuse a request to be let in. */
+export function useAnswerPairing() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Now or not at all: without this the answer of an offline browser waits for the network
+    // and is sent later by itself, when nobody is looking at the code any more. The time limit
+    // is for a connection that stalls while the browser believes to be online.
+    networkMode: "always",
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) => {
+      const at = { params: { path: { pairing: id } }, signal: inTime() };
+      return unwrap(approve ? api.POST("/api/v1/pairings/{pairing}/approve", at) : api.POST("/api/v1/pairings/{pairing}/refuse", at));
+    },
+    onSuccess: async (_, { id, approve }) => {
+      // A list asked for before the answer must not bring the question back.
+      await qc.cancelQueries({ queryKey: keys.pairings });
+      qc.setQueryData<Pairing[]>(keys.pairings, (old) =>
+        old?.map((p) => (p.id === id && p.state === "waiting" ? { ...p, state: approve ? "approved" : "refused" } : p)),
+      );
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.pairings }),
+  });
+}
+
+export function useOverview() {
+  return useQuery({
+    queryKey: keys.overview,
+    queryFn: () => unwrap(api.GET("/api/v1/overview")),
+    refetchInterval: FALLBACK_POLL,
+  });
+}
+
+/** Every project's current plan with its open decisions, for the board across projects. */
+export function useBoard() {
+  return useQuery({
+    queryKey: keys.board,
+    queryFn: () => unwrap(api.GET("/api/v1/board")),
+    refetchInterval: FALLBACK_POLL,
+  });
+}
+
+function projectQuery(handle: string) {
+  return {
+    queryKey: keys.project(handle),
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/projects/{project}", { params: { path: { project: handle } } })),
+    refetchInterval: FALLBACK_POLL,
+  };
+}
+
+export function useProject(handle: string, options: { enabled?: boolean } = {}) {
+  return useQuery({ ...projectQuery(handle), enabled: options.enabled ?? true });
+}
+
+/** Settings shared by every browser, such as the global colour theme. */
+export function useSettings() {
+  return useQuery({
+    queryKey: keys.settings,
+    queryFn: () => unwrap(api.GET("/api/v1/settings")),
+    staleTime: 60_000,
+  });
+}
+
+export function usePatchSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { theme: Schemas["ThemeName"] }) => unwrap(api.PATCH("/api/v1/settings", { body: v })),
+    onSuccess: (data) => qc.setQueryData(keys.settings, data),
+  });
+}
+
+export function useArchivedProjects(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.archived,
+    queryFn: () => unwrap(api.GET("/api/v1/projects", { params: { query: { archived: true } } })),
+    enabled,
+  });
+}
+
+export const EVENTS_PAGE = 200;
+
+export function useEvents(project?: string) {
+  return useQuery({
+    queryKey: keys.events(project ?? "*"),
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/events", { params: { query: { project, limit: EVENTS_PAGE } } })),
+  });
+}
+
+export function fetchOlderEvents(project: string | undefined, before: number) {
+  return unwrap(
+    api.GET("/api/v1/events", { params: { query: { project, before, limit: EVENTS_PAGE } } }),
+  );
+}
+
+export function usePlanDocument(planId: string | undefined, version?: number) {
+  return useQuery({
+    queryKey: keys.doc(planId ?? "", version),
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/plans/{plan}/document", {
+          params: { path: { plan: planId! }, query: { version } },
+        }),
+      ),
+    enabled: !!planId,
+    retry: false,
+  });
+}
+
+export function resolveQuery(q: string, project?: string) {
+  return unwrap(api.GET("/api/v1/resolve", { params: { query: { q, project } } }));
+}
+
+function useRefreshAll() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: keys.overview });
+    void qc.invalidateQueries({ queryKey: keys.projectAll });
+    void qc.invalidateQueries({ queryKey: keys.rounds });
+    void qc.invalidateQueries({ queryKey: keys.decisionAll });
+    void qc.invalidateQueries({ queryKey: keys.sendoff });
+  };
+}
+
+/**
+ * Up next: what the human lined up for a project. Every change answers with the whole list,
+ * which goes straight into the cached project so the page does not wait for a refetch.
+ */
+export function useQueueActions(handle: string) {
+  const qc = useQueryClient();
+  const refresh = useRefreshAll();
+  const store = (queue: Schemas["Queue"]) => {
+    qc.setQueryData<ProjectDetail>(keys.project(handle), (old) =>
+      old ? { ...old, queue, project: { ...old.project, up_next: queue.entries.length } } : old,
+    );
+    refresh();
+  };
+  const project = { params: { path: { project: handle } } };
+  return {
+    add: useMutation({
+      mutationFn: (v: { body: string; item?: string }) => unwrap(api.POST("/api/v1/projects/{project}/queue", { ...project, body: v })),
+      onSuccess: store,
+    }),
+    pause: useMutation({
+      mutationFn: (paused: boolean) => unwrap(api.PATCH("/api/v1/projects/{project}/queue", { ...project, body: { paused } })),
+      onSuccess: store,
+    }),
+    change: useMutation({
+      mutationFn: (v: { id: string; body?: string; position?: number }) =>
+        unwrap(api.PATCH("/api/v1/queue/{entry}", { params: { path: { entry: v.id } }, body: { body: v.body, position: v.position } })),
+      onSuccess: store,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/queue/{entry}", { params: { path: { entry: id } } })),
+      onSuccess: store,
+    }),
+  };
+}
+
+/** The project's todo list: add, change (or tick off with `done`), remove. */
+export function useTodoActions(handle: string) {
+  const refresh = useRefreshAll();
+  return {
+    add: useMutation({
+      mutationFn: (v: Schemas["TodoCreate"]) =>
+        unwrap(api.POST("/api/v1/projects/{project}/todos", { params: { path: { project: handle } }, body: v })),
+      onSuccess: refresh,
+    }),
+    change: useMutation({
+      mutationFn: (v: { id: string } & Schemas["TodoPatch"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.PATCH("/api/v1/todos/{todo}", { params: { path: { todo: id } }, body }));
+      },
+      onSuccess: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/todos/{todo}", { params: { path: { todo: id } } })),
+      onSuccess: refresh,
+    }),
+  };
+}
+
+/** What changed in each project since the human last said they were caught up. */
+export function useCatchup() {
+  return useQuery({
+    queryKey: keys.catchup,
+    queryFn: () => unwrap(api.GET("/api/v1/catchup")),
+    refetchInterval: FALLBACK_POLL,
+    retry: false,
+  });
+}
+
+export function useMarkCaughtUp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (seq: number | undefined) => unwrap(api.POST("/api/v1/catchup/mark", { body: { seq } })),
+    onSuccess: (data) => qc.setQueryData(keys.catchup, data),
+  });
+}
+
+/** Everything that needs the human, in the order to go through it. */
+export function useRounds() {
+  return useQuery({
+    queryKey: keys.rounds,
+    queryFn: () => unwrap(api.GET("/api/v1/rounds")),
+    refetchInterval: FALLBACK_POLL,
+    retry: false,
+  });
+}
+
+/** Before the human leaves: what will stop each project's agent, and their earlier instructions. */
+export function useSendoff() {
+  return useQuery({
+    queryKey: keys.sendoff,
+    queryFn: () => unwrap(api.GET("/api/v1/sendoff")),
+    refetchInterval: FALLBACK_POLL,
+    retry: false,
+  });
+}
+
+/** Line one instruction up in several projects at once. */
+export function useSendOff() {
+  const qc = useQueryClient();
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: Schemas["SendoffCreate"]) => unwrap(api.POST("/api/v1/sendoff", { body: v })),
+    onSuccess: () => {
+      refresh();
+      void qc.invalidateQueries({ queryKey: keys.catchup });
+    },
+  });
+}
+
+export function useSnoozeDecision() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { id: string; minutes?: number }) =>
+      unwrap(
+        api.POST("/api/v1/decisions/{decision}/snooze", {
+          params: { path: { decision: v.id } },
+          body: { minutes: v.minutes ?? 60 },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+}
+
+/** Decisions by id, kept fresh while an answer is on its way to the agent. */
+export function useDecisionsById(ids: string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: keys.decision(id),
+      queryFn: () => unwrap(api.GET("/api/v1/decisions/{decision}", { params: { path: { decision: id } } })),
+      refetchInterval: 5_000,
+      retry: false,
+    })),
+    combine: (results) => new Map(results.flatMap((r) => (r.data ? [[r.data.id, r.data] as const] : []))),
+  });
+}
+
+export function useAnswerDecision() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { id: string; option?: string; text?: string }) =>
+      unwrap(
+        api.POST("/api/v1/decisions/{decision}/answer", {
+          params: { path: { decision: v.id } },
+          body: { option: v.option, text: v.text },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+}
+
+export function useCreateNote(handle: string) {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { body: string; item?: string; target_session?: string }) =>
+      unwrap(
+        api.POST("/api/v1/projects/{project}/notes", {
+          params: { path: { project: handle } },
+          body: v,
+        }),
+      ),
+    onSuccess: refresh,
+  });
+}
+
+export function useWakeSession() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      unwrap(
+        api.POST("/api/v1/sessions/{session}/wake", { params: { path: { session: sessionId } } }),
+      ),
+    onSuccess: refresh,
+  });
+}
+
+export function usePatchProject(handle: string) {
+  const qc = useQueryClient();
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: {
+      name?: string;
+      description?: string;
+      archived?: boolean;
+      theme?: string;
+      stacks?: string[];
+      standing_answer?: Schemas["StandingAnswerPatch"];
+    }) =>
+      unwrap(
+        api.PATCH("/api/v1/projects/{project}", { params: { path: { project: handle } }, body: v }),
+      ),
+    onSuccess: () => {
+      refresh();
+      void qc.invalidateQueries({ queryKey: keys.archived });
+    },
+  });
+}
+
+/** Another name for a project. Only people read it; everything finds the project by its id or handle. */
+export function useRenameProject(handle: string) {
+  const qc = useQueryClient();
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (name: string) =>
+      unwrap(api.POST("/api/v1/projects/{project}/rename", { params: { path: { project: handle } }, body: { name } })),
+    onSuccess: (project) => {
+      // The page shows the new name without waiting for the refetch.
+      qc.setQueryData<ProjectDetail>(keys.project(handle), (old) => old && { ...old, project: { ...old.project, name: project.name } });
+      refresh();
+      void qc.invalidateQueries({ queryKey: keys.archived });
+    },
+  });
+}
+
+export function useDeleteProject(handle: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api.DELETE("/api/v1/projects/{project}", { params: { path: { project: handle } } })),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: keys.project(handle) });
+      void qc.invalidateQueries({ queryKey: keys.overview });
+      void qc.invalidateQueries({ queryKey: keys.archived });
+    },
+  });
+}

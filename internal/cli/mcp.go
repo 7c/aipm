@@ -1,0 +1,575 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/core"
+)
+
+// Instructions is what an agent is told when the AIPM tools are connected. The opening
+// stands on its own because some agents only keep the beginning.
+const Instructions = `AIPM is the human's live board for agent work: the human follows every project there and answers your questions there. ` +
+	core.KeepPrivate + ` Keep the board current. When you make or follow a multi-step plan, upload it with plan_submit (modules and phases, each with a short ref and a real human title), ` +
+	`call item_update whenever you start or finish a module or phase, and ask the human with decision_ask instead of stopping silently.
+
+Rules:
+- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for titles, plans, notes, questions, options, todos and metadata. Say what kind of thing it is and where it is kept instead ("the staging key in .env", "the referral letter in docs/"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
+- Call status first when you join or resume a project, so you know the plan, what is in progress and what is waiting on the human.
+- When you register a project with project_open, give its stacks: the one to three dominant things it is built with (for example go, react). Only the major ones; a few scripts or config files of another kind do not count.
+- Registering writes AIPM.conf at the project root. It names the project by its id and holds no secrets: commit it, so the project is still found after the folder moves or is renamed. If status says a directory is not registered but it is a project that moved, call project_open with project set to its handle; to make a copy a project of its own, call project_open with new set to true. A registered project keeps its name; project_rename changes it.
+- Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks". Bare codes are rejected.
+- When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
+- Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
+- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
+- Keep the project's todo list in AIPM, not in a TODO.md: todo_list to read it, todo_add for anything to do later (say who it is for: human, ai, system or another name; give "every" for chores that come back), todo_update to tick one off. If the project still has a TODO.md, mirror it once with todo_sync and stop maintaining the file. Todos for the human are theirs to tick off.
+Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped.`
+
+// noPrivate closes the description of every tool that takes words of the agent's own: a
+// subagent may see the tools and not the instructions.
+const noPrivate = " No personal data or credentials in it."
+
+// mcpWording rewrites CLI hints into tool terms.
+var mcpWording = strings.NewReplacer(
+	"run `aipm project` to register it", "call the project_open tool to register it",
+	"`aipm project --project <handle>`", "project_open with project set to that handle",
+	"`aipm project --new`", "project_open with new set to true",
+	"use `aipm project rename \"New name\"`", "call project_rename",
+	"--project (claim this directory for an existing project) or --new (a new project)",
+	"project (an existing project) or new (a new project)",
+	"(run `aipm project`)", "(call project_open)",
+	"(run `aipm project`, or", "(call project_open, or",
+	"Run `aipm wait` (in the background if you can) to be told when the answer arrives.",
+	"The answer reaches your session on its own when the AIPM hooks are installed; otherwise call inbox_wait.",
+	"Report progress with: aipm item <path> in_progress|done -m \"note\"", "Report progress with the item_update tool.",
+	"(or run: aipm ack ", "(ids: ",
+	"To remove todos on purpose: aipm todo rm <code>...", "To remove todos on purpose, call todo_update with action remove.",
+)
+
+type mcpTools struct {
+	env     Env
+	started time.Time
+
+	mu      sync.Mutex
+	session string
+}
+
+// findSession works out which agent session these tools belong to when the agent gave no
+// session id (Codex does not). The hooks have registered the session; it is the one of the
+// same agent, in this directory, that started closest to when these tools were started.
+func (m *mcpTools) findSession() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.session != "" || m.env.Agent == "" || m.env.NoCwd {
+		return m.session
+	}
+	a := newApp(m.env)
+	var sessions []gen.Session
+	if a.c.Do(context.Background(), "GET", "/api/v1/sessions", nil, &sessions) != nil {
+		return ""
+	}
+	root := ProjectRoot(a.Cwd)
+	var best *gen.Session
+	gap := func(s *gen.Session) time.Duration { return s.StartedAt.Sub(m.started).Abs() }
+	for i := range sessions {
+		s := &sessions[i]
+		inside := s.Cwd == root || strings.HasPrefix(s.Cwd, root+string(os.PathSeparator))
+		if string(s.Agent) != m.env.Agent || !inside {
+			continue
+		}
+		if best == nil || gap(s) < gap(best) {
+			best = s
+		}
+	}
+	if best != nil {
+		m.session = best.Id
+	}
+	return m.session
+}
+
+// run executes one CLI operation in-process and turns its output into a tool result.
+func (m *mcpTools) run(fn func(a *app) error) (*mcp.CallToolResult, any, error) {
+	var out, errb bytes.Buffer
+	env := m.env
+	getenv, sid := env.Getenv, ""
+	if getenv == nil {
+		getenv = os.Getenv
+	} else if SessionFromEnv(getenv) == "" {
+		sid = m.findSession()
+	}
+	env.Getenv = func(k string) string {
+		switch {
+		case k == "AIPM_COLOR":
+			return "never" // an agent reads this, even if the shell it runs in asks for colour
+		case k == "AIPM_SESSION" && sid != "":
+			return sid
+		}
+		return getenv(k)
+	}
+	env.Stdout, env.Stderr, env.Stdin = &out, &errb, strings.NewReader("")
+	if env.Via == "" {
+		env.Via = "mcp"
+	}
+	err := fn(newApp(env))
+	text, isErr := strings.TrimSpace(out.String()), false
+	var ue usageError
+	var ee exitError
+	switch {
+	case err == nil, errors.As(err, &ee):
+	case errors.As(err, &ue):
+		text, isErr = "missing or invalid arguments", true
+	default:
+		text, isErr = err.Error(), true
+	}
+	if text == "" {
+		text = "OK"
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: mcpWording.Replace(text)}}, IsError: isErr}, nil, nil
+}
+
+func projectFlags(project string) map[string][]string {
+	flags := map[string][]string{}
+	if strings.TrimSpace(project) != "" {
+		flags["project"] = []string{strings.TrimSpace(project)}
+	}
+	return flags
+}
+
+const projectHelp = "Project handle such as 0x995. Leave out when working inside the project directory."
+
+type openIn struct {
+	Name        string   `json:"name,omitempty" jsonschema:"Human name of the project; defaults to the directory name"`
+	Stacks      []string `json:"stacks,omitempty" jsonschema:"The one to three dominant stacks the project is built with, such as go, typescript or react. Only what it is mainly made of: a few shell scripts in a Go project do not make it a shell project"`
+	Description string   `json:"description,omitempty" jsonschema:"One line on what the project is"`
+	Location    string   `json:"location,omitempty" jsonschema:"Where the project lives, as user@host:/abs/path. Leave out to use the current directory"`
+	Project     string   `json:"project,omitempty" jsonschema:"Claim this directory for an existing project, by its handle such as 0x995: for a project that moved here. Leave out normally: the directory's AIPM.conf says which project it is"`
+	New         bool     `json:"new,omitempty" jsonschema:"Register this directory as a new project even though its AIPM.conf names another one: for a copy that should be a project of its own"`
+}
+
+type renameIn struct {
+	Name    string `json:"name" jsonschema:"The new name: what the human would call the project, on one line and at most 80 characters"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type statusIn struct {
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type phaseIn struct {
+	Ref     string `json:"ref" jsonschema:"Short ref unique within the module, for example P1"`
+	Title   string `json:"title" jsonschema:"Human title, for example Retry logic. Must not be a bare code"`
+	Summary string `json:"summary,omitempty" jsonschema:"One plain line on what this phase delivers"`
+	Status  string `json:"status,omitempty" jsonschema:"todo (default), in_progress, waiting_decision, blocked, review, done or skipped"`
+}
+
+type moduleIn struct {
+	Ref     string    `json:"ref" jsonschema:"Short ref unique within the plan, for example M1"`
+	Title   string    `json:"title" jsonschema:"Human title, for example Billing webhooks. Must not be a bare code"`
+	Summary string    `json:"summary,omitempty" jsonschema:"One plain line on what this module delivers"`
+	Status  string    `json:"status,omitempty" jsonschema:"todo (default), in_progress, waiting_decision, blocked, review, done or skipped"`
+	Phases  []phaseIn `json:"phases,omitempty" jsonschema:"Ordered phases of the module"`
+}
+
+type planIn struct {
+	Title    string     `json:"title" jsonschema:"Human title of the plan"`
+	Goal     string     `json:"goal,omitempty" jsonschema:"One or two plain sentences on what the plan achieves"`
+	Document string     `json:"document,omitempty" jsonschema:"The full plan as markdown, shown to the human"`
+	Modules  []moduleIn `json:"modules,omitempty" jsonschema:"Ordered modules of the plan"`
+	Revise   string     `json:"revise,omitempty" jsonschema:"Code of an existing plan to update in place, for example PL1. Leave out to create a new plan"`
+	Project  string     `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type itemIn struct {
+	Item    string `json:"item" jsonschema:"Path of the module or phase, for example M2 or M2/P1"`
+	Status  string `json:"status,omitempty" jsonschema:"todo, in_progress, waiting_decision, blocked, review, done or skipped"`
+	Note    string `json:"note,omitempty" jsonschema:"One line the human reads: what was done, what is blocking, what is next"`
+	Plan    string `json:"plan,omitempty" jsonschema:"Plan code when the project has several plans; defaults to the active plan"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type optionIn struct {
+	Key         string `json:"key" jsonschema:"Short key for the option, for example drop"`
+	Label       string `json:"label" jsonschema:"What the human sees on the button"`
+	Description string `json:"description,omitempty" jsonschema:"What choosing it means"`
+}
+
+type askIn struct {
+	Question  string     `json:"question" jsonschema:"The question, complete on its own"`
+	Context   string     `json:"context,omitempty" jsonschema:"Background the human needs to decide, as markdown"`
+	Options   []optionIn `json:"options,omitempty" jsonschema:"Choices to offer; leave out for a free-text answer"`
+	Recommend string     `json:"recommend,omitempty" jsonschema:"Key of the option you recommend"`
+	Item      string     `json:"item,omitempty" jsonschema:"Path of the module or phase this blocks, for example M2; it is shown as waiting on the human"`
+	NoText    bool       `json:"no_text,omitempty" jsonschema:"Set true to accept only the listed options"`
+	// NonBlocking marks a question the agent can keep working without.
+	NonBlocking bool   `json:"non_blocking,omitempty" jsonschema:"Set true when you can keep working without the answer. With a recommendation, the human's standing answer for the project (if they set one) may answer it for them."`
+	Project     string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type waitIn struct {
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait, 1 to 540 seconds; default 240"`
+	Project        string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type ackIn struct {
+	IDs     []string `json:"ids" jsonschema:"Message ids to acknowledge, as given in the message text"`
+	Project string   `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type activityIn struct {
+	Text    string `json:"text" jsonschema:"One line on what you are doing right now"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type todoListIn struct {
+	Owner   string `json:"owner,omitempty" jsonschema:"Only todos for this owner: human, ai, system or another name"`
+	All     bool   `json:"all,omitempty" jsonschema:"Also list finished todos"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type todoAddIn struct {
+	Title    string            `json:"title" jsonschema:"What is to be done, in a few words a human understands"`
+	Owner    string            `json:"owner,omitempty" jsonschema:"Who it is for: human, ai (default), system, or another short name"`
+	Every    string            `json:"every,omitempty" jsonschema:"For a recurring todo: daily, weekly, monthly, or a number with d, w or m such as 3d, 2w, 6m"`
+	Due      string            `json:"due,omitempty" jsonschema:"Due date as YYYY-MM-DD"`
+	Note     string            `json:"note,omitempty" jsonschema:"Details, as markdown"`
+	Metadata map[string]string `json:"metadata,omitempty" jsonschema:"Free key and value pairs, for example file, link, priority"`
+	Item     string            `json:"item,omitempty" jsonschema:"Path of the module or phase it belongs to, for example M2/P1"`
+	Ref      string            `json:"ref,omitempty" jsonschema:"Your own stable key for it, if you mirror a list"`
+	Project  string            `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type todoUpdateIn struct {
+	Todo     string            `json:"todo" jsonschema:"The code of the todo, for example T4"`
+	Action   string            `json:"action" jsonschema:"done, reopen, edit or remove"`
+	Title    string            `json:"title,omitempty" jsonschema:"With edit: the new title"`
+	Owner    string            `json:"owner,omitempty" jsonschema:"With edit: who it is for now"`
+	Every    string            `json:"every,omitempty" jsonschema:"With edit: the new rhythm, such as weekly or 3d"`
+	Once     bool              `json:"once,omitempty" jsonschema:"With edit: make it a one-time todo"`
+	Due      string            `json:"due,omitempty" jsonschema:"With edit: due date as YYYY-MM-DD"`
+	Note     string            `json:"note,omitempty" jsonschema:"With edit: the new details"`
+	Metadata map[string]string `json:"metadata,omitempty" jsonschema:"With edit: replaces all metadata"`
+	Project  string            `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type todoSyncIn struct {
+	Todos   []gen.TodoSyncEntry `json:"todos" jsonschema:"The whole list. Each entry needs ref (your stable key) and title; owner, recurrence, metadata, notes and done are optional"`
+	Prune   bool                `json:"prune,omitempty" jsonschema:"Remove todos you mirrored earlier that are no longer in the list"`
+	Project string              `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+func metaArgs(meta map[string]string) []string {
+	keys := make([]string, 0, len(meta))
+	for k := range meta {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var args []string
+	for _, k := range keys {
+		args = append(args, "--meta", k+"="+meta[k])
+	}
+	return args
+}
+
+func optArgs(pairs ...string) []string {
+	var args []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if strings.TrimSpace(pairs[i+1]) != "" {
+			args = append(args, pairs[i], pairs[i+1])
+		}
+	}
+	return args
+}
+
+type resolveIn struct {
+	Query   string `json:"query" jsonschema:"Shorthand or text to look up, for example P8-9 of M20, 0x995/M20/P8, D4"`
+	Project string `json:"project,omitempty" jsonschema:"Limit the search to one project handle"`
+}
+
+func strOrNil(s string) *string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return &s
+}
+
+// NewMCPServer builds the MCP server exposing the AIPM tools for one environment.
+func NewMCPServer(env Env) *mcp.Server {
+	if env.Getenv == nil {
+		env.Getenv = os.Getenv
+	}
+	m := &mcpTools{env: env, started: time.Now()}
+	s := mcp.NewServer(&mcp.Implementation{Name: "aipm", Title: "AIPM", Version: env.Version}, &mcp.ServerOptions{Instructions: Instructions})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "project_open",
+		Description: "Register the current directory (or a given location) as an AIPM project and get its handle, and tag it with its dominant stacks. It writes AIPM.conf at the project root, which keeps the project found after a move or a rename. Safe to call again: it returns the existing project, and stacks given again replace the old ones." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in openIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				args := []string{}
+				for flag, v := range map[string]string{"--name": in.Name, "--description": in.Description, "--location": in.Location,
+					"--project": in.Project} {
+					if strings.TrimSpace(v) != "" {
+						args = append(args, flag, v)
+					}
+				}
+				if in.New {
+					args = append(args, "--new")
+				}
+				for _, tag := range in.Stacks {
+					args = append(args, "--stack", tag)
+				}
+				return a.cmdProject(args)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "project_rename",
+		Description: "Give a project another name, when the human asks for it or the name says the wrong thing. The human sees the change and who made it. Handle, plans and todos stay; AIPM.conf in the project's directory gets the new name: commit it." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in renameIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				flags, _ := parse(flagArgs(in.Project), "project")
+				return a.renameProject(in.Name, flags)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "status",
+		Description: "Where the project stands: its plans, every module and phase with status and latest note, and the decisions waiting on the human. Call this first when you join or resume a project."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error { return a.cmdStatus(flagArgs(in.Project)) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "plan_submit",
+		Description: "Upload a plan so the human can follow it: a title, a goal, the full plan as markdown, and its modules with phases. Registers the project if needed. Pass revise with a plan code to update an existing plan instead of creating another." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in planIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				items := make([]gen.ItemInput, 0, len(in.Modules))
+				for _, mod := range in.Modules {
+					item := gen.ItemInput{Ref: mod.Ref, Title: mod.Title, Summary: strOrNil(mod.Summary), Status: itemStatus(mod.Status)}
+					if len(mod.Phases) > 0 {
+						children := make([]gen.ItemInput, 0, len(mod.Phases))
+						for _, ph := range mod.Phases {
+							children = append(children, gen.ItemInput{Ref: ph.Ref, Title: ph.Title, Summary: strOrNil(ph.Summary), Status: itemStatus(ph.Status)})
+						}
+						item.Children = &children
+					}
+					items = append(items, item)
+				}
+				plan := gen.PlanCreate{Title: in.Title, Goal: strOrNil(in.Goal), Document: strOrNil(in.Document)}
+				if len(items) > 0 {
+					plan.Items = &items
+				}
+				flags := projectFlags(in.Project)
+				if strings.TrimSpace(in.Revise) != "" {
+					flags["revise"] = []string{strings.TrimSpace(in.Revise)}
+				}
+				if _, err := a.lookup(ctx, flags); errors.Is(err, errNotRegistered) {
+					if err := a.cmdProject(nil); err != nil {
+						return err
+					}
+				}
+				return a.submitPlan(flags, plan)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "item_update",
+		Description: "Report on one module or phase: set its status and leave a one-line note for the human. Call it when you start (in_progress) and when you finish (done) each module or phase, and when something is blocked." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				args := []string{in.Item}
+				if strings.TrimSpace(in.Status) != "" {
+					args = append(args, in.Status)
+				}
+				if strings.TrimSpace(in.Note) != "" {
+					args = append(args, "-m", in.Note)
+				}
+				if strings.TrimSpace(in.Plan) != "" {
+					args = append(args, "--plan", in.Plan)
+				}
+				return a.cmdItem(append(args, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "decision_ask",
+		Description: "Ask the human to decide something. It appears in their AIPM inbox with your options; the item you name is shown as waiting on them. Use this instead of stopping with an open question. " +
+			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				d := gen.DecisionCreate{Question: in.Question, Context: strOrNil(in.Context), Item: strOrNil(in.Item)}
+				if len(in.Options) > 0 {
+					opts := make([]gen.DecisionOption, 0, len(in.Options))
+					for _, o := range in.Options {
+						opt := gen.DecisionOption{Key: o.Key, Label: o.Label, Description: strOrNil(o.Description)}
+						if in.Recommend != "" && strings.EqualFold(in.Recommend, o.Key) {
+							opt.Recommended = ptr(true)
+						}
+						opts = append(opts, opt)
+					}
+					d.Options = &opts
+				}
+				if in.NoText {
+					d.AllowText = ptr(false)
+				}
+				if in.NonBlocking {
+					d.Blocking = ptr(false)
+				}
+				return a.askDecision(projectFlags(in.Project), d)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "inbox_check",
+		Description: "Read answers and notes from the human that you have not acknowledged yet. Returns immediately."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error { return a.cmdInbox(flagArgs(in.Project)) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "inbox_wait",
+		Description: "Wait until the human answers a decision or sends a note, then return it. Use after decision_ask when you cannot continue without the answer. Returns \"No message\" if the time runs out; call it again to keep waiting."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in waitIn) (*mcp.CallToolResult, any, error) {
+			timeout := in.TimeoutSeconds
+			if timeout <= 0 {
+				timeout = 240
+			}
+			if timeout > 540 {
+				timeout = 540
+			}
+			return m.run(func(a *app) error {
+				return a.cmdWait(append([]string{"--timeout", strconv.Itoa(timeout)}, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "inbox_ack",
+		Description: "Acknowledge messages from the human once you have acted on them, so the human sees they were received and handled."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in ackIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error { return a.cmdAck(append(append([]string{}, in.IDs...), flagArgs(in.Project)...)) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "activity",
+		Description: "Tell the human in one line what you are doing right now. Shown next to your session in the UI." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in activityIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error { return a.cmdSay(append([]string{in.Text}, flagArgs(in.Project)...)) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "todo_list",
+		Description: "The project's todo list, grouped by who each todo is for (human, ai, system, others). The list lives in AIPM; do not keep a TODO.md beside it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in todoListIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				args := optArgs("--for", in.Owner)
+				if in.All {
+					args = append(args, "--all")
+				}
+				return a.cmdTodo(append(args, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
+		Description: "Add a todo: something to do later, for yourself (ai), for the human, for the system or for anyone else. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				args := append([]string{"add", in.Title}, optArgs("--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note, "--item", in.Item, "--ref", in.Ref)...)
+				return a.cmdTodo(append(append(args, metaArgs(in.Metadata)...), flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "todo_update",
+		Description: "Tick a todo off (action done), open it again (reopen), change it (edit) or remove it (remove). A recurring todo that is done rests and comes back by itself. Todos for the human are theirs to tick off." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				switch in.Action {
+				case "done", "reopen":
+					return a.cmdTodo(append([]string{in.Action, in.Todo}, flagArgs(in.Project)...))
+				case "remove", "rm", "delete":
+					return a.cmdTodo(append([]string{"rm", in.Todo}, flagArgs(in.Project)...))
+				case "edit":
+					args := append([]string{"edit", in.Todo}, optArgs("--title", in.Title, "--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note)...)
+					if in.Once {
+						args = append(args, "--once")
+					}
+					return a.cmdTodo(append(append(args, metaArgs(in.Metadata)...), flagArgs(in.Project)...))
+				}
+				return fmt.Errorf("unknown action %q: use done, reopen, edit or remove", in.Action)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "todo_sync",
+		Description: "Mirror a whole todo list in one call, for example when moving a project off its TODO.md. Entries are matched by ref and created or updated; with prune, mirrored todos that are gone from the list are removed. Repeating the same list changes nothing. done counts for a recurring todo only when the mirror adds it: tick off later rounds with todo_update." + noPrivate},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in todoSyncIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				raw, err := json.Marshal(gen.TodoSync{Todos: in.Todos})
+				if err != nil {
+					return err
+				}
+				a.Stdin = bytes.NewReader(raw)
+				args := []string{"sync", "-f", "-"}
+				if in.Prune {
+					args = append(args, "--prune")
+				}
+				return a.cmdTodo(append(args, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "resolve",
+		Description: "Look up shorthand such as \"P8-9 of M20\", \"0x995/M20/P8\" or \"D4\" and get the human titles, statuses and addresses it refers to."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error { return a.cmdResolve(append([]string{in.Query}, flagArgs(in.Project)...)) })
+		})
+
+	return s
+}
+
+func flagArgs(project string) []string {
+	if strings.TrimSpace(project) == "" {
+		return nil
+	}
+	return []string{"--project", strings.TrimSpace(project)}
+}
+
+// MountMCP serves the same tools over streamable HTTP at /mcp, for agents that cannot start
+// a local process. Their API calls are answered in process by api (the server's own
+// handler), with the caller's credentials, so remote mode applies to them like to anyone.
+func MountMCP(mux *http.ServeMux, version string, api func() http.Handler) {
+	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		env := map[string]string{
+			// The address the agent reached the server by is the one the human can use too.
+			"AIPM_URL":     scheme + "://" + r.Host,
+			"AIPM_SESSION": r.Header.Get("X-AIPM-Session"),
+		}
+		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			env["AIPM_TOKEN"] = token
+		}
+		return NewMCPServer(Env{NoCwd: true, Version: version, Via: "mcp-http", Transport: inProcess{api},
+			Getenv: func(k string) string { return env[k] }})
+	}, &mcp.StreamableHTTPOptions{Stateless: true,
+		// The library refuses every public Host on a loopback address, which is just what a proxy
+		// on this machine passes on. The server's own guard refuses it in local mode, and in
+		// remote mode everyone needs credentials (httpapi).
+		DisableLocalhostProtection: true})
+	mux.Handle("/mcp", handler)
+}
+
+// cmdMCP runs the MCP server on stdio; agents start it as a subprocess in the project directory.
+func (a *app) cmdMCP(args []string) error {
+	flags, _ := parse(args, "agent")
+	env := a.Env
+	env.Agent = first(flags, "agent")
+	if dir := a.Getenv("CLAUDE_PROJECT_DIR"); dir != "" {
+		env.Cwd = dir
+	}
+	env.Via = "mcp"
+	env.Stdout, env.Stderr = os.Stdout, os.Stderr
+	return NewMCPServer(env).Run(context.Background(), &mcp.StdioTransport{})
+}

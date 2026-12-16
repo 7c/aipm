@@ -1,0 +1,231 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import type { Overview, ProjectDetail, Todo } from "../api/client";
+import { makeTodo } from "../lib/todos.test";
+import { routes } from "../router";
+import { makeDetail, makeProject } from "../test/fixtures";
+import { mockApi, newQueryClient } from "../test/harness";
+
+const weekly = { every: 1, unit: "week" } as const;
+const todos: Todo[] = [
+  makeTodo({ id: "t1", code: "T1", title: "Rotate the API key", owner: "human", created_by: "human", due_at: "2020-01-01T00:00:00Z" }),
+  makeTodo({ id: "t2", code: "T2", title: "Write the migration tests", metadata: { file: "db/migrate.go", priority: "high" }, notes: "Cover the **backfill**", item_path: "M1/P2", item_title: "Backfill customers" }),
+  makeTodo({ id: "t3", code: "T3", title: "Update the dependencies", recurrence: weekly, due_at: "2020-01-01T00:00:00Z" }),
+  makeTodo({ id: "t4", code: "T4", title: "Rebuild the search index", owner: "system" }),
+  makeTodo({ id: "t5", code: "T5", title: "Review the invoices", owner: "human", state: "resting", recurrence: { every: 1, unit: "month" }, done_at: "2026-11-01T00:00:00Z", due_at: "2099-01-01T00:00:00Z", done_count: 3 }),
+  makeTodo({ id: "t6", code: "T6", title: "Tag the release", state: "done", done_at: "2026-11-18T00:00:00Z", done_by: "claude:3f9a1c2e-0000", done_count: 1 }),
+];
+
+const project = makeProject({ todos_open: 4, todos_human: 1 });
+const detail: ProjectDetail = makeDetail({ project, todos });
+const overview: Overview = { projects: [project], decisions: [], untracked_sessions: [], last_seq: 3 };
+
+function open(extra: Parameters<typeof mockApi>[0] = {}, data: ProjectDetail = detail) {
+  const calls = mockApi({
+    "GET /api/v1/overview": { json: overview },
+    "GET /api/v1/projects/0x995": { json: data },
+    "POST /api/v1/projects/0x995/todos": { status: 201, json: makeTodo({ id: "t9", code: "T9", title: "new" }) },
+    ...extra,
+  });
+  const router = createMemoryRouter(routes, { initialEntries: ["/p/0x995/todos"] });
+  render(
+    <QueryClientProvider client={newQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { calls, router, user: userEvent.setup() };
+}
+
+const row = (code: string) => screen.getByTestId(`todo-${code}`);
+const sent = (calls: ReturnType<typeof mockApi>, method: string) => calls.filter((c) => c.method === method && c.path.includes("todos")).at(-1);
+
+describe("the todos tab", () => {
+  it("is a tab of the project with a count of what is to be done", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    const tab = screen.getByTestId("tab-todos");
+    expect(tab.textContent).toContain("Todos");
+    expect(tab.textContent).toContain("4");
+    expect(tab.getAttribute("href")).toBe("/p/0x995/todos");
+  });
+
+  it("groups what is to be done by who it is for, the human first", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    const sections = screen.getAllByTestId("todo-section").map((s) => s.getAttribute("data-owner"));
+    expect(sections).toEqual(["human", "ai", "system"]);
+    expect(within(screen.getAllByTestId("todo-section")[0]!).getByRole("heading").textContent).toContain("For you");
+    expect(row("T2").textContent).toContain("Write the migration tests");
+    expect(row("T2").textContent).toContain("T2");
+  });
+
+  it("shows rhythm, due time, the item and the metadata of a todo", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    expect(row("T3").textContent).toContain("every week");
+    expect(row("T1").textContent).toContain("overdue");
+    expect(row("T2").textContent).toContain("Backfill customers");
+    expect(row("T2").textContent).toContain("file");
+    expect(row("T2").textContent).toContain("db/migrate.go");
+    expect(row("T2").textContent).toContain("priority");
+  });
+
+  it("lists recurring todos that rest, and hides finished ones until asked", async () => {
+    const { user } = open();
+    await screen.findByTestId("todos-page");
+    const resting = screen.getByTestId("todo-resting");
+    expect(resting.textContent).toContain("Review the invoices");
+    expect(resting.textContent).toContain("back in");
+    expect(resting.textContent).toContain("done 3 times");
+    expect(screen.queryByTestId("todo-T6")).toBeNull();
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(row("T6").textContent).toContain("Tag the release");
+    expect(screen.getByTestId("todo-done").textContent).toContain("Claude");
+  });
+
+  it("ticks a todo off and opens a finished one again", async () => {
+    const { user, calls } = open({
+      "PATCH /api/v1/todos/t2": { json: { ...todos[1], state: "done" } },
+      "PATCH /api/v1/todos/t6": { json: { ...todos[5], state: "open" } },
+    });
+    await screen.findByTestId("todos-page");
+    const tick = within(row("T2")).getByTestId("todo-tick");
+    expect(tick.getAttribute("aria-checked")).toBe("false");
+    await user.click(tick);
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t2", body: { done: true } }));
+    await user.click(screen.getByTestId("todo-filter-all"));
+    await user.click(within(row("T6")).getByTestId("todo-tick"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t6", body: { done: false } }));
+  });
+
+  it("adds a todo for someone, once or with a rhythm", async () => {
+    const { user, calls } = open();
+    await screen.findByTestId("todos-page");
+    expect((screen.getByTestId("todo-add") as HTMLButtonElement).disabled).toBe(true);
+    await user.type(screen.getByTestId("todo-title-input"), "Renew the certificate{Enter}");
+    await waitFor(() => expect(sent(calls, "POST")?.body).toEqual({ title: "Renew the certificate", owner: "human" }));
+    await waitFor(() => expect((screen.getByTestId("todo-title-input") as HTMLInputElement).value).toBe(""));
+
+    await user.type(screen.getByTestId("todo-title-input"), "Check the backups");
+    await user.click(screen.getByTestId("todo-owner"));
+    await user.click(await screen.findByTestId("todo-owner-option-ai"));
+    await user.click(screen.getByTestId("todo-repeat"));
+    await user.click(await screen.findByTestId("todo-repeat-option-1week"));
+    await user.click(screen.getByTestId("todo-add"));
+    await waitFor(() =>
+      expect(sent(calls, "POST")?.body).toEqual({ title: "Check the backups", owner: "ai", recurrence: { every: 1, unit: "week" } }),
+    );
+  });
+
+  it("adds a todo for anyone else by name", async () => {
+    const { user, calls } = open();
+    await screen.findByTestId("todos-page");
+    await user.type(screen.getByTestId("todo-title-input"), "Test on Safari");
+    await user.click(screen.getByTestId("todo-owner"));
+    await user.click(await screen.findByTestId("todo-owner-option-@other"));
+    await user.type(await screen.findByTestId("todo-owner-name"), "QA");
+    await user.click(screen.getByTestId("todo-add"));
+    await waitFor(() => expect(sent(calls, "POST")?.body).toEqual({ title: "Test on Safari", owner: "QA" }));
+  });
+
+  it("changes title, notes, rhythm and metadata of a todo", async () => {
+    const { user, calls } = open({ "PATCH /api/v1/todos/t2": { json: todos[1] } });
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T2")).getByTestId("todo-edit"));
+    const title = within(row("T2")).getByTestId("todo-edit-title") as HTMLInputElement;
+    expect(title.value).toBe("Write the migration tests");
+    expect((within(row("T2")).getByTestId("todo-edit-meta") as HTMLTextAreaElement).value).toBe("file=db/migrate.go\npriority=high");
+    await user.clear(title);
+    await user.type(title, "Write the backfill tests");
+    await user.clear(within(row("T2")).getByTestId("todo-edit-meta"));
+    await user.type(within(row("T2")).getByTestId("todo-edit-meta"), "file=db/backfill_test.go");
+    await user.click(within(row("T2")).getByTestId("todo-edit-repeat"));
+    await user.click(await screen.findByTestId("todo-edit-repeat-option-1day"));
+    await user.click(within(row("T2")).getByTestId("todo-save"));
+    await waitFor(() =>
+      expect(sent(calls, "PATCH")).toMatchObject({
+        path: "/api/v1/todos/t2",
+        body: {
+          title: "Write the backfill tests",
+          notes: "Cover the **backfill**",
+          owner: "ai",
+          metadata: { file: "db/backfill_test.go" },
+          recurrence: { every: 1, unit: "day" },
+        },
+      }),
+    );
+  });
+
+  it("makes a recurring todo one-time", async () => {
+    const { user, calls } = open({ "PATCH /api/v1/todos/t3": { json: todos[2] } });
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T3")).getByTestId("todo-edit"));
+    await user.click(within(row("T3")).getByTestId("todo-edit-repeat"));
+    await user.click(await screen.findByTestId("todo-edit-repeat-option-once"));
+    await user.click(within(row("T3")).getByTestId("todo-save"));
+    await waitFor(() => expect(sent(calls, "PATCH")?.body).toMatchObject({ clear_recurrence: true }));
+    expect((sent(calls, "PATCH")?.body as { recurrence?: unknown }).recurrence).toBeUndefined();
+  });
+
+  it("sends only what was changed, so saving leaves the due date and the metadata as they are", async () => {
+    const backups = makeTodo({
+      id: "t7",
+      code: "T7",
+      title: "Check the backups",
+      due_at: "2026-11-21T23:30:00Z",
+      metadata: { file: "ops.md", steps: "open the console\nrun the check" },
+    });
+    const { user, calls } = open({ "PATCH /api/v1/todos/t7": { json: backups } }, makeDetail({ project, todos: [...todos, backups] }));
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T7")).getByTestId("todo-edit"));
+    const title = within(row("T7")).getByTestId("todo-edit-title");
+    await user.clear(title);
+    await user.type(title, "Check the backups twice");
+    await user.click(within(row("T7")).getByTestId("todo-save"));
+    await waitFor(() => expect(sent(calls, "PATCH")?.body).toMatchObject({ title: "Check the backups twice" }));
+    const body = sent(calls, "PATCH")!.body as Record<string, unknown>;
+    expect(body.due_at).toBeUndefined();
+    expect(body.clear_due).toBeUndefined();
+    expect(body.metadata).toBeUndefined();
+  });
+
+  it("keeps a metadata value with line breaks whole when other metadata is changed", async () => {
+    const backups = makeTodo({ id: "t7", code: "T7", title: "Check the backups", metadata: { file: "ops.md", steps: "open the console\nrun the check" } });
+    const { user, calls } = open({ "PATCH /api/v1/todos/t7": { json: backups } }, makeDetail({ project, todos: [...todos, backups] }));
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T7")).getByTestId("todo-edit"));
+    await user.type(within(row("T7")).getByTestId("todo-edit-meta"), "{Enter}priority=high");
+    await user.click(within(row("T7")).getByTestId("todo-save"));
+    await waitFor(() =>
+      expect((sent(calls, "PATCH")?.body as { metadata?: unknown } | undefined)?.metadata).toEqual({
+        file: "ops.md",
+        steps: "open the console\nrun the check",
+        priority: "high",
+      }),
+    );
+  });
+
+  it("removes a todo", async () => {
+    const { user, calls } = open({ "DELETE /api/v1/todos/t4": { status: 204 } });
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T4")).getByTestId("todo-edit"));
+    await user.click(within(row("T4")).getByTestId("todo-remove"));
+    await waitFor(() => expect(sent(calls, "DELETE")?.path).toBe("/api/v1/todos/t4"));
+  });
+
+  it("says who added a todo when it was not the human", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    expect(row("T2").textContent).toContain("added by Claude");
+    expect(row("T1").textContent).not.toContain("added by");
+  });
+
+  it("explains itself when the list is empty", async () => {
+    open({}, makeDetail({ project: makeProject({ todos_open: 0 }), todos: [] }));
+    expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");
+    expect(screen.getByTestId("todos-empty").textContent).toContain("aipm todo");
+  });
+});

@@ -1,0 +1,10 @@
+/bin/
+/logs/
+/.aipm.pid
+node_modules/
+/web/dist/
+/e2e/artifacts/
+*.cover
+.DS_Store
+/.claude/worktrees/
+*.tsbuildinfo

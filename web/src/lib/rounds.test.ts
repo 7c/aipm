@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import type { CatchupProject, RoundStop } from "../api/client";
+import { makeDecision } from "../test/fixtures";
+import { catchupParts, keyAction, recommendedOption, swipeAction, SWIPE_DISTANCE } from "./rounds";
+
+function question(over: Partial<RoundStop> = {}): RoundStop {
+  const decision = makeDecision();
+  return {
+    id: `decision:${decision.id}`,
+    kind: "question",
+    project_handle: decision.project_handle,
+    project_name: decision.project_name,
+    title: decision.question,
+    waiting_seconds: 300,
+    url: `/p/${decision.project_handle}/decisions?d=${decision.code}`,
+    decision,
+    ...over,
+  };
+}
+
+const idle: RoundStop = {
+  id: "idle:claude:s1",
+  kind: "idle",
+  project_handle: "0x7aa",
+  project_name: "search",
+  title: "Claude stopped with the plan unfinished",
+  waiting_seconds: 900,
+  url: "/p/0x7aa",
+};
+
+describe("keys in rounds", () => {
+  it("chooses an option by its number", () => {
+    expect(keyAction("1", question())).toEqual({ type: "choose", option: "drop" });
+    expect(keyAction("2", question())).toEqual({ type: "choose", option: "keep" });
+  });
+
+  it("ignores a number with no option behind it", () => {
+    expect(keyAction("3", question())).toBeNull();
+    expect(keyAction("0", question())).toBeNull();
+    expect(keyAction("1", idle)).toBeNull();
+  });
+
+  it("accepts the agent's recommendation with Enter, when there is one", () => {
+    expect(keyAction("Enter", question())).toEqual({ type: "choose", option: "drop" });
+    const none = makeDecision({ options: [{ key: "a", label: "A" }, { key: "b", label: "B" }] });
+    expect(keyAction("Enter", question({ decision: none }))).toBeNull();
+    expect(keyAction("Enter", idle)).toBeNull();
+  });
+
+  it("maps the other keys, in either case", () => {
+    expect(keyAction("n", question())).toEqual({ type: "note" });
+    expect(keyAction("N", idle)).toEqual({ type: "note" });
+    expect(keyAction("s", question())).toEqual({ type: "snooze" });
+    expect(keyAction("ArrowRight", question())).toEqual({ type: "skip" });
+    expect(keyAction("ArrowLeft", question())).toEqual({ type: "back" });
+    expect(keyAction("Escape", idle)).toEqual({ type: "leave" });
+    expect(keyAction("z", question())).toEqual({ type: "undo" });
+    expect(keyAction("x", question())).toBeNull();
+  });
+
+  it("only snoozes questions", () => {
+    expect(keyAction("s", idle)).toBeNull();
+  });
+
+  it("offers no note when the question takes none", () => {
+    const fixed = makeDecision({ allow_text: false });
+    expect(keyAction("n", question({ decision: fixed }))).toBeNull();
+  });
+});
+
+describe("swipes in rounds", () => {
+  it("accepts the recommendation on a swipe to the right", () => {
+    expect(swipeAction(SWIPE_DISTANCE + 1, question())).toEqual({ type: "choose", option: "drop" });
+  });
+
+  it("skips on a swipe to the left", () => {
+    expect(swipeAction(-SWIPE_DISTANCE - 1, question())).toEqual({ type: "skip" });
+    expect(swipeAction(-SWIPE_DISTANCE - 1, idle)).toEqual({ type: "skip" });
+  });
+
+  it("does nothing on a short drag, or to the right when nothing is recommended", () => {
+    expect(swipeAction(20, question())).toBeNull();
+    expect(swipeAction(-20, question())).toBeNull();
+    expect(swipeAction(SWIPE_DISTANCE + 50, idle)).toBeNull();
+  });
+});
+
+describe("the recommended option", () => {
+  it("is the one the agent marked", () => {
+    expect(recommendedOption(makeDecision())?.key).toBe("drop");
+    expect(recommendedOption(makeDecision({ options: [] }))).toBeUndefined();
+  });
+});
+
+describe("catch-up wording", () => {
+  const base: CatchupProject = {
+    handle: "0x995",
+    name: "payments-api",
+    attention: "working",
+    events: 6,
+    modules_done: [],
+    phases_done: 0,
+    worked_seconds: 0,
+    waited_seconds: 0,
+    questions_asked: 0,
+    questions_open: 0,
+    auto_answered: [],
+  };
+
+  it("names what the human's standing answer answered, question first with its code", () => {
+    const parts = catchupParts({ ...base, auto_answered: [{ code: "D3", question: "Keep the v1 webhooks?", answer: "Drop v1" }] });
+    expect(parts).toContain("your standing answer took Drop v1 for Keep the v1 webhooks? (D3)");
+  });
+
+  it("names finished modules by title with the ref beside it", () => {
+    const parts = catchupParts({ ...base, modules_done: [{ path: "M1", title: "Schema changes" }, { path: "M2", title: "Refund flow" }] });
+    expect(parts[0]).toBe("Finished Schema changes (M1) and Refund flow (M2)");
+  });
+
+  it("counts phases, time worked and time waiting on you", () => {
+    const parts = catchupParts({ ...base, phases_done: 3, worked_seconds: 3000, waited_seconds: 900 });
+    expect(parts).toEqual(["3 phases done", "worked 50m", "waited on you 15m"]);
+  });
+
+  it("says how many questions were asked and how many are still open", () => {
+    expect(catchupParts({ ...base, questions_asked: 2, questions_open: 1 })).toEqual(["asked 2 questions, 1 still open"]);
+    // None open may mean answered or withdrawn by the agent; the line must not claim either.
+    expect(catchupParts({ ...base, questions_asked: 1, questions_open: 0 })).toEqual(["asked 1 question, none still open"]);
+    expect(catchupParts({ ...base, phases_done: 1 })).toEqual(["1 phase done"]);
+  });
+
+  it("falls back to the number of updates when nothing else can be said", () => {
+    expect(catchupParts(base)).toEqual(["6 updates"]);
+    expect(catchupParts({ ...base, events: 1 })).toEqual(["1 update"]);
+  });
+});

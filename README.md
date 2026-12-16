@@ -1,0 +1,465 @@
+# AIPM
+
+Project management between AI agent sessions and one human.
+
+When you run several projects with agents (Claude Code, Codex), each agent writes a multi-stage plan and then talks about it in its own shorthand: "P8-9 of M20 is done, M21 needs a decision". With a few plans alive at once you lose the thread. AIPM is a small local server with a live web UI that fixes that:
+
+- **Agents report.** They register the project, upload their plan, and keep each module and phase current.
+- **You follow.** One screen shows every project: what is in progress (by title, never by bare code), what is done, how long it took, and what is waiting on you.
+- **You answer in one place.** Agents raise decisions; you answer in the UI; the answer is pushed back into the agent's session, and you see when it was delivered and acknowledged.
+
+Everything is one self-contained binary: server, web UI, command line, MCP server and the agent integration files. It runs on your own machine, macOS or Linux:
+
+```bash
+go install github.com/7c/aipm/cmd/aipm@latest
+aipm serve                     # then open http://127.0.0.1:7717
+aipm install claude            # in another terminal: Claude Code reports to it from now on (or: codex)
+```
+
+More in [Quick start](#quick-start).
+
+![Home: open questions from the agents on top, every project below](assets/screenshots/home.png)
+
+## A look at it
+
+The pictures show a demo with four made-up projects. They are taken from the real binary in a real browser by `make screenshots`.
+
+**Home.** The card on top says what changed in each project since you last looked. Under it, questions from all agents can be answered right there, and one card per project says what is being worked on, how far the plan is, and whether it waits on you. Each project can have its own colour theme so you spot it at a glance.
+
+**Rounds.** One run through everything that needs you, one thing at a time: press a number to choose an option, Enter to take the agent's recommendation, N to add a note, S to snooze for an hour. It ends with a summary that says whether each answer has reached its agent. Start it with R on the home screen.
+
+![Rounds: one question at a time, one key per answer](assets/screenshots/rounds.png)
+
+**Send-off.** Before you leave, one screen says for every project whether its agent will keep working: stuck on your answer, waiting in its terminal, nobody home, or about to stop for lack of work. Fix each in its row, tick the ones that only need something to do, and line one instruction up in all of them. Open it with "Heading out?" or L on the home screen.
+
+![Send-off: what each agent does once you leave, with two ticked for one instruction](assets/screenshots/sendoff.png)
+
+**Roadmap.** The agent's plan as modules and phases, always by title with the agent's short code beside it. You see what is in progress now, how long each part took, and questions shown on the item they hold up.
+
+![Roadmap of one project with a question on the phase it blocks](assets/screenshots/roadmap.png)
+
+Filter the roadmap by status, for example everything that is not done yet:
+
+![Roadmap filtered to what is not done](assets/screenshots/roadmap-filter.png)
+
+**Board.** The same modules as cards, per project or across all projects.
+
+| One project | All projects |
+|---|---|
+| ![Board of one project](assets/screenshots/board.png) | ![Board across all projects](assets/screenshots/board-all.png) |
+
+**Decisions.** Every question with the agent's options and recommendation. After you answer, the trail shows when the answer was delivered into the agent's session and when the agent acknowledged it.
+
+![Decisions: one waiting, one answered with its delivery trail](assets/screenshots/decisions.png)
+
+**Todos.** The project's todo list, grouped by who each todo is for: you, the agents, the system, anyone else. Recurring todos rest after they are done and come back by themselves; each todo can carry metadata such as a file or a priority. Agents keep their todos here instead of in a TODO.md.
+
+![Todos of a project, grouped by owner, with recurring ones resting](assets/screenshots/todos.png)
+
+**Sessions, Up next and messages.** Which agent sessions belong to the project, what you lined up for the agent to do next, what you told it, and exactly what it received.
+
+![Sessions of a project and the messages sent to the agent](assets/screenshots/sessions.png)
+
+**Quick actions.** Press Cmd+K (Ctrl+K) to switch projects, answer a question, tell the agent something, change the theme, or look up agent shorthand such as "M3 P2".
+
+| Things to do here | Search |
+|---|---|
+| ![Quick actions for the open project](assets/screenshots/quick-actions.png) | ![Searching for "webhook"](assets/screenshots/quick-actions-search.png) |
+
+**Activity and plan document.** A live feed of what the agent reported, and the plan text it uploaded, with versions.
+
+| Activity | Plan document |
+|---|---|
+| ![Activity feed](assets/screenshots/activity.png) | ![Plan document](assets/screenshots/plan-document.png) |
+
+**Docs.** Inside the app: how AIPM works, in plain words, and the API reference built from the contract, with every endpoint, its parameters, body and answers.
+
+| Concepts | API reference |
+|---|---|
+| ![Docs: concepts](assets/screenshots/docs-concepts.png) | ![Docs: API reference with one endpoint opened](assets/screenshots/docs-api.png) |
+
+**From other machines.** Started on an address other machines can reach, the server lets nobody in without your word. `aipm connect` on another machine shows a code; the same code appears in your open AIPM with a button to approve it. A new browser is let in the same way.
+
+| A machine asks | Sign in | Who has access |
+|---|---|---|
+| ![A request from a machine, with its code](assets/screenshots/pairing.png) | ![Sign-in page](assets/screenshots/sign-in.png) | ![Agent tokens and signed-in browsers](assets/screenshots/tokens.png) |
+
+**Themes and dark mode.** Seven colour themes, one for the whole app and one per project if you like, each in light and dark.
+
+| Home, dark | Roadmap, dark |
+|---|---|
+| ![Home in dark mode with the grape theme](assets/screenshots/home-dark.png) | ![Roadmap in dark mode](assets/screenshots/roadmap-dark.png) |
+
+**On a phone.** Every screen works at phone width.
+
+<p>
+  <img src="assets/screenshots/phone-home.png" alt="Home on a phone" width="13%">
+  <img src="assets/screenshots/phone-rounds.png" alt="Rounds on a phone" width="13%">
+  <img src="assets/screenshots/phone-todos.png" alt="Todos on a phone" width="13%">
+  <img src="assets/screenshots/phone-roadmap.png" alt="Roadmap on a phone" width="13%">
+  <img src="assets/screenshots/phone-decisions.png" alt="Decisions on a phone" width="13%">
+  <img src="assets/screenshots/phone-board.png" alt="Board on a phone" width="13%">
+  <img src="assets/screenshots/phone-sendoff.png" alt="Send-off on a phone" width="13%">
+</p>
+
+## Quick start
+
+You need [Go](https://go.dev/dl/) 1.24 or newer, on macOS or Linux (Windows has not been tried). The web UI is already inside, so nothing else has to be installed.
+
+```bash
+go install github.com/7c/aipm/cmd/aipm@latest
+
+aipm serve
+```
+
+The server runs until you stop it. Open http://127.0.0.1:7717 in your browser.
+
+If your shell does not find `aipm`, add Go's directory for programs to your `PATH`: `export PATH="$PATH:$(go env GOPATH)/bin"`.
+
+Connect Claude Code (hooks, MCP tools and a skill, packaged as a plugin) or Codex:
+
+```bash
+aipm install claude            # for every new Claude Code session
+aipm install codex             # same for Codex; trust the hooks once when Codex offers them at start (or /hooks, then t)
+aipm install claude --print    # only write the files and show the commands
+claude --plugin-dir ~/.aipm/integrations/claude/aipm    # or try it in one session
+```
+
+From then on every new agent session keeps AIPM current on its own while it works in a project directory. You can also drive it by hand. Write a plan (`aipm plan` alone shows the format):
+
+```json
+{
+  "title": "Stripe migration",
+  "goal": "Move billing to the new Stripe API without downtime.",
+  "items": [
+    {"ref": "M1", "title": "Schema changes", "status": "done"},
+    {"ref": "M2", "title": "Billing webhooks",
+     "children": [{"ref": "P1", "title": "Retry logic"}, {"ref": "P2", "title": "Old v1 events"}]}
+  ]
+}
+```
+
+Save it as `plan.json` in the project, and:
+
+```bash
+cd ~/code/shop
+aipm project --name "Shop"
+aipm plan -f plan.json
+aipm item M2/P1 in_progress -m "started on the retry logic"
+aipm ask "Keep v1 webhooks?" --item M2 --option keep="Keep v1" --option drop="Drop v1" --recommend drop
+aipm wait                          # returns when you answer in the UI
+aipm status
+```
+
+Take it out again (running sessions keep it until they restart; anything already gone is skipped, so it is safe to run twice):
+
+```bash
+aipm uninstall claude
+aipm uninstall codex           # your own Codex hooks and config stay
+```
+
+Optionally, keep the server running across logins as a background service (a launch agent on macOS, a systemd user unit on Linux). Nothing installs this unless you ask for it:
+
+```bash
+aipm service install
+aipm service status
+aipm service uninstall
+```
+
+The audit logs of the service go to `logs/` in the directory you installed it from (change with `--logs`). The service takes the same `--addr`, `--tls-cert`, `--tls-key`, `--auth`, `--plain-http` and `--public-url` as `aipm serve`, and refuses what the server would refuse. On Linux this has not been tried on a real machine yet; a user's services end with the last login of that user; `loginctl enable-linger` keeps them running.
+
+**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude` or `aipm install codex` again, which renews the instructions the agents get. `aipm version` says which version a command is, the Docs page says which one the server runs, and [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
+
+**Build it yourself** from a copy of this repository (this needs Node 22.12 or newer too, for the web UI):
+
+```bash
+make build          # builds bin/aipm with the web UI inside
+make start          # runs it in the background on http://127.0.0.1:7717
+make open           # opens the UI
+```
+
+`aipm help` lists all commands; in a copy of the repository, `make` lists all quick actions.
+
+## Concepts
+
+| Thing | What it is |
+|---|---|
+| Project | One piece of work, known by its id and a short handle such as `0x995`. The agent registers it once; the id is kept in `AIPM.conf` at the project root, so the project is still found after the folder moves or is renamed. Where it lives (`user@host:/abs/path`) is where it was registered last. A session anywhere below the root belongs to it. |
+| Plan | What an agent intends to do: a title, a goal, the full text as markdown (versioned), and a tree of modules and phases. A project can have several plans. |
+| Module, phase | The agent keeps its own short ref (`M20`, `P8`) but must give a real title. Statuses: not started (agents report it as `todo`), working, waiting on you, blocked, in review, done, skipped. Time spent working and time spent waiting on you are tracked per item. |
+| Decision | A question from an agent with options. It marks the item it is about as waiting on you. With one that is "not blocking" the agent goes on with other work meanwhile. |
+| Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
+| Session | One agent session, with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and will wake on a message. |
+
+Anything can be addressed and looked up: `0x995/M20/P8`, `0x995/D4`, or the agent's own phrase "P8-9 of M20" (the search box, or `aipm resolve`).
+
+## When a project moves
+
+Registering a project writes `AIPM.conf` at its root: the project's id, its handle and its name. It holds no secrets; commit it.
+
+```
+# AIPM: this directory is the project Shop (0x995).
+project = prj_4ffwzgq5pq3sd
+handle = 0x995
+name = Shop
+```
+
+- Commands, tools and hooks find the project through the nearest `AIPM.conf` above them, so a moved or renamed folder, another user name or another machine still lands in the same project. Only `aipm project` (or the `project_open` tool) changes where the project is said to live; it prints "Moved here from …" and the move shows in the activity and the catch-up.
+- A project registered before `AIPM.conf` existed and then moved: run `aipm project --project 0x995` in its new place.
+- A copy that should be a project of its own: `aipm project --new`.
+- Another name: the pencil beside the name on the project's page, `aipm project rename "New name"`, or the `project_rename` tool. Agents may do it too. The name is only for people, everything else goes by the id or the handle; the activity and the catch-up show the old name, the new one and who changed it. The id and the handle stay.
+- One directory is one project. A project registered by mistake in the way, with nothing in it, is removed when the real one moves in; one with plans, questions or todos is never removed (the request is refused).
+- If `AIPM.conf` names a project the server does not know (another server, or it was deleted), commands say so and offer both ways out; hooks fall back to the old match by location and never stop the agent.
+
+## How answers get back to the agent
+
+Every answer is tried on the first rung that applies to the session, and the UI shows which one delivered it.
+
+| Rung | How | When |
+|---|---|---|
+| Turn-end gate | The agent's Stop hook hands it the message, so it keeps working | The agent finishes a turn while a message is pending |
+| Checkpoint | The message is injected at session start, with the next prompt, or after a batch of tool calls | The agent is working, or you type anything in that session |
+| Idle wake | A background waiter armed at the end of each turn wakes the idle session | The session is open and idle |
+| Wait | The agent calls `inbox_wait`, or runs `aipm wait` in the background | The agent chose to block on your answer |
+| Resume | The session is resumed headlessly, on your click (Wake on the Sessions tab, or from Cmd+K). It gets its messages at start, may use the AIPM tools, and ends on its own | The session has ended |
+| Copy | You paste a one-line prompt | Always |
+
+Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
+
+## The web UI
+
+- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision, answerable in place; a live card per project.
+- **Rounds** (`/rounds`, or R on home): everything that needs you in one keyboard-driven run. See [Rounds](#rounds).
+- **Todos** (a tab of every project): the todo list, grouped by who each todo is for, with recurring todos and metadata. See [Todos](#todos).
+- **Up next** (on a project's Sessions tab): instructions you line up; the agent gets the next one when it finishes. See [Up next](#up-next).
+- **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
+- **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something.
+- **Board**: all modules of all projects in columns.
+- **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
+- **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, change theme; or type a handle, a ref or an agent's shorthand to find it. A leading `>` shows only actions.
+- **Roadmap filters**: All, Not done, Needs attention, Working, Not started, Done, kept in the link.
+
+It updates live, works on a phone, and follows the system light or dark theme.
+
+**After an update.** A tab that stays open while the server is updated still runs the old page. It notices by itself, seconds after the restart (and otherwise every five minutes, or when you come back to the tab), and offers "Reload" or "Later", which lasts an hour. It never reloads on its own, so nothing you are typing is lost.
+
+## Rounds
+
+Rounds is for coming back to several projects after a break. It has two parts.
+
+**Catch-up.** The card on top of the home screen lists, per project that changed, the modules and phases finished, how long the agent worked and how long it waited on you, and the questions it asked. Projects where nothing happened are only counted. "I'm caught up" moves the marker; it is kept on the server, so your phone and your desktop agree.
+
+**The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
+
+| Key | Does |
+|---|---|
+| 1 to 9 | Choose that option |
+| Enter | Take the agent's recommendation |
+| N | Add a note to the answer, write the answer when there are no options, or tell a stopped agent what to do |
+| S | Snooze the question for an hour; it comes back by itself |
+| Right arrow, left arrow | Skip for now, go back |
+| Z | Take the last answer back before it is sent |
+| Esc | Leave; you get the summary if you did anything |
+
+On a phone, swipe right to take the recommendation and left to skip; every key also has a button.
+
+An answer goes straight into an agent's session, so it is not sent the instant you press the key: it waits four seconds, during which Z takes it back. Going on to the next answer, finishing or leaving sends it at once.
+
+**Standing answers.** For a project whose routine questions you would answer with the agent's recommendation anyway, set a standing answer in the project menu (⋯): at once, or after 10 or 30 minutes, 1 or 4 hours. A question that does not block work and has exactly one recommended option then gets that option if you have not answered in time. Questions that block work, questions you snoozed and questions without a recommendation always wait for you. An open question says when the rule will take it; every such answer is marked "answered by your standing answer" on the question, in the catch-up and in the audit log, and the agent is told you did not type it. Only you can set or change the rule.
+
+## Todos
+
+Each project has a todo list, in its Todos tab. It replaces the TODO.md that agents like to keep: the list is in one place, the human sees it live, and both sides can work on it.
+
+- **Every todo is for someone**: you (`human`), the agents (`ai`), the `system`, or any other short name such as `qa`. The list is grouped that way, yours first.
+- **Todos can recur**: every day, every 2 weeks, every 3 months. Ticking a recurring todo off does not finish it; it rests ("done for now, back in 6d") and is due again by itself.
+- **Metadata**: free key and value pairs on a todo, for example `file=db/migrate.go`, `priority=high`, a link. Plus details as markdown, an optional due date, and the plan item it belongs to.
+- **Named like everything else**: a title with its code beside it, "Update the dependencies (T3)".
+
+One rule keeps the list honest: what is for you is yours to tick off. An agent can add a todo for you ("Put the staging key in .env") and reword or withdraw it, but it cannot tick it off, reopen it or give it to someone else, and it cannot touch a todo you wrote for yourself.
+
+Agents use the same list from the command line or through their tools:
+
+```bash
+aipm todo                                         # what is to be done, grouped by who it is for
+aipm todo add "Update the dependencies" --every weekly --meta command="make deps"
+aipm todo add "Put the staging key in .env" --for human
+aipm todo done T1                                 # a recurring one rests and comes back
+aipm todo sync -f todos.json --prune              # mirror a whole list once, for example an old TODO.md ("aipm todo sync" shows the format)
+```
+
+The agent instructions that AIPM installs tell agents to keep their todos here and to stop maintaining a TODO.md.
+
+## Up next
+
+An agent finishes a piece of work and stops. Until you come back and type the next instruction, nothing happens. Up next lets you write the next steps down once and walk away.
+
+Every project has a short list, on its Sessions tab. Add instructions in your own words, in the order you want them done ("write the tests", "then update the docs", "then open a draft pull request"). The note box has a "Queue it for later" button for the same thing.
+
+- The moment the agent finishes its turn and would stop, it gets the first instruction and simply continues. When it stops again, it gets the next one.
+- If the agent is already idle when you add an instruction and AIPM can wake it (its waiter is parked, or it is a Codex session on this machine), it gets it at once. An idle session nothing can wake gets it when it next finishes a turn, and the list says so.
+- You can reword, reorder, remove and pause at any time. What was handed over is listed under "Messages to the agent" with its delivery trail.
+
+The list is held back while a blocking question is open (the agent gets your answer first), while an earlier message is still on its way or another session is in the middle of a turn (one thing at a time), while you paused it, and while no agent session is open (nothing is started behind your back; use Wake).
+
+Only your words are sent, exactly as written. Agents can read the list but not add to it, and it stops by itself when it is empty.
+
+## Send-off
+
+Rounds is for coming back. Send-off is for leaving: before a meeting or the night, one pass over every project so that no agent sits idle until you are back.
+
+Each project gets one row, problems first, in its own colours. The row says what happens to its agent as of now, for how long it has been so, and offers exactly one fix:
+
+| The row says | What it means | The fix |
+|---|---|---|
+| Stuck on your answer | a question that blocks the agent is open | the question opens in the row and is answered there |
+| Waiting in its terminal | the agent asks for something only its terminal can give | none here |
+| Paused | Up next is paused, so nothing goes out | Resume |
+| Nobody home | no agent session is open | Wake, with the usual confirmation (when the last session can be resumed on this machine) |
+| Stops when this turn ends | the agent works, but nothing is lined up | tick it |
+| Idle now | the agent is idle | tick it |
+| Keeps working | instructions are lined up | none needed |
+| Plan finished | nothing is left and nothing is lined up | none |
+
+Below the rows, one box: "What should they do while you are away?". The button says how many projects get it and how many get it at once ("Line it up in 3 projects (1 gets it now)"), and each ticked row says what it would do ("Gets it when this turn ends"). Under the box, up to six of your own earlier instructions are offered as chips, most used first; a tap copies one into the box and sends nothing. Tick "Start the catch-up from now" and the catch-up you see when you return covers exactly the time you were away.
+
+After the button, one line per project says what happened: handed over now, lined up for when the turn ends, lined up behind others, or held and why.
+
+What is sent is only what is in the box when you press the button, and it becomes an ordinary Up next entry in each project: the same holds, the same hand-over, the same delivery trail and audit records. Nothing is scheduled, nothing repeats, and nothing is woken without its own click. It is all or nothing: if one project cannot take the instruction (its list is full, say), nothing is lined up anywhere. The outlook is a snapshot, not a promise.
+
+## For agents and integrations
+
+- REST API under `/api/v1`. The contract is `api/openapi.yaml`, served at `/api/openapi.yaml` and readable at `/api/docs`.
+- Live events as server-sent events at `/api/v1/events/stream`.
+- MCP: `aipm mcp` on stdio (started by the agent in the project directory), and streamable HTTP at `/mcp` for agents elsewhere.
+- Hooks call `aipm hook <agent>`, which forwards the hook payload to the server and does what it answers. If the server is down, hooks stay silent.
+
+Agents identify their session with the `X-AIPM-Session` header (`<agent>:<native id>`, for example `claude:3f2a9c1e-5b7d`); the CLI and the MCP server set it from the agent's environment. The header names a session and nothing else: it never makes a caller the human, and a value that is not a session id (`human`, `system`, something that reads like a command-line flag) is refused with an error that says what a session id looks like.
+
+## Using it from other machines
+
+By default the server only answers on its own machine and asks nobody for credentials. To let agents on other machines report to it, or to open the UI from your phone, start it on an address they can reach. From then on it asks **every** caller for credentials.
+
+```bash
+# on the server
+aipm serve --addr 0.0.0.0:7717 --tls-cert cert.pem --tls-key key.pem
+aipm login                                  # prints a link that signs your first browser in, once
+
+# on every machine agents work on, once
+aipm connect aipm.example.com:7717
+```
+
+For a network of your own, a certificate you make yourself is enough. It has to name the address the other machines use, and they get a copy of `cert.pem`:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=aipm \
+  -addext "subjectAltName=DNS:aipm.example.com,IP:192.0.2.7" -keyout key.pem -out cert.pem
+aipm connect aipm.example.com:7717 --ca cert.pem
+```
+
+`aipm connect` shows a code such as `WDJB-MJHT` and waits. AIPM, open in a browser that is signed in, shows who asks, from which address, and the code. Compare the two codes and press Approve: the machine receives a token of its own, saves it, and offers to set up Claude Code and Codex. The other machine needs an `aipm` that knows pairing too; with an older one, use a token (below).
+
+A new browser works the same way: open the address, press "Ask a browser that is signed in", and approve the code in the other browser. That browser is then you, with everything you can do, so AIPM marks such a request as full access and asks twice.
+
+| Who | Gets in with |
+|---|---|
+| You, in the browser | A link from `aipm login` on the server, the approval of a browser that is already signed in, or the admin token typed on the sign-in page (it is in the file `token` in the server's data directory; `aipm token` says where). The browser then holds a session cookie, not the token. Sign out in the header; the Agent tokens page lists every signed-in browser and signs any of them out. |
+| Agents on another machine | An agent token of that machine, which `aipm connect <address>` receives when you approve it. For scripts and machines nobody sits at, make one with `aipm token add <name>` or on the Agent tokens page (header, or Cmd+K) and pass it: `aipm connect <address> --token aipm_…`. `aipm connect` saves the server's address and the token; every command, hook and tool on that machine then uses them. In a script that a shell reads from standard input (`curl … \| bash`), write `aipm connect <address> </dev/null`: it looks for a token there and would take the next line of the script. |
+| Agents on the server's own machine | Nothing to set up: the server keeps a token for them in its data directory. With TLS on, the same port also answers plain HTTP to this machine only, so they keep `http://127.0.0.1:7717`; with `--addr` set to one specific address, the server also listens on `127.0.0.1` for them. |
+
+- An agent token never makes its holder the human: it cannot answer, send notes or change settings.
+- Asking opens nothing. A request lasts ten minutes, gives its access once, and is forgotten when the server restarts. Seeing or guessing the code does not help anyone: the access goes only to the machine or browser that asked. One address can make 20 requests in ten minutes, everybody together 60.
+- **Approve only a code you see on a screen in front of you.** No agent needs you to approve a browser; if an agent, a message or a web page asks for that, refuse.
+- Tokens are stored as hashes. A value is shown once; revoke a token on the tokens page or with `aipm token revoke <id>`.
+- Revoking a token or signing out takes effect at once, also for a live event stream that is already open: the server closes it instead of sending it one more event.
+- A browser stays signed in only as long as the admin token it signed in with. To sign every browser out (a lost phone, a leaked token), delete `token` from the server's data directory and restart the server: it makes a new admin token, and only that one signs in.
+- A saved token is only ever sent to the server it was saved for.
+- An address other machines can reach needs TLS: give `--tls-cert` and `--tls-key`, or pass `--plain-http` on purpose when TLS is added in front (a reverse proxy) or the network is private (a VPN, an SSH tunnel). For a self-signed certificate, clients trust it with `aipm connect … --ca cert.pem` (or `AIPM_CA`).
+- `--auth` asks for credentials on a local address too. **It is needed behind a reverse proxy on the same machine**: without it, every caller looks local to the server and is let in.
+- Behind a proxy, also give `--public-url https://aipm.example.com` (or `AIPM_PUBLIC_URL`), the address people use: a host with a port if it needs one, no path, because AIPM only works at the root of an address. `aipm login` then prints links that work from other devices, and browsers can ask to be let in only on that address. The proxy must pass `Host`, `X-Forwarded-Proto` and `X-Forwarded-For` (set to the caller's address, not appended to what the caller sent), and must not buffer answers or cut them off early: the live stream stays open.
+- With `--tls-cert`, the port tells TLS from plain HTTP by the first byte. Plain HTTP is answered only on connections from this machine, and still needs credentials (the local agent token); from anywhere else it gets 400. Nothing in clear text leaves the machine.
+
+## Safety
+
+- Without remote mode the server listens on `127.0.0.1` only. It refuses requests with a foreign `Host` or `Origin`, so a web page cannot drive it.
+- In remote mode every API and MCP request needs credentials (see above); looking like the web UI is not enough.
+- In remote mode no web page can show AIPM inside a frame, so nobody can trick you into pressing Approve.
+- Letting machines and browsers in, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
+- Text supplied by agents is rendered sanitized.
+- The plugin tells every agent by default to keep personal data and credentials out of what it sends, and to say where a secret is kept instead. That is an instruction, not a filter: AIPM does not search what arrives.
+- Tokens, the secrets of requests and sign-in links, the admin token and session cookies are never written to the audit log. Who asked, from where, and what you answered is.
+
+## Audit log
+
+Everything is written to `logs/audit-YYYYMMDD.jsonl` in the directory the server was started from: every API and MCP request with its body, every hook call and reply, every event, and your own answers. Of a hook call only what AIPM uses is sent and logged (which event, which session, which directory): never your prompts, the agent's replies or the output of its commands. Files are JSON lines, one per day, kept for 7 days.
+
+```bash
+tail -f logs/audit-$(date +%Y%m%d).jsonl     # follow today's log
+
+# in a copy of the repository
+make audit          # follow today's log
+make audit-human    # what you answered and wrote today
+make audit-errors   # failed requests
+```
+
+The `aipm` command itself prints for humans: sections, status icons and colour on a terminal, in the help, the errors and every command, and the same text without colour when captured. `NO_COLOR` switches the colour off; `AIPM_COLOR=always` or `never` decides it whatever the output goes to. `aipm status --json` prints the same data for machines, and JSON, hooks and MCP tools never carry colour codes.
+
+## Development
+
+Requirements: Go 1.24, Node 22.12 or newer, a C compiler for `make test` (Go's race detector needs one), and Google Chrome for the browser tests. `make status` and `make audit` use `jq`. Firefox (with `geckodriver`) and Safari run the same tests on request.
+
+```bash
+make deps     # Go modules and web dependencies
+make gen      # regenerate code from api/openapi.yaml
+make test     # Go tests (race detector) and web unit tests
+make e2e      # real-browser tests against bin/aipm, desktop and phone, in Chrome
+make e2e-firefox   # the same in Firefox (needs geckodriver: brew install geckodriver)
+make e2e-safari    # the same in Safari (switch on Safari > Settings > Developer > Allow remote automation once)
+make check    # go vet, make test and make e2e
+make e2e-live URL=https://aipm.example.com   # an installed server through its real address; run it on the server's machine
+make dev      # server plus Vite dev server with hot reload
+make screenshots   # retake the pictures in this README from a demo server
+```
+
+| Path | Contents |
+|---|---|
+| `api/` | OpenAPI contract and codegen config |
+| `cmd/aipm/` | Binary entry point |
+| `internal/core/` | Storage and all business rules |
+| `internal/httpapi/` | REST handlers, live stream, request guard, embedded UI |
+| `internal/cli/` | Commands, hook pipe, MCP server, installer |
+| `internal/integrations/` | Files installed into agents |
+| `internal/audit/` | Audit log |
+| `web/` | React UI (UI SDK, Tailwind) |
+| `e2e/` | Real-browser tests: `run.sh` against a fresh server, `live.sh` against an installed one; agent-browser for Chrome, `wd.mjs` (WebDriver) for Firefox and Safari |
+| `scripts/` | Helper scripts (the version, the third-party notices, the README screenshots) |
+| `assets/` | Pictures used in this README |
+
+### Contributing
+
+Issues and pull requests are welcome. AIPM is developed in a private repository and published here one version at a time, so this repository has one commit per release. A change you propose is taken over by hand and comes out with the next version.
+
+What every change needs:
+
+- **A test that fails first.** Go tests sit next to the code, web tests under `web/src`, browser tests in `e2e/run.sh`. `make test` and `make e2e` must pass.
+- **The contract first.** Change `api/openapi.yaml`, run `make gen`, then write the code. The UI, the commands, the MCP tools and the hooks use the same service layer.
+- **A phone.** Every screen works at 360 to 430 px wide without sideways scrolling, with tap targets of at least 44 px.
+- **Names before codes.** People read "Billing webhooks (M20)", never only "M20".
+- **Only the human's words go into agent sessions.** What agents write is shown, never passed on as an instruction.
+- **One binary.** Nothing is needed at run time besides `aipm`. The built web UI in `internal/webui/dist` is renewed with every release; leave it out of a pull request.
+
+## Status
+
+Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. Both agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal).
+
+Tests: Go suites for every package, 532 web unit tests, and 861 checks in real browsers on desktop and phone (`make check`), passing in Chrome. In Firefox the suite passed before pairing was added (569 checks) and has not been run since.
+
+Not done yet:
+
+- **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
+- **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
+- **Windows**: not tried.
+
+## Licence
+
+[MIT](LICENSE). The binary contains other people's open-source work; their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

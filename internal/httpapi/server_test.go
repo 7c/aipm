@@ -1,0 +1,748 @@
+package httpapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/7c/aipm/internal/audit"
+	"github.com/7c/aipm/internal/core"
+)
+
+type testEnv struct {
+	t     *testing.T
+	srv   *httptest.Server
+	svc   *core.Service
+	logs  string
+	token string
+}
+
+func newEnv(t *testing.T) *testEnv { return newEnvWith(t, nil) }
+
+// newEnvWith starts a server whose options the caller may change (for example to turn
+// remote mode on).
+func newEnvWith(t *testing.T, change func(*Options)) *testEnv { return newEnvAt(t, change, nil) }
+
+// newEnvAt is newEnvWith with a clock the test moves (nil is the real time).
+func newEnvAt(t *testing.T, change func(*Options), now func() time.Time) *testEnv {
+	t.Helper()
+	svc, err := core.Open(core.Options{DataDir: t.TempDir(), Version: "test", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(t.TempDir(), "logs")
+	lg, err := audit.New(logs, 7, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := fstest.MapFS{
+		"index.html":    {Data: []byte("<html><head><title>AIPM</title></head><body>AIPM UI</body></html>")},
+		"assets/app.js": {Data: []byte("console.log('aipm')")},
+	}
+	opts := Options{Loopback: true, UI: ui, Spec: []byte("openapi: 3.0.3\n"), AdminToken: "secret-token"}
+	if change != nil {
+		change(&opts)
+	}
+	s := New(svc, lg, opts)
+	ctx, cancel := context.WithCancel(context.Background())
+	go s.AuditEvents(ctx)
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(func() {
+		cancel()
+		srv.CloseClientConnections()
+		srv.Close()
+		lg.Close()
+		svc.Close()
+	})
+	return &testEnv{t: t, srv: srv, svc: svc, logs: logs, token: "secret-token"}
+}
+
+type reqOpt func(*http.Request)
+
+func asHuman(r *http.Request)  { r.Header.Set("Sec-Fetch-Site", "same-origin") }
+func session(id string) reqOpt { return func(r *http.Request) { r.Header.Set("X-AIPM-Session", id) } }
+
+// do sends a JSON request and decodes the JSON response into out (if not nil).
+func (e *testEnv) do(method, path string, body any, out any, opts ...reqOpt) int {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, e.srv.URL+path, rd)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for _, o := range opts {
+		o(req)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			e.t.Fatalf("%s %s: response is not JSON: %q", method, path, raw)
+		}
+	}
+	return res.StatusCode
+}
+
+type obj = map[string]any
+
+func TestHealthSpecAndDocs(t *testing.T) {
+	e := newEnv(t)
+	var h obj
+	if code := e.do("GET", "/api/v1/health", nil, &h); code != 200 || h["status"] != "ok" || h["version"] != "test" {
+		t.Fatalf("health: %d %v", code, h)
+	}
+	res, _ := http.Get(e.srv.URL + "/api/openapi.yaml")
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.HasPrefix(string(b), "openapi: 3.0.3") {
+		t.Fatalf("spec: %d %q", res.StatusCode, b)
+	}
+	res, _ = http.Get(e.srv.URL + "/api/docs")
+	b, _ = io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(b), "/api/openapi.yaml") {
+		t.Fatalf("docs page should link the spec: %d", res.StatusCode)
+	}
+}
+
+func TestGuardRejectsForeignHostsAndOrigins(t *testing.T) {
+	e := newEnv(t)
+	get := func(mut func(*http.Request)) int {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/health", nil)
+		mut(req)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := get(func(r *http.Request) { r.Host = "evil.example.com" }); code != 403 {
+		t.Fatalf("a foreign Host header (DNS rebinding) must be refused, got %d", code)
+	}
+	if code := get(func(r *http.Request) { r.Header.Set("Origin", "http://evil.example.com") }); code != 403 {
+		t.Fatalf("a foreign Origin must be refused, got %d", code)
+	}
+	if code := get(func(r *http.Request) { r.Header.Set("Origin", e.srv.URL) }); code != 200 {
+		t.Fatalf("the UI's own origin must be accepted, got %d", code)
+	}
+	if code := get(func(r *http.Request) { r.Host = "localhost:7717" }); code != 200 {
+		t.Fatalf("localhost must be accepted, got %d", code)
+	}
+
+	// A DNS-rebinding page looks same-origin to the browser; it is still not the human.
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/ensure", strings.NewReader(`{"location":"x@y:/z"}`))
+	req.Host = "rebound.example.com:7717"
+	asHuman(req)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 403 {
+		t.Fatalf("a rebound POST must be refused: %v %v", res, err)
+	}
+
+	// Refused requests are audited like every other request: a page trying to drive the
+	// server is exactly what the log is read for.
+	for _, refused := range []struct{ method, path, code, says string }{
+		{"GET", "/api/v1/health", "forbidden_host", "evil.example.com"},
+		{"GET", "/api/v1/health", "forbidden_origin", "http://evil.example.com"},
+		{"POST", "/api/v1/projects/ensure", "forbidden_host", "rebound.example.com"},
+	} {
+		recs := e.auditRecords(func(rec obj) bool {
+			res, _ := rec["response"].(obj)
+			errBody, _ := res["error"].(obj)
+			msg, _ := errBody["message"].(string)
+			return rec["kind"] == "http" && rec["method"] == refused.method && rec["path"] == refused.path &&
+				rec["status"] == float64(403) && errBody["code"] == refused.code && strings.Contains(msg, refused.says)
+		})
+		for _, rec := range recs {
+			if rec["status"] == float64(403) && rec["actor"] == "human" {
+				t.Fatalf("a refused request was written down as the human: %v", rec)
+			}
+		}
+	}
+}
+
+func TestAgentAndHumanFlowOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+
+	var ens obj
+	if code := e.do("POST", "/api/v1/projects/ensure", obj{"location": "root@/opt/shop", "name": "Shop"}, &ens, agent); code != 200 || ens["created"] != true {
+		t.Fatalf("ensure: %d %v", code, ens)
+	}
+	handle := ens["project"].(obj)["handle"].(string)
+
+	var bad obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/plans", obj{"title": "Plan", "items": []obj{{"ref": "M1", "title": "M1"}}}, &bad, agent); code != 400 ||
+		bad["error"].(obj)["code"] != "bad_request" || !strings.Contains(bad["error"].(obj)["message"].(string), "human title") {
+		t.Fatalf("a bare-code title must be a 400 with an explanation: %d %v", code, bad)
+	}
+	var plan obj
+	code := e.do("POST", "/api/v1/projects/"+handle+"/plans", obj{"title": "Stripe migration", "document": "# Plan\n\nDo it.",
+		"items": []obj{{"ref": "M1", "title": "Schema changes"}, {"ref": "M2", "title": "Refund flow"}}}, &plan, agent)
+	if code != 201 || plan["code"] != "PL1" || plan["doc_version"] != float64(1) {
+		t.Fatalf("create plan: %d %v", code, plan)
+	}
+	var item obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/progress", obj{"item": "M1", "status": "in_progress", "note": "started"}, &item, agent); code != 200 || item["status"] != "in_progress" {
+		t.Fatalf("progress: %d %v", code, item)
+	}
+	var doc obj
+	if code := e.do("GET", "/api/v1/plans/"+plan["id"].(string)+"/document", nil, &doc); code != 200 || !strings.Contains(doc["document"].(string), "Do it.") {
+		t.Fatalf("document: %d %v", code, doc)
+	}
+	var brief obj
+	if code := e.do("GET", "/api/v1/projects/"+handle+"/brief", nil, &brief); code != 200 || !strings.Contains(brief["text"].(string), "Schema changes (M1)") {
+		t.Fatalf("brief: %d %v", code, brief)
+	}
+
+	var dec obj
+	code = e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Keep v1 webhooks?", "item": "M2",
+		"options": []obj{{"key": "keep", "label": "Keep"}, {"key": "drop", "label": "Drop"}}}, &dec, agent)
+	if code != 201 || dec["code"] != "D1" {
+		t.Fatalf("ask: %d %v", code, dec)
+	}
+	answerPath := "/api/v1/decisions/" + dec["id"].(string) + "/answer"
+
+	// Only the human may answer: an agent-style request is refused.
+	var denied obj
+	if code := e.do("POST", answerPath, obj{"option": "drop"}, &denied, agent); code != 403 || denied["error"].(obj)["code"] != "forbidden" {
+		t.Fatalf("agents must not answer decisions: %d %v", code, denied)
+	}
+	var ans obj
+	if code := e.do("POST", answerPath, obj{"option": "drop", "text": "no v1 customers"}, &ans, asHuman); code != 200 || ans["status"] != "answered" {
+		t.Fatalf("human answer: %d %v", code, ans)
+	}
+	if code := e.do("POST", answerPath, obj{"option": "keep"}, nil, asHuman); code != 409 {
+		t.Fatalf("second answer should conflict, got %d", code)
+	}
+
+	var inbox obj
+	if code := e.do("GET", "/api/v1/projects/"+handle+"/inbox", nil, &inbox, agent); code != 200 || len(inbox["messages"].([]any)) != 1 ||
+		!strings.Contains(inbox["text"].(string), "no v1 customers") {
+		t.Fatalf("inbox: %d %v", code, inbox)
+	}
+	id := inbox["messages"].([]any)[0].(obj)["id"].(string)
+	var left obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/inbox/ack", obj{"ids": []string{id}}, &left, agent); code != 200 || len(left["messages"].([]any)) != 0 {
+		t.Fatalf("ack: %d %v", code, left)
+	}
+
+	// The note endpoint is human-only too, and the admin token also counts as the human.
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/notes", obj{"body": "hello"}, nil, agent); code != 403 {
+		t.Fatalf("agents must not write human notes, got %d", code)
+	}
+	withToken := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+e.token) }
+	var note obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/notes", obj{"body": "Also update the changelog"}, &note, withToken); code != 201 || note["kind"] != "note" {
+		t.Fatalf("note with admin token: %d %v", code, note)
+	}
+
+	var ov obj
+	if code := e.do("GET", "/api/v1/overview", nil, &ov); code != 200 || len(ov["projects"].([]any)) != 1 {
+		t.Fatalf("overview: %d %v", code, ov)
+	}
+	var res obj
+	if code := e.do("GET", "/api/v1/resolve?q="+handle+"%2FM2", nil, &res); code != 200 || len(res["matches"].([]any)) != 1 {
+		t.Fatalf("resolve: %d %v", code, res)
+	}
+	var missing obj
+	if code := e.do("GET", "/api/v1/projects/0xfff", nil, &missing); code != 404 || missing["error"].(obj)["code"] != "not_found" {
+		t.Fatalf("unknown project: %d %v", code, missing)
+	}
+	if code := e.do("GET", "/api/v1/nope", nil, &missing); code != 404 {
+		t.Fatalf("unknown api path must be a JSON 404, got %d", code)
+	}
+	if code := e.do("DELETE", "/api/v1/projects/"+handle, nil, nil, agent); code != 403 {
+		t.Fatalf("agents must not delete projects, got %d", code)
+	}
+	if code := e.do("DELETE", "/api/v1/projects/"+handle, nil, nil, asHuman); code != 204 {
+		t.Fatalf("human delete: %d", code)
+	}
+}
+
+func TestHookEndpointAnswersInHookFormat(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "root@/opt/shop"}, nil)
+	var res obj
+	code := e.do("POST", "/api/v1/hooks/claude", obj{
+		"native": obj{"hook_event_name": "SessionStart", "session_id": "abc", "cwd": "/opt/shop", "source": "startup"},
+		"ctx":    obj{"cwd": "/opt/shop", "root": "/opt/shop", "user": "root"},
+	}, &res)
+	if code != 200 || res["exit_code"] != float64(0) || !strings.Contains(res["stdout"].(string), "additionalContext") {
+		t.Fatalf("hook: %d %v", code, res)
+	}
+	if code := e.do("POST", "/api/v1/hooks/other", obj{"native": obj{}, "ctx": obj{"cwd": "/"}}, nil); code != 400 {
+		t.Fatalf("unknown agent kind should be a 400, got %d", code)
+	}
+}
+
+func TestInboxLongPollOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	var ens obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens)
+	handle := ens["project"].(obj)["handle"].(string)
+	done := make(chan obj, 1)
+	go func() {
+		var inbox obj
+		e.do("GET", "/api/v1/projects/"+handle+"/inbox?wait=5&via=wait", nil, &inbox, session("claude:s1"))
+		done <- inbox
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for !e.svc.Listening("claude:s1") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.do("POST", "/api/v1/projects/"+handle+"/notes", obj{"body": "wake up"}, nil, asHuman)
+	select {
+	case inbox := <-done:
+		if !strings.Contains(inbox["text"].(string), "wake up") {
+			t.Fatalf("long poll returned %v", inbox)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("long poll did not return")
+	}
+}
+
+// readEvent reads one server-sent event from the stream.
+func readEvent(t *testing.T, r *bufio.Reader) (id, name, data string) {
+	t.Helper()
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("stream ended: %v", err)
+		}
+		line = strings.TrimRight(line, "\n")
+		switch {
+		case strings.HasPrefix(line, "id: "):
+			id = line[4:]
+		case strings.HasPrefix(line, "event: "):
+			name = line[7:]
+		case strings.HasPrefix(line, "data: "):
+			data = line[6:]
+		case line == "" && data != "":
+			return
+		}
+	}
+}
+
+func TestEventStreamIsLiveAndReplays(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", e.srv.URL+"/api/v1/events/stream", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("content type %q", ct)
+	}
+	stream := bufio.NewReader(res.Body)
+	time.Sleep(50 * time.Millisecond)
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, nil)
+	id, name, data := readEvent(t, stream)
+	var ev obj
+	json.Unmarshal([]byte(data), &ev)
+	if id != "1" || name != "aipm" || ev["type"] != "project.created" || ev["summary"] == "" {
+		t.Fatalf("live event: id=%s name=%s data=%s", id, name, data)
+	}
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/other"}, nil)
+
+	// A reconnecting client replays what it missed.
+	req2, _ := http.NewRequestWithContext(ctx, "GET", e.srv.URL+"/api/v1/events/stream", nil)
+	req2.Header.Set("Last-Event-ID", "1")
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	id, _, data = readEvent(t, bufio.NewReader(res2.Body))
+	if id != "2" || !strings.Contains(data, "/opt/other") {
+		t.Fatalf("replayed event: id=%s data=%s", id, data)
+	}
+}
+
+func TestServesTheEmbeddedUIWithSPAFallback(t *testing.T) {
+	e := newEnv(t)
+	fetch := func(path string) (int, string, string) {
+		res, err := http.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b), res.Header.Get("Content-Type")
+	}
+	for _, path := range []string{"/", "/p/0x995", "/p/0x995/decisions?d=D4", "/board"} {
+		if code, body, ct := fetch(path); code != 200 || !strings.Contains(body, "AIPM UI") || !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s should serve the app shell: %d %q %s", path, code, body, ct)
+		}
+	}
+	if code, body, ct := fetch("/assets/app.js"); code != 200 || !strings.Contains(body, "aipm") || !strings.Contains(ct, "javascript") {
+		t.Fatalf("asset: %d %q %s", code, body, ct)
+	}
+	if code, _, _ := fetch("/assets/missing.js"); code != 404 {
+		t.Fatalf("a missing asset must be a 404, not the app shell: %d", code)
+	}
+}
+
+// Every page says which build of the web UI it belongs to and the server says which one it has,
+// so a tab that stays open while the server is updated can tell. The version does not do: it is
+// the same for many builds.
+func TestPagesAndServerNameTheBuildOfTheUI(t *testing.T) {
+	build := func(ui fs.FS) (string, *testEnv) {
+		t.Helper()
+		e := newEnvWith(t, func(o *Options) { o.UI = ui })
+		var h obj
+		if code := e.do("GET", "/api/v1/health", nil, &h); code != 200 {
+			t.Fatalf("health: %d", code)
+		}
+		s, _ := h["ui_build"].(string)
+		return s, e
+	}
+	files := func(index, theme string) fstest.MapFS {
+		return fstest.MapFS{"index.html": {Data: []byte(index)}, "theme.js": {Data: []byte(theme)}}
+	}
+	const index = "<!doctype html><html><head><title>AIPM</title></head><body>AIPM UI</body></html>"
+
+	one, e := build(files(index, "a"))
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(one) {
+		t.Fatalf("ui_build: %q", one)
+	}
+	for _, path := range []string{"/", "/p/0x995", "/index.html"} {
+		res, err := http.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if want := `<meta name="aipm-ui" content="` + one + `"></head>`; res.StatusCode != 200 || strings.Count(string(body), want) != 1 {
+			t.Errorf("%s does not carry its build: %d %s", path, res.StatusCode, body)
+		}
+		// A page kept by the browser would still be the old one after a reload.
+		if got := res.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: Cache-Control %q", path, got)
+		}
+	}
+
+	if again, _ := build(files(index, "a")); again != one {
+		t.Errorf("the same files are another build: %s, %s", one, again)
+	}
+	if other, _ := build(files(index, "b")); other == one {
+		t.Error("a changed file is the same build")
+	}
+	if none, _ := build(nil); none != "" {
+		t.Errorf("a binary without the UI names a build: %q", none)
+	}
+}
+
+func TestAuditLogRecordsRequestsEventsAndHumanAnswers(t *testing.T) {
+	e := newEnv(t)
+	var ens, dec obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Ship on Friday?"}, &dec, session("claude:s1"))
+	e.do("POST", "/api/v1/decisions/"+dec["id"].(string)+"/answer", obj{"text": "yes, ship it"}, nil, asHuman)
+	e.do("GET", "/api/v1/projects/0xfff", nil, nil)
+
+	var records []obj
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		records = nil
+		files, _ := filepath.Glob(filepath.Join(e.logs, "audit-*.jsonl"))
+		if len(files) != 1 || !strings.Contains(filepath.Base(files[0]), time.Now().Format("20060102")) {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		raw, _ := os.ReadFile(files[0])
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var r obj
+			if json.Unmarshal([]byte(line), &r) == nil {
+				records = append(records, r)
+			}
+		}
+		if has(records, func(r obj) bool { return r["kind"] == "event" && r["type"] == "decision.answered" }) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	want := map[string]func(obj) bool{
+		"agent request with session and body": func(r obj) bool {
+			return r["kind"] == "http" && r["method"] == "POST" && strings.HasSuffix(r["path"].(string), "/decisions") &&
+				r["actor"] == "claude:s1" && r["status"] == float64(201) && r["request"].(obj)["question"] == "Ship on Friday?"
+		},
+		"the human's answer": func(r obj) bool {
+			return r["kind"] == "http" && r["actor"] == "human" && strings.HasSuffix(r["path"].(string), "/answer") &&
+				r["request"].(obj)["text"] == "yes, ship it" && r["response"] != nil
+		},
+		"domain event": func(r obj) bool { return r["kind"] == "event" && r["type"] == "decision.answered" },
+		"failed request with its error": func(r obj) bool {
+			return r["kind"] == "http" && r["status"] == float64(404) && r["response"] != nil
+		},
+	}
+	for name, match := range want {
+		if !has(records, match) {
+			t.Errorf("audit log is missing: %s\n%v", name, records)
+		}
+	}
+}
+
+func has(records []obj, match func(obj) bool) (found bool) {
+	for _, r := range records {
+		func() {
+			defer func() { _ = recover() }() // tolerate records of another shape
+			if match(r) {
+				found = true
+			}
+		}()
+	}
+	return found
+}
+
+func TestThemesAndStacksOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+
+	var settings obj
+	if code := e.do("GET", "/api/v1/settings", nil, &settings); code != 200 || settings["theme"] != "sunny" || len(settings["themes"].([]any)) < 5 {
+		t.Fatalf("settings: %d %v", code, settings)
+	}
+	// The look of the human's board is the human's to change.
+	if code := e.do("PATCH", "/api/v1/settings", obj{"theme": "ocean"}, nil, agent); code != 403 {
+		t.Fatalf("agents must not change the theme, got %d", code)
+	}
+	if code := e.do("PATCH", "/api/v1/settings", obj{"theme": "ocean"}, &settings, asHuman); code != 200 || settings["theme"] != "ocean" {
+		t.Fatalf("human sets the theme: %d %v", code, settings)
+	}
+	if code := e.do("PATCH", "/api/v1/settings", obj{"theme": "neon"}, nil, asHuman); code != 400 {
+		t.Fatalf("an unknown theme is a 400, got %d", code)
+	}
+
+	// An agent tags the project with its dominant stacks when it registers it.
+	var ens obj
+	if code := e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop", "stacks": []string{"Go", "react"}}, &ens, agent); code != 200 {
+		t.Fatalf("ensure with stacks: %d %v", code, ens)
+	}
+	project := ens["project"].(obj)
+	handle := project["handle"].(string)
+	if stacks := project["stacks"].([]any); len(stacks) != 2 || stacks[0] != "go" || stacks[1] != "react" {
+		t.Fatalf("stacks: %v", project["stacks"])
+	}
+	var refused obj
+	code := e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop", "stacks": []string{"go", "react", "shell", "docker", "make"}}, &refused, agent)
+	if code != 400 || !strings.Contains(refused["error"].(obj)["message"].(string), "dominant") {
+		t.Fatalf("too many stacks should be a 400 that explains itself: %d %v", code, refused)
+	}
+
+	var patched obj
+	if code := e.do("PATCH", "/api/v1/projects/"+handle, obj{"theme": "berry"}, &patched, asHuman); code != 200 || patched["theme"] != "berry" {
+		t.Fatalf("project theme: %d %v", code, patched)
+	}
+	var ov obj
+	e.do("GET", "/api/v1/overview", nil, &ov)
+	if got := ov["projects"].([]any)[0].(obj); got["theme"] != "berry" || len(got["stacks"].([]any)) != 2 {
+		t.Fatalf("the overview should carry theme and stacks: %v", got)
+	}
+}
+
+func TestCatchupAndRoundsOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens, dec, c, r obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Ship on Friday?"}, &dec, session("claude:s1"))
+	id := dec["id"].(string)
+
+	if code := e.do("GET", "/api/v1/catchup", nil, &c); code != 200 || len(c["projects"].([]any)) != 1 || c["since"] != nil {
+		t.Fatalf("catch-up: %d %v", code, c)
+	}
+	first := c["projects"].([]any)[0].(obj)
+	if first["handle"] != handle || first["questions_asked"] != float64(1) || first["questions_open"] != float64(1) {
+		t.Fatalf("catch-up project: %v", first)
+	}
+	// Only the human can say they are caught up.
+	if code := e.do("POST", "/api/v1/catchup/mark", obj{"seq": c["seq"]}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent marking the human as caught up: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/catchup/mark", obj{"seq": c["seq"]}, &c, asHuman); code != 200 || len(c["projects"].([]any)) != 0 || c["since"] == nil {
+		t.Fatalf("mark: %d %v", code, c)
+	}
+	if code := e.do("POST", "/api/v1/catchup/mark", nil, &c, asHuman); code != 200 || c["quiet"] != float64(1) {
+		t.Fatalf("mark without a body: %d %v", code, c)
+	}
+
+	if code := e.do("GET", "/api/v1/rounds", nil, &r); code != 200 || len(r["stops"].([]any)) != 1 || r["snoozed"] != float64(0) {
+		t.Fatalf("rounds: %d %v", code, r)
+	}
+	stop := r["stops"].([]any)[0].(obj)
+	if stop["kind"] != "question" || stop["title"] != "Ship on Friday?" || stop["decision"].(obj)["id"] != id || stop["project_handle"] != handle {
+		t.Fatalf("stop: %v", stop)
+	}
+	// Snoozing is the human's call too.
+	if code := e.do("POST", "/api/v1/decisions/"+id+"/snooze", obj{"minutes": 30}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent snoozing a question: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/decisions/"+id+"/snooze", obj{"minutes": 30}, &dec, asHuman); code != 200 || dec["snoozed_until"] == nil || dec["status"] != "open" {
+		t.Fatalf("snooze: %d %v", code, dec)
+	}
+	if code := e.do("GET", "/api/v1/rounds", nil, &r); code != 200 || len(r["stops"].([]any)) != 0 || r["snoozed"] != float64(1) {
+		t.Fatalf("rounds after snoozing: %d %v", code, r)
+	}
+	// Without a body the snooze is one hour; too long is refused; zero ends it.
+	if code := e.do("POST", "/api/v1/decisions/"+id+"/snooze", nil, &dec, asHuman); code != 200 || dec["snoozed_until"] == nil {
+		t.Fatalf("default snooze: %d %v", code, dec)
+	}
+	if code := e.do("POST", "/api/v1/decisions/"+id+"/snooze", obj{"minutes": 999999}, nil, asHuman); code != 400 {
+		t.Fatalf("an endless snooze: %d", code)
+	}
+	dec = obj{}
+	if code := e.do("POST", "/api/v1/decisions/"+id+"/snooze", obj{"minutes": 0}, &dec, asHuman); code != 200 || dec["snoozed_until"] != nil {
+		t.Fatalf("ending a snooze: %d %v", code, dec)
+	}
+	if code := e.do("POST", "/api/v1/decisions/dec_nope/snooze", nil, nil, asHuman); code != 404 {
+		t.Fatalf("snoozing an unknown question: %d", code)
+	}
+}
+
+func TestUpNextOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens, q obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "root@build1:/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	base := "/api/v1/projects/" + handle + "/queue"
+
+	// Only the human lines things up; an agent can look but not write.
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{{"POST", base, obj{"body": "do more"}}, {"PATCH", base, obj{"paused": true}}, {"PATCH", "/api/v1/queue/que_x", obj{"position": 1}}, {"DELETE", "/api/v1/queue/que_x", nil}} {
+		if code := e.do(c.method, c.path, c.body, nil, session("claude:s1")); code != 403 {
+			t.Errorf("%s %s as an agent: %d, want 403", c.method, c.path, code)
+		}
+	}
+	if code := e.do("POST", base, obj{"body": "Write the tests"}, &q, asHuman); code != 201 || len(q["entries"].([]any)) != 1 {
+		t.Fatalf("add: %d %v", code, q)
+	}
+	e.do("POST", base, obj{"body": "Update the docs"}, &q, asHuman)
+	second := q["entries"].([]any)[1].(obj)["id"].(string)
+	if code := e.do("GET", base, nil, &q, session("claude:s1")); code != 200 || len(q["entries"].([]any)) != 2 || q["paused"] != false {
+		t.Fatalf("get: %d %v", code, q)
+	}
+	if code := e.do("PATCH", "/api/v1/queue/"+second, obj{"position": 1, "body": "Docs first"}, &q, asHuman); code != 200 ||
+		q["entries"].([]any)[0].(obj)["body"] != "Docs first" {
+		t.Fatalf("move and reword: %d %v", code, q)
+	}
+	if code := e.do("PATCH", base, obj{"paused": true}, &q, asHuman); code != 200 || q["paused"] != true || q["holding"] == nil {
+		t.Fatalf("pause: %d %v", code, q)
+	}
+	if code := e.do("DELETE", "/api/v1/queue/"+second, nil, &q, asHuman); code != 200 || len(q["entries"].([]any)) != 1 {
+		t.Fatalf("remove: %d %v", code, q)
+	}
+	if code := e.do("POST", base, obj{"body": "  "}, nil, asHuman); code != 400 {
+		t.Fatalf("an empty instruction: %d", code)
+	}
+	if code := e.do("DELETE", "/api/v1/queue/"+second, nil, nil, asHuman); code != 404 {
+		t.Fatalf("removing twice: %d", code)
+	}
+	var detail obj
+	e.do("GET", "/api/v1/projects/"+handle, nil, &detail)
+	if detail["project"].(obj)["up_next"] != float64(1) || len(detail["queue"].(obj)["entries"].([]any)) != 1 {
+		t.Fatalf("the project detail does not carry the list: %v %v", detail["project"].(obj)["up_next"], detail["queue"])
+	}
+
+	// The hook endpoint hands the next instruction over when the agent's turn ends.
+	e.do("PATCH", base, obj{"paused": false}, nil, asHuman)
+	hook := func(event string) obj {
+		var res obj
+		e.do("POST", "/api/v1/hooks/claude", obj{
+			"native": obj{"hook_event_name": event, "session_id": "s1", "cwd": "/opt/shop"},
+			"ctx":    obj{"user": "root", "host": "build1", "cwd": "/opt/shop", "root": "/opt/shop"}}, &res)
+		return res
+	}
+	hook("SessionStart")
+	hook("UserPromptSubmit")
+	if out := hook("Stop")["stdout"].(string); !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "Write the tests") {
+		t.Fatalf("the Stop hook did not hand over the next instruction: %q", out)
+	}
+}
+
+func TestTodosOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens, mine, theirs, weekly obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	base := "/api/v1/projects/" + handle + "/todos"
+
+	if code := e.do("POST", base, obj{"title": "Rotate the API key"}, &mine, asHuman); code != 201 || mine["owner"] != "human" || mine["created_by"] != "human" || mine["code"] != "T1" {
+		t.Fatalf("the human's todo: %d %v", code, mine)
+	}
+	if code := e.do("POST", base, obj{"title": "Write the tests", "metadata": obj{"file": "a_test.go"}}, &theirs, agent); code != 201 ||
+		theirs["owner"] != "ai" || theirs["created_by"] != "claude:s1" || theirs["metadata"].(obj)["file"] != "a_test.go" {
+		t.Fatalf("the agent's todo: %d %v", code, theirs)
+	}
+	if code := e.do("POST", base, obj{"title": "Update the dependencies", "recurrence": obj{"every": 1, "unit": "week"}}, &weekly, agent); code != 201 ||
+		weekly["recurrence"].(obj)["unit"] != "week" || weekly["state"] != "open" {
+		t.Fatalf("recurring todo: %d %v", code, weekly)
+	}
+	if code := e.do("POST", base, obj{"title": "  "}, nil, agent); code != 400 {
+		t.Fatalf("a todo without a title: %d", code)
+	}
+
+	// The human's todo is theirs to tick off.
+	mineURL, weeklyURL := "/api/v1/todos/"+mine["id"].(string), "/api/v1/todos/"+weekly["id"].(string)
+	if code := e.do("PATCH", mineURL, obj{"done": true}, nil, agent); code != 403 {
+		t.Fatalf("an agent ticking off the human's todo: %d", code)
+	}
+	if code := e.do("DELETE", mineURL, nil, nil, agent); code != 403 {
+		t.Fatalf("an agent deleting the human's todo: %d", code)
+	}
+	var out obj
+	if code := e.do("PATCH", mineURL, obj{"done": true}, &out, asHuman); code != 200 || out["state"] != "done" || out["done_by"] != "human" {
+		t.Fatalf("the human ticking off their todo: %d %v", code, out)
+	}
+	// A recurring todo rests after it is done.
+	if code := e.do("PATCH", weeklyURL, obj{"done": true}, &out, agent); code != 200 || out["state"] != "resting" || out["done_count"] != float64(1) || out["due_at"] == nil {
+		t.Fatalf("recurring todo done: %d %v", code, out)
+	}
+
+	var list []obj
+	if code := e.do("GET", base+"?owner=ai&state=open", nil, &list); code != 200 || len(list) != 1 || list[0]["title"] != "Write the tests" {
+		t.Fatalf("filtered list: %d %v", code, list)
+	}
+	if code := e.do("GET", base+"?state=nonsense", nil, nil); code != 400 {
+		t.Fatalf("an unknown state: %d", code)
+	}
+	// Mirroring a list in one call.
+	if code := e.do("PUT", base, obj{"todos": []obj{{"ref": "ci", "title": "Make CI faster"}, {"ref": "docs", "title": "Write the guide", "done": true}}}, &list, agent); code != 200 || len(list) != 5 {
+		t.Fatalf("mirror: %d %d", code, len(list))
+	}
+	if code := e.do("DELETE", "/api/v1/todos/"+theirs["id"].(string), nil, nil, agent); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	var detail obj
+	e.do("GET", "/api/v1/projects/"+handle, nil, &detail)
+	if len(detail["todos"].([]any)) != 4 || detail["project"].(obj)["todos_open"] != float64(1) || detail["project"].(obj)["todos_human"] != float64(0) {
+		t.Fatalf("project detail: %d todos, open %v, human %v", len(detail["todos"].([]any)), detail["project"].(obj)["todos_open"], detail["project"].(obj)["todos_human"])
+	}
+}

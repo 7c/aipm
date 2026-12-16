@@ -1,0 +1,631 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+
+/*
+ * AIPM looks like a sticker sheet: thick outlines, chunky rounded shapes, flat bold fills and
+ * hard offset shadows. Every colour is declared once with light-dark(); the page follows the
+ * OS unless <html data-theme> pins it (public/theme.js and the header theme picker).
+ *
+ * --ink is the outline colour (dark on paper, cream on the night theme). Bold fills keep
+ * dark text in both themes (--on-fill), so pills read the same everywhere.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#fdf4df, #16162a);
+  --panel: light-dark(#ffffff, #22223b);
+  --panel-2: light-dark(#fff8ea, #2b2b49);
+  --line: light-dark(#e6dcc3, #3a3a5c);
+  --ink: light-dark(#1d1b2e, #f3ecda);
+  --fg: light-dark(#1d1b2e, #f6f1e4);
+  --muted: light-dark(#55516b, #bcb8d1);
+  --faint: light-dark(#6c6884, #9a96b6);
+  --accent: light-dark(#3545d6, #a5b4ff);
+  --accent-soft: light-dark(#e7eaff, #2a2d57);
+  --shadow: light-dark(#1d1b2e, #05050c);
+
+  --on-fill: #1d1b2e;
+  --primary: light-dark(#3b4ce0, #a5b4ff);
+  --on-primary: light-dark(#ffffff, #1d1b2e);
+  --neutral-fill: light-dark(#efe8d6, #34345a);
+
+  --warn: light-dark(#8a4a00, #ffcf5c);
+  --warn-fill: #ffc53d;
+  --warn-soft: light-dark(#fff0c2, #3b3018);
+  --info: light-dark(#1a47b8, #9cc9ff);
+  --info-fill: #8ecbff;
+  --info-soft: light-dark(#e3f1ff, #1e2c4d);
+  --ok: light-dark(#17663a, #8fe3a8);
+  --ok-fill: #8fe3a8;
+  --ok-soft: light-dark(#e2f8e9, #1a3527);
+  --bad: light-dark(#a51d1d, #ffa3a3);
+  --bad-fill: #ff9d9d;
+  --bad-soft: light-dark(#ffe6e6, #40202a);
+  --rev: light-dark(#5a2fc2, #cbb6ff);
+  --rev-fill: #cdb8ff;
+  --rev-soft: light-dark(#efe8ff, #2c2450);
+
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-shadow: var(--shadow);
+  --color-onfill: var(--on-fill);
+  --color-primary: var(--primary);
+  --color-onprimary: var(--on-primary);
+  --color-neutral-fill: var(--neutral-fill);
+  --color-warn: var(--warn);
+  --color-warn-fill: var(--warn-fill);
+  --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-fill: var(--info-fill);
+  --color-info-soft: var(--info-soft);
+  --color-ok: var(--ok);
+  --color-ok-fill: var(--ok-fill);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-fill: var(--bad-fill);
+  --color-bad-soft: var(--bad-soft);
+  --color-rev: var(--rev);
+  --color-rev-fill: var(--rev-fill);
+  --color-rev-soft: var(--rev-soft);
+
+  --font-sans: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Fredoka Variable", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+/*
+ * What the browser scrolls to (a control reached with Tab, a #link, a highlighted item) stays
+ * clear of the sticky header and, on a phone, of the navigation fixed at the bottom
+ * (WCAG 2.4.11, focus not obscured). The sizes are the bars' own plus a little air.
+ */
+html {
+  --bar-top: calc(3.25rem + 2px);
+  --bar-bottom: calc(3.5rem + 2px + env(safe-area-inset-bottom));
+  /* PairingCard sets --pairing-card to its height while it hangs under the header. */
+  scroll-padding-top: calc(var(--bar-top) + var(--pairing-card, 0px) + 0.5rem);
+}
+@media (width < 40rem) {
+  html {
+    scroll-padding-bottom: calc(var(--bar-bottom) + 0.5rem);
+  }
+}
+/*
+ * The notice of an update lies over the bottom of the page: the end of it can be scrolled clear.
+ * UpdateNotice sets --notice to its height and data-notice-room, which stays when the notice goes.
+ */
+html[data-notice-room] main {
+  padding-bottom: calc(var(--notice) + 2.25rem);
+}
+html:has([data-testid="update-notice"]) {
+  scroll-padding-bottom: calc(var(--notice) + 1.75rem);
+}
+@media (width < 40rem) {
+  html[data-notice-room] main {
+    padding-bottom: calc(var(--bar-bottom) + var(--notice) + 1.25rem);
+  }
+  html:has([data-testid="update-notice"]) {
+    scroll-padding-bottom: calc(var(--bar-bottom) + var(--notice) + 1rem);
+  }
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  /* Long paths, refs and pasted text must wrap instead of widening the page. */
+  overflow-wrap: anywhere;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+/* The page itself takes the focus when what had it was closed; it is no control to point out. */
+main:focus-visible {
+  outline: none;
+}
+
+button,
+a,
+summary,
+[role="tab"],
+[role="radio"],
+[role="option"],
+[role="menuitem"] {
+  cursor: pointer;
+}
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: 0.005em;
+  }
+
+  /*
+   * Phones. Every control is at least 44px in both directions, and form fields use 16px
+   * text so iOS does not zoom the page on focus. In the base layer so a utility can opt out.
+   */
+  @media (max-width: 767px) {
+    button,
+    summary,
+    [role="tab"],
+    [role="radio"],
+    [role="option"],
+    [role="menuitem"] {
+      min-height: 44px;
+      min-width: 44px;
+    }
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea {
+      min-height: 44px;
+      font-size: 16px;
+    }
+  }
+}
+
+@layer components {
+  /* A sticker: thick outline plus a hard offset shadow. */
+  .sticker {
+    border: 2px solid var(--ink);
+    box-shadow: 3px 3px 0 0 var(--shadow);
+  }
+  .sticker-sm {
+    border: 2px solid var(--ink);
+    box-shadow: 2px 2px 0 0 var(--shadow);
+  }
+  .sticker-warn {
+    border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 0 var(--warn-fill);
+  }
+  .sticker-bad {
+    border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 0 var(--bad-fill);
+  }
+
+  /*
+   * Hangs under the sticky header. Taller than the window allows, it scrolls by itself, and
+   * a strip of the page stays visible below it for whatever has the focus there.
+   */
+  .hanging {
+    max-height: calc(100dvh - var(--bar-top) - 4.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  @media (width < 40rem) {
+    .hanging {
+      max-height: calc(100dvh - var(--bar-top) - var(--bar-bottom) - 4.5rem);
+    }
+  }
+
+  /* Lifts on hover and squashes into its shadow when pressed. */
+  .pressable {
+    transition:
+      transform 160ms var(--spring),
+      box-shadow 160ms var(--spring),
+      background-color 120ms ease;
+  }
+  .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0 0 var(--shadow);
+  }
+  .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 0 var(--shadow);
+  }
+
+  /* Speech bubble for what an agent asks. The tail points at the agent beside (or above) it. */
+  .bubble {
+    position: relative;
+    border: 2px solid var(--ink);
+    border-radius: 18px;
+    background: var(--panel);
+  }
+  .bubble::before {
+    content: "";
+    position: absolute;
+    left: -9px;
+    top: 18px;
+    width: 14px;
+    height: 14px;
+    background: var(--panel);
+    border: 2px solid var(--ink);
+    border-top: 0;
+    border-right: 0;
+    border-bottom-left-radius: 4px;
+    transform: rotate(45deg);
+  }
+  @media (max-width: 639px) {
+    .bubble::before {
+      left: 14px;
+      top: -9px;
+      transform: rotate(135deg);
+    }
+  }
+  .bubble-plain::before {
+    display: none;
+  }
+
+  /* Popup surfaces from the behaviour library: menus, selects, dialogs. */
+  .popup {
+    margin: 0;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: var(--panel);
+    color: var(--fg);
+    box-shadow: 4px 4px 0 0 var(--shadow);
+    padding: 6px;
+    transform-origin: var(--transform-origin, center);
+    transition:
+      opacity 140ms ease,
+      scale 180ms var(--spring);
+  }
+  .popup[data-starting-style],
+  .popup[data-ending-style] {
+    opacity: 0;
+    scale: 0.94;
+  }
+  .popup-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 9px;
+    padding: 6px 10px;
+    font-size: 14px;
+    outline: none;
+    user-select: none;
+  }
+  .popup-item[data-highlighted] {
+    background: var(--warn-fill);
+    color: var(--on-fill);
+  }
+  .popup-item[data-selected] {
+    font-weight: 650;
+  }
+  .popup-item[data-destructive] {
+    color: var(--bad);
+  }
+  .popup-item[data-destructive][data-highlighted] {
+    background: var(--bad-fill);
+    color: var(--on-fill);
+  }
+  /* Dialogs live in the top layer; these place them over the page. */
+  .popup-center {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    max-height: calc(100dvh - 1.5rem);
+    overflow-y: auto;
+  }
+  .popup-top {
+    position: fixed;
+    inset: 9vh 0 auto 0;
+    margin-inline: auto;
+  }
+  @media (max-width: 639px) {
+    .popup-top {
+      inset-block-start: 12px;
+    }
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: color-mix(in srgb, var(--shadow) 45%, transparent);
+    transition: opacity 160ms ease;
+  }
+  .backdrop[data-starting-style],
+  .backdrop[data-ending-style] {
+    opacity: 0;
+  }
+}
+
+/* Working: a calm breathing dot, not a spinner. */
+@keyframes aipm-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
+.breathe {
+  animation: aipm-breathe 2s ease-in-out infinite;
+}
+
+/* A working agent nods along; a waiting one hops for attention. */
+@keyframes aipm-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(3deg);
+  }
+}
+.bob {
+  animation: aipm-bob 1.6s ease-in-out infinite;
+  transform-origin: 50% 80%;
+}
+@keyframes aipm-hop {
+  0%,
+  70%,
+  100% {
+    transform: translateY(0);
+  }
+  80% {
+    transform: translateY(-3px);
+  }
+  90% {
+    transform: translateY(0.5px);
+  }
+}
+.hop {
+  animation: aipm-hop 2.4s var(--spring) infinite;
+}
+
+@keyframes aipm-pop {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.pop-in {
+  animation: aipm-pop 220ms var(--spring) 1;
+}
+
+@keyframes aipm-flash {
+  from {
+    background-color: var(--warn-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.flash {
+  animation: aipm-flash 2.4s ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breathe,
+  .bob,
+  .hop,
+  .pop-in,
+  .flash {
+    animation: none;
+  }
+  .pressable,
+  .popup,
+  .backdrop {
+    transition: none;
+  }
+  .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]),
+  .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: none;
+  }
+}
+
+/* Toast stack, bottom centre (above the phone nav bar). */
+[data-slot="toast-region"] {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  width: min(360px, calc(100vw - 24px));
+  height: var(--toast-front-height);
+  translate: -50% 0;
+}
+@media (min-width: 640px) {
+  [data-slot="toast-region"] {
+    bottom: 20px;
+  }
+}
+/* On a phone both would be in the same place: a toast goes above the notice of an update. */
+@media (width < 40rem) {
+  html:has([data-testid="update-notice"]) [data-slot="toast-region"] {
+    bottom: calc(var(--bar-bottom) + var(--notice) + 1.25rem);
+  }
+}
+[data-slot="toast-region"][data-expanded] {
+  height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 10px);
+}
+[data-slot="toast"] {
+  --y: calc(var(--toast-index) * -10px);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: calc(100 - var(--toast-index));
+  overflow: hidden;
+  height: var(--toast-height);
+  translate: var(--toast-swipe-x, 0px) calc(var(--y) + var(--toast-swipe-y, 0px));
+  scale: calc(1 - var(--toast-index) * 0.05);
+  transition-property: translate, scale, opacity, height;
+  transition-duration: 320ms;
+  transition-timing-function: var(--spring);
+  user-select: none;
+}
+[data-slot="toast"]:not([data-front], [data-expanded]) {
+  height: var(--toast-front-height);
+}
+[data-slot="toast"][data-expanded] {
+  --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 10px));
+  scale: 1;
+}
+[data-slot="toast"][data-starting-style] {
+  transition: none;
+}
+[data-slot="toast"][data-starting-style][data-front] {
+  --y: 100%;
+}
+[data-slot="toast"]:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+  opacity: 0;
+}
+[data-slot="toast"][data-swiping] {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="toast"] {
+    transition-property: opacity;
+  }
+}
+
+/* Rendered markdown from agents (already sanitized). */
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 1.4em 0 0.5em;
+}
+.md h1 {
+  font-size: 1.6em;
+}
+.md h2 {
+  font-size: 1.3em;
+  padding-bottom: 0.2em;
+  border-bottom: 2px dashed var(--line);
+}
+.md h3 {
+  font-size: 1.1em;
+}
+.md h4 {
+  font-size: 1em;
+  color: var(--muted);
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md table,
+.md blockquote {
+  margin: 0.65em 0;
+}
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li {
+  margin: 0.2em 0;
+}
+.md li > ul,
+.md li > ol {
+  margin: 0.2em 0;
+}
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+.md code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--panel-2);
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  padding: 0.05em 0.35em;
+}
+.md pre {
+  background: var(--panel-2);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 0.75em 0.9em;
+  overflow-x: auto;
+}
+.md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 0.88em;
+}
+.md blockquote {
+  border-left: 4px solid var(--warn-fill);
+  padding-left: 0.9em;
+  color: var(--muted);
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.md th,
+.md td {
+  border: 1.5px solid var(--line);
+  padding: 0.3em 0.6em;
+  text-align: left;
+  vertical-align: top;
+  /* With "anywhere", as on the page, a column may get narrower than its words and cuts them in
+     the middle. Here a word stays whole, and a table too wide for it scrolls in its own box. */
+  overflow-wrap: break-word;
+}
+.md th {
+  background: var(--panel-2);
+  font-weight: 600;
+}
+.md hr {
+  border: 0;
+  border-top: 2px dashed var(--line);
+  margin: 1.2em 0;
+}
+.md img {
+  max-width: 100%;
+}
+.md input[type="checkbox"] {
+  margin-right: 0.4em;
+}

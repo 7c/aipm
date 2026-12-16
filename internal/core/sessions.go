@@ -1,0 +1,624 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/7c/aipm/internal/api/gen"
+)
+
+type sessionRow struct {
+	ID, Agent, NativeID, ProjectID, Cwd, Root, Host, User, State string
+	StateSince, LastSeen, StartedAt                              time.Time
+	EndedAt, Activity, AttentionReason, Model, Transcript        sql.NullString
+	Attended                                                     sql.NullBool
+}
+
+const sessionCols = `id, agent, native_id, COALESCE(project_id,''), cwd, root, host, user, state, state_since, last_seen, started_at,
+	ended_at, activity, attention_reason, model, transcript, attended`
+
+func scanSession(sc scanner) (*sessionRow, error) {
+	var r sessionRow
+	var since, seen, started string
+	if err := sc.Scan(&r.ID, &r.Agent, &r.NativeID, &r.ProjectID, &r.Cwd, &r.Root, &r.Host, &r.User, &r.State, &since, &seen, &started,
+		&r.EndedAt, &r.Activity, &r.AttentionReason, &r.Model, &r.Transcript, &r.Attended); err != nil {
+		return nil, err
+	}
+	r.StateSince, r.LastSeen, r.StartedAt = parseTS(since), parseTS(seen), parseTS(started)
+	return &r, nil
+}
+
+func (s *Service) sessionsWhere(ctx context.Context, db q, where string, args ...any) ([]*sessionRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*sessionRow
+	for rows.Next() {
+		r, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// sessionByID returns nil without error when the session is unknown.
+func (s *Service) sessionByID(ctx context.Context, db q, id string) (*sessionRow, error) {
+	if id == "" {
+		return nil, nil
+	}
+	r, err := scanSession(db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
+}
+
+func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
+	out := gen.Session{
+		Id: r.ID, Agent: gen.AgentKind(r.Agent), NativeId: r.NativeID, Cwd: r.Cwd, Host: r.Host, User: r.User,
+		State: gen.SessionState(r.State), StateSince: r.StateSince, LastSeen: r.LastSeen, StartedAt: r.StartedAt,
+		EndedAt: parseTSPtr(r.EndedAt), Activity: strPtr(r.Activity), AttentionReason: strPtr(r.AttentionReason), Model: strPtr(r.Model),
+		Listening: s.Listening(r.ID),
+		Attended:  nullBool(r.Attended),
+		Resumable: r.State == sessEnded && r.Host == s.Host && r.Cwd != "",
+	}
+	if r.ProjectID != "" {
+		out.ProjectId = &r.ProjectID
+		if proj != nil {
+			out.ProjectHandle = &proj.Handle
+		}
+	}
+	return out
+}
+
+// touchSession records that an agent session did something through the API. Unknown sessions
+// are created so that agents without hooks still show up, and a session that reports is
+// shown as working.
+func (s *Service) touchSession(ctx context.Context, t *txn, session string, proj *projectRow) error {
+	return s.seenSession(ctx, t, session, proj, true)
+}
+
+// seenSession updates a session's last-seen time. With active set, an idle or ended session
+// becomes working again; reading the inbox passes false because waiting is not work.
+func (s *Service) seenSession(ctx context.Context, t *txn, session string, proj *projectRow, active bool) error {
+	agent, native, _ := strings.Cut(session, ":")
+	if !ValidSessionID(session) || (agent != "claude" && agent != "codex") {
+		return nil
+	}
+	now := ts(s.now())
+	existing, err := s.sessionByID(ctx, t, session)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		var projectID any
+		if proj != nil {
+			projectID = proj.ID
+		}
+		if _, err := t.ExecContext(ctx, `INSERT INTO sessions (id, agent, native_id, project_id, state, state_since, last_seen, started_at)
+			VALUES (?,?,?,?,?,?,?,?)`, session, agent, native, projectID, sessWorking, now, now, now); err != nil {
+			return err
+		}
+		return t.emit(ctx, evt{Type: "session.started", Project: proj, Session: session, Actor: session,
+			Summary: fmt.Sprintf("%s session connected", agent)})
+	}
+	if proj != nil && existing.ProjectID == "" {
+		_, err = t.ExecContext(ctx, `UPDATE sessions SET last_seen = ?, project_id = ? WHERE id = ?`, now, proj.ID, session)
+	} else {
+		_, err = t.ExecContext(ctx, `UPDATE sessions SET last_seen = ? WHERE id = ?`, now, session)
+	}
+	if err != nil || !active || (existing.State != sessIdle && existing.State != sessEnded) {
+		return err
+	}
+	return s.setSessionState(ctx, t, existing, proj, sessWorking, "")
+}
+
+func (s *Service) setSessionState(ctx context.Context, t *txn, sess *sessionRow, proj *projectRow, state, reason string) error {
+	if sess.State == state && sess.AttentionReason.String == reason {
+		return nil
+	}
+	now := s.now()
+	var ended any
+	if state == sessEnded {
+		ended = ts(now)
+	}
+	if _, err := t.ExecContext(ctx, `UPDATE sessions SET state = ?, state_since = ?, attention_reason = ?, ended_at = ? WHERE id = ?`,
+		state, ts(now), emptyNull(reason), ended, sess.ID); err != nil {
+		return err
+	}
+	sess.State, sess.StateSince = state, now
+	sess.AttentionReason = sql.NullString{String: reason, Valid: reason != ""}
+	words := map[string]string{sessWorking: "is working", sessIdle: "is idle", sessEnded: "ended",
+		sessAttention: "is waiting for you in the terminal"}
+	typ := "session.state"
+	if state == sessEnded {
+		typ = "session.ended"
+	}
+	summary := fmt.Sprintf("%s session %s", sess.Agent, words[state])
+	if reason != "" {
+		summary += ": " + clip(reason, 140)
+	}
+	return t.emit(ctx, evt{Type: typ, Project: proj, Session: sess.ID, Actor: sess.ID, Summary: summary,
+		Data: map[string]any{"state": state}})
+}
+
+// ListSessions lists sessions, optionally of one project.
+func (s *Service) ListSessions(ctx context.Context, projectRef string, includeEnded bool) ([]gen.Session, error) {
+	where, args := "1=1", []any{}
+	if projectRef != "" {
+		p, err := s.projectByRef(ctx, s.db, projectRef)
+		if err != nil {
+			return nil, err
+		}
+		where += " AND project_id = ?"
+		args = append(args, p.ID)
+	}
+	if !includeEnded {
+		where += " AND state != 'ended'"
+	}
+	rows, err := s.sessionsWhere(ctx, s.db, where+` ORDER BY last_seen DESC LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	projects := map[string]*projectRow{}
+	out := make([]gen.Session, 0, len(rows))
+	for _, r := range rows {
+		var proj *projectRow
+		if r.ProjectID != "" {
+			if proj = projects[r.ProjectID]; proj == nil {
+				if proj, err = s.projectByRef(ctx, s.db, r.ProjectID); err == nil {
+					projects[r.ProjectID] = proj
+				}
+			}
+		}
+		out = append(out, s.buildSession(r, proj))
+	}
+	return out, nil
+}
+
+// ReportActivity stores a one-line note on what the agent is doing.
+func (s *Service) ReportActivity(ctx context.Context, projectRef, text, session string) error {
+	session = agentSession(session) // what is not a session id names nobody
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errBad("text is required")
+	}
+	return s.write(ctx, func(t *txn) error {
+		proj, err := s.projectByRef(ctx, t, projectRef)
+		if err != nil {
+			return err
+		}
+		if err := s.touchSession(ctx, t, session, proj); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE sessions SET activity = ? WHERE id = ?`, text, session); err != nil {
+			return err
+		}
+		return t.emit(ctx, evt{Type: "session.activity", Project: proj, Session: sessionField(session), Actor: actorOf(session),
+			Summary: clip(text, 200)})
+	})
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// hookFields is all AIPM uses of what an agent hands its hooks. The rest is the human's prompts,
+// the agent's replies and the output of its commands; those are neither sent to the server nor
+// kept in its audit log.
+var hookFields = map[string]bool{
+	"hook_event_name": true, "session_id": true, "cwd": true, "source": true, "model": true,
+	"transcript_path": true, "notification_type": true,
+}
+
+// SlimHook is the part of an agent's hook input that AIPM uses, and the names of what it left out.
+func SlimHook(native map[string]any) (slim map[string]any, leftOut []string) {
+	slim = map[string]any{}
+	for k, v := range native {
+		// The text of a notification says what the agent wants permission for.
+		wanted := hookFields[k] || (k == "message" && native["hook_event_name"] == "Notification")
+		if _, text := v.(string); wanted && text {
+			slim[k] = v
+		} else {
+			leftOut = append(leftOut, k)
+		}
+	}
+	sort.Strings(leftOut)
+	return slim, leftOut
+}
+
+// HandleHook processes a native agent hook payload and decides what the hook prints.
+func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequest) (gen.HookResponse, error) {
+	var resp gen.HookResponse
+	if agent != "claude" && agent != "codex" {
+		return resp, errBad("unknown agent %q", agent)
+	}
+	event, native := str(req.Native["hook_event_name"]), str(req.Native["session_id"])
+	if native == "" {
+		return resp, nil
+	}
+	// The id is kept, shown, and put on a command line when the session is resumed.
+	if !ValidNativeID(native) {
+		return resp, errBad("%q is not a session id an agent would give: %s", clip(native, 60), SessionIDRule)
+	}
+	sid := agent + ":" + native
+	waitMode := req.Ctx.Mode != nil && *req.Ctx.Mode == gen.Wait
+
+	var proj *projectRow
+	err := s.write(ctx, func(t *txn) error {
+		sess, p, err := s.upsertHookSession(ctx, t, agent, native, sid, req)
+		if err != nil {
+			return err
+		}
+		proj = p
+		if waitMode {
+			return nil
+		}
+		inject := func(msgs []gen.Message, lead string) {
+			text := strings.TrimSpace(lead + "\n\n" + inboxText(msgs))
+			if text == "" {
+				return
+			}
+			out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+				"hookEventName": event, "additionalContext": text}})
+			resp.Stdout = string(out)
+		}
+		switch event {
+		case "SessionStart":
+			source := str(req.Native["source"])
+			if source != "compact" || sess.State == sessEnded {
+				if err := s.setSessionState(ctx, t, sess, proj, sessIdle, ""); err != nil {
+					return err
+				}
+			}
+			if proj == nil {
+				return nil
+			}
+			lead, err := s.digest(ctx, t, proj)
+			if err != nil {
+				return err
+			}
+			msgs, err := s.takeTx(ctx, t, proj, sid, "session-start", true)
+			if err != nil {
+				return err
+			}
+			inject(msgs, lead)
+			// A session is open now: the list continues if something can wake it. What goes
+			// out is not put into this start context, which would not start a turn.
+			_, err = s.releaseNext(ctx, t, proj, "")
+			return err
+		case "UserPromptSubmit", "PostToolBatch", "PostToolUse":
+			if err := s.setSessionState(ctx, t, sess, proj, sessWorking, ""); err != nil {
+				return err
+			}
+			if proj == nil {
+				return nil
+			}
+			via := "prompt"
+			if event != "UserPromptSubmit" {
+				via = "mid-turn"
+			}
+			msgs, err := s.takeTx(ctx, t, proj, sid, via, false)
+			if err != nil {
+				return err
+			}
+			if len(msgs) > 0 {
+				inject(msgs, "")
+			}
+		case "Stop":
+			if proj != nil {
+				msgs, err := s.takeTx(ctx, t, proj, sid, "stop-gate", false)
+				if err != nil {
+					return err
+				}
+				if len(msgs) == 0 {
+					// Nothing is waiting, so the turn would end here: hand over what the
+					// human lined up next, if anything.
+					released, err := s.releaseNext(ctx, t, proj, sid)
+					if err != nil {
+						return err
+					}
+					if released {
+						if msgs, err = s.takeTx(ctx, t, proj, sid, "stop-gate", false); err != nil {
+							return err
+						}
+					}
+				}
+				if len(msgs) > 0 {
+					out, _ := json.Marshal(map[string]any{"decision": "block", "reason": StopGateLead + "\n\n" + inboxText(msgs)})
+					resp.Stdout = string(out)
+					return s.setSessionState(ctx, t, sess, proj, sessWorking, "")
+				}
+			}
+			return s.setSessionState(ctx, t, sess, proj, sessIdle, "")
+		case "Notification":
+			kind, message := str(req.Native["notification_type"]), str(req.Native["message"])
+			needs := kind == "permission_prompt" || kind == "elicitation_dialog" ||
+				(kind == "" && strings.Contains(strings.ToLower(message), "permission"))
+			if needs {
+				if message == "" {
+					message = "The agent needs your permission"
+				}
+				return s.setSessionState(ctx, t, sess, proj, sessAttention, message)
+			}
+		case "SessionEnd":
+			if err := s.setSessionState(ctx, t, sess, proj, sessEnded, ""); err != nil {
+				return err
+			}
+			t.after = append(t.after, func() { s.cancelWaiters(sid) })
+		}
+		return nil
+	})
+	if err != nil || !waitMode {
+		return resp, err
+	}
+
+	// Wait mode: the idle waiter armed at turn end. It long-polls and wakes the session.
+	if proj == nil {
+		return resp, nil
+	}
+	// A headless run has nobody to type the next prompt, and it cannot exit while this waiter
+	// runs. Park it only while it is waiting for an answer it asked for.
+	if req.Ctx.Attended != nil && !*req.Ctx.Attended {
+		waiting, err := s.awaitsAnswer(ctx, s.db, sid)
+		if err != nil || !waiting {
+			return resp, err
+		}
+	}
+	msgs, replaced, err := s.waitMessages(ctx, proj, sid, s.HookWait, "idle-wake", true)
+	switch {
+	case err != nil:
+		return resp, err
+	case replaced:
+		return resp, nil
+	case len(msgs) > 0:
+		resp.ExitCode, resp.Stderr = 2, inboxText(msgs)
+		return resp, nil
+	}
+	if sess, _ := s.sessionByID(ctx, s.db, sid); sess == nil || sess.State == sessEnded {
+		return resp, nil
+	}
+	resp.Retry = true
+	return resp, nil
+}
+
+func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, sid string, req gen.HookRequest) (*sessionRow, *projectRow, error) {
+	host := shortHost(strings.ToLower(deref(req.Ctx.Host, s.Host)))
+	user := deref(req.Ctx.User, "")
+	cwd := req.Ctx.Cwd
+	if cwd == "" {
+		cwd = str(req.Native["cwd"])
+	}
+	root := deref(req.Ctx.Root, cwd)
+	// The id from the nearest AIPM.conf decides, wherever the directory is now. An id this
+	// server does not know must not stand in the agent's way: the location decides then.
+	var proj *projectRow
+	if ref := strings.TrimSpace(deref(req.Ctx.Project, "")); ref != "" {
+		p, err := s.projectByRef(ctx, t, ref)
+		if err != nil && !isNotFound(err) {
+			return nil, nil, err
+		}
+		proj = p
+	}
+	var err error
+	if proj == nil {
+		if proj, err = s.projectAt(ctx, t, host, root); err != nil {
+			return nil, nil, err
+		}
+	}
+	if proj == nil {
+		if proj, err = s.projectAt(ctx, t, host, cwd); err != nil {
+			return nil, nil, err
+		}
+	}
+	now := s.now()
+	sess, err := s.sessionByID(ctx, t, sid)
+	if err != nil {
+		return nil, nil, err
+	}
+	model, transcript := str(req.Native["model"]), str(req.Native["transcript_path"])
+	if sess == nil {
+		var projectID any
+		if proj != nil {
+			projectID = proj.ID
+		}
+		sess = &sessionRow{ID: sid, Agent: agent, NativeID: native, Cwd: cwd, Root: root, Host: host, User: user,
+			State: sessIdle, StateSince: now, LastSeen: now, StartedAt: now}
+		if proj != nil {
+			sess.ProjectID = proj.ID
+		}
+		if _, err := t.ExecContext(ctx, `INSERT INTO sessions
+			(id, agent, native_id, project_id, cwd, root, host, user, state, state_since, last_seen, started_at, model, transcript, attended)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, agent, native, projectID, cwd, root, host, user, sessIdle, ts(now), ts(now), ts(now),
+			emptyNull(model), emptyNull(transcript), boolArg(req.Ctx.Attended)); err != nil {
+			return nil, nil, err
+		}
+		if err := t.emit(ctx, evt{Type: "session.started", Project: proj, Session: sid, Actor: sid,
+			Summary: fmt.Sprintf("%s session started in %s", agent, cwd)}); err != nil {
+			return nil, nil, err
+		}
+		return sess, proj, nil
+	}
+	if proj == nil && sess.ProjectID != "" {
+		// Keep the earlier association, for example when the agent changed directory.
+		if proj, err = s.projectByRef(ctx, t, sess.ProjectID); err != nil {
+			proj = nil
+		}
+	}
+	var projectID any
+	if proj != nil {
+		projectID = proj.ID
+		sess.ProjectID = proj.ID
+	}
+	if _, err := t.ExecContext(ctx, `UPDATE sessions SET project_id = ?, cwd = ?, root = ?, host = ?, user = ?, last_seen = ?,
+		model = COALESCE(?, model), transcript = COALESCE(?, transcript), attended = COALESCE(?, attended) WHERE id = ?`,
+		projectID, cwd, root, host, user, ts(now), emptyNull(model), emptyNull(transcript), boolArg(req.Ctx.Attended), sid); err != nil {
+		return nil, nil, err
+	}
+	sess.Cwd, sess.Root, sess.Host, sess.User, sess.LastSeen = cwd, root, host, user, now
+	return sess, proj, nil
+}
+
+// Reap demotes sessions that went silent: working ones become idle, long-silent ones end.
+func (s *Service) Reap(ctx context.Context) error {
+	now := s.now()
+	return s.write(ctx, func(t *txn) error {
+		rows, err := s.sessionsWhere(ctx, t, `state != 'ended' AND last_seen < ?`, ts(now.Add(-15*time.Minute)))
+		if err != nil {
+			return err
+		}
+		for _, sess := range rows {
+			var proj *projectRow
+			if sess.ProjectID != "" {
+				proj, _ = s.projectByRef(ctx, t, sess.ProjectID)
+			}
+			switch {
+			case now.Sub(sess.LastSeen) > 36*time.Hour && !s.Listening(sess.ID):
+				err = s.setSessionState(ctx, t, sess, proj, sessEnded, "")
+			case sess.State == sessWorking:
+				err = s.setSessionState(ctx, t, sess, proj, sessIdle, "")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// WakePrompt is what a headlessly resumed session is told.
+const WakePrompt = "AIPM has messages from the human waiting for this project. Call the aipm inbox_check tool, act on what it returns, then continue the plan."
+
+// WakeSession resumes an ended session headlessly so it picks up pending messages (human action).
+func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, error) {
+	var out gen.WakeResult
+	sess, err := s.sessionByID(ctx, s.db, id)
+	if err != nil {
+		return out, err
+	}
+	if sess == nil {
+		return out, errNotFound("session %q not found", id)
+	}
+	if sess.State != sessEnded {
+		return out, errConflict("this session is still open; it receives messages at its next checkpoint, or type in it")
+	}
+	if sess.Host != s.Host {
+		return out, errConflict("this session ran on %s; it can only be resumed there", sess.Host)
+	}
+	var name string
+	var args []string
+	switch sess.Agent {
+	case "claude":
+		// A headless run cannot ask for permission, so the AIPM tools are allowed up front: the
+		// agent must at least be able to read its messages and report back. Everything else
+		// follows the human's own Claude Code settings.
+		// The prompt goes before --allowedTools, which takes every value after it.
+		name, args = "claude", []string{"-p", "--resume", sess.NativeID, WakePrompt, "--allowedTools", "mcp__plugin_aipm_aipm"}
+	case "codex":
+		// Codex refuses to run outside a trusted git repository unless told to skip that check;
+		// the session already ran in this directory (verified with Codex 0.170).
+		name, args = "codex", []string{"exec", "resume", "--skip-git-repo-check", sess.NativeID, WakePrompt}
+	}
+	bin, err := s.LookPath(name)
+	if err != nil {
+		return out, errConflict("%s is not installed on this machine", name)
+	}
+	dir := sess.Cwd
+	if dir == "" {
+		dir = sess.Root
+	}
+	if err := s.Exec(dir, s.logFile("wake"), bin, args...); err != nil {
+		return out, errConflict("could not start %s: %v", name, err)
+	}
+	shown := make([]string, len(args))
+	for i, arg := range args {
+		shown[i] = arg
+		if arg == WakePrompt {
+			shown[i] = "\"…\""
+		}
+	}
+	out = gen.WakeResult{Started: true, Command: name + " " + strings.Join(shown, " ")}
+	var proj *projectRow
+	if sess.ProjectID != "" {
+		proj, _ = s.projectByRef(ctx, s.db, sess.ProjectID)
+	}
+	err = s.write(ctx, func(t *txn) error {
+		return t.emit(ctx, evt{Type: "session.wake", Project: proj, Session: sess.ID, Actor: "human",
+			Summary: fmt.Sprintf("Human resumed the %s session headlessly", sess.Agent)})
+	})
+	return out, err
+}
+
+func (s *Service) logFile(kind string) string {
+	dir := filepath.Join(s.DataDir, "runs")
+	_ = os.MkdirAll(dir, 0o700)
+	return filepath.Join(dir, fmt.Sprintf("%s-%s.log", kind, s.now().Format("20060102-150405")))
+}
+
+// startGrace is how long a started command is watched for an immediate failure.
+const startGrace = 1500 * time.Millisecond
+
+// execDetached starts a command and lets it run on; its output goes to logPath. A command
+// that fails within the first moments (a wrong flag, an untrusted directory) is reported as
+// an error with the end of what it printed, instead of looking like a successful start.
+func execDetached(dir, logPath, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		cmd.Stdout, cmd.Stderr = f, f
+		defer f.Close()
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			return nil
+		}
+		out, _ := os.ReadFile(logPath)
+		if len(out) > 400 {
+			out = out[len(out)-400:]
+		}
+		return fmt.Errorf("it stopped at once (%v): %s", err, strings.TrimSpace(string(out)))
+	case <-time.After(startGrace):
+		return nil
+	}
+}
+
+func nullBool(v sql.NullBool) *bool {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Bool
+}
+
+func boolArg(p *bool) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// awaitsAnswer reports whether the session asked a decision that is still open.
+func (s *Service) awaitsAnswer(ctx context.Context, db q, session string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE asked_by = ? AND status = 'open'`, session).Scan(&n)
+	return n > 0, err
+}

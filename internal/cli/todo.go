@@ -1,0 +1,425 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/core"
+)
+
+// The project's todo list lives in AIPM, not in a TODO.md. `aipm todo` is how an agent
+// (or a person in a terminal) reads and keeps it.
+
+const todoUsage = `aipm todo [--for OWNER] [--all] [--json]                 what is to be done, grouped by who it is for
+aipm todo add "title" [--for human|ai|system|NAME] [--every daily|weekly|monthly|3d|2w|6m]
+              [--due YYYY-MM-DD] [--note TEXT] [--meta key=value]... [--item PATH] [--ref KEY]
+aipm todo done <code>...        tick off (a recurring todo rests and comes back)
+aipm todo reopen <code>...      open again
+aipm todo edit <code> [--title T] [--for OWNER] [--every RHYTHM | --once] [--due DATE | --no-due] [--note TEXT] [--meta key=value]...
+aipm todo rm <code>...          remove
+aipm todo sync -f todos.json|- [--prune]   mirror a whole list: ` + todosShape
+
+// todosShape is what a file with a todo list looks like.
+const todosShape = `{"todos":[{"ref":"key","title":"...","owner":"ai","done":false}]}`
+
+var everyRe = regexp.MustCompile(`^(\d+)\s*(d|day|days|w|week|weeks|m|month|months)$`)
+
+// parseEvery reads a rhythm such as "weekly", "3d" or "2 weeks".
+func parseEvery(raw string) (*gen.TodoRecurrence, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "daily", "day":
+		v = "1d"
+	case "weekly", "week":
+		v = "1w"
+	case "monthly", "month":
+		v = "1m"
+	}
+	m := everyRe.FindStringSubmatch(v)
+	if m == nil {
+		return nil, fmt.Errorf("%q is not a rhythm: use daily, weekly, monthly, or a number with d, w or m (3d, 2w, 6m)", raw)
+	}
+	n, _ := strconv.Atoi(m[1])
+	if n < 1 {
+		return nil, fmt.Errorf("%q is not a rhythm: the number must be at least 1", raw)
+	}
+	unit := map[byte]gen.TodoRecurrenceUnit{'d': gen.Day, 'w': gen.Week, 'm': gen.Month}[m[2][0]]
+	return &gen.TodoRecurrence{Every: n, Unit: unit}, nil
+}
+
+func parseDue(raw string) (*time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, fmt.Errorf("%q is not a date: use YYYY-MM-DD", raw)
+}
+
+func parseMeta(pairs []string) (*map[string]string, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for _, pair := range pairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, usageError(`--meta takes key=value, for example --meta file=README.md`)
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return &out, nil
+}
+
+func todoWords(st style, t gen.Todo) string { return st.named(t.Title, t.Code) }
+
+// until says how far away a time is: "in 3d", "2h overdue", "now".
+func until(t time.Time) string {
+	d := time.Until(t)
+	late := d < 0
+	if late {
+		d = -d
+	}
+	var span string
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		span = fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		span = fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		span = fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+	if late {
+		return span + " overdue"
+	}
+	return "in " + span
+}
+
+func ownerHeading(owner string) string {
+	switch owner {
+	case "human":
+		return "FOR THE HUMAN"
+	case "ai":
+		return "FOR AGENTS"
+	case "system":
+		return "FOR THE SYSTEM"
+	}
+	return "FOR " + strings.ToUpper(owner)
+}
+
+func ownerRank(owner string) int {
+	switch owner {
+	case "human":
+		return 0
+	case "ai":
+		return 1
+	case "system":
+		return 2
+	}
+	return 3
+}
+
+func todoLine(st style, t gen.Todo) string {
+	mark := "☐"
+	switch t.State {
+	case gen.TodoStateDone:
+		mark = st.ok("✔")
+	case gen.TodoStateResting:
+		mark = st.dim("↻")
+	}
+	line := fmt.Sprintf("  %s %s %s", mark, t.Title, st.ref("("+t.Code+")"))
+	var extra []string // each painted by itself: a colour inside a dimmed text would end both
+	add := func(part string) { extra = append(extra, st.dim(part)) }
+	if t.Recurrence != nil {
+		add(core.RecurrenceWords(t.Recurrence))
+	}
+	switch {
+	case t.State == gen.TodoStateResting && t.DueAt != nil:
+		add("back " + until(*t.DueAt))
+	case t.State == gen.TodoStateOpen && t.DueAt != nil && (t.Recurrence == nil || t.DoneAt != nil):
+		if due := "due " + until(*t.DueAt); time.Until(*t.DueAt) < 0 {
+			extra = append(extra, st.warn(due))
+		} else {
+			add(due)
+		}
+	}
+	if t.ItemPath != nil && t.ItemTitle != nil {
+		add(fmt.Sprintf("about %s (%s)", *t.ItemTitle, *t.ItemPath))
+	}
+	keys := make([]string, 0, len(t.Metadata))
+	for k := range t.Metadata {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		add(k + "=" + t.Metadata[k])
+	}
+	if len(extra) > 0 {
+		line += "  " + strings.Join(extra, st.dim(" · "))
+	}
+	return line
+}
+
+// printTodos writes the list in sections: per owner what is to be done, then what rests,
+// then (when asked) what is done.
+func printTodos(w io.Writer, st style, todos []gen.Todo, all bool, started *bool) {
+	byOwner := map[string][]gen.Todo{}
+	var resting, done []gen.Todo
+	for _, t := range todos {
+		switch t.State {
+		case gen.TodoStateOpen:
+			byOwner[t.Owner] = append(byOwner[t.Owner], t)
+		case gen.TodoStateResting:
+			resting = append(resting, t)
+		default:
+			done = append(done, t)
+		}
+	}
+	owners := make([]string, 0, len(byOwner))
+	for o := range byOwner {
+		owners = append(owners, o)
+	}
+	sort.Slice(owners, func(i, j int) bool {
+		if ownerRank(owners[i]) != ownerRank(owners[j]) {
+			return ownerRank(owners[i]) < ownerRank(owners[j])
+		}
+		return owners[i] < owners[j]
+	})
+	for _, o := range owners {
+		st.section(w, ownerHeading(o), started)
+		for _, t := range byOwner[o] {
+			fmt.Fprintln(w, todoLine(st, t))
+		}
+	}
+	if len(resting) > 0 {
+		st.section(w, "RESTING (done for now, they come back)", started)
+		for _, t := range resting {
+			fmt.Fprintln(w, todoLine(st, t)+st.dim("  · for "+t.Owner))
+		}
+	}
+	if all && len(done) > 0 {
+		st.section(w, "DONE", started)
+		for _, t := range done {
+			fmt.Fprintln(w, todoLine(st, t)+st.dim("  · for "+t.Owner))
+		}
+	}
+	if len(owners) == 0 && len(resting) == 0 && !(all && len(done) > 0) {
+		fmt.Fprintln(w, st.prose("  Nothing to do. Add one with: aipm todo add \"title\""))
+	}
+}
+
+func (a *app) todoList(ctx context.Context, handle, owner string) ([]gen.Todo, error) {
+	path := "/api/v1/projects/" + handle + "/todos"
+	if owner != "" {
+		path += "?owner=" + url.QueryEscape(owner)
+	}
+	var list []gen.Todo
+	return list, a.c.Do(ctx, "GET", path, nil, &list)
+}
+
+// todoByCode finds a todo of the project by its code (T4) or id.
+func (a *app) todoByCode(ctx context.Context, handle, code string) (gen.Todo, error) {
+	list, err := a.todoList(ctx, handle, "")
+	if err != nil {
+		return gen.Todo{}, err
+	}
+	for _, t := range list {
+		if strings.EqualFold(t.Code, code) || t.Id == code {
+			return t, nil
+		}
+	}
+	return gen.Todo{}, fmt.Errorf("no todo %s in this project (see: aipm todo --all)", code)
+}
+
+func (a *app) cmdTodo(args []string) error {
+	flags, pos := parse(args, "for", "every", "due", "note", "meta", "item", "ref", "title", "f", "file", "project")
+	ctx := context.Background()
+	st := a.look()
+	verb := ""
+	if len(pos) > 0 {
+		verb, pos = pos[0], pos[1:]
+	}
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	base := "/api/v1/projects/" + p.Handle + "/todos"
+
+	var recurrence *gen.TodoRecurrence
+	if v := first(flags, "every"); v != "" {
+		if recurrence, err = parseEvery(v); err != nil {
+			return err
+		}
+	}
+	var due *time.Time
+	if v := first(flags, "due"); v != "" {
+		if due, err = parseDue(v); err != nil {
+			return err
+		}
+	}
+	meta, err := parseMeta(flags["meta"])
+	if err != nil {
+		return err
+	}
+
+	switch verb {
+	case "", "list":
+		list, err := a.todoList(ctx, p.Handle, first(flags, "for"))
+		if err != nil {
+			return err
+		}
+		all := first(flags, "all") != ""
+		if first(flags, "json") != "" {
+			if !all {
+				kept := list[:0]
+				for _, t := range list {
+					if t.State != gen.TodoStateDone {
+						kept = append(kept, t)
+					}
+				}
+				list = kept
+			}
+			enc := json.NewEncoder(a.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(list)
+		}
+		started := false
+		fmt.Fprintf(a.Stdout, "%s %s\n", st.bold("Todos of "+p.Name), st.ref("("+p.Handle+")"))
+		printTodos(a.Stdout, st, list, all, &started)
+		return nil
+
+	case "add":
+		title := strings.Join(pos, " ")
+		if strings.TrimSpace(title) == "" {
+			return usageError(todoUsage)
+		}
+		in := gen.TodoCreate{Title: title, Recurrence: recurrence, DueAt: due, Metadata: meta}
+		for name, target := range map[string]**string{"for": &in.Owner, "note": &in.Notes, "item": &in.Item, "ref": &in.Ref} {
+			if v := first(flags, name); v != "" {
+				*target = &v
+			}
+		}
+		var out gen.Todo
+		if err := a.c.Do(ctx, "POST", base, in, &out); err != nil {
+			return err
+		}
+		extra := ""
+		if out.Recurrence != nil {
+			extra = ", " + core.RecurrenceWords(out.Recurrence)
+		}
+		a.done("Todo %s added, for %s%s.\n", todoWords(st, out), out.Owner, extra)
+		return nil
+
+	case "done", "reopen", "rm", "remove", "delete":
+		if len(pos) == 0 {
+			return usageError(todoUsage)
+		}
+		for _, code := range pos {
+			t, err := a.todoByCode(ctx, p.Handle, code)
+			if err != nil {
+				return err
+			}
+			switch verb {
+			case "done", "reopen":
+				var out gen.Todo
+				if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, gen.TodoPatch{Done: ptr(verb == "done")}, &out); err != nil {
+					return err
+				}
+				switch {
+				case verb == "reopen":
+					a.done("Todo %s is open again.\n", todoWords(st, out))
+				case out.State == gen.TodoStateResting && out.DueAt != nil:
+					a.done("Todo %s is done for now; it comes back %s (%s).\n", todoWords(st, out), until(*out.DueAt), core.RecurrenceWords(out.Recurrence))
+				default:
+					a.done("Todo %s is done.\n", todoWords(st, out))
+				}
+			default:
+				if err := a.c.Do(ctx, "DELETE", "/api/v1/todos/"+t.Id, nil, nil); err != nil {
+					return err
+				}
+				a.done("Todo %s removed.\n", todoWords(st, t))
+			}
+		}
+		return nil
+
+	case "edit":
+		if len(pos) != 1 {
+			return usageError(todoUsage)
+		}
+		t, err := a.todoByCode(ctx, p.Handle, pos[0])
+		if err != nil {
+			return err
+		}
+		patch := gen.TodoPatch{Recurrence: recurrence, DueAt: due, Metadata: meta}
+		for name, target := range map[string]**string{"title": &patch.Title, "for": &patch.Owner, "note": &patch.Notes} {
+			if v := first(flags, name); v != "" {
+				*target = &v
+			}
+		}
+		if first(flags, "once") != "" {
+			patch.ClearRecurrence = ptr(true)
+		}
+		if first(flags, "no-due") != "" {
+			patch.ClearDue = ptr(true)
+		}
+		var out gen.Todo
+		if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, patch, &out); err != nil {
+			return err
+		}
+		a.done("Todo %s changed.\n", todoWords(st, out))
+		return nil
+
+	case "sync":
+		file := first(flags, "f")
+		if file == "" {
+			file = first(flags, "file")
+		}
+		if file == "" {
+			return usageError(todoUsage)
+		}
+		prune, err := onOff(flags, "prune")
+		if err != nil {
+			return err
+		}
+		var in gen.TodoSync
+		if err := a.readJSONFile(file, "the todo list", todosShape, &in); err != nil {
+			return err
+		}
+		if len(flags["prune"]) > 0 { // what is typed counts more than what the file says
+			in.Prune = &prune
+		}
+		if in.Todos == nil {
+			return fmt.Errorf(`there is no "todos" in the todo list. Expected: %s`, todosShape)
+		}
+		if len(in.Todos) == 0 && in.Prune != nil && *in.Prune {
+			// A wrong or half-written list looks like this too.
+			return errors.New("the todo list is empty, and pruning with it would remove every todo that was mirrored before. Nothing was changed. To remove todos on purpose: aipm todo rm <code>...")
+		}
+		var list []gen.Todo
+		if err := a.c.Do(ctx, "PUT", base, in, &list); err != nil {
+			return err
+		}
+		open := 0
+		for _, t := range list {
+			if t.State == gen.TodoStateOpen {
+				open++
+			}
+		}
+		a.done("Todo list mirrored: %d todos in %s, %d to be done.\n", len(list), st.bold(p.Name), open)
+		return nil
+	}
+	return usageError(todoUsage)
+}

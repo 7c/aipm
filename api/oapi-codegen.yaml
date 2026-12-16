@@ -1,0 +1,11 @@
+package: gen
+output: internal/api/gen/api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  client: true
+  embedded-spec: false
+output-options:
+  exclude-operation-ids:
+    - streamEvents

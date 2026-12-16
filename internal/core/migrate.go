@@ -1,0 +1,84 @@
+package core
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// migrations are applied in order; the database remembers how many it has (user_version).
+// Never edit an entry that has shipped: add a new one.
+var migrations = []string{
+	schemaSQL,
+	`ALTER TABLE sessions ADD COLUMN attended INTEGER`,
+	`ALTER TABLE projects ADD COLUMN stacks TEXT NOT NULL DEFAULT '[]';
+	 ALTER TABLE projects ADD COLUMN theme TEXT;
+	 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+	`CREATE TABLE IF NOT EXISTS agent_tokens (
+	   id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT);
+	 CREATE TABLE IF NOT EXISTS human_sessions (
+	   hash TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);`,
+	`ALTER TABLE decisions ADD COLUMN snoozed_until TEXT`,
+	`CREATE TABLE IF NOT EXISTS queue_entries (
+	   id TEXT PRIMARY KEY,
+	   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	   item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+	   body TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_queue_project ON queue_entries (project_id, position);
+	 ALTER TABLE projects ADD COLUMN queue_paused INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE IF NOT EXISTS todos (
+	   id TEXT PRIMARY KEY,
+	   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	   code TEXT NOT NULL,
+	   ref TEXT,
+	   title TEXT NOT NULL,
+	   notes TEXT NOT NULL DEFAULT '',
+	   owner TEXT NOT NULL,
+	   recur_every INTEGER, recur_unit TEXT,
+	   due_at TEXT, done_at TEXT, done_by TEXT,
+	   done_count INTEGER NOT NULL DEFAULT 0,
+	   metadata TEXT NOT NULL DEFAULT '{}',
+	   item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+	   created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+	   UNIQUE (project_id, code));
+	 CREATE UNIQUE INDEX IF NOT EXISTS idx_todos_ref ON todos (project_id, ref) WHERE ref IS NOT NULL;
+	 CREATE INDEX IF NOT EXISTS idx_todos_project ON todos (project_id);
+	 ALTER TABLE projects ADD COLUMN todo_seq INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE projects ADD COLUMN standing_after INTEGER;
+	 ALTER TABLE projects ADD COLUMN standing_since TEXT;
+	 ALTER TABLE decisions ADD COLUMN answered_by TEXT;`,
+	`ALTER TABLE agent_tokens ADD COLUMN address TEXT;
+	 ALTER TABLE human_sessions ADD COLUMN id TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE human_sessions ADD COLUMN name TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE human_sessions ADD COLUMN address TEXT;
+	 ALTER TABLE human_sessions ADD COLUMN admin TEXT NOT NULL DEFAULT '';` + browserIDsSQL,
+}
+
+// browserIDsSQL gives browsers that signed in before they were listed an id and a name. It runs
+// at every start: an older version that is used again for a while leaves such rows too.
+const browserIDsSQL = `
+	 UPDATE human_sessions SET id = 'brw_' || lower(hex(randomblob(8))), name = 'A browser' WHERE id = '';`
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

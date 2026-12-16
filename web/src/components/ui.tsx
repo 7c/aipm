@@ -1,0 +1,313 @@
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
+import { Button as SdkButton } from "@ui-sdk/react/button";
+import type { Tone } from "../lib/status";
+import { cx } from "../lib/cx";
+import { Doodle, type DoodleKind } from "./Bot";
+
+export { cx };
+
+/** Makes a link a comfortable touch target on phones without changing it on desktop. */
+export const TAP = "max-md:inline-flex max-md:min-h-11 max-md:items-center";
+
+/** Title first, then the ref: the one way AIPM writes an item in plain text. */
+export function formatTitled(title: string, code: string): string {
+  return `${title} · ${code}`;
+}
+
+/* Bold flat fills keep dark text in both themes; the two quiet tones follow the theme. */
+const PILL_TONE: Record<Tone, string> = {
+  neutral: "bg-neutral-fill text-fg border-ink",
+  warn: "bg-warn-fill text-onfill border-ink",
+  info: "bg-info-fill text-onfill border-ink",
+  ok: "bg-ok-fill text-onfill border-ink",
+  bad: "bg-bad-fill text-onfill border-ink",
+  rev: "bg-rev-fill text-onfill border-ink",
+  faint: "bg-transparent text-muted border-ink border-dashed",
+};
+
+const DOT_TONE: Record<Tone, string> = {
+  neutral: "bg-faint",
+  warn: "bg-warn-fill",
+  info: "bg-info-fill",
+  ok: "bg-ok-fill",
+  bad: "bg-bad-fill",
+  rev: "bg-rev-fill",
+  faint: "bg-panel",
+};
+
+/** A status bead with its own outline, so it reads on any background. */
+export function Dot({ tone, pulse, className }: { tone: Tone; pulse?: boolean; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cx(
+        "inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-ink",
+        DOT_TONE[tone],
+        pulse && "breathe",
+        className,
+      )}
+    />
+  );
+}
+
+export function Pill({
+  tone,
+  pulse,
+  children,
+  className,
+  ...rest
+}: HTMLAttributes<HTMLSpanElement> & { tone: Tone; pulse?: boolean }) {
+  return (
+    <span
+      {...rest}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-full border-2 px-2 py-px font-display text-xs font-semibold whitespace-nowrap",
+        PILL_TONE[tone],
+        className,
+      )}
+    >
+      {pulse && <span aria-hidden className="breathe inline-block size-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
+}
+
+/** A handle, ref or code. Always monospace, and always shown beside a title. */
+export function Ref({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <span
+      title={title}
+      className={cx(
+        "rounded-md border-[1.5px] border-ink bg-panel2 px-1 font-mono text-[11px] leading-4 font-medium text-fg whitespace-nowrap",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** Title first, ref beside it: "Webhook handlers · M6". Never a bare ref. */
+export function Titled({
+  title,
+  code,
+  className,
+  codeTitle,
+}: {
+  title: string;
+  code: string;
+  className?: string;
+  codeTitle?: string;
+}) {
+  return (
+    <span
+      className={cx("inline-flex min-w-0 items-baseline gap-1.5", className)}
+      data-titled={formatTitled(title, code)}
+    >
+      <span className="min-w-0 break-words">{title}</span>
+      <Ref title={codeTitle} className="shrink-0">
+        {code}
+      </Ref>
+    </span>
+  );
+}
+
+export function ProgressBar({
+  done,
+  total,
+  tone = "ok",
+  className,
+}: {
+  done: number;
+  total: number;
+  tone?: "ok" | "warn" | "info";
+  className?: string;
+}) {
+  const pct = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
+  const fill = tone === "warn" ? "bg-warn-fill" : tone === "info" ? "bg-info-fill" : "bg-ok-fill";
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={done}
+      aria-label={`${done} of ${total} done`}
+      data-testid="progress-bar"
+      data-done={done}
+      data-total={total}
+      className={cx("h-3 w-full overflow-hidden rounded-full border-2 border-ink bg-panel", className)}
+    >
+      <div
+        className={cx("h-full transition-[width] duration-500", fill, pct > 0 && pct < 100 && "border-r-2 border-ink")}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}
+
+type ButtonKind = "primary" | "answer" | "default" | "ghost" | "danger";
+
+const BUTTON_KIND: Record<ButtonKind, string> = {
+  primary: "sticker-sm pressable bg-primary text-onprimary",
+  answer: "sticker-sm pressable bg-warn-fill text-onfill",
+  default: "sticker-sm pressable bg-panel text-fg",
+  danger: "sticker-sm pressable bg-bad-fill text-onfill",
+  ghost: "border-2 border-transparent bg-transparent text-muted hover:bg-neutral-fill hover:text-fg",
+};
+
+export function buttonClass(kind: ButtonKind = "default", small = false, className?: string): string {
+  return cx(
+    "inline-flex items-center justify-center gap-1.5 rounded-xl font-display font-semibold select-none",
+    "disabled:opacity-55 data-disabled:opacity-55",
+    small ? "px-2.5 py-0.5 text-xs" : "px-3.5 py-1.5 text-sm",
+    BUTTON_KIND[kind],
+    className,
+  );
+}
+
+/** The behaviour library's Button (pending state, announcements) dressed as a sticker. */
+export function Button({
+  kind = "default",
+  small,
+  className,
+  ...rest
+}: ComponentProps<typeof SdkButton> & { kind?: ButtonKind; small?: boolean }) {
+  return <SdkButton {...rest} className={buttonClass(kind, small, typeof className === "string" ? className : undefined)} />;
+}
+
+export function Panel({ children, className, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div {...rest} className={cx("sticker rounded-2xl bg-panel", className)}>
+      {children}
+    </div>
+  );
+}
+
+export function SectionTitle({
+  children,
+  count,
+  tone,
+  aside,
+}: {
+  children: ReactNode;
+  count?: number;
+  tone?: "warn";
+  aside?: ReactNode;
+}) {
+  return (
+    <div className="mb-2.5 flex flex-wrap items-center gap-2">
+      <h2 className="text-lg leading-none font-semibold">{children}</h2>
+      {count !== undefined && (
+        <span
+          data-testid="section-count"
+          className={cx(
+            "rounded-full border-2 border-ink px-1.5 font-display text-xs leading-4 font-semibold tabular-nums",
+            tone === "warn" ? "bg-warn-fill text-onfill" : "bg-panel text-fg",
+          )}
+        >
+          {count}
+        </span>
+      )}
+      {aside && <div className="ml-auto flex items-center gap-2">{aside}</div>}
+    </div>
+  );
+}
+
+export function Empty({
+  title,
+  children,
+  doodle = "empty",
+}: {
+  title: string;
+  children?: ReactNode;
+  doodle?: DoodleKind;
+}) {
+  return (
+    <div
+      data-testid="empty-state"
+      className="rounded-2xl border-2 border-dashed border-ink bg-panel2 px-4 py-7 text-center"
+    >
+      <Doodle kind={doodle} />
+      <p className="mt-3 font-display text-base font-semibold text-fg">{title}</p>
+      {children && <div className="mx-auto mt-1.5 max-w-xl text-sm text-muted">{children}</div>}
+    </div>
+  );
+}
+
+export function ErrorNote({ children }: { children: ReactNode }) {
+  return (
+    <p
+      role="alert"
+      data-testid="error-note"
+      className="rounded-xl border-2 border-ink bg-bad-fill px-3 py-2 text-sm font-medium text-onfill"
+    >
+      {children}
+    </p>
+  );
+}
+
+export function Loading({ label = "Loading…" }: { label?: string }) {
+  return (
+    <p data-testid="loading" className="py-8 text-center font-display text-sm text-muted">
+      {label}
+    </p>
+  );
+}
+
+export function Code({ children }: { children: ReactNode }) {
+  return (
+    <code className="rounded-md border-[1.5px] border-line bg-panel px-1 py-px font-mono text-[12px] break-all text-fg">
+      {children}
+    </code>
+  );
+}
+
+/** A command short enough to stay on one line, also on a phone. */
+export function Command({ children }: { children: string }) {
+  return (
+    <span className="whitespace-nowrap">
+      <Code>{children}</Code>
+    </span>
+  );
+}
+
+/**
+ * The code of a request to be let in, for a person to compare with another screen. It never
+ * wraps, and a screen reader spells it instead of trying to say it as a word.
+ */
+export function PairCode({ code, testId, className }: { code: string; testId: string; className?: string }) {
+  return (
+    <p>
+      <span aria-hidden data-testid={testId} className={cx("block font-mono leading-none font-bold whitespace-nowrap text-fg", className)}>
+        {code}
+      </span>
+      <span className="sr-only">{spellCode(code)}</span>
+    </p>
+  );
+}
+
+/** "WDJB-MJHT" letter by letter, with a pause in the middle. */
+export function spellCode(code: string): string {
+  return code
+    .split("-")
+    .map((half) => [...half].join(" "))
+    .join(", ");
+}
+
+/** The dominant stacks a project is built with, as tagged by its agent. */
+export function StackChips({ stacks, className }: { stacks: string[]; className?: string }) {
+  if (stacks.length === 0) return null;
+  return (
+    <span className={cx("flex flex-wrap items-center gap-1", className)} data-testid="stacks" aria-label="Built with">
+      {stacks.map((s) => (
+        <span
+          key={s}
+          data-testid="stack-chip"
+          className="rounded-full border-[1.5px] border-ink bg-accent-soft px-1.5 font-display text-[11px] leading-4 font-semibold whitespace-nowrap text-fg"
+        >
+          {s}
+        </span>
+      ))}
+    </span>
+  );
+}

@@ -1,0 +1,191 @@
+import { describe, expect, it } from "vitest";
+import { makeDecision, makeDetail, makePlan, makeProject, makeSession } from "../test/fixtures";
+import { buildCommands, filterCommands, type CommandContext, type PaletteCommand } from "./commands";
+
+const shop = makeProject();
+const search = makeProject({ id: "p2", handle: "0x7aa", name: "search", location: "root@build1:/opt/search" });
+const base: CommandContext = { projects: [shop, search], decisions: [], theme: "system", alerts: "off" };
+
+const brief = (cmds: PaletteCommand[]) => cmds.map((c) => `${c.kind}:${c.title}`);
+const find = (cmds: PaletteCommand[], title: string) => cmds.find((c) => c.title === title);
+
+describe("what the palette offers", () => {
+  it("on the home page: switch project or page, then global actions", () => {
+    expect(brief(buildCommands(base))).toEqual([
+      "project:payments-api",
+      "project:search",
+      "page:Home: needs you and all projects",
+      "page:Board across all projects",
+      "page:Docs: how AIPM works (concepts)",
+      "page:Agent tokens for other machines",
+      "page:Docs: API reference",
+      "page:Rounds: what needs you, one at a time",
+      "page:Heading out? Send-off: what each agent does while you are away",
+      "action:Switch to light mode",
+      "action:Switch to dark mode",
+      "action:Turn browser alerts on",
+    ]);
+  });
+
+  it("offers rounds after the open decisions, and only on typing when nothing is asked", () => {
+    const d = makeDecision();
+    const asked = buildCommands({ ...base, decisions: [d] });
+    expect(asked[1]).toMatchObject({ key: "rounds", group: "needs", run: { type: "go", url: "/rounds" } });
+    const calm = buildCommands(base).find((c) => c.key === "rounds")!;
+    expect(calm.quiet).toBe(true);
+    expect(filterCommands(buildCommands(base), "").some((c) => c.key === "rounds")).toBe(false);
+    expect(filterCommands(buildCommands(base), "rounds")[0]!.key).toBe("rounds");
+  });
+
+  it("offers the send-off to someone typing heading out, leave or away", () => {
+    expect(filterCommands(buildCommands(base), "").some((c) => c.key === "page:sendoff")).toBe(false);
+    for (const q of ["heading out", "leave", "away", "send-off"]) {
+      expect(filterCommands(buildCommands(base), q).find((c) => c.key === "page:sendoff"), q).toMatchObject({
+        run: { type: "go", url: "/sendoff" },
+      });
+    }
+  });
+
+  it("puts open decisions first, ready to be answered", () => {
+    const d = makeDecision({ code: "D4", question: "Keep v1 webhooks?", project_handle: "0x995", project_name: "payments-api" });
+    const cmds = buildCommands({ ...base, decisions: [d] });
+    expect(cmds[0]).toMatchObject({ group: "needs", kind: "decision", title: "Keep v1 webhooks?", address: "0x995/D4", context: "payments-api" });
+    expect(cmds[0]!.run).toEqual({ type: "answer", decision: d });
+  });
+
+  it("inside a project: its tabs, roadmap filters and things to do there", () => {
+    const cmds = buildCommands({ ...base, here: { handle: "0x7aa" } });
+    const mine = cmds.filter((c) => c.group === "here");
+    expect(brief(mine)).toEqual([
+      "tab:Roadmap",
+      "tab:Board",
+      "tab:Decisions",
+      "tab:Todos",
+      "tab:Activity",
+      "tab:Plan document",
+      "tab:Sessions",
+      "filter:Roadmap: Not done",
+      "filter:Roadmap: Needs attention",
+      "filter:Roadmap: Working",
+      "filter:Roadmap: Not started",
+      "filter:Roadmap: Done",
+      "action:Tell the agent…",
+      "action:Copy a prompt for the agent",
+      "action:Archive this project",
+    ]);
+    expect(find(mine, "Decisions")!.run).toEqual({ type: "go", url: "/p/0x7aa/decisions" });
+    expect(find(mine, "Roadmap: Not done")!.run).toEqual({ type: "go", url: "/p/0x7aa?status=open" });
+    expect(find(mine, "Tell the agent…")!.run).toEqual({ type: "note", handle: "0x7aa", name: "search" });
+    expect(find(mine, "Copy a prompt for the agent")!.run).toMatchObject({ type: "copy" });
+    expect(mine.every((c) => c.context === "search")).toBe(true);
+    // The project being looked at is not offered as a place to switch to.
+    expect(brief(cmds)).not.toContain("project:search");
+    expect(brief(cmds)).toContain("project:payments-api");
+  });
+
+  it("offers the other plans and a resumable session when the project has them", () => {
+    const detail = makeDetail({
+      project: search,
+      plans: [makePlan({ id: "a", code: "PL1", title: "Index rebuild" }), makePlan({ id: "b", code: "PL2", title: "Query cache" })],
+      sessions: [makeSession({ id: "claude:old", state: "ended", resumable: true })],
+    });
+    const mine = buildCommands({ ...base, here: { handle: "0x7aa", detail } }).filter((c) => c.group === "here");
+    expect(find(mine, "Index rebuild")).toMatchObject({ kind: "plan", address: "PL1", run: { type: "go", url: "/p/0x7aa?plan=PL1" } });
+    expect(find(mine, "Query cache")).toBeTruthy();
+    expect(find(mine, "Wake the ended Claude session")!.run).toEqual({ type: "wake", sessionId: "claude:old" });
+    const single = makeDetail({ project: search, plans: [makePlan()] });
+    expect(brief(buildCommands({ ...base, here: { handle: "0x7aa", detail: single } }))).not.toContain("plan:Stripe migration");
+  });
+
+  it("offers only the themes that are not active, and alerts according to their state", () => {
+    const titles = (ctx: Partial<CommandContext>) => brief(buildCommands({ ...base, ...ctx })).filter((t) => t.startsWith("action:"));
+    expect(titles({ theme: "dark" })).toEqual(["action:Switch to light mode", "action:Follow the system for light or dark", "action:Turn browser alerts on"]);
+    expect(titles({ alerts: "on" })).toContain("action:Turn browser alerts off");
+    expect(titles({ alerts: "unsupported" }).join()).not.toContain("alerts");
+    expect(titles({ alerts: "blocked" }).join()).not.toContain("alerts");
+    expect(titles({ theme: undefined, alerts: undefined })).toEqual([]);
+  });
+});
+
+describe("matching what is typed", () => {
+  const cmds = buildCommands({ ...base, here: { handle: "0x7aa" } });
+  const titles = (q: string) => filterCommands(cmds, q).map((c) => c.title);
+
+  it("returns everything but the quiet entries for an empty query", () => {
+    expect(filterCommands(cmds, "  ")).toEqual(cmds.filter((c) => !c.quiet));
+  });
+
+  it("matches words anywhere in the title, the kind or the context, in any order", () => {
+    expect(titles("dark")).toEqual(["Switch to dark mode"]);
+    expect(titles("mode dark")).toEqual(["Switch to dark mode"]);
+    expect(titles("not done")).toEqual(["Roadmap: Not done"]);
+    expect(titles("payments")).toEqual(["payments-api"]);
+    expect(titles("0x995")).toEqual(["payments-api"]);
+  });
+
+  it("puts titles that start with what was typed first", () => {
+    expect(titles("de")[0]).toBe("Decisions");
+    expect(titles("board")[0]).toBe("Board");
+  });
+
+  it("a leading > shows only things to do", () => {
+    expect(titles(">")).toEqual([
+      "Tell the agent…",
+      "Copy a prompt for the agent",
+      "Archive this project",
+      "Switch to light mode",
+      "Switch to dark mode",
+      "Turn browser alerts on",
+    ]);
+    expect(titles("> tell")).toEqual(["Tell the agent…"]);
+  });
+
+  it("finds actions by what a person would call them", () => {
+    expect(titles("note")).toContain("Tell the agent…");
+    expect(titles("message")).toContain("Tell the agent…");
+    expect(titles("notifications")).toContain("Turn browser alerts on");
+    expect(titles("blocked")).toContain("Roadmap: Needs attention");
+    expect(titles("zzz")).toEqual([]);
+  });
+});
+
+describe("colour themes in the palette", () => {
+  const ctx: CommandContext = { ...base, palette: "sunny" };
+
+  it("keeps the theme list out of the way until asked for", () => {
+    const shown = buildCommands(ctx).filter((c) => !c.quiet);
+    expect(brief(shown).join()).not.toContain("Theme:");
+    expect(filterCommands(buildCommands(ctx), "").map((c) => c.title).join()).not.toContain("Theme:");
+  });
+
+  it("offers every other theme for the whole app when theme is typed", () => {
+    const titles = filterCommands(buildCommands(ctx), "theme").map((c) => c.title);
+    expect(titles).toEqual(["Theme: Ocean", "Theme: Forest", "Theme: Berry", "Theme: Tangerine", "Theme: Grape", "Theme: Slate"]);
+    const ocean = find(buildCommands(ctx), "Theme: Ocean")!;
+    expect(ocean.run).toEqual({ type: "palette", scope: "global", value: "ocean" });
+    expect(filterCommands(buildCommands(ctx), "ocean").map((c) => c.title)).toEqual(["Theme: Ocean"]);
+  });
+
+  it("offers a theme of its own for the project being looked at", () => {
+    const detail = makeDetail({ project: { ...search, theme: "berry" } });
+    const cmds = buildCommands({ ...ctx, here: { handle: "0x7aa", detail } });
+    const titles = filterCommands(cmds, "project theme").map((c) => c.title);
+    expect(titles).toContain("This project's theme: Ocean");
+    expect(titles).not.toContain("This project's theme: Berry");
+    expect(titles).toContain("This project's theme: follow the global one");
+    expect(find(cmds, "This project's theme: Ocean")!.run).toEqual({ type: "palette", scope: "project", handle: "0x7aa", value: "ocean" });
+    expect(find(cmds, "This project's theme: follow the global one")!.run).toEqual({ type: "palette", scope: "project", handle: "0x7aa", value: "" });
+    // A project that follows the global theme is not offered to follow it again.
+    const plain = buildCommands({ ...ctx, here: { handle: "0x7aa", detail: makeDetail({ project: search }) } });
+    expect(find(plain, "This project's theme: follow the global one")).toBeUndefined();
+  });
+});
+
+describe("stack tags in the palette", () => {
+  it("finds a project by what it is built with", () => {
+    const tagged = { ...search, stacks: ["rust", "wasm"] };
+    const cmds = buildCommands({ ...base, projects: [shop, tagged] });
+    expect(filterCommands(cmds, "rust").map((c) => c.title)).toEqual(["search"]);
+    expect(find(cmds, "search")!.context).toContain("rust, wasm");
+  });
+});

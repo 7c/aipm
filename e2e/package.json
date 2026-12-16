@@ -1,0 +1,11 @@
+{
+  "name": "aipm-e2e",
+  "private": true,
+  "description": "Real-browser tests for AIPM, driven with agent-browser against the real binary",
+  "scripts": {
+    "test": "./run.sh"
+  },
+  "devDependencies": {
+    "agent-browser": "^0.43.0"
+  }
+}

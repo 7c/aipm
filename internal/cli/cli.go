@@ -1,0 +1,999 @@
+// Package cli implements the aipm command line: the server, the commands agents use to
+// report and wait, and the hook pipe that agent hooks call.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/client"
+	"github.com/7c/aipm/internal/core"
+)
+
+// DefaultURL is where the server listens unless configured otherwise.
+const DefaultURL = "http://127.0.0.1:7717"
+
+// Env is everything a command needs from the outside world, so commands are testable.
+type Env struct {
+	Args    []string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Getenv  func(string) string
+	Cwd     string
+	Version string
+
+	// NoCwd says there is no meaningful working directory (MCP over HTTP): the project must be named.
+	NoCwd bool
+	// Via labels requests in the audit log ("cli" unless set).
+	Via string
+
+	// Executable is the path written into installed hooks; RunCommand runs external tools.
+	// Both default to the real thing and are replaced in tests.
+	Executable string
+	RunCommand func(name string, args ...string) (string, error)
+
+	// Agent says which agent the MCP tools serve ("claude" or "codex"), for finding their session.
+	Agent string
+
+	// GOOS picks the kind of background service; HealthWait is how long to wait for a started
+	// server. Both have real defaults and are set in tests.
+	GOOS       string
+	HealthWait time.Duration
+
+	// WaitRetry and WaitGiveUp control the hook waiter when the server is unreachable.
+	WaitRetry  time.Duration
+	WaitGiveUp time.Duration
+
+	// What `aipm connect` needs to know about this machine and the person at it. All have real
+	// defaults and are set in tests: whether a stream is a terminal, what delivers the signals
+	// that stop a command, the machine's name, and where programs are found.
+	IsTerminal func(stream any) bool
+	Signals    <-chan os.Signal
+	Hostname   func() (string, error)
+	LookPath   func(program string) (string, error)
+	// ForgetTyped drops what was typed into a terminal and not read yet.
+	ForgetTyped func(stream any)
+	// PairRetry is the time between tries while the server does not answer; StdinWait is how
+	// long a pipe may take to deliver a token.
+	PairRetry time.Duration
+	StdinWait time.Duration
+
+	// Transport carries the API calls; nil is the network. The server's own MCP endpoint
+	// sets it to answer its tools in process.
+	Transport http.RoundTripper
+}
+
+const usage = `aipm — project management between agent sessions and one human
+
+Server
+  aipm serve [--addr 127.0.0.1:7717] [--data DIR] [--logs DIR]   run the server and web UI
+  aipm serve --addr 0.0.0.0:7717 --tls-cert C.pem --tls-key K.pem  let other machines reach it: everyone needs credentials
+             [--auth] [--plain-http]                             ask for credentials locally too; plain HTTP behind a TLS proxy or VPN
+             [--public-url https://aipm.example.com]             the address people reach it by, when a proxy stands in front
+  aipm service <install|uninstall|status|print>                  keep the server running in the background, across logins
+  aipm open                                                      print the web UI address
+  aipm login [--json]                                            print a link that signs one browser in, once
+  aipm token                                                     print where the admin token is stored (whoever has it is the human)
+  aipm token add <name> | list | revoke <id>                     agent tokens by hand; usually a machine asks with aipm connect
+
+On another machine than the server
+  aipm connect <address> [--name N] [--ca CERT.pem]              ask to be let in: it shows a code, you approve it in AIPM
+  aipm connect <address> --token TOKEN                           the same with a token made by hand
+  aipm connect                                                   show the saved connection
+  aipm disconnect                                                forget it
+
+For agents (run inside the project directory)
+  aipm project [--name N] [--stack S]... [--location L]          register this directory; --stack names its dominant stacks (1 to 3)
+  aipm project rename "New name" [--project 0x995]               give a project another name
+  aipm status                                                    where the project stands (plans, items, open decisions)
+  aipm plan -f plan.json|- [--revise PL1]                        submit a plan, or revise an existing one
+  aipm item <path> [status] [-m note]                            report on a module or phase, for example: aipm item M2/P1 done
+  aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT]
+  aipm wait [--timeout SECONDS]                                  block until the human answers or sends a note
+  aipm inbox                                                     show messages from the human not yet acknowledged
+  aipm ack <message id>...                                       acknowledge messages you acted on
+  aipm say "text"                                                one line on what you are doing now
+  aipm todo [add "title" | done T3 | reopen T3 | rm T3 | sync -f list.json]   the project's todo list (instead of a TODO.md)
+  aipm resolve <text>                                            look up a ref such as "P8-9 of M20"
+  Keep personal data and credentials out of everything you send; say where a secret is kept instead.
+
+Integration
+  aipm hook <claude|codex> [--wait]                              hook pipe (reads the hook payload on stdin)
+  aipm mcp                                                       MCP server on stdio
+  aipm install <claude|codex> [--print]                          install hooks, MCP entry and skill for an agent
+  aipm uninstall <claude|codex>                                  remove them again
+
+Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped
+Environment: AIPM_URL (default ` + DefaultURL + `), AIPM_TOKEN, AIPM_CA, AIPM_PROJECT, AIPM_SESSION, AIPM_HOME, AIPM_LOGS,
+             AIPM_PUBLIC_URL, AIPM_COLOR (always or never; otherwise colour is for terminals only, and NO_COLOR switches it off)
+`
+
+type app struct {
+	Env
+	c         *client.Client
+	transport http.RoundTripper
+	// warning is something wrong with the connection settings, said once on stderr.
+	warning string
+}
+
+// newApp fills in defaults and creates the API client for an environment.
+func newApp(e Env) *app {
+	if e.Getenv == nil {
+		e.Getenv = os.Getenv
+	}
+	if e.Cwd == "" && !e.NoCwd {
+		e.Cwd, _ = os.Getwd()
+	}
+	via := e.Via
+	if via == "" {
+		via = "cli"
+	}
+	conn := resolveConnection(e)
+	a := &app{Env: e, transport: conn.transport, warning: conn.warning}
+	a.c = &client.Client{Base: conn.base, Token: conn.token, Session: SessionFromEnv(e.Getenv), Via: via, HTTP: a.httpc(30 * time.Second)}
+	return a
+}
+
+// Run executes one command and returns the process exit code.
+func Run(e Env) int {
+	if e.Getenv == nil {
+		e.Getenv = os.Getenv
+	}
+	st, errSt := newStyle(e.Getenv, e.Stdout), newStyle(e.Getenv, e.Stderr)
+	if len(e.Args) == 0 {
+		fmt.Fprint(e.Stdout, st.help(usage))
+		return 0
+	}
+	a := newApp(e)
+	cmd, args := e.Args[0], e.Args[1:]
+	commands := map[string]func([]string) error{
+		"project": a.cmdProject, "status": a.cmdStatus, "plan": a.cmdPlan, "item": a.cmdItem, "ask": a.cmdAsk,
+		"wait": a.cmdWait, "inbox": a.cmdInbox, "ack": a.cmdAck, "say": a.cmdSay, "resolve": a.cmdResolve,
+		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
+		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
+		"todo": a.cmdTodo, "todos": a.cmdTodo,
+	}
+	switch cmd {
+	case "help", "-h", "--help":
+		fmt.Fprint(e.Stdout, st.help(usage))
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(e.Stdout, st.heading("aipm"), e.Version)
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		// Asking what a command does must not do it: `aipm login --help` would make a link.
+		fmt.Fprint(e.Stdout, st.help(usage))
+		return 0
+	}
+	if cmd == "hook" {
+		return a.cmdHook(args) // an agent reads what it prints, so not even a warning
+	}
+	if a.warning != "" && e.Stderr != nil {
+		fmt.Fprintf(e.Stderr, "%s %s\n", errSt.label("aipm:"), errSt.prose(a.warning))
+	}
+	run, ok := commands[cmd]
+	if !ok {
+		fmt.Fprintf(e.Stderr, "%s unknown command %q\n\n%s", errSt.failed("aipm:"), cmd, errSt.help(usage))
+		return 2
+	}
+	err := run(args)
+	var ue usageError
+	var ee exitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &ue):
+		fmt.Fprintf(e.Stderr, "%s %s\n", errSt.label("usage:"), errSt.usage(string(ue)))
+		return 2
+	case errors.As(err, &ee):
+		return int(ee)
+	default:
+		fmt.Fprintf(e.Stderr, "%s %s\n", errSt.failed("aipm:"), errSt.prose(err.Error()))
+		return 1
+	}
+}
+
+type usageError string
+
+func (u usageError) Error() string { return string(u) }
+
+type exitError int
+
+func (e exitError) Error() string { return "exit " + strconv.Itoa(int(e)) }
+
+// parse splits arguments into flags and positionals, in any order. Flags named in
+// valueFlags take a value; any other flag is a boolean.
+func parse(args []string, valueFlags ...string) (map[string][]string, []string) {
+	takes := map[string]bool{}
+	for _, f := range valueFlags {
+		takes[f] = true
+	}
+	flags, pos := map[string][]string{}, []string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			pos = append(pos, arg)
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		switch {
+		case hasValue:
+		case takes[name] && i+1 < len(args):
+			i++
+			value = args[i]
+		default:
+			value = "true"
+		}
+		flags[name] = append(flags[name], value)
+	}
+	return flags, pos
+}
+
+func first(flags map[string][]string, name string) string {
+	if v := flags[name]; len(v) > 0 {
+		return v[len(v)-1]
+	}
+	return ""
+}
+
+// onOff reads an on/off flag. Given alone (--name) or as --name=true it is on; --name=false
+// is off, as is leaving it out. Anything else is an error rather than a guess, because some
+// of these flags weaken the server's safety (--plain-http).
+func onOff(flags map[string][]string, name string) (bool, error) {
+	switch v := first(flags, name); strings.ToLower(v) {
+	case "true", "1", "yes", "on":
+		return true, nil
+	case "", "false", "0", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("--%s is on or off: write --%s or --%s=false, not --%s=%s", name, name, name, name, v)
+	}
+}
+
+// FindRoot returns the project root for a directory: the nearest ancestor holding a .git
+// entry (a repository or worktree root), or the directory itself.
+func FindRoot(dir string) string {
+	dir = filepath.Clean(dir)
+	for cur := dir; ; cur = filepath.Dir(cur) {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return cur
+		}
+		if cur == filepath.Dir(cur) {
+			return dir
+		}
+	}
+}
+
+// SessionFromEnv derives the calling agent session from the environment an agent gives
+// its tools.
+func SessionFromEnv(getenv func(string) string) string {
+	switch {
+	case getenv("AIPM_SESSION") != "":
+		return getenv("AIPM_SESSION")
+	case getenv("CLAUDE_CODE_SESSION_ID") != "":
+		return "claude:" + getenv("CLAUDE_CODE_SESSION_ID")
+	case getenv("CODEX_THREAD_ID") != "":
+		return "codex:" + getenv("CODEX_THREAD_ID")
+	}
+	return ""
+}
+
+func (a *app) who() (userName, host string) {
+	userName = a.Getenv("USER")
+	if userName == "" {
+		if u, err := user.Current(); err == nil {
+			userName = u.Username
+		}
+	}
+	host, _ = os.Hostname()
+	return userName, host
+}
+
+func (a *app) uiURL(path string) string { return strings.TrimRight(a.c.Base, "/") + path }
+
+var errNotRegistered = errors.New("this directory is not registered in AIPM; run `aipm project` to register it, " +
+	"or `aipm project --project <handle>` if it is a registered project that moved here")
+
+var errNoDirectory = errors.New("no working directory is known here: name the project (its handle, for example 0x995), or register one with a location")
+
+// lookup finds the project for the current directory without creating it.
+func (a *app) lookup(ctx context.Context, flags map[string][]string) (*gen.Project, error) {
+	ref := first(flags, "project")
+	if ref == "" {
+		ref = a.Getenv("AIPM_PROJECT")
+	}
+	if ref != "" {
+		var d gen.ProjectDetail
+		if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+url.PathEscape(ref), nil, &d); err != nil {
+			return nil, err
+		}
+		return &d.Project, nil
+	}
+	if a.NoCwd {
+		return nil, errNoDirectory
+	}
+	conf, err := FindConf(a.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	if conf != nil {
+		var d gen.ProjectDetail
+		if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+url.PathEscape(conf.Project), nil, &d); err != nil {
+			return nil, confError(conf, err)
+		}
+		return &d.Project, nil
+	}
+	root := FindRoot(a.Cwd)
+	userName, host := a.who()
+	var res gen.ProjectEnsureResult
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/ensure",
+		gen.ProjectEnsure{Path: &root, User: &userName, Host: &host, Create: ptr(false)}, &res); err != nil {
+		return nil, err
+	}
+	if res.Project == nil {
+		return nil, errNotRegistered
+	}
+	return res.Project, nil
+}
+
+func ptr[T any](v T) *T { return &v }
+
+const renameUsage = `aipm project rename "New name" [--project 0x995]`
+
+func (a *app) cmdProject(args []string) error {
+	if len(args) > 0 && args[0] == "rename" {
+		flags, pos := parse(args[1:], "project")
+		return a.renameProject(strings.Join(pos, " "), flags)
+	}
+	flags, pos := parse(args, "name", "description", "location", "project", "stack", "stacks")
+	if len(pos) > 0 {
+		return usageError(fmt.Sprintf("aipm project [--name \"Name\"] [--stack S]...   (registers this directory; %q is not a flag)\n       %s",
+			strings.Join(pos, " "), renameUsage))
+	}
+	ctx := context.Background()
+	in, conf, err := a.projectRequest(flags)
+	if err != nil {
+		return err
+	}
+	var res gen.ProjectEnsureResult
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/ensure", in, &res); err != nil {
+		if in.Project != nil && conf != nil && *in.Project == conf.Project {
+			return confError(conf, err)
+		}
+		return err
+	}
+	p := res.Project
+	if in.Project != nil && (res.Created || (p.Id != *in.Project && !strings.EqualFold(p.Handle, *in.Project))) {
+		// A server from before AIPM.conf ignores `project` and registers another project.
+		return fmt.Errorf("asked for project %s, but the server answered with %s (%s): it is probably an older AIPM "+
+			"that does not know AIPM.conf; restart it with the new binary. %s was left as it was", *in.Project, p.Name, p.Handle, ConfName)
+	}
+	state := "already registered"
+	if res.Created {
+		state = "registered"
+	}
+	st := a.look()
+	a.done("Project %s at %s — %s.\n", st.named(p.Name, p.Handle), p.Location, state)
+	if res.MovedFrom != nil {
+		fmt.Fprintf(a.Stdout, "Moved here from %s.\n", *res.MovedFrom)
+	}
+	if in.Location == nil {
+		if err := a.keepConf(conf, p); err != nil {
+			return err
+		}
+	}
+	if in.Name != nil && !res.Created && *in.Name != p.Name {
+		// Agents register again in every session, each with a name of its own.
+		fmt.Fprintln(a.Stdout, st.prose("It keeps its name; to change it, use `aipm project rename \"New name\"`."))
+	}
+	if len(p.Stacks) > 0 {
+		fmt.Fprintf(a.Stdout, "Stacks: %s\n", st.ref(strings.Join(p.Stacks, ", ")))
+	} else {
+		fmt.Fprintln(a.Stdout, "No stack tags yet: add the one to three dominant stacks with --stack (for example --stack go --stack react).")
+	}
+	fmt.Fprintf(a.Stdout, "The human follows it at %s\n", st.ref(a.uiURL("/p/"+p.Handle)))
+	return nil
+}
+
+// renameProject gives the project another name, and AIPM.conf with it when that is the file of
+// this project. Copies of the file elsewhere keep the old name, which nothing reads.
+func (a *app) renameProject(name string, flags map[string][]string) error {
+	if strings.TrimSpace(name) == "" {
+		return usageError(renameUsage)
+	}
+	ctx := context.Background()
+	before, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var p gen.Project
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+before.Handle+"/rename", gen.ProjectRename{Name: name}, &p); err != nil {
+		return err
+	}
+	if p.Name == before.Name {
+		a.done("Project %s has that name already.\n", a.look().named(p.Name, p.Handle))
+	} else {
+		a.done("Project %s is now called %s.\n", before.Name, a.look().named(p.Name, p.Handle))
+	}
+	if a.NoCwd {
+		return nil
+	}
+	if conf, err := FindConf(a.Cwd); err == nil && conf != nil && conf.Project == p.Id {
+		return a.keepConf(conf, &p)
+	}
+	return nil
+}
+
+// projectRequest builds the registration for `aipm project`. The directory's project is the one
+// its AIPM.conf names, unless --project claims it for another or --new makes it a new one.
+func (a *app) projectRequest(flags map[string][]string) (gen.ProjectEnsure, *Conf, error) {
+	claim, fresh := first(flags, "project"), first(flags, "new") != ""
+	if claim != "" && fresh {
+		return gen.ProjectEnsure{}, nil, errors.New("give either --project (claim this directory for an existing project) or --new (a new project), not both")
+	}
+	var in gen.ProjectEnsure
+	var conf *Conf
+	if loc := first(flags, "location"); loc != "" {
+		in = gen.ProjectEnsure{Location: &loc}
+	} else if a.NoCwd {
+		return in, nil, errNoDirectory
+	} else {
+		var err error
+		if conf, err = FindConf(a.Cwd); err != nil {
+			return in, nil, err
+		}
+		root := FindRoot(a.Cwd)
+		if conf != nil {
+			root = conf.Dir
+		}
+		userName, host := a.who()
+		in = gen.ProjectEnsure{Path: &root, User: &userName, Host: &host}
+	}
+	switch {
+	case fresh:
+		in.New = ptr(true)
+	case claim != "":
+		in.Project = &claim
+	case conf != nil:
+		in.Project = &conf.Project
+	}
+	if v := first(flags, "name"); v != "" {
+		in.Name = &v
+	}
+	if v := first(flags, "description"); v != "" {
+		in.Description = &v
+	}
+	// --stack go --stack react, or --stacks go,react: the dominant stacks only.
+	stacks := append([]string{}, flags["stack"]...)
+	for _, list := range flags["stacks"] {
+		for _, tag := range strings.Split(list, ",") {
+			if strings.TrimSpace(tag) != "" {
+				stacks = append(stacks, tag)
+			}
+		}
+	}
+	if len(stacks) > 0 {
+		in.Stacks = &stacks
+	}
+	return in, conf, nil
+}
+
+// keepConf writes AIPM.conf at the project root when it is missing or names another project.
+func (a *app) keepConf(conf *Conf, p *gen.Project) error {
+	if conf != nil && conf.Project == p.Id && conf.Handle == p.Handle && conf.Name == p.Name {
+		return nil
+	}
+	dir := p.Path
+	if conf != nil {
+		dir = conf.Dir
+	}
+	if err := WriteConf(dir, Conf{Project: p.Id, Handle: p.Handle, Name: p.Name}); err != nil {
+		return fmt.Errorf("could not write %s in %s: %w", ConfName, dir, err)
+	}
+	fmt.Fprintf(a.Stdout, "Wrote %s in %s. Commit it: it holds no secrets, and it keeps the project found after a move or a rename.\n",
+		a.look().bold(ConfName), dir)
+	return nil
+}
+
+// confError explains an AIPM.conf that names a project the server does not know.
+func confError(conf *Conf, err error) error {
+	var ae *client.APIError
+	if !errors.As(err, &ae) || ae.Status != 404 {
+		return err
+	}
+	return fmt.Errorf("%s in %s names the project %s, which this AIPM server does not know. "+
+		"Run `aipm project --new` to register this directory as a new project, "+
+		"or `aipm project --project <handle>` to point it at a project the server knows", ConfName, conf.Dir, conf.Project)
+}
+
+// planShape is what a plan file looks like.
+const planShape = `{"title": "...", "goal": "...", "document": "markdown", "items": [{"ref": "M1", "title": "Human title", "summary": "...", "children": [{"ref": "P1", "title": "..."}]}]}`
+
+func (a *app) cmdPlan(args []string) error {
+	flags, _ := parse(args, "f", "file", "revise", "project")
+	file := first(flags, "f")
+	if file == "" {
+		file = first(flags, "file")
+	}
+	if file == "" {
+		return usageError("aipm plan -f plan.json|- [--revise PL1]\nplan.json: " + planShape)
+	}
+	var in gen.PlanCreate
+	if err := a.readJSONFile(file, "the plan", planShape, &in); err != nil {
+		return err
+	}
+	return a.submitPlan(flags, in)
+}
+
+// submitPlan creates a plan, or with the revise flag updates an existing one in place.
+func (a *app) submitPlan(flags map[string][]string, in gen.PlanCreate) error {
+	plainStatuses(in.Items)
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	st := a.look()
+	var plan gen.Plan
+	if code := first(flags, "revise"); code != "" {
+		var plans []gen.Plan
+		if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+p.Handle+"/plans", nil, &plans); err != nil {
+			return err
+		}
+		for _, pl := range plans {
+			if strings.EqualFold(pl.Code, code) || pl.Id == code {
+				plan = pl
+			}
+		}
+		if plan.Id == "" {
+			return fmt.Errorf("plan %q not found in project %s", code, p.Handle)
+		}
+		if in.Items != nil {
+			if err := a.c.Do(ctx, "PUT", "/api/v1/plans/"+plan.Id+"/items", gen.ItemsSync{Items: *in.Items}, &plan); err != nil {
+				return err
+			}
+		}
+		if in.Document != nil && strings.TrimSpace(*in.Document) != "" {
+			if err := a.c.Do(ctx, "PUT", "/api/v1/plans/"+plan.Id+"/document", gen.PlanDocumentPut{Document: *in.Document}, nil); err != nil {
+				return err
+			}
+		}
+		patch := gen.PlanPatch{Goal: in.Goal}
+		if strings.TrimSpace(in.Title) != "" {
+			patch.Title = &in.Title
+		}
+		if err := a.c.Do(ctx, "PATCH", "/api/v1/plans/"+plan.Id, patch, &plan); err != nil {
+			return err
+		}
+		a.done("Plan %s revised: %d modules.\n", st.named(strconv.Quote(plan.Title), plan.Code), len(plan.Items))
+	} else {
+		if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/plans", in, &plan); err != nil {
+			return err
+		}
+		a.done("Plan %s submitted: %d modules.\n", st.named(strconv.Quote(plan.Title), plan.Code), len(plan.Items))
+	}
+	fmt.Fprintf(a.Stdout, "The human follows it at %s\nReport progress with: %s\n", st.ref(a.uiURL("/p/"+p.Handle+"?plan="+plan.Code)),
+		st.command(`aipm item <path> in_progress|done -m "note"`))
+	return nil
+}
+
+func (a *app) cmdItem(args []string) error {
+	flags, pos := parse(args, "m", "note", "plan", "project")
+	if len(pos) < 1 {
+		return usageError("aipm item <path> [status] [-m note] [--plan PL2]   statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped; without --plan the current plan")
+	}
+	in := gen.ProgressReport{Item: pos[0]}
+	if len(pos) > 1 {
+		if in.Status = itemStatus(pos[1]); in.Status == nil {
+			return usageError("aipm item <path> [status] [-m note]   the status is empty")
+		}
+	}
+	note := first(flags, "m")
+	if note == "" {
+		note = first(flags, "note")
+	}
+	if note != "" {
+		in.Note = &note
+	}
+	if v := first(flags, "plan"); v != "" {
+		in.Plan = &v
+	}
+	if in.Status == nil && in.Note == nil {
+		return usageError("aipm item <path> [status] [-m note]   give a status, a note, or both")
+	}
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var item gen.Item
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/progress", in, &item); err != nil {
+		return err
+	}
+	st := a.look()
+	a.done("%s is now %s.\n", st.named(item.Title, item.Ref), st.status(string(item.Status)))
+	return nil
+}
+
+// itemStatus reads the status of a module or phase as an agent says it: as the API has it, or
+// with the words that status output uses for beginning it or not.
+func itemStatus(s string) *gen.ItemStatus {
+	st := gen.ItemStatus(strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(s))))
+	switch st {
+	case "":
+		return nil
+	case "working", "started", "start":
+		st = gen.ItemStatusInProgress
+	case "not_started":
+		st = gen.ItemStatusTodo
+	}
+	return &st
+}
+
+// plainStatuses does the same for the items of a plan, in place.
+func plainStatuses(items *[]gen.ItemInput) {
+	if items == nil {
+		return
+	}
+	for i := range *items {
+		it := &(*items)[i]
+		if it.Status != nil {
+			it.Status = itemStatus(string(*it.Status))
+		}
+		plainStatuses(it.Children)
+	}
+}
+
+func statusWord(s string) string {
+	switch s {
+	case "todo":
+		return "not started"
+	case "in_progress":
+		return "working"
+	case "waiting_decision":
+		return "waiting on the human"
+	case "review":
+		return "in review"
+	}
+	return s
+}
+
+func (a *app) cmdAsk(args []string) error {
+	flags, pos := parse(args, "item", "option", "recommend", "context", "plan", "project")
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return usageError(`aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT] [--no-text] [--non-blocking]`)
+	}
+	in := gen.DecisionCreate{Question: pos[0]}
+	var options []gen.DecisionOption
+	for _, o := range flags["option"] {
+		key, label, ok := strings.Cut(o, "=")
+		if !ok {
+			key, label = "", o
+		}
+		opt := gen.DecisionOption{Key: strings.TrimSpace(key), Label: strings.TrimSpace(label)}
+		if rec := first(flags, "recommend"); rec != "" && strings.EqualFold(rec, opt.Key) {
+			opt.Recommended = ptr(true)
+		}
+		options = append(options, opt)
+	}
+	if len(options) > 0 {
+		in.Options = &options
+	}
+	for name, target := range map[string]**string{"item": &in.Item, "context": &in.Context, "plan": &in.Plan} {
+		if v := first(flags, name); v != "" {
+			*target = &v
+		}
+	}
+	if first(flags, "no-text") != "" {
+		in.AllowText = ptr(false)
+	}
+	if first(flags, "non-blocking") != "" {
+		in.Blocking = ptr(false)
+	}
+	return a.askDecision(flags, in)
+}
+
+// askDecision raises a decision for the human.
+func (a *app) askDecision(flags map[string][]string, in gen.DecisionCreate) error {
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var d gen.Decision
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/decisions", in, &d); err != nil {
+		return err
+	}
+	st := a.look()
+	if d.AnsweredBy != nil && *d.AnsweredBy == gen.AnsweredByStandingAnswer {
+		a.done("Decision %s asked and answered at once by the human's standing answer: %s (your recommendation).\n"+
+			"The answer is in your inbox; act on it and acknowledge it.\n", st.warn(d.Code), st.bold(answerLabel(d)))
+		return nil
+	}
+	a.done("Decision %s asked: %s\nThe human answers at %s\n", st.warn(d.Code), st.bold(d.Question), st.ref(a.uiURL("/p/"+p.Handle+"/decisions?d="+d.Code)))
+	if d.AutoAnswerAt != nil {
+		fmt.Fprintf(a.Stdout, "If the human does not answer within %s, their standing answer takes your recommendation.\n",
+			untilText(time.Until(*d.AutoAnswerAt)))
+	}
+	fmt.Fprintln(a.Stdout, st.prose("Run `aipm wait` (in the background if you can) to be told when the answer arrives."))
+	return nil
+}
+
+// answerLabel is the label of the option a decision was answered with.
+func answerLabel(d gen.Decision) string {
+	for _, o := range d.Options {
+		if d.AnswerOption != nil && o.Key == *d.AnswerOption {
+			return o.Label
+		}
+	}
+	return deref(d.AnswerText)
+}
+
+// untilText says a wait in whole minutes: "10 minutes", "1 minute", "less than a minute".
+func untilText(d time.Duration) string {
+	minutes := int((d + 30*time.Second) / time.Minute)
+	switch {
+	case minutes < 1:
+		return "less than a minute"
+	case minutes == 1:
+		return "1 minute"
+	default:
+		return fmt.Sprintf("%d minutes", minutes)
+	}
+}
+
+func (a *app) cmdInbox(args []string) error {
+	flags, _ := parse(args, "project")
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var inbox gen.Inbox
+	if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+p.Handle+"/inbox?via=pull", nil, &inbox); err != nil {
+		return err
+	}
+	if len(inbox.Messages) == 0 {
+		fmt.Fprintln(a.Stdout, a.look().dim("No messages from the human."))
+		return nil
+	}
+	fmt.Fprintln(a.Stdout, a.look().messages(inbox.Messages, inbox.Text))
+	return nil
+}
+
+func (a *app) cmdWait(args []string) error {
+	flags, _ := parse(args, "timeout", "project")
+	total := 0 // seconds; 0 means wait as long as it takes
+	if v := first(flags, "timeout"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return usageError("aipm wait [--timeout SECONDS]")
+		}
+		total = n
+	}
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	long := *a.c
+	long.HTTP = a.httpc(90 * time.Second)
+	retry, giveUp := a.WaitRetry, a.WaitGiveUp
+	if retry == 0 {
+		retry = 2 * time.Second
+	}
+	if giveUp == 0 {
+		giveUp = 10 * time.Minute
+	}
+	var downSince time.Time
+	deadline := time.Now().Add(time.Duration(total) * time.Second)
+	for {
+		poll := 50
+		if total > 0 {
+			left := int(time.Until(deadline).Seconds() + 0.999)
+			if left <= 0 {
+				fmt.Fprintln(a.Stdout, a.look().dim("No message from the human yet."))
+				return exitError(3)
+			}
+			if left < poll {
+				poll = left
+			}
+		}
+		var inbox gen.Inbox
+		if err := long.Do(ctx, "GET", fmt.Sprintf("/api/v1/projects/%s/inbox?wait=%d&via=wait", p.Handle, poll), nil, &inbox); err != nil {
+			// A server that is being restarted must not end the wait: keep trying for a while.
+			var apiErr *client.APIError
+			if errors.As(err, &apiErr) {
+				return err
+			}
+			if downSince.IsZero() {
+				downSince = time.Now()
+			}
+			if time.Since(downSince) > giveUp {
+				return err
+			}
+			time.Sleep(retry)
+			continue
+		}
+		downSince = time.Time{}
+		if len(inbox.Messages) > 0 {
+			fmt.Fprintln(a.Stdout, a.look().messages(inbox.Messages, inbox.Text))
+			return nil
+		}
+	}
+}
+
+func (a *app) cmdAck(args []string) error {
+	flags, pos := parse(args, "project")
+	if len(pos) == 0 {
+		return usageError("aipm ack <message id>...")
+	}
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var inbox gen.Inbox
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/inbox/ack", gen.InboxAck{Ids: pos}, &inbox); err != nil {
+		return err
+	}
+	a.done("Acknowledged %d message(s). %d still pending.\n", len(pos), len(inbox.Messages))
+	return nil
+}
+
+func (a *app) cmdSay(args []string) error {
+	flags, pos := parse(args, "project")
+	if len(pos) == 0 {
+		return usageError(`aipm say "what you are doing now"`)
+	}
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	return a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/activity", gen.ActivityReport{Text: strings.Join(pos, " ")}, nil)
+}
+
+func (a *app) cmdResolve(args []string) error {
+	flags, pos := parse(args, "project")
+	if len(pos) == 0 {
+		return usageError(`aipm resolve <text>   for example: aipm resolve "P8-9 of M20"`)
+	}
+	q := url.Values{"q": {strings.Join(pos, " ")}}
+	if v := first(flags, "project"); v != "" {
+		q.Set("project", v)
+	}
+	var res gen.ResolveResult
+	if err := a.c.Do(context.Background(), "GET", "/api/v1/resolve?"+q.Encode(), nil, &res); err != nil {
+		return err
+	}
+	st := a.look()
+	if len(res.Matches) == 0 {
+		fmt.Fprintln(a.Stdout, st.dim("Nothing matches."))
+		return nil
+	}
+	for _, m := range res.Matches {
+		line := fmt.Sprintf("%s  %s  %s in %s", st.ref(m.Address), st.bold(m.Title), st.dim(fmt.Sprintf("[%s]", m.Kind)), m.ProjectName)
+		if m.Status != nil {
+			line += " — " + st.status(*m.Status)
+		}
+		fmt.Fprintln(a.Stdout, line)
+	}
+	return nil
+}
+
+func (a *app) cmdOpen(args []string) error {
+	// All of it is one value, for open "$(aipm open)": a shell gets it without colour, also
+	// one that asks for colour everywhere.
+	address := a.uiURL("/")
+	if a.isTerminal(a.Stdout) {
+		address = a.look().ref(address)
+	}
+	fmt.Fprintln(a.Stdout, address)
+	return nil
+}
+
+// cmdHook is the pipe agent hooks call. It forwards the native payload to the server and
+// does what the server says. It must never disturb the agent: every failure exits 0 silently.
+func (a *app) cmdHook(args []string) int {
+	flags, pos := parse(args)
+	if len(pos) != 1 {
+		return 0
+	}
+	raw, err := io.ReadAll(io.LimitReader(a.Stdin, 8<<20))
+	if err != nil {
+		return 0
+	}
+	native := map[string]any{}
+	if json.Unmarshal(raw, &native) != nil {
+		return 0
+	}
+	cwd, _ := native["cwd"].(string)
+	if cwd == "" {
+		cwd = a.Cwd
+	}
+	userName, host := a.who()
+	root := FindRoot(cwd)
+	slim, _ := core.SlimHook(native) // prompts, replies and command output stay on this machine
+	req := gen.HookRequest{Native: slim, Ctx: gen.HookContext{Cwd: cwd, Root: &root, User: &userName, Host: &host}}
+	// The nearest AIPM.conf says which project this is, wherever the directory is now. A file
+	// that cannot be read must not stand in the agent's way: the location decides then.
+	if conf, err := FindConf(cwd); err == nil && conf != nil {
+		req.Ctx.Root, req.Ctx.Project = &conf.Dir, &conf.Project
+	}
+	// Claude Code tells its hooks whether somebody is at the keyboard. Other agents do not, and
+	// a Claude variable inherited from a parent shell says nothing about them.
+	if pos[0] == "claude" {
+		switch a.Getenv("CLAUDE_CODE_SESSION_ATTENDED") {
+		case "0":
+			req.Ctx.Attended = ptr(false)
+		case "1":
+			req.Ctx.Attended = ptr(true)
+		}
+	}
+	c := *a.c
+	c.Via = "hook"
+	c.Session = ""
+	path := "/api/v1/hooks/" + url.PathEscape(pos[0])
+
+	if first(flags, "wait") == "" {
+		c.HTTP = a.httpc(4 * time.Second)
+		var res gen.HookResponse
+		if c.Do(context.Background(), "POST", path, req, &res) != nil {
+			return 0
+		}
+		fmt.Fprint(a.Stdout, res.Stdout)
+		fmt.Fprint(a.Stderr, res.Stderr)
+		return res.ExitCode
+	}
+
+	// Idle waiter: long-poll until the server has something for this session.
+	req.Ctx.Mode = ptr(gen.Wait)
+	c.HTTP = a.httpc(100 * time.Second)
+	retry, giveUp := a.WaitRetry, a.WaitGiveUp
+	if retry == 0 {
+		retry = 5 * time.Second
+	}
+	if giveUp == 0 {
+		giveUp = 10 * time.Minute
+	}
+	var downSince time.Time
+	for {
+		var res gen.HookResponse
+		if err := c.Do(context.Background(), "POST", path, req, &res); err != nil {
+			var apiErr *client.APIError
+			if errors.As(err, &apiErr) {
+				return 0
+			}
+			if downSince.IsZero() {
+				downSince = time.Now()
+			}
+			if time.Since(downSince) > giveUp {
+				return 0
+			}
+			time.Sleep(retry)
+			continue
+		}
+		downSince = time.Time{}
+		if res.Retry {
+			continue
+		}
+		fmt.Fprint(a.Stdout, res.Stdout)
+		fmt.Fprint(a.Stderr, res.Stderr)
+		return res.ExitCode
+	}
+}

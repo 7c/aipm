@@ -1,0 +1,663 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { api, errorMessage, unwrap, type Decision, type RoundStop } from "../api/client";
+import { keys, useDecisionsById, useRounds } from "../api/queries";
+import { AgentFace, Doodle } from "../components/Bot";
+import { Markdown } from "../components/Markdown";
+import { toast } from "../components/kit";
+import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, Ref, Titled } from "../components/ui";
+import { cx } from "../lib/cx";
+import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
+import { keyAction, recommendedOption, swipeAction, type RoundAction } from "../lib/rounds";
+import { autoAnswerLine } from "../lib/standing";
+import { agentLabel, mechanismLabel } from "../lib/status";
+import { themeScope } from "../lib/themes";
+import { fmtDuration } from "../lib/time";
+
+type Result = "answered" | "noted" | "snoozed" | "skipped";
+
+/** What the human did at one stop. */
+interface Outcome {
+  id: string;
+  stop: RoundStop;
+  result: Result;
+  /** The answer or note in the human's words, for the summary. */
+  label: string;
+}
+
+/** Words the human is writing at one stop. */
+interface Draft {
+  stop: string;
+  text: string;
+}
+
+const KIND_WORDS: Record<RoundStop["kind"], string> = {
+  question: "question",
+  terminal: "waiting in the terminal",
+  idle: "stopped",
+  review: "for review",
+};
+
+function Key({ children }: { children: string }) {
+  return (
+    <kbd className="hidden rounded-md border-[1.5px] border-current px-1 font-mono text-[11px] leading-4 font-medium opacity-80 md:inline">
+      {children}
+    </kbd>
+  );
+}
+
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("button, a, [role=button]") !== null;
+}
+
+function deliveryWords(decision: Decision | undefined): string {
+  const d = decision?.delivery;
+  if (!d || d.status === "queued") return "on its way to the agent";
+  if (d.status === "acked") return "acknowledged by the agent";
+  const via = mechanismLabel(d.via);
+  return via ? `delivered via ${via}` : "delivered to the agent";
+}
+
+/**
+ * Rounds: everything that needs the human, one thing at a time, one key per answer.
+ *
+ * An answer is not sent the instant its key is pressed: it waits a few seconds (undoMs)
+ * during which Z takes it back, because what is sent goes straight into an agent's session.
+ * Going on to the next answer, finishing or leaving (also hiding or closing the tab) sends it
+ * at once.
+ */
+export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const rounds = useRounds();
+  const live = rounds.data?.stops;
+
+  // The order is fixed when the round starts; what turns up later joins the end.
+  const [order, setOrder] = useState<string[] | null>(null);
+  const known = useRef(new Map<string, RoundStop>());
+  useEffect(() => {
+    if (!live) return;
+    for (const s of live) known.current.set(s.id, s);
+    setOrder((prev) => {
+      if (prev === null) return live.map((s) => s.id);
+      const added = live.filter((s) => !prev.includes(s.id)).map((s) => s.id);
+      return added.length > 0 ? [...prev, ...added] : prev;
+    });
+  }, [live]);
+  const liveIds = useMemo(() => new Set((live ?? []).map((s) => s.id)), [live]);
+
+  const [index, setIndex] = useState(0);
+  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  const [leaving, setLeaving] = useState(false);
+  // The note being written, and one kept to go with the option chosen next, each belong to
+  // the stop they were written at: the human's words never go to another stop.
+  const [note, setNote] = useState<Draft | null>(null);
+  const [kept, setKept] = useState<Draft | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [drag, setDrag] = useState(0);
+
+  const handled = useMemo(() => new Set(outcomes.filter((o) => o.result !== "skipped").map((o) => o.id)), [outcomes]);
+  const isOpen = useCallback((id: string) => !handled.has(id) && liveIds.has(id), [handled, liveIds]);
+  // A stop the human is writing for stays on screen even when it leaves the round meanwhile.
+  const writingFor = note?.stop ?? kept?.stop ?? null;
+  const at = useMemo(() => {
+    if (!order) return -1;
+    for (let i = index; i < order.length; i++) if (isOpen(order[i]!) || order[i] === writingFor) return i;
+    return -1;
+  }, [order, index, isOpen, writingFor]);
+  const stop = order && at >= 0 ? known.current.get(order[at]!) : undefined;
+  const finished = order !== null && (leaving || at === -1);
+  const noteOpen = note !== null && note.stop === stop?.id;
+  const noteText = noteOpen ? note.text : "";
+  const attached = kept !== null && kept.stop === stop?.id ? kept.text : "";
+
+  /* ---- sending, with a moment to take it back ---- */
+
+  const pending = useRef<{ id: string; timer: number; run: () => void } | null>(null);
+  const [undoable, setUndoable] = useState<{ id: string; label: string } | null>(null);
+
+  const refresh = useCallback(() => {
+    for (const key of [keys.rounds, keys.overview, keys.projectAll, keys.decisionAll, keys.catchup]) {
+      void qc.invalidateQueries({ queryKey: key });
+    }
+  }, [qc]);
+
+  const flush = useCallback(() => {
+    const p = pending.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    pending.current = null;
+    setUndoable(null);
+    p.run();
+  }, []);
+
+  const mounted = useRef(true);
+  const sendLater = useCallback(
+    (id: string, label: string, request: () => Promise<unknown>) => {
+      flush();
+      const run = () => {
+        request()
+          .then(refresh)
+          .catch((err: unknown) => {
+            // Sent on leaving: the page is gone, so say so wherever the human is now.
+            if (!mounted.current) {
+              toast.error(`Not sent: ${label}`, { description: errorMessage(err) });
+              return;
+            }
+            // Not sent: the stop is open again, so nothing is silently lost.
+            setFailure(`${label}: ${errorMessage(err)}`);
+            setOutcomes((prev) => prev.filter((o) => o.id !== id));
+            setLeaving(false);
+          });
+      };
+      const timer = window.setTimeout(() => {
+        pending.current = null;
+        setUndoable(null);
+        run();
+      }, undoMs);
+      pending.current = { id, timer, run };
+      setUndoable({ id, label });
+    },
+    [flush, refresh, undoMs],
+  );
+
+  // Leaving the page sends what is still waiting: going elsewhere in the app, and hiding,
+  // reloading or closing the tab, where nothing is unmounted and only a keepalive request
+  // outlives the page.
+  useEffect(() => {
+    mounted.current = true;
+    const hidden = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hidden);
+      mounted.current = false;
+      flush();
+    };
+  }, [flush]);
+  useEffect(() => {
+    if (finished) flush();
+  }, [finished, flush]);
+
+  /* ---- what can be done at a stop ---- */
+
+  const record = useCallback((s: RoundStop, result: Result, label: string) => {
+    setOutcomes((prev) => [...prev.filter((o) => o.id !== s.id), { id: s.id, stop: s, result, label }]);
+  }, []);
+
+  const closeNote = useCallback(() => setNote(null), []);
+  const forgetDrafts = useCallback(() => {
+    setNote(null);
+    setKept(null);
+  }, []);
+
+  const advance = useCallback(() => {
+    setIndex(at + 1);
+    setFailure(null);
+    setDrag(0);
+    forgetDrafts();
+  }, [at, forgetDrafts]);
+
+  const answer = useCallback(
+    (s: RoundStop, option: string | undefined, text: string) => {
+      const d = s.decision;
+      if (!d) return;
+      const chosen = d.options.find((o) => o.key === option);
+      const label = [chosen?.label, text].filter(Boolean).join(" — ");
+      record(s, "answered", label);
+      sendLater(s.id, label, () =>
+        unwrap(
+          api.POST("/api/v1/decisions/{decision}/answer", {
+            params: { path: { decision: d.id } },
+            body: { option, text: text || undefined },
+            keepalive: true,
+          }),
+        ),
+      );
+      advance();
+    },
+    [advance, record, sendLater],
+  );
+
+  const act = useCallback(
+    (action: RoundAction) => {
+      if (action.type === "undo") {
+        const p = pending.current;
+        if (!p || !order) return;
+        window.clearTimeout(p.timer);
+        pending.current = null;
+        setUndoable(null);
+        setOutcomes((prev) => prev.filter((o) => o.id !== p.id));
+        setIndex(Math.max(0, order.indexOf(p.id)));
+        // A note written at the next stop belongs there, not with the answer taken back.
+        forgetDrafts();
+        return;
+      }
+      if (action.type === "leave") {
+        flush();
+        if (outcomes.length === 0 || finished) navigate("/");
+        else setLeaving(true);
+        return;
+      }
+      if (!stop || !order) return;
+      switch (action.type) {
+        case "choose":
+          answer(stop, action.option, attached);
+          break;
+        case "note":
+          setNote({ stop: stop.id, text: "" });
+          break;
+        case "snooze": {
+          const d = stop.decision;
+          if (!d) break;
+          record(stop, "snoozed", "for 1 hour");
+          unwrap(api.POST("/api/v1/decisions/{decision}/snooze", { params: { path: { decision: d.id } }, body: { minutes: 60 } }))
+            .then(refresh)
+            .catch((err: unknown) => {
+              setFailure(errorMessage(err));
+              setOutcomes((prev) => prev.filter((o) => o.id !== stop.id));
+            });
+          advance();
+          break;
+        }
+        case "skip":
+          if (!outcomes.some((o) => o.id === stop.id)) record(stop, "skipped", "");
+          advance();
+          break;
+        case "back":
+          for (let i = at - 1; i >= 0; i--) {
+            if (isOpen(order[i]!)) {
+              setIndex(i);
+              forgetDrafts();
+              break;
+            }
+          }
+          break;
+      }
+    },
+    [advance, answer, at, attached, finished, flush, forgetDrafts, isOpen, navigate, order, outcomes, record, refresh, stop],
+  );
+
+  const submitNote = useCallback(() => {
+    const text = noteText.trim();
+    if (!stop || !text) return;
+    const d = stop.decision;
+    if (d && d.options.length > 0) {
+      // Goes along with the option chosen next.
+      setKept({ stop: stop.id, text });
+      closeNote();
+      return;
+    }
+    if (d) {
+      answer(stop, undefined, text);
+      return;
+    }
+    record(stop, "noted", text);
+    sendLater(stop.id, text, () =>
+      unwrap(
+        api.POST("/api/v1/projects/{project}/notes", {
+          params: { path: { project: stop.project_handle } },
+          body: { body: text, item: stop.item_path ?? undefined },
+          keepalive: true,
+        }),
+      ),
+    );
+    advance();
+  }, [advance, answer, closeNote, noteText, record, sendLater, stop]);
+
+  /* ---- keys ---- */
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // One press, one action: a key held down must not answer the questions that follow.
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      if (isTyping(e.target) || inOverlay(e.target) || dialogIsOpen()) return;
+      if ((e.key === "Enter" || e.key === " ") && isControl(e.target)) return;
+      // Finishing sent the last answer, so the summary has nothing to take back.
+      if (finished) {
+        if (e.key === "Enter" || e.key === "Escape") {
+          e.preventDefault();
+          navigate("/");
+        }
+        return;
+      }
+      const action = stop ? keyAction(e.key, stop) : e.key === "Escape" ? ({ type: "leave" } as RoundAction) : null;
+      if (!action) return;
+      e.preventDefault();
+      act(action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [act, finished, navigate, stop]);
+
+  /* ---- swipes (touch only; every swipe also has a button) ---- */
+
+  const swipeFrom = useRef<number | null>(null);
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if (e.pointerType === "mouse" || isTyping(e.target) || isControl(e.target)) return;
+    swipeFrom.current = e.clientX;
+  };
+  const onPointerMove = (e: ReactPointerEvent) => {
+    if (swipeFrom.current !== null) setDrag(e.clientX - swipeFrom.current);
+  };
+  const onPointerUp = (e: ReactPointerEvent) => {
+    if (swipeFrom.current === null) return;
+    const dx = e.clientX - swipeFrom.current;
+    swipeFrom.current = null;
+    setDrag(0);
+    const action = stop ? swipeAction(dx, stop) : null;
+    if (action) act(action);
+  };
+
+  const answeredIds = useMemo(
+    () => outcomes.flatMap((o) => (o.result === "answered" && o.stop.decision ? [o.stop.decision.id] : [])),
+    [outcomes],
+  );
+  const decisions = useDecisionsById(finished ? answeredIds : []);
+
+  /* ---- screens ---- */
+
+  if (rounds.isError && !order) return <ErrorNote>{errorMessage(rounds.error)}</ErrorNote>;
+  if (!order) return <Loading label="Collecting what needs you…" />;
+
+  const undoBar = undoable && (
+    <div
+      data-testid="round-undo"
+      role="status"
+      className="sticker-sm flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-panel px-3 py-2 text-sm"
+    >
+      <span className="min-w-0 flex-1">
+        Sending <span className="font-display font-semibold">“{undoable.label}”</span> in a moment…
+      </span>
+      <Button small data-testid="round-undo-button" className="max-md:min-h-11 max-md:px-3.5" onClick={() => act({ type: "undo" })}>
+        Take it back <Key>Z</Key>
+      </Button>
+    </div>
+  );
+
+  if (finished && outcomes.length === 0) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4" data-testid="round-empty">
+        <Panel className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+          <Doodle kind="clear" className="h-24 w-auto" />
+          <h1 className="text-xl font-semibold">All clear</h1>
+          <p className="text-sm text-muted">Nothing needs you right now. Questions from your agents will show up here.</p>
+          <Link to="/" className={buttonClass("primary", false, "max-md:min-h-11")}>
+            Back to home
+          </Link>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (finished) {
+    const by = (result: Result) => outcomes.filter((o) => o.result === result);
+    const group = (title: string, list: Outcome[], testId: string, line: (o: Outcome) => string) =>
+      list.length > 0 && (
+        <section data-testid={testId} aria-label={title}>
+          <h2 className="mb-1.5 font-display text-sm font-semibold text-muted">
+            {title} <span className="tabular-nums">({list.length})</span>
+          </h2>
+          <ul className="space-y-1.5">
+            {list.map((o) => (
+              <li
+                key={o.id}
+                style={themeScope(o.stop.theme) as CSSProperties}
+                data-theme-name={o.stop.theme ?? undefined}
+                className="rounded-xl border-2 border-ink bg-bg px-3 py-2 text-sm"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-display font-semibold">{o.stop.project_name}</span>
+                  <Ref>{o.stop.project_handle}</Ref>
+                  <Link to={o.stop.url} className="min-w-0 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
+                    {o.stop.title}
+                  </Link>
+                </div>
+                {line(o) && <div className="mt-0.5 text-muted">{line(o)}</div>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      );
+    const remaining = order.filter((id) => isOpen(id)).length;
+    return (
+      <div className="mx-auto max-w-2xl space-y-4" data-testid="round-summary">
+        <Panel className="space-y-4 px-4 py-4">
+          <div className="flex items-center gap-3">
+            <Doodle kind="clear" className="!mx-0 h-16 w-auto shrink-0" />
+            <div>
+              <h1 className="text-xl leading-tight font-semibold">Rounds done</h1>
+              <p className="text-sm text-muted">
+                {by("answered").length + by("noted").length} sent, {by("snoozed").length} snoozed, {by("skipped").length} skipped.
+              </p>
+            </div>
+          </div>
+          {failure && <ErrorNote>{failure}</ErrorNote>}
+          {group("Answered", by("answered"), "round-summary-answered", (o) => {
+            const d = o.stop.decision ? decisions.get(o.stop.decision.id) : undefined;
+            return `You answered: ${o.label} · ${deliveryWords(d)}`;
+          })}
+          {group("Notes sent", by("noted"), "round-summary-noted", (o) => `You wrote: ${o.label}`)}
+          {group("Snoozed", by("snoozed"), "round-summary-snoozed", (o) => `Comes back ${o.label.replace("for", "in")}`)}
+          {group("Skipped, still waiting", by("skipped"), "round-summary-skipped", () => "")}
+          <div className="flex flex-wrap gap-2">
+            <Link to="/" data-testid="round-done" className={buttonClass("primary", false, "max-md:min-h-11")}>
+              Done <Key>Enter</Key>
+            </Link>
+            {remaining > 0 && (
+              <Button
+                data-testid="round-again"
+                className="max-md:min-h-11"
+                onClick={() => {
+                  setLeaving(false);
+                  setIndex(0);
+                }}
+              >
+                Go through the {remaining} still waiting
+              </Button>
+            )}
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (!stop) return <Loading label="Collecting what needs you…" />;
+
+  const d = stop.kind === "question" ? stop.decision : undefined;
+  const recommended = recommendedOption(d);
+  const who = agentLabel(stop.agent ?? "agent");
+  const canNote = !d || d.allow_text;
+  const notePlaceholder = d
+    ? d.options.length > 0
+      ? "A note to go with your answer; Enter, then choose an option"
+      : "Your answer; Enter sends it"
+    : `Tell ${who} what to do next; Enter sends it`;
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-3">
+      <div className="flex items-center gap-3">
+        <h1 className="text-lg leading-none font-semibold">Rounds</h1>
+        <span data-testid="round-progress" className="font-display text-sm font-semibold text-muted tabular-nums">
+          {at + 1} of {order.length}
+        </span>
+        <div aria-hidden className="flex min-w-0 flex-1 flex-wrap gap-1">
+          {order.map((id, i) => (
+            <span
+              key={id}
+              className={cx(
+                "h-2 w-5 rounded-full border-[1.5px] border-ink",
+                i === at ? "bg-warn-fill" : handled.has(id) || !liveIds.has(id) ? "bg-ok-fill" : "bg-panel",
+              )}
+            />
+          ))}
+        </div>
+        <Button small kind="ghost" data-testid="round-leave" className="max-md:min-h-11" onClick={() => act({ type: "leave" })}>
+          Leave <Key>Esc</Key>
+        </Button>
+      </div>
+
+      {failure && <ErrorNote>{failure}</ErrorNote>}
+
+      <div
+        // A new card for every stop: a button focused at the last stop (an option that was
+        // clicked) must not carry over, or Enter would press it here instead of taking the
+        // recommendation.
+        key={stop.id}
+        data-testid="round-stop"
+        data-kind={stop.kind}
+        data-stop={stop.id}
+        data-theme-name={stop.theme ?? undefined}
+        style={{ ...(themeScope(stop.theme) as CSSProperties), transform: drag ? `translateX(${drag}px) rotate(${drag / 40}deg)` : undefined, touchAction: "pan-y" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          swipeFrom.current = null;
+          setDrag(0);
+        }}
+        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5", d ? "sticker-warn" : "sticker")}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <Link to={stop.url} className="inline-flex items-baseline gap-1.5 font-display text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
+            {stop.project_name}
+            <Ref>{stop.project_handle}</Ref>
+          </Link>
+          <Pill tone={d ? "warn" : stop.kind === "review" ? "rev" : "neutral"}>{KIND_WORDS[stop.kind]}</Pill>
+          {d && !d.blocking && <span>not blocking</span>}
+          <span className="ml-auto">waiting {fmtDuration(stop.waiting_seconds)}</span>
+        </div>
+
+        {!liveIds.has(stop.id) && (
+          <p data-testid="round-moved-on" role="status" className="mt-2 rounded-xl border-2 border-dashed border-line px-3 py-1.5 text-sm">
+            This moved on while you were writing. Your words are kept here: send them anyway, or skip.
+          </p>
+        )}
+
+        <div className="mt-3 flex items-start gap-3">
+          <AgentFace mood={d ? "asking" : stop.kind === "review" ? "happy" : "idle"} size={44} title={who} />
+          <div className="min-w-0 flex-1 space-y-2">
+            <h2 className="text-xl leading-snug font-semibold break-words">
+              {stop.title} {d && <Ref className="align-middle">{d.code}</Ref>}
+            </h2>
+            {d?.item_path && d.item_title && (
+              <p className="text-sm text-muted">
+                {d.blocking ? "blocks" : "about"} <Titled title={d.item_title} code={d.item_path} className="text-fg" />
+              </p>
+            )}
+            {stop.kind === "review" && stop.item_path && (
+              <p className="text-sm text-muted">
+                marked for your review <Ref>{stop.item_path}</Ref>
+              </p>
+            )}
+            {d?.context ? <Markdown className="text-sm text-muted">{d.context}</Markdown> : null}
+            {d && autoAnswerLine(d) && (
+              <p className="text-xs font-medium text-info" data-testid="round-auto-at">
+                {autoAnswerLine(d)}
+              </p>
+            )}
+            {!d && stop.detail && <p className="text-sm text-muted">{stop.detail}</p>}
+          </div>
+        </div>
+
+        {d && d.options.length > 0 && (
+          <div className="mt-4 flex flex-col gap-2" role="group" aria-label="Options">
+            {d.options.map((o, i) => (
+              <button
+                key={o.key}
+                type="button"
+                data-testid="round-option"
+                data-key={o.key}
+                onClick={() => act({ type: "choose", option: o.key })}
+                className="sticker-sm pressable flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left"
+              >
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border-2 border-ink bg-warn-fill font-mono text-xs font-bold text-onfill">
+                  {i + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-display font-semibold">{o.label}</span>
+                  {o.recommended && (
+                    <span className="ml-2 rounded-full border-[1.5px] border-current px-1.5 text-[11px] font-medium whitespace-nowrap">
+                      agent recommends
+                    </span>
+                  )}
+                  {o.description && <span className="mt-0.5 block text-xs text-muted">{o.description}</span>}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {attached && (
+          <p data-testid="round-attached" className="mt-3 rounded-xl border-2 border-dashed border-line px-3 py-1.5 text-sm">
+            <span className="text-muted">Your note, sent with the option you choose: </span>
+            {attached}
+          </p>
+        )}
+
+        {noteOpen && (
+          <textarea
+            data-testid="round-note"
+            autoFocus
+            rows={2}
+            value={noteText}
+            placeholder={notePlaceholder}
+            aria-label={notePlaceholder}
+            onChange={(e) => setNote({ stop: stop.id, text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submitNote();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeNote();
+              }
+            }}
+            className="mt-3 w-full resize-y rounded-xl border-2 border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint"
+          />
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {recommended && (
+            <Button kind="answer" data-testid="round-accept" className="max-md:min-h-11" onClick={() => act({ type: "choose", option: recommended.key })}>
+              Take the recommendation <Key>Enter</Key>
+            </Button>
+          )}
+          {canNote &&
+            (noteOpen ? (
+              <Button kind="primary" data-testid="round-send-note" className="max-md:min-h-11" disabled={!noteText.trim()} onClick={submitNote}>
+                {d && d.options.length > 0 ? "Keep this note" : "Send"} <Key>Enter</Key>
+              </Button>
+            ) : (
+              <Button data-testid="round-add-note" className="max-md:min-h-11" onClick={() => act({ type: "note" })}>
+                {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : `Tell ${who}`} <Key>N</Key>
+              </Button>
+            ))}
+          {d && (
+            <Button data-testid="round-snooze" className="max-md:min-h-11" onClick={() => act({ type: "snooze" })}>
+              Snooze 1 hour <Key>S</Key>
+            </Button>
+          )}
+          <span className="ml-auto flex gap-2">
+            {at > 0 && (
+              <Button kind="ghost" data-testid="round-back" className="max-md:min-h-11" onClick={() => act({ type: "back" })}>
+                <Key>←</Key> Back
+              </Button>
+            )}
+            <Button data-testid="round-skip" className="max-md:min-h-11" onClick={() => act({ type: "skip" })}>
+              Skip <Key>→</Key>
+            </Button>
+          </span>
+        </div>
+      </div>
+
+      {undoBar}
+
+      <p className="text-xs text-muted md:hidden">Swipe right to take the recommendation, left to skip.</p>
+    </div>
+  );
+}

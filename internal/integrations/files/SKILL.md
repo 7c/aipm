@@ -1,0 +1,103 @@
+---
+name: aipm
+description: Keep the human's AIPM project board current and get their decisions through it. Use when starting or resuming multi-step work in a project, when you write or change a plan, when you start or finish a module or phase, when you are blocked, and when you need the human to decide something.
+---
+
+# Working with AIPM
+
+AIPM is a local board where one human follows several projects and agent sessions at once. They read it instead of scrolling terminals. Your job is to keep it true.
+
+## What to do, and when
+
+| Moment | Action |
+|---|---|
+| You join or resume a project | Call `status` to see the plan, what is in progress and what is waiting on the human |
+| You register a project, or it has no stack tags yet | Call `project_open` with `stacks`: the one to three dominant things it is built with (for example `go`, `react`). Only the major ones; a few scripts of another kind do not count |
+| `project_open` wrote `AIPM.conf` | Commit it. It names the project by its id and holds no secrets; it keeps the project found after the folder is moved or renamed |
+| `status` says the directory is not registered, but it is a project that moved | Call `project_open` with `project` set to its handle (from the list `status` shows). Do not register it as a new project |
+| The directory is a copy that should be a project of its own | Call `project_open` with `new` set to true |
+| The human wants the project called something else | Call `project_rename`, then commit `AIPM.conf`. `project_open` never changes the name of a registered project |
+| You have a multi-step plan | Call `plan_submit` with a title, a goal, the full plan as markdown, and modules with phases |
+| The plan changes | Call `plan_submit` again with `revise` set to the plan code |
+| You start a module or phase | Call `item_update` with status `in_progress` |
+| You finish one | Call `item_update` with status `done` and a one-line note on the result |
+| Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
+| You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
+| Something should be done later, by you or by someone else | Call `todo_add` and say who it is for (`human`, `ai`, `system`, or another name) |
+| You finish a todo | Call `todo_update` with action `done` |
+
+## What never goes on the board
+
+Keep personal data and credentials out of everything you send to AIPM: names, titles, plans, notes, questions, options, todos and metadata. This is the default in every project; nobody has to ask for it.
+
+- **Personal data:** names of people, email and postal addresses, phone numbers, dates of birth, ID and account numbers, and anything about someone's health, money or private life.
+- **Credentials:** passwords, tokens, API and private keys, cookies, and addresses with a password in them.
+
+Instead, say what kind of thing it is and where it is kept: "the staging key in `.env`", "the referral letter in `docs/`", "the patient", "customer 4 in the test data". Read through a plan or a TODO.md before you upload it, and leave these out.
+
+When you need a secret from the human, ask them to put it in a file or a secret store and to tell you when it is there. Do not ask them to type it into an answer. If something slipped in, correct it and tell the human.
+
+## Todos live in AIPM, not in a TODO.md
+
+The project's todo list is part of the board. Read it with `todo_list` (it is also in `status`).
+
+- Every todo is for someone: `ai` (you and other agents), `human`, `system`, or any other short name. Add what only the human can do as a todo for `human`; you cannot tick those off, they can.
+- A chore that comes back gets `every` (`daily`, `weekly`, `monthly`, `3d`, `2w`). When you tick it off it rests and returns by itself.
+- Put details in `metadata` as keys and values: a file, a link, a priority.
+- If the project still has a TODO.md, mirror it once with `todo_sync` (give every entry a stable `ref`), tell the human, and stop maintaining the file.
+
+## Names the human can read
+
+- Give every module and phase a short ref (`M3`, `P2`) and a real title ("Billing webhooks"). A title that is only a code is rejected.
+- When you write to the human, say the title first with the ref beside it: "Billing webhooks (M20), phase Retry logic (P8)". Never write "P8-9 of M20" on its own.
+- Notes are one line and say what a human needs: what was done, what is blocking, what comes next.
+
+## Asking for a decision
+
+1. Call `decision_ask` with a question that is complete on its own, the background in `context`, and two to four options. Mark the one you recommend.
+2. Name the blocked module or phase in `item`. It is then shown as waiting on the human.
+3. If you can keep working without the answer, set `non_blocking` (CLI: `--non-blocking`). When the human set a standing answer for the project, such a question with a recommended option gets your recommendation if they do not answer in time. That answer says it came from the rule, not from the human typing it; `status` shows whether the project has a rule.
+4. Keep working on anything that does not depend on the answer.
+5. The answer reaches your session on its own when the AIPM hooks are installed. If they are not, call `inbox_wait`.
+6. When you have acted on the answer, call `inbox_ack`.
+
+## Without the tools
+
+The same operations exist as shell commands, run inside the project directory:
+
+```
+aipm status
+aipm project --name "Shop"         # writes AIPM.conf at the project root: commit it
+aipm project --project 0x995       # this directory is that project, moved here
+aipm project --new                 # this copy is a new project
+aipm project rename "Web shop"     # another name for this project
+aipm plan -f plan.json            # or: aipm plan -f plan.json --revise PL1
+aipm item M2/P1 in_progress -m "started on the retry logic"
+aipm item M2/P1 done -m "retries with backoff, covered by tests"
+aipm ask "Keep v1 webhooks?" --item M2 --option keep="Keep v1" --option drop="Drop v1" --recommend drop
+aipm wait                          # blocks until the human answers; run it in the background if you can
+aipm inbox
+aipm ack msg_abc123
+aipm todo                          # the todo list; add --all for finished ones
+aipm todo add "Update the dependencies" --every weekly
+aipm todo add "Put the staging key in .env" --for human
+aipm todo done T3
+```
+
+`plan.json`:
+
+```json
+{
+  "title": "Stripe migration",
+  "goal": "Move billing to the new Stripe API without downtime.",
+  "document": "# Stripe migration\n\nFull plan as markdown...",
+  "items": [
+    {"ref": "M1", "title": "Schema changes", "summary": "New customer and invoice tables",
+     "children": [{"ref": "P1", "title": "Add customer table"}, {"ref": "P2", "title": "Backfill customers"}]},
+    {"ref": "M2", "title": "Billing webhooks", "summary": "Receive and verify Stripe events"}
+  ]
+}
+```
+
+Statuses: `todo`, `in_progress`, `waiting_decision`, `blocked`, `review`, `done`, `skipped`.

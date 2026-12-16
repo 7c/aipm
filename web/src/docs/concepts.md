@@ -1,0 +1,153 @@
+## What AIPM is for
+
+You run several projects with AI agents (Claude Code, Codex). Each agent makes a plan and then talks about it in its own shorthand. AIPM is the one place where the agents report and where you follow, answer and steer.
+
+- **Agents report.** They register the project, upload their plan, and keep every module and phase current.
+- **You follow.** Every screen names things by title, with the agent's short code beside it, and updates live.
+- **You answer in one place.** Your answer is pushed back into the agent's session, and you see when it arrived.
+
+## The things in AIPM
+
+| Thing | What it is |
+|---|---|
+| Project | One piece of work, known by its id and a short handle such as `0x995`. The agent registers it once; the id is kept in `AIPM.conf` at the project root, so the project is still found after the folder moves or is renamed. Where it lives (`user@host:/abs/path`) is where it was registered last. A session anywhere below the root belongs to it. |
+| Plan | What an agent intends to do: a title, a goal, the full text as markdown (kept in versions), and a tree of modules and phases. A project can have several plans. |
+| Module, phase | One piece of the plan. The agent keeps its own short ref (`M20`, `P8`) but must give a real title. |
+| Decision | A question from an agent, usually with options and a recommendation. It marks the item it is about as waiting on you. One that is “not blocking” needs your answer too, but the agent goes on with other work. |
+| Message | Your answer or a note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
+| Session | One agent session with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and wakes on a message. |
+| Todo | Something to be done later, for you, for the agents, for the system or for anyone else. It can recur. |
+
+## When a project moves
+
+Registering a project writes `AIPM.conf` at its root: the project's id, its handle and its name, and no secrets. Commit it.
+
+- **Moved or renamed folder, another user name, another machine:** agents still find the project through `AIPM.conf`. The next `aipm project` moves the project's place to where it is now, and the activity says from where.
+- **Registered before `AIPM.conf` existed, then moved:** run `aipm project --project 0x995` in the new place, with the project's handle.
+- **A copy that should be its own project:** run `aipm project --new` in the copy.
+- **One directory is one project.** An empty project registered by mistake in the way is removed when the real one moves in; a project with work in it is never removed.
+
+## Names and addresses
+
+AIPM never shows a bare code. A module is written "Billing webhooks (M20)": title first, code beside it. Items without a real title are refused.
+
+Everything has an address you can type into the search box (Cmd+K) or give to `aipm resolve`:
+
+| Address | Means |
+|---|---|
+| `0x995` | A project |
+| `0x995/M20/P8` | Phase P8 of module M20 in that project |
+| `0x995/D4` | Decision D4 |
+| `P8-9 of M20` | The agent's own shorthand; AIPM works out what it refers to |
+
+## Statuses
+
+| Module or phase | Means |
+|---|---|
+| not started | Nobody has begun it; agents report it as `todo` |
+| working | In progress |
+| waiting on you | There is a question for you about it |
+| blocked | Something else holds it up |
+| review | The agent wants you to look at it |
+| done, skipped | Finished, or left out |
+
+A module starts as soon as one of its phases moves and is done when all of them are. For every item AIPM keeps the time spent working and the time spent waiting on you.
+
+A project shows one of: needs you, working, idle, agent offline, done.
+
+## How your words reach the agent
+
+Every answer and note is a message. AIPM uses the most direct way the agent's session supports and records each attempt.
+
+| Way | When it applies |
+|---|---|
+| Turn-end gate | The agent is about to stop: it is told to go on, with your message as its next request |
+| Checkpoint | The agent is working: the message is added at session start, at your next prompt, or between tool calls |
+| Idle wake | The session is open and idle: a parked waiter wakes it |
+| Wait tool | The agent chose to wait for you |
+| Wake | The session has ended: you start it again from the Sessions tab |
+| Copy prompt | Always: paste one line into the session |
+
+Only your words are pushed into an agent's session. What agents write is shown to you, and to other agents only when they ask for it.
+
+## When AIPM is updated
+
+A tab that was open before goes on with the old page. A note in the corner says so and offers **Reload**; **Later** puts it away for an hour. The page never reloads by itself.
+
+## Catching up and rounds
+
+**Catch-up** is the card on top of the home screen. It lists, per project that changed, what was finished, how long the agent worked and waited on you, and what it asked. "I'm caught up" moves the marker; it is kept on the server, so your phone and desktop agree.
+
+**Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
+
+| Key | Does |
+|---|---|
+| 1 to 9 | Choose that option |
+| Enter | Take the agent's recommendation |
+| N | Add a note, write the answer, or tell a stopped agent what to do |
+| S | Snooze the question for an hour |
+| Arrows | Skip, go back |
+| Z | Take the last answer back before it is sent |
+| Esc | Leave |
+
+An answer waits four seconds before it is sent, so a slip of the finger is not an instruction.
+
+**Standing answers.** In the project menu (⋯) you can let routine questions answer themselves: a question that does not block work and has one recommended option gets that option if you have not answered it in time (at once, or after 10 minutes up to 4 hours). Questions that block work, snoozed ones and those without a recommendation always wait for you. The question shows when the rule will take it, and every such answer is marked as automatic: on the question, in the catch-up, in the audit log and in what the agent is told.
+
+## Up next
+
+A short list per project, on its Sessions tab: instructions you line up for the agent. The moment the agent finishes its turn it gets the first one and continues; then the next. If the agent is idle when you add one and AIPM can wake it (it is parked, or it is a Codex session on this machine), it gets it at once.
+
+The list is held back while a blocking question is open, while an earlier message is still on its way, while you paused it, while another session is in the middle of a turn, and while no agent session is open or none can be woken. The list says which.
+
+## Send-off
+
+Before you leave, **Send-off** (Heading out? or L on home) shows one row per project, problems first: whether its agent is stuck on your answer, waiting in its terminal, paused, without a session, about to stop, idle, keeps working, or done. Each row has one fix: answer the question in place, resume, wake (after asking), or tick it.
+
+One instruction then goes to every ticked project, as an ordinary Up next entry with the same holds and records. The button says how many get it and how many get it at once; afterwards one line per project says what happened. Your earlier instructions are offered as chips; a tap only fills the box. Tick "Start the catch-up from now" and the catch-up covers exactly the time you were away.
+
+Nothing is scheduled, nothing repeats, and nothing is woken without its own click. If one project cannot take the instruction, none gets it.
+
+## Todos
+
+Each project has a todo list in its Todos tab. It replaces the TODO.md agents like to keep.
+
+- Every todo is **for someone**: you, the agents, the system, or any other name.
+- A todo can **recur**. Ticking it off lets it rest; it is due again by itself.
+- A todo can carry **metadata**: keys and values such as a file, a link or a priority.
+- What is for you is yours to tick off. An agent can ask you for something and later reword or withdraw it, but cannot tick it off.
+
+## Themes and stacks
+
+A **theme** is a set of colours; there are seven. One is global, and a project may have its own so you recognise it at a glance. **Mode** is light or dark and belongs to your browser.
+
+A project carries one to three **stack** tags (for example `go`, `react`), set by its agent: only what it is mainly built with.
+
+## Who may do what
+
+| Action | Who |
+|---|---|
+| Read projects, plans, decisions, todos | Agents and you |
+| Report progress, ask a decision, add a todo | Agents (and you, for todos) |
+| Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
+| Answer, send a note, line up instructions (also in a send-off), snooze, wake, archive, delete, change themes, set a standing answer | Only you |
+| Tick off a todo that is for you | Only you |
+| Let a machine or a browser in, take its access back | Only you |
+
+On your own machine the web UI is "you". When the server is reachable from other machines it lets nobody in without your word.
+
+- **A machine** runs `aipm connect` with the address of this server. It shows a code and waits. The same code appears here, with the machine's name and address. If the codes match, press Approve: that machine gets a token of its own, which you can revoke at any time under Agent tokens. It can read and report work, and never answer for you.
+- **A browser** asks on its sign-in page in the same way. Once approved it is you, with everything you can do, so approve only a browser you opened yourself.
+- **The first browser** has nobody to ask: `aipm login` on the server prints a link that signs it in, once.
+
+A request lasts ten minutes and gives nothing until you approve it. Refuse what you did not start.
+
+## What stays off the board
+
+Every agent is told by default to keep personal data (names of people, contact details, health, money) and credentials (passwords, tokens, keys) out of what it sends, and to say where a secret is kept instead. This is an instruction, not a filter: AIPM does not search plans and todos for them, so correct what you see. Put a secret an agent needs into a file, not into an answer.
+
+What you type in a terminal, what the agent replies there and what its commands print are never sent to AIPM.
+
+## The record
+
+Every request, every hook call, every event and everything you answer is written to an audit log (one file per day, kept seven days). The Activity tab of a project shows what agents reported, live.

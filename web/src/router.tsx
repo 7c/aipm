@@ -1,0 +1,54 @@
+import type { RouteObject } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { Activity } from "./pages/Activity";
+import { Decisions } from "./pages/Decisions";
+import { DocsApi, DocsConcepts, DocsLayout } from "./pages/Docs";
+import { DocumentPage } from "./pages/DocumentPage";
+import { GlobalBoard } from "./pages/GlobalBoard";
+import { Home } from "./pages/Home";
+import { NotFound } from "./pages/NotFound";
+import { ProjectBoard } from "./pages/ProjectBoard";
+import { ProjectLayout } from "./pages/ProjectLayout";
+import { Roadmap } from "./pages/Roadmap";
+import { RoundsPage } from "./pages/Rounds";
+import { SendoffPage } from "./pages/Sendoff";
+import { Sessions } from "./pages/Sessions";
+import { Todos } from "./pages/Todos";
+import { Tokens } from "./pages/Tokens";
+
+/* These paths are what the server's resolver returns as `url`; keep them exact. */
+export const routes: RouteObject[] = [
+  {
+    path: "/",
+    element: <Layout />,
+    children: [
+      { index: true, element: <Home /> },
+      { path: "board", element: <GlobalBoard /> },
+      { path: "rounds", element: <RoundsPage /> },
+      { path: "sendoff", element: <SendoffPage /> },
+      { path: "tokens", element: <Tokens /> },
+      {
+        path: "docs",
+        element: <DocsLayout />,
+        children: [
+          { index: true, element: <DocsConcepts /> },
+          { path: "api", element: <DocsApi /> },
+        ],
+      },
+      {
+        path: "p/:handle",
+        element: <ProjectLayout />,
+        children: [
+          { index: true, element: <Roadmap /> },
+          { path: "board", element: <ProjectBoard /> },
+          { path: "decisions", element: <Decisions /> },
+          { path: "todos", element: <Todos /> },
+          { path: "activity", element: <Activity /> },
+          { path: "document", element: <DocumentPage /> },
+          { path: "sessions", element: <Sessions /> },
+        ],
+      },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
+];
