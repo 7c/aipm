@@ -334,6 +334,7 @@ server {
     ssl_certificate_key /etc/ssl/aipm/privkey.pem;
 
     client_max_body_size 16m;                        # plans are uploaded in one piece
+    client_body_buffer_size 16m;                     # and stay in memory, not in a temporary file
 
     location / {
         proxy_pass http://127.0.0.1:7717;
@@ -537,6 +538,9 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | `… answers, but it is not an AIPM server` | Another program answers there; look at the port, or at `server_name` in the proxy |
 | `this AIPM server asks for credentials` (HTTP 401) | This machine is not connected yet, or its token was revoked: `aipm connect <address>` |
 | `requests from other origins are refused` (HTTP 403) | The proxy does not pass the `Host` header on |
+| `This answer is not from AIPM but from the proxy in front of AIPM` (HTTP 500), often only for long plans and long todo lists | nginx writes requests over 16 KB to a folder of its own (such as `/var/lib/nginx/body`) and may not do so; its error log says `Permission denied`. That happens after nginx was started or tested as root with another configuration, which gives the folder to another user. Running `nginx -t` as root with the real configuration gives it back; `client_body_buffer_size 16m;` as in the example above does without the folder |
+| `The proxy in front of AIPM does not let a request this large through` (HTTP 413) | Raise its limit, in nginx with `client_max_body_size 16m;` |
+| `The proxy in front of AIPM got no answer from AIPM` (HTTP 502) | The proxy runs, AIPM behind it does not, or on another port |
 | `open AIPM at … to sign in there` | You opened another address than the one in `--public-url` |
 | The page says "reconnecting" all the time | The proxy holds answers back or cuts them off: switch its buffering off and its timeouts up |
 | `the code has run out …` or `The server no longer knows this request` | Ten minutes are over, or the server was restarted. Run the command again |

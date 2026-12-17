@@ -42,15 +42,40 @@ func onThisMachine(base string) bool {
 	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
+// manyBytes is where a request is called large: what nginx no longer keeps in memory but writes to a
+// folder of its own, which it may not be allowed to.
+const manyBytes = 16 << 10
+
+// notFromAIPM says where to look after an error that came without AIPM's own words. AIPM gives a
+// reason with everything it refuses, so this answer was made by a proxy on the way to it.
+func notFromAIPM(status, size int) string {
+	sent := ""
+	if size >= 1000 {
+		sent = fmt.Sprintf(" The request had %d KB.", (size+500)/1000)
+	}
+	switch {
+	case status == http.StatusRequestEntityTooLarge:
+		return ". The proxy in front of AIPM does not let a request this large through." + sent + " Raise its limit (nginx: client_max_body_size)."
+	case status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout:
+		return ". The proxy in front of AIPM got no answer from AIPM. Is the server running?"
+	case status >= 500 && size > manyBytes:
+		return ". This answer is not from AIPM but from the proxy in front of AIPM, which may be unable to take in large requests." + sent + " Its error log has the reason. Until that is put right, smaller requests may get through."
+	case status >= 500:
+		return ". This answer is not from AIPM but from the proxy in front of AIPM. Its error log has the reason."
+	}
+	return ""
+}
+
 // Do sends a JSON request and decodes a JSON response into out (which may be nil).
 func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
+	size := 0
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rd = bytes.NewReader(b)
+		rd, size = bytes.NewReader(b), len(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.Base, "/")+path, rd)
 	if err != nil {
@@ -92,7 +117,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		if json.Unmarshal(raw, &e) == nil && e.Error.Message != "" {
 			return &APIError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
 		}
-		return &APIError{Status: res.StatusCode, Code: "http_error", Message: fmt.Sprintf("%s %s: HTTP %d", method, path, res.StatusCode)}
+		return &APIError{Status: res.StatusCode, Code: "http_error", Message: fmt.Sprintf("%s %s: HTTP %d", method, path, res.StatusCode) + notFromAIPM(res.StatusCode, size)}
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)

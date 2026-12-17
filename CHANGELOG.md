@@ -4,7 +4,8 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.3.0
 
-Nothing yet.
+- When a proxy in front of AIPM fails, the `aipm` command says so, with the size of the request and where to look, instead of only "HTTP 500", which looked like a fault in AIPM.
+- The nginx example in the README keeps large requests in memory. Without that, nginx answers long plans and long todo lists with HTTP 500 when it may not write to its temporary folder. If you use the example, add `client_body_buffer_size 16m;`.
 
 ## 0.2.0
 

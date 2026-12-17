@@ -197,6 +197,12 @@ contains "nobody else can read what it saved" "$(stat -c %a "$mac/.aipm/remote.j
 auth="Authorization: Bearer $token"
 contains "the server knows it as an agent" "$(curl -s -H "$auth" "$URL/api/v1/me")" '"role":"agent"'
 contains "it can read the work" "$(status_of -H "$auth" "$URL/api/v1/overview")" "200"
+# Nothing is written: there is no such project. What counts is who answers. A proxy that may not write its
+# temporary folder lets small requests through and fails with an error of its own on large ones.
+for kb in 20 300 3000; do
+  head -c "$((kb * 1000))" /dev/zero | tr '\0' x | sed 's/^/{"title":"/; s/$/"}/' >"$WORK/large.json"
+  contains "a request of $kb KB reaches AIPM" "$(curl -s -H "$auth" -H 'Content-Type: application/json' --data-binary "@$WORK/large.json" "$URL/api/v1/projects/0xfffff/plans")" '"code":"not_found"'
+done
 contains "the agents' tools answer it" "$(curl -s -H "$auth" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"aipm live test","version":"1"}}}' "$URL/mcp")" '"serverInfo"'
 contains "it cannot see or make tokens" "$(status_of -H "$auth" "$URL/api/v1/tokens")" "403"
