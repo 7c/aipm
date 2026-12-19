@@ -251,6 +251,11 @@ describe("what can be done to something found (Tab in the palette)", () => {
     expect(targetLabel({ ...phase, item: { ...phase.item!, title: "Retry\u202E logic" } })).toBe("Retry logic (P8) of Billing webhooks (M20)");
   });
 
+  it("names the plan, by its title, of an item that is not in the current plan", () => {
+    const old: ActTarget = { ...phase, item: { ...phase.item!, planTitle: "Stripe migration" } };
+    expect(targetLabel(old)).toBe("Retry logic (P8) of Billing webhooks (M20) in the plan Stripe migration (PL1)");
+  });
+
   it("lets Tab act on the projects the list offers, and not on tabs, filters or pages", () => {
     const cmds = buildCommands({ ...base, here: { handle: "0x7aa" } });
     expect(cmds.filter((c) => c.target).map((c) => c.key)).toEqual(["project:0x995"]);

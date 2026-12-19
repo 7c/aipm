@@ -47,13 +47,18 @@ export interface ActTarget {
   handle: string;
   name: string;
   url: string;
-  item?: { path: string; plan: string; title: string; parents: Schemas["ItemName"][] };
+  /** planTitle only when the item is not in the project's current plan, which then needs naming. */
+  item?: { path: string; plan: string; planTitle?: string; title: string; parents: Schemas["ItemName"][] };
 }
 
-/** What a target is called in the palette, title first: "Retry logic (P8) of Billing webhooks (M20)", or "shop (0x995)". */
+/**
+ * What a target is called in the palette, title first: "Retry logic (P8) of Billing webhooks (M20)",
+ * "… in the plan Stripe migration (PL1)" when that is not the current plan, or "shop (0x995)".
+ */
 export function targetLabel(t: ActTarget): string {
   if (!t.item) return visibleOnly(`${t.name} (${t.handle})`);
-  return visibleOnly([{ title: t.item.title, ref: refOf(t.item.path) }, ...t.item.parents].map((n) => `${n.title} (${n.ref})`).join(" of "));
+  const names = [{ title: t.item.title, ref: refOf(t.item.path) }, ...t.item.parents].map((n) => `${n.title} (${n.ref})`).join(" of ");
+  return visibleOnly(t.item.planTitle ? `${names} in the plan ${t.item.planTitle} (${t.item.plan})` : names);
 }
 
 const refOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);

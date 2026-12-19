@@ -2137,6 +2137,10 @@ export interface components {
             url: string;
             /** @description For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out */
             plan_code?: string | null;
+            /** @description For a plan or an item: the title of its plan, to name it by */
+            plan_title?: string | null;
+            /** @description For a plan or an item: whether its plan is the project's current one */
+            plan_current?: boolean | null;
             /** @description For an item: its path in the plan, such as M20/P8 */
             item_path?: string | null;
             /** @description For an item, the modules and phases it sits in, nearest first */

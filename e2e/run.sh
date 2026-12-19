@@ -244,6 +244,7 @@ JSON
   eventually "open decisions are the first thing in the palette" "document.querySelector('[data-testid=palette-result]')?.dataset.kind === 'decision'" 6
   ab press Enter >/dev/null 2>&1
   eventually "the palette shows the options" "$(q palette)?.dataset.mode === 'answer'" 5
+  eventually "the answer bar names the question's project, in its colours" "(b => b?.dataset.handle === '$HANDLE' && b.textContent.includes('($HANDLE)') && (b.getAttribute('style') ?? '').includes('--accent'))($(q palette-mode))" 3
   pick "hold" "Hold it"
   eventually "answering from the palette clears Needs you" "$(q needs-you)?.dataset.count === '0'" 8
   for _ in $(seq 1 60); do [ -f "$WORK/wait-p$n.code" ] && break; sleep 0.2; done
@@ -1113,13 +1114,17 @@ JSON
     echo "$out"
   }
 
+  local audited; audited=$(audit_count 'said-before')
   go "/"
   eventually "Home is ready" "$(q palette-open) !== null || document.querySelector('[data-testid=palette-open]') !== null" 6
   open_palette "the palette opens on Home"
+  [ "$width" -ge 600 ] && eventually "the hint in the empty search field can be read whole" "(i => { const s = getComputedStyle(i), c = document.createElement('canvas').getContext('2d');
+    c.font = [s.fontStyle, s.fontWeight, s.fontSize, s.fontFamily].join(' ');
+    return c.measureText(i.placeholder).width <= i.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) })($(q palette-input))" 3
   find_first "$reference" "Retry logic ($n)"
   [ "$width" -lt 600 ] && eventually "the › of a result is a comfortable tap target" "(r => r && r.width >= 44 && r.height >= 44)($(q palette-act)?.getBoundingClientRect())" 3
   act_on "what can be done to the phase opens, on Home"
-  eventually "the bar names it title first, with its project" "(t => t.includes('Retry logic ($n) (P2) of Payments ($n) (M1)') && t.includes('$name ($handle)'))($(q palette-mode)?.textContent ?? '')"
+  eventually "the bar names it title first, with its plan, which is not the current one, and its project" "(t => t.includes('Retry logic ($n) (P2) of Payments ($n) (M1) in the plan Shop launch ($n) (PL1)') && t.includes('$name ($handle)'))($(q palette-mode)?.textContent ?? '')"
   eventually "nothing was opened" "location.pathname === '/'"
   if [ "$width" -lt 600 ]; then
     eventually "its rows are comfortable tap targets" "[...document.querySelectorAll('[data-testid=palette-result]')].every(e => e.getBoundingClientRect().height >= 44) && $(q palette-back)?.getBoundingClientRect().height >= 44" 3
@@ -1182,6 +1187,21 @@ JSON
   eventually "it copies the same reference as the roadmap's button" "window.__aipmCopied === '$reference'" 5
   eventually "the palette closes after copying" "$(q palette-input) === null" 6
 
+  # A while in a step, then back: what the search found is acted on again, not lost to a list
+  # that came back empty for a moment; and Back leaves the keyboard in the field.
+  open_palette "the palette opens to come back to what it found"
+  find_first "$reference" "Retry logic ($n)"
+  act_on "what can be done to the phase opens once more"
+  sleep 0.5 # longer than the search waits for typing to stop
+  ab press Escape >/dev/null 2>&1
+  eventually "Escape goes back to what was found" "$(q palette)?.dataset.mode === 'list' && $(q palette-input)?.value === '$reference' && document.querySelector('[data-testid=palette-result] [data-title]')?.textContent === 'Retry logic ($n)'" 5
+  act_on "and it is acted on again"
+  ab click '[data-testid="palette-back"]' >/dev/null 2>&1 || ko "click Back"
+  eventually "Back goes to the list, with the keyboard still in the field" "$(q palette)?.dataset.mode === 'list' && document.activeElement === $(q palette-input)" 5
+  ab press Escape >/dev/null 2>&1
+  ab press Escape >/dev/null 2>&1
+  eventually "and then the palette closes" "$(q palette-input) === null" 5
+
   open_palette "the palette opens on a project"
   find_first "$name" "$name"
   act_on "what can be done to the project opens"
@@ -1192,7 +1212,8 @@ JSON
   ab press Escape >/dev/null 2>&1
   ab press Escape >/dev/null 2>&1
   eventually "and then closes" "$(q palette-input) === null" 5
-  check "what was said before is read by the human only, and audited" test "$(audit_count 'said-before')" -ge 1
+  check "what was said before is read, and audited" test "$(audit_count 'said-before')" -gt "$audited"
+  contains "an agent cannot read what the human said before" "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/v1/said-before" -H "X-AIPM-Session: claude:e2e-act$n")" "403"
 }
 
 palette_act_flow desktop 1280 900 1

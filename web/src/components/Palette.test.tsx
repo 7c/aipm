@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dialog } from "@ui-sdk/react/dialog";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Overview } from "../api/client";
 import { makeDecision, makeDetail, makeMatch, makeMessage, makeProject } from "../test/fixtures";
@@ -94,13 +95,13 @@ function openPalette(route = "/", options: OpenOptions = {}) {
     },
     ...options.api,
   });
-  renderApp(
+  const view = renderApp(
     <Dialog open>
       <Palette onDone={onDone} prefs={options.prefs} />
     </Dialog>,
     { route },
   );
-  return { onDone, calls, user: userEvent.setup() };
+  return { onDone, calls, view, user: userEvent.setup() };
 }
 
 const results = () => screen.queryAllByTestId("palette-result");
@@ -492,7 +493,9 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     const sent = calls.find((c) => c.method === "POST" && c.path === "/api/v1/projects/0x995/queue");
     expect(sent!.body).toEqual({ body: "after the deploy", item: "M20/P8", plan: "PL1" });
-    expect((await screen.findByTestId("toast")).textContent).toContain("Lined up for payments-api (0x995)");
+    const toastText = (await screen.findByTestId("toast")).textContent;
+    expect(toastText).toContain("Lined up for payments-api (0x995)");
+    expect(toastText).toContain("About Retry logic (P8) of Billing webhooks (M20)");
   });
 
   it("offers what the human said before, this project's first; picking one fills the field and sends nothing", async () => {
@@ -729,6 +732,272 @@ describe("acting on what is found: Tab, or the › of a row", () => {
   it("says Tab acts, on a keyboard", async () => {
     openPalette("/");
     expect((await screen.findByTestId("palette-tab-hint")).textContent).toContain("act on it");
+  });
+
+  it("paints the bar in the target project's own colours when it has them", async () => {
+    const themed = { ...overview, projects: [{ ...overview.projects[0]!, theme: "berry" }, { ...overview.projects[1]!, theme: "ocean" }] };
+    const { user } = openPalette("/p/0x7aa", {
+      overview: themed,
+      prefs: prefs({ palette: "forest" }),
+      api: { "GET /api/v1/projects/0x7aa": { json: makeDetail({ project: themed.projects[1]! }) } },
+    });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(screen.getByTestId("palette-mode").getAttribute("data-handle")).toBe("0x995"));
+    expect(screen.getByTestId("palette-mode").getAttribute("style")).toBe(styleOf(themeScope("berry")));
+  });
+
+  it("acts with Tab on the highlighted row after coming back to the list a while later", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await new Promise((r) => setTimeout(r, 300)); // longer than the search waits for typing to stop
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("list"));
+    // What was found is there again at once, not "Nothing matches" first.
+    expect(screen.queryByTestId("palette-empty")).toBeNull();
+    await waitFor(() => expect(titles()).toContain("Retry logic"));
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(screen.getByTestId("palette-mode").textContent).toContain("Retry logic (P8)");
+  });
+
+  it("keeps the keyboard in the field when Back is clicked", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await toNote(user);
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(document.activeElement).toBe(input());
+    // Enter chooses the highlighted action; it does not press Back again.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("list"));
+    expect(document.activeElement).toBe(input());
+    await user.keyboard("x");
+    expect(input().value).toBe("m20 p8x");
+  });
+
+  it("does not send an earlier instruction while Enter is held down", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { user, calls } = openPalette("/", {
+      api: { "GET /api/v1/said-before": { json: said }, "POST /api/v1/projects/0x995/notes": noteSent },
+    });
+    await toNote(user);
+    await waitFor(() => expect(titles()[0]).toBe("Run the tests first"));
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await waitFor(() => expect(titles()[0]).toBe("Send: Run the tests first"));
+    now += 2_000; // the key is still down, long after the fill
+    fireEvent.keyDown(input(), { key: "Enter", repeat: true });
+    fireEvent.keyDown(input(), { key: "Enter", repeat: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    // Let go and press again: that sends.
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+  });
+
+  it("leaves alone what the human went on to when a slow note gets through", async () => {
+    let arrive = () => {};
+    const { user, onDone } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "POST /api/v1/projects/0x995/notes": () => new Promise((done) => (arrive = () => done(noteSent))),
+      },
+    });
+    await toNote(user);
+    await user.type(input(), "first");
+    await waitFor(() => expect(titles()[0]).toBe("Send: first"));
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("queue"));
+    await user.type(input(), "second half");
+    arrive();
+    expect((await screen.findByTestId("toast")).textContent).toContain("Note sent to payments-api (0x995)");
+    expect(palette().getAttribute("data-mode")).toBe("queue");
+    expect(input().value).toBe("second half");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("does not close the palette for a note that gets through after it was closed", async () => {
+    let arrive = () => {};
+    const onDone = vi.fn();
+    mockApi({
+      "GET /api/v1/overview": { json: overview },
+      "GET /api/v1/resolve": { json: { matches: [makeMatch()] } },
+      "GET /api/v1/said-before": { json: [] },
+      "POST /api/v1/projects/0x995/notes": () => new Promise((done) => (arrive = () => done(noteSent))),
+    });
+    // As in the app: the palette closes, and the next one is a new one with the same onDone.
+    function Closable() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <Dialog open={open} onOpenChange={(next) => setOpen(next)}>
+            <Palette onDone={onDone} />
+          </Dialog>
+          <button type="button" data-testid="close-it">
+            outside
+          </button>
+        </>
+      );
+    }
+    renderApp(<Closable />);
+    const user = userEvent.setup();
+    await toNote(user);
+    await user.type(input(), "first");
+    await waitFor(() => expect(titles()[0]).toBe("Send: first"));
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByTestId("close-it")); // a press outside closes it
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    arrive();
+    expect((await screen.findByTestId("toast")).textContent).toContain("Note sent to payments-api (0x995)");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("lets the next step send while an earlier send is still on its way", async () => {
+    let arrive = () => {};
+    const { user, calls } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "POST /api/v1/projects/0x995/notes": () => new Promise((done) => (arrive = () => done(noteSent))),
+        "POST /api/v1/projects/0x995/queue": queued("second"),
+      },
+    });
+    await toNote(user);
+    await user.type(input(), "first");
+    await waitFor(() => expect(titles()[0]).toBe("Send: first"));
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("queue"));
+    await user.type(input(), "second");
+    await waitFor(() => expect(titles()[0]).toBe("Line it up: second"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/v1/projects/0x995/queue")).toBe(true));
+    // The first one still gets through, within this test.
+    arrive();
+    await waitFor(() => expect(screen.getAllByTestId("toast").some((t) => t.textContent?.includes("Note sent"))).toBe(true));
+  });
+
+  it("keeps what was typed while a send was on its way, and says what went", async () => {
+    let arrive = () => {};
+    const { user, calls, onDone } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "POST /api/v1/projects/0x995/notes": () => new Promise((done) => (arrive = () => done(noteSent))),
+      },
+    });
+    await toNote(user);
+    await user.type(input(), "deploy");
+    await waitFor(() => expect(titles()[0]).toBe("Send: deploy"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    await user.type(input(), " only after review");
+    arrive();
+    await waitFor(() => expect(screen.getAllByTestId("toast").some((t) => t.textContent?.includes("“deploy” went"))).toBe(true));
+    expect(palette().getAttribute("data-mode")).toBe("note");
+    expect(input().value).toBe("deploy only after review");
+    expect(onDone).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.method === "POST").map((c) => (c.body as { body: string }).body)).toEqual(["deploy"]);
+  });
+
+  it("closes once a slow note gets through when the field was emptied meanwhile", async () => {
+    let arrive = () => {};
+    const { user, onDone } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "POST /api/v1/projects/0x995/notes": () => new Promise((done) => (arrive = () => done(noteSent))),
+      },
+    });
+    await toNote(user);
+    await user.type(input(), "deploy");
+    await waitFor(() => expect(titles()[0]).toBe("Send: deploy"));
+    await user.keyboard("{Enter}");
+    await user.clear(input());
+    arrive();
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByTestId("toast").some((t) => t.textContent?.includes("still in the field"))).toBe(false);
+  });
+
+  it("closes once a slow answer gets through, also when the human typed on: a question is answered once", async () => {
+    let arrive = () => {};
+    const decision = makeDecision({ options: [], question: "When do we ship?" });
+    const { user, calls, onDone } = openPalette("/", {
+      overview: { ...overview, decisions: [decision] },
+      api: {
+        "POST /api/v1/decisions/d4/answer": () =>
+          new Promise((done) => (arrive = () => done({ json: makeDecision({ status: "answered" }) }))),
+      },
+    });
+    await waitFor(() => expect(titles()[0]).toBe("When do we ship?"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("answer"));
+    await user.type(input(), "on Friday");
+    await waitFor(() => expect(titles()[0]).toBe("Send answer: on Friday"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    await user.type(input(), " after lunch");
+    arrive();
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("goes back one step for a held Backspace, not through all of them", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await toNote(user);
+    await user.type(input(), "ab");
+    await user.keyboard("{Backspace>6/}");
+    await waitFor(() => expect(input().value).toBe(""));
+    expect(palette().getAttribute("data-mode")).toBe("note");
+    // A new press, once the field is empty, goes back one.
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+  });
+
+  it("answers in the colours, and under the name, of the question's own project", async () => {
+    const decision = makeDecision({ id: "d9", code: "D9", project_handle: "0x7aa", project_name: "search", question: "Shard by tenant?" });
+    const themed = { ...overview, decisions: [decision], projects: [overview.projects[0]!, { ...overview.projects[1]!, theme: "ocean" }] };
+    const { user } = openPalette("/", { overview: themed, prefs: prefs({ palette: "forest" }) });
+    await waitFor(() => expect(titles()[0]).toBe("Shard by tenant?"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("answer"));
+    const bar = screen.getByTestId("palette-mode");
+    expect(bar.getAttribute("data-handle")).toBe("0x7aa");
+    expect(bar.textContent).toContain("search (0x7aa)");
+    expect(bar.getAttribute("style")).toBe(styleOf(themeScope("ocean")));
+  });
+
+  it("names the plan of an item that is not in the current plan, before anything is sent", async () => {
+    const { user } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "GET /api/v1/resolve": { json: { matches: [makeMatch({ address: "0x995/PL1/M20/P8", plan_current: false })] } },
+      },
+    });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    const label = "Retry logic (P8) of Billing webhooks (M20) in the plan Stripe migration (PL1)";
+    expect(screen.getByTestId("palette-mode").textContent).toContain(label);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+    expect(screen.getByTestId("palette-mode").textContent).toContain(label);
+  });
+
+  it("names nothing more for an item of the current plan", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(screen.getByTestId("palette-mode").textContent).not.toContain("in the plan");
   });
 });
 

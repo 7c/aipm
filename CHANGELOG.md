@@ -4,13 +4,13 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.5.0
 
-- Act on what you find, from any page. In Cmd+K, press Tab on a project, module or phase (on a phone, the › at the end of its row) to act on it without going there. For a module or phase: tell its agent about exactly that item, line something up for when the agent finishes, copy a reference for the chat, or open it. For a project: tell its agent, line something up, wake an ended session, copy the prompt, or open it. That works for an agent's shorthand ("P8 of M20") and for a reference pasted from the chat, and a note or Up next entry about an item of another plan reaches that item. The bar of the step names where the words go and wears that project's colours.
+- Act on what you find, from any page. In Cmd+K, press Tab on a project, module or phase (on a phone, the › at the end of its row) to act on it without going there. For a module or phase: tell its agent about exactly that item, line something up for when the agent finishes, copy a reference for the chat, or open it. For a project: tell its agent, line something up, wake an ended session, copy the prompt, or open it. That works for an agent's shorthand ("P8 of M20") and for a reference pasted from the chat, and a note or Up next entry about an item of another plan reaches that item, whose plan the bar then names. The bar of the step names where the words go and wears that project's colours.
 - When you write in Cmd+K, your own earlier instructions are offered, the ones you gave that project first. Enter or Tab puts one in the field, and a second Enter sends it. An instruction of several lines is offered as the one line it becomes.
 - Cmd+K offers "Line it up for when the agent finishes…" in the project you are looking at, next to "Tell the agent…".
-- Going back to the list in Cmd+K (Escape, Backspace in an empty field, or Back) puts back what you had typed there. A note, an Up next entry or an answer that could not be sent stays in the field, and Tab while writing no longer leaves it.
+- Going back to the list in Cmd+K (Escape, Backspace in an empty field, or Back) puts back what you had typed there, and what it had found, and the keyboard stays in the field. A note, an Up next entry or an answer that could not be sent stays in the field, and Tab while writing no longer leaves it.
 - Cmd+K puts the title that holds every word you typed first: "act 2" finds the project Act 2 before Act 1.
 - Copying from Cmd+K works on a plain http address too, as the roadmap's copy button does.
-- Cmd+K names a question title first, with its ref beside it, when you answer it.
+- When you answer a question in Cmd+K, the bar names it title first, with its ref beside it, and the project it comes from, in that project's colours.
 - On a phone, every row of Cmd+K is a comfortable 44 px tap target.
 
 ## 0.4.0

@@ -1371,7 +1371,13 @@ type ResolveMatch struct {
 	Parents *[]ItemName `json:"parents,omitempty"`
 
 	// PlanCode For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out
-	PlanCode      *string `json:"plan_code,omitempty"`
+	PlanCode *string `json:"plan_code,omitempty"`
+
+	// PlanCurrent For a plan or an item: whether its plan is the project's current one
+	PlanCurrent *bool `json:"plan_current,omitempty"`
+
+	// PlanTitle For a plan or an item: the title of its plan, to name it by
+	PlanTitle     *string `json:"plan_title,omitempty"`
 	ProjectHandle string  `json:"project_handle"`
 	ProjectName   string  `json:"project_name"`
 	Status        *string `json:"status,omitempty"`

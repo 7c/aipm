@@ -2557,6 +2557,8 @@ components:
         project_name: { type: string }
         url: { type: string, description: Path in the web UI }
         plan_code: { type: string, nullable: true, description: "For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out" }
+        plan_title: { type: string, nullable: true, description: "For a plan or an item: the title of its plan, to name it by" }
+        plan_current: { type: boolean, nullable: true, description: "For a plan or an item: whether its plan is the project's current one" }
         item_path: { type: string, nullable: true, description: "For an item: its path in the plan, such as M20/P8" }
         parents:
           type: array

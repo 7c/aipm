@@ -891,8 +891,18 @@ func TestResolveGivesThePlanPathAndParentsOfAnItem(t *testing.T) {
 	if m = first("Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8"); deref(m.PlanCode, "") != "PL1" || deref(m.ItemPath, "") != "M20/P8" {
 		t.Errorf("a reference to a plan that is not the current one: %+v", m)
 	}
+	// So that the human is told which plan it is in, by its title: the address alone says only PL1.
+	if deref(m.PlanTitle, "") != "Stripe migration" || deref(m.PlanCurrent, true) {
+		t.Errorf("an item of a plan that is not the current one names that plan: %q current=%v", deref(m.PlanTitle, ""), deref(m.PlanCurrent, true))
+	}
 	if m = first("M20"); deref(m.PlanCode, "") != "PL2" || m.Address != h+"/M20" {
 		t.Errorf("the current plan's item has its plan too, though the address leaves it out: %+v", m)
+	}
+	if deref(m.PlanTitle, "") != "Shop launch" || !deref(m.PlanCurrent, false) {
+		t.Errorf("an item of the current plan says so: %q current=%v", deref(m.PlanTitle, ""), deref(m.PlanCurrent, false))
+	}
+	if m = first(h + "/PL1"); m.Kind != gen.ResolveMatchKindPlan || deref(m.PlanTitle, "") != "Stripe migration" || deref(m.PlanCurrent, true) {
+		t.Errorf("a plan that is not the current one: %+v", m)
 	}
 }
 

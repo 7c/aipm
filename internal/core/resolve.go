@@ -143,7 +143,7 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 				if strings.EqualFold(c, pl.Code) {
 					planWanted = true
 					if !hasItemQuery {
-						add(85, planMatch(p, pl))
+						add(85, planMatch(p, pl, active))
 					}
 				}
 			}
@@ -174,7 +174,7 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 			}
 			if !hasItemQuery || len(text) >= 3 {
 				if len(planCodes) == 0 && len(text) >= 3 && strings.Contains(strings.ToLower(pl.Title+" "+pl.Goal), text) {
-					add(35, planMatch(p, pl))
+					add(35, planMatch(p, pl, active))
 				}
 			}
 		}
@@ -303,7 +303,7 @@ func (s *Service) matchPath(ctx context.Context, p *projectRow, plans []planRow,
 		return nil, nil
 	}
 	if len(path) == 0 {
-		m := planMatch(p, pl)
+		m := planMatch(p, pl, active)
 		return &m, nil
 	}
 	items, err := s.itemsForPlan(ctx, s.db, pl.ID)
@@ -321,18 +321,22 @@ func (s *Service) matchPath(ctx context.Context, p *projectRow, plans []planRow,
 }
 
 // itemMatch is an item as resolve lists it. Its address names the plan unless it is the current
-// one; the match always says its plan, its path and the items it sits in (from items, the
+// one; the match always says its plan (code, title, whether current), its path and the items it sits in (from items, the
 // plan's), so the web UI can act on it without reading the address.
 func itemMatch(p *projectRow, pl, active *planRow, it *itemRow, byID map[string]*itemRow) gen.ResolveMatch {
 	address := p.Handle + "/" + it.Path
-	if active == nil || pl.ID != active.ID {
+	if !isCurrent(pl, active) {
 		address = p.Handle + "/" + pl.Code + "/" + it.Path
 	}
 	return gen.ResolveMatch{Kind: gen.ResolveMatchKindItem, Address: address, Title: it.Title,
 		Summary: emptyPtr(it.Summary), Status: ptr(it.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
 		Url:      "/p/" + p.Handle + "?plan=" + pl.Code + "&item=" + url.QueryEscape(it.Path),
-		PlanCode: ptr(pl.Code), ItemPath: ptr(it.Path), Parents: ptr(parentsOf(it, byID))}
+		PlanCode: ptr(pl.Code), PlanTitle: ptr(pl.Title), PlanCurrent: ptr(isCurrent(pl, active)),
+		ItemPath: ptr(it.Path), Parents: ptr(parentsOf(it, byID))}
 }
+
+// isCurrent says whether pl is the project's current plan.
+func isCurrent(pl, active *planRow) bool { return active != nil && pl.ID == active.ID }
 
 // itemsByID indexes a plan's items, once per plan, for parentsOf.
 func itemsByID(items []itemRow) map[string]*itemRow {
@@ -353,10 +357,11 @@ func parentsOf(it *itemRow, byID map[string]*itemRow) []gen.ItemName {
 }
 
 // planMatch is a plan as resolve lists it.
-func planMatch(p *projectRow, pl *planRow) gen.ResolveMatch {
+func planMatch(p *projectRow, pl, active *planRow) gen.ResolveMatch {
 	return gen.ResolveMatch{Kind: gen.ResolveMatchKindPlan, Address: p.Handle + "/" + pl.Code, Title: pl.Title,
 		Summary: emptyPtr(pl.Goal), Status: ptr(pl.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-		Url: "/p/" + p.Handle + "?plan=" + pl.Code, PlanCode: ptr(pl.Code)}
+		Url: "/p/" + p.Handle + "?plan=" + pl.Code, PlanCode: ptr(pl.Code), PlanTitle: ptr(pl.Title),
+		PlanCurrent: ptr(isCurrent(pl, active))}
 }
 
 func matchItem(it *itemRow, required, alternatives map[string]bool) int {
