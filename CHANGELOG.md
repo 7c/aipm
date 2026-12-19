@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.5.0
+
+Nothing yet.
+
 ## 0.4.0
 
 - A small button on every row of the roadmap copies a reference to that module or phase, to name it in the chat: "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8". The agent's `resolve` tool and `aipm resolve` find the item from the whole line, also in a plan that is not the current one. Run `aipm install claude` or `aipm install codex` again so that your agents know what such a reference is.
