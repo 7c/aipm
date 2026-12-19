@@ -73,4 +73,12 @@ describe("send-off words", () => {
     expect(saidBeforeWords({ body: "x", times: 2, projects: 1, last_at: "2026-11-19T10:00:00Z" })).toBe("2 times");
     expect(saidBeforeWords({ body: "x", times: 5, projects: 3, last_at: "2026-11-19T10:00:00Z" })).toBe("5 times in 3 projects");
   });
+
+  it("says how often it was said in the project asked about", () => {
+    const at = "2026-11-19T10:00:00Z";
+    expect(saidBeforeWords({ body: "x", times: 1, projects: 1, here: 1, last_at: at })).toBe("once here");
+    expect(saidBeforeWords({ body: "x", times: 3, projects: 1, here: 3, last_at: at })).toBe("3 times here");
+    expect(saidBeforeWords({ body: "x", times: 4, projects: 2, here: 1, last_at: at })).toBe("4 times, 1 here");
+    expect(saidBeforeWords({ body: "x", times: 3, projects: 2, here: 0, last_at: at })).toBe("3 times in 2 projects");
+  });
 });

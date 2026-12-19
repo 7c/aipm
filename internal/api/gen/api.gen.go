@@ -918,6 +918,12 @@ type ItemInput struct {
 	Title string `json:"title"`
 }
 
+// ItemName defines model for ItemName.
+type ItemName struct {
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+}
+
 // ItemPatch defines model for ItemPatch.
 type ItemPatch struct {
 	Note    *string     `json:"note,omitempty"`
@@ -1355,13 +1361,22 @@ type QueuePatch struct {
 
 // ResolveMatch defines model for ResolveMatch.
 type ResolveMatch struct {
-	Address       string           `json:"address"`
-	Kind          ResolveMatchKind `json:"kind"`
-	ProjectHandle string           `json:"project_handle"`
-	ProjectName   string           `json:"project_name"`
-	Status        *string          `json:"status,omitempty"`
-	Summary       *string          `json:"summary,omitempty"`
-	Title         string           `json:"title"`
+	Address string `json:"address"`
+
+	// ItemPath For an item: its path in the plan, such as M20/P8
+	ItemPath *string          `json:"item_path,omitempty"`
+	Kind     ResolveMatchKind `json:"kind"`
+
+	// Parents For an item, the modules and phases it sits in, nearest first
+	Parents *[]ItemName `json:"parents,omitempty"`
+
+	// PlanCode For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out
+	PlanCode      *string `json:"plan_code,omitempty"`
+	ProjectHandle string  `json:"project_handle"`
+	ProjectName   string  `json:"project_name"`
+	Status        *string `json:"status,omitempty"`
+	Summary       *string `json:"summary,omitempty"`
+	Title         string  `json:"title"`
 
 	// Url Path in the web UI
 	Url string `json:"url"`
@@ -1422,7 +1437,10 @@ type Rounds struct {
 // SaidBefore defines model for SaidBefore.
 type SaidBefore struct {
 	// Body The instruction as the human last wrote it
-	Body   string    `json:"body"`
+	Body string `json:"body"`
+
+	// Here How often in the project asked about; only when one was named
+	Here   *int      `json:"here,omitempty"`
 	LastAt time.Time `json:"last_at"`
 
 	// Projects In how many projects
@@ -1953,6 +1971,12 @@ type ResolveParams struct {
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 }
 
+// GetSaidBeforeParams defines parameters for GetSaidBefore.
+type GetSaidBeforeParams struct {
+	// Project A project, by id or handle, whose instructions come first
+	Project *string `form:"project,omitempty" json:"project,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	Project      *string `form:"project,omitempty" json:"project,omitempty"`
@@ -2378,6 +2402,9 @@ type ClientInterface interface {
 
 	// GetRounds request
 	GetRounds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSaidBefore request
+	GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSendoff request
 	GetSendoff(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3455,6 +3482,18 @@ func (c *Client) Resolve(ctx context.Context, params *ResolveParams, reqEditors 
 
 func (c *Client) GetRounds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetRoundsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSaidBeforeRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -6360,6 +6399,55 @@ func NewGetRoundsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetSaidBeforeRequest generates requests for GetSaidBefore
+func NewGetSaidBeforeRequest(server string, params *GetSaidBeforeParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/said-before")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Project != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", *params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSendoffRequest generates requests for GetSendoff
 func NewGetSendoffRequest(server string) (*http.Request, error) {
 	var err error
@@ -7080,6 +7168,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetRoundsWithResponse request
 	GetRoundsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRoundsResponse, error)
+
+	// GetSaidBeforeWithResponse request
+	GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error)
 
 	// GetSendoffWithResponse request
 	GetSendoffWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSendoffResponse, error)
@@ -8509,6 +8600,30 @@ func (r GetRoundsResponse) StatusCode() int {
 	return 0
 }
 
+type GetSaidBeforeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SaidBefore
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSaidBeforeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSaidBeforeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetSendoffResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9520,6 +9635,15 @@ func (c *ClientWithResponses) GetRoundsWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetRoundsResponse(rsp)
+}
+
+// GetSaidBeforeWithResponse request returning *GetSaidBeforeResponse
+func (c *ClientWithResponses) GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error) {
+	rsp, err := c.GetSaidBefore(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSaidBeforeResponse(rsp)
 }
 
 // GetSendoffWithResponse request returning *GetSendoffResponse
@@ -11800,6 +11924,46 @@ func ParseGetRoundsResponse(rsp *http.Response) (*GetRoundsResponse, error) {
 	return response, nil
 }
 
+// ParseGetSaidBeforeResponse parses an HTTP response from a GetSaidBeforeWithResponse call
+func ParseGetSaidBeforeResponse(rsp *http.Response) (*GetSaidBeforeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSaidBeforeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SaidBefore
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSendoffResponse parses an HTTP response from a GetSendoffWithResponse call
 func ParseGetSendoffResponse(rsp *http.Response) (*GetSendoffResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12377,6 +12541,9 @@ type ServerInterface interface {
 	// Everything that needs the human, in the order to go through it
 	// (GET /api/v1/rounds)
 	GetRounds(w http.ResponseWriter, r *http.Request)
+	// The human's own earlier instructions, to use again (human only)
+	// (GET /api/v1/said-before)
+	GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(w http.ResponseWriter, r *http.Request)
@@ -14191,6 +14358,33 @@ func (siw *ServerInterfaceWrapper) GetRounds(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetSaidBefore operation middleware
+func (siw *ServerInterfaceWrapper) GetSaidBefore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSaidBeforeParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSaidBefore(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSendoff operation middleware
 func (siw *ServerInterfaceWrapper) GetSendoff(w http.ResponseWriter, r *http.Request) {
 
@@ -14637,6 +14831,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/queue/{entry}", wrapper.PatchQueueEntry)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/resolve", wrapper.Resolve)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rounds", wrapper.GetRounds)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sendoff", wrapper.GetSendoff)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sendoff", wrapper.SendOff)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sessions", wrapper.ListSessions)
@@ -16557,6 +16752,41 @@ func (response GetRounds200JSONResponse) VisitGetRoundsResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetSaidBeforeRequestObject struct {
+	Params GetSaidBeforeParams
+}
+
+type GetSaidBeforeResponseObject interface {
+	VisitGetSaidBeforeResponse(w http.ResponseWriter) error
+}
+
+type GetSaidBefore200JSONResponse []SaidBefore
+
+func (response GetSaidBefore200JSONResponse) VisitGetSaidBeforeResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetSaidBefore403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetSaidBefore403JSONResponse) VisitGetSaidBeforeResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetSaidBefore404JSONResponse Error
+
+func (response GetSaidBefore404JSONResponse) VisitGetSaidBeforeResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetSendoffRequestObject struct {
 }
 
@@ -17083,6 +17313,9 @@ type StrictServerInterface interface {
 	// Everything that needs the human, in the order to go through it
 	// (GET /api/v1/rounds)
 	GetRounds(ctx context.Context, request GetRoundsRequestObject) (GetRoundsResponseObject, error)
+	// The human's own earlier instructions, to use again (human only)
+	// (GET /api/v1/said-before)
+	GetSaidBefore(ctx context.Context, request GetSaidBeforeRequestObject) (GetSaidBeforeResponseObject, error)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(ctx context.Context, request GetSendoffRequestObject) (GetSendoffResponseObject, error)
@@ -18862,6 +19095,32 @@ func (sh *strictHandler) GetRounds(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetRoundsResponseObject); ok {
 		if err := validResponse.VisitGetRoundsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSaidBefore operation middleware
+func (sh *strictHandler) GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams) {
+	var request GetSaidBeforeRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSaidBefore(ctx, request.(GetSaidBeforeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSaidBefore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSaidBeforeResponseObject); ok {
+		if err := validResponse.VisitGetSaidBeforeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

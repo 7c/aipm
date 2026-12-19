@@ -406,6 +406,28 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/said-before:
+    get:
+      tags: [sendoff, human]
+      operationId: getSaidBefore
+      summary: The human's own earlier instructions, to use again (human only)
+      description: >
+        Up to six of the human's notes and Up next entries, the same words counted once however
+        they were spaced or capitalised, most used first. With project, those said there come
+        first and say how often. Answers and anything an agent wrote are never in it.
+      parameters:
+        - { name: project, in: query, required: false, schema: { type: string }, description: "A project, by id or handle, whose instructions come first" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SaidBefore" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/settings:
     get:
       tags: [system]
@@ -1673,6 +1695,7 @@ components:
         body: { type: string, description: The instruction as the human last wrote it }
         times: { type: integer, description: How often they sent it or lined it up }
         projects: { type: integer, description: In how many projects }
+        here: { type: integer, description: How often in the project asked about; only when one was named }
         last_at: { type: string, format: date-time }
 
     Sendoff:
@@ -2533,6 +2556,19 @@ components:
         project_handle: { type: string }
         project_name: { type: string }
         url: { type: string, description: Path in the web UI }
+        plan_code: { type: string, nullable: true, description: "For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out" }
+        item_path: { type: string, nullable: true, description: "For an item: its path in the plan, such as M20/P8" }
+        parents:
+          type: array
+          description: For an item, the modules and phases it sits in, nearest first
+          items: { $ref: "#/components/schemas/ItemName" }
+
+    ItemName:
+      type: object
+      required: [ref, title]
+      properties:
+        ref: { type: string }
+        title: { type: string }
 
     ResolveResult:
       type: object

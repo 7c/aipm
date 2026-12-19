@@ -1,11 +1,17 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dialog } from "@ui-sdk/react/dialog";
 import { describe, expect, it, vi } from "vitest";
 import type { Overview } from "../api/client";
 import { makeDecision, makeDetail, makeMatch, makeMessage, makeProject } from "../test/fixtures";
 import { mockApi, renderApp } from "../test/harness";
+import { themeScope } from "../lib/themes";
 import { matchEntries, Palette, quickEntries, type PalettePrefs } from "./Palette";
+
+/** A style object as React writes it into the style attribute. */
+function styleOf(vars: Record<string, string>): string {
+  return Object.entries(vars).map(([k, v]) => `${k}: ${v};`).join(" ");
+}
 
 const overview: Overview = {
   projects: [
@@ -231,6 +237,7 @@ describe("quick actions", () => {
     await waitFor(() =>
       expect(titles()).toEqual([
         "Tell the agent…",
+        "Line it up for when the agent finishes…",
         "Copy a prompt for the agent",
         "Archive this project",
         "Switch to light mode",
@@ -272,7 +279,9 @@ describe("quick actions", () => {
     await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
     await user.keyboard("{Backspace}");
     await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("list"));
-    expect(titles()).toContain("Roadmap");
+    // What was typed in the list is there again, so the next try is one key away.
+    expect(input().value).toBe("tell");
+    expect(titles()).toContain("Tell the agent…");
   });
 
   it("puts open decisions first and answers one from the keyboard", async () => {
@@ -312,6 +321,26 @@ describe("quick actions", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(calls.find((c) => c.path === "/api/v1/decisions/d4/answer")!.body).toEqual({ text: "on Friday" });
+  });
+
+  it("keeps the question and the typed answer when the answer does not get through", async () => {
+    const decision = makeDecision({ options: [], question: "When do we ship?" });
+    const { user, onDone } = openPalette("/", {
+      overview: { ...overview, decisions: [decision] },
+      api: { "POST /api/v1/decisions/d4/answer": { status: 409, json: { error: { code: "conflict", message: "already answered" } } } },
+    });
+    await waitFor(() => expect(titles()[0]).toBe("When do we ship?"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("answer"));
+    // Title first, the ref beside it.
+    expect(screen.getByTestId("palette-mode").textContent).toContain("When do we ship? (D4)");
+    await user.type(input(), "on Friday");
+    await waitFor(() => expect(titles()[0]).toBe("Send answer: on Friday"));
+    await user.keyboard("{Enter}");
+    expect((await screen.findByTestId("toast")).textContent).toContain("already answered");
+    expect(palette().getAttribute("data-mode")).toBe("answer");
+    expect(input().value).toBe("on Friday");
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("copies a prompt for the agent", async () => {
@@ -389,3 +418,317 @@ describe("colour themes from the palette", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("acting on what is found: Tab, or the › of a row", () => {
+  const said = [
+    { body: "Run the tests first", times: 3, projects: 2, here: 2, last_at: "2026-11-19T10:00:00Z" },
+    { body: "Commit when green", times: 1, projects: 1, here: 0, last_at: "2026-11-19T09:00:00Z" },
+  ];
+  const noteSent = { status: 201, json: makeMessage({ kind: "note", body: "x" }) };
+  const queued = (body: string) => ({
+    json: { project_handle: "0x995", paused: false, holding: null, entries: [{ id: "q1", body, position: 1, created_at: "2026-11-19T10:00:00Z" }] },
+  });
+  const typeAndWait = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
+    await user.type(input(), text);
+    await waitFor(() => expect(titles()).toContain("Retry logic"));
+  };
+
+  it("opens, on Tab, what can be done to the highlighted phase, without going there", async () => {
+    const { user, onDone } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await typeAndWait(user, "m20 p8");
+    expect(results()[0]!.getAttribute("data-actions")).toBe("true");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    const bar = screen.getByTestId("palette-mode").textContent;
+    expect(bar).toContain("Retry logic (P8) of Billing webhooks (M20)");
+    expect(bar).toContain("payments-api (0x995)");
+    expect(titles()).toEqual(["Tell the agent about it", "Line it up for when the agent finishes", "Copy a reference for the chat", "Open on the roadmap"]);
+    expect(where()).toBe("/");
+    expect(document.activeElement).toBe(input());
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("acts on the row that is highlighted, not the first", async () => {
+    const { user } = openPalette("/");
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(screen.getByTestId("palette-mode").textContent).toContain("Index shards (P8) of Billing webhooks (M20)");
+    expect(screen.getByTestId("palette-mode").textContent).toContain("search (0x7aa)");
+  });
+
+  it("tells the agent of another project about exactly that item, in its plan", async () => {
+    const { user, calls, onDone } = openPalette("/p/0x7aa", {
+      api: { ...inSearch, "GET /api/v1/said-before": { json: [] }, "POST /api/v1/projects/0x995/notes": noteSent },
+    });
+    await typeAndWait(user, "m20 p8");
+    // The open project's match comes first; the other one is a key away.
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+    expect(screen.getByTestId("palette-mode").textContent).toContain("Tell the agent in payments-api (0x995) about Retry logic (P8)");
+    await user.type(input(), "check the retries");
+    await waitFor(() => expect(titles()[0]).toBe("Send: check the retries"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    const sent = calls.find((c) => c.method === "POST" && c.path === "/api/v1/projects/0x995/notes");
+    expect(sent!.body).toEqual({ body: "check the retries", item: "M20/P8", plan: "PL1" });
+    expect((await screen.findByTestId("toast")).textContent).toContain("Note sent to payments-api (0x995)");
+  });
+
+  it("lines it up for when the agent finishes", async () => {
+    const { user, calls, onDone } = openPalette("/", {
+      api: { "GET /api/v1/said-before": { json: [] }, "POST /api/v1/projects/0x995/queue": queued("after the deploy") },
+    });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[1]).toBe("Line it up for when the agent finishes"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("queue"));
+    await user.type(input(), "after the deploy");
+    await waitFor(() => expect(titles()[0]).toBe("Line it up: after the deploy"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    const sent = calls.find((c) => c.method === "POST" && c.path === "/api/v1/projects/0x995/queue");
+    expect(sent!.body).toEqual({ body: "after the deploy", item: "M20/P8", plan: "PL1" });
+    expect((await screen.findByTestId("toast")).textContent).toContain("Lined up for payments-api (0x995)");
+  });
+
+  it("offers what the human said before, this project's first; picking one fills the field and sends nothing", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { user, calls } = openPalette("/", {
+      api: { "GET /api/v1/said-before": { json: said }, "POST /api/v1/projects/0x995/notes": noteSent },
+    });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(titles()).toEqual(["Run the tests first", "Commit when green"]));
+    expect(calls.find((c) => c.path === "/api/v1/said-before")!.search.get("project")).toBe("0x995");
+    expect(screen.getByTestId("palette-said").textContent).toContain("You said before");
+    expect(results()[0]!.textContent).toContain("3 times, 2 here");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(input().value).toBe("Run the tests first"));
+    expect(palette().getAttribute("data-mode")).toBe("note");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await waitFor(() => expect(titles()[0]).toBe("Send: Run the tests first"));
+    now += 2_000; // the human reads it first
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/v1/projects/0x995/notes")).toBe(true));
+  });
+
+  it("fills an earlier instruction on Tab too", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: said } } });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(titles()).toEqual(["Run the tests first", "Commit when green"]));
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(input().value).toBe("Commit when green"));
+  });
+
+  it("goes back one step at a time, and finds what was typed in the list again", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("list"));
+    expect(input().value).toBe("m20 p8");
+    await waitFor(() => expect(titles()).toContain("Index shards"));
+  });
+
+  it("still clears typed words with Escape after coming back a step", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.type(input(), "lin");
+    await waitFor(() => expect(titles()).toEqual(["Line it up for when the agent finishes"]));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(input().value).toBe(""));
+    expect(palette().getAttribute("data-mode")).toBe("act");
+  });
+
+  it("does nothing special on Tab for rows it cannot act on", async () => {
+    const { user, onDone } = openPalette("/p/0x7aa", { api: inSearch });
+    await user.type(input(), "board");
+    await waitFor(() => expect(titles()[0]).toBe("Board"));
+    expect(results()[0]!.getAttribute("data-actions")).toBeNull();
+    expect(results()[0]!.querySelector("[data-testid=palette-act]")).toBeNull();
+    fireEvent.keyDown(input(), { key: "Tab" });
+    fireEvent.keyDown(input(), { key: "Tab", shiftKey: true });
+    expect(palette().getAttribute("data-mode")).toBe("list");
+    expect(input().value).toBe("board");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("leaves Shift+Tab alone on a row it could act on", async () => {
+    const { user } = openPalette("/");
+    await typeAndWait(user, "m20 p8");
+    fireEvent.keyDown(input(), { key: "Tab", shiftKey: true });
+    expect(palette().getAttribute("data-mode")).toBe("list");
+  });
+
+  it("opens the actions from the › of a row, without going anywhere", async () => {
+    const { user, onDone } = openPalette("/");
+    await typeAndWait(user, "m20 p8");
+    await user.click(results()[0]!.querySelector("[data-testid=palette-act]")!);
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(where()).toBe("/");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("copies the same reference the roadmap's copy button does", async () => {
+    const { user, onDone } = openPalette("/");
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[2]).toBe("Copy a reference for the chat"));
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(await navigator.clipboard.readText()).toBe("Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8");
+  });
+
+  it("keeps the step and the words when the note does not get through", async () => {
+    const { user, onDone } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [] },
+        "POST /api/v1/projects/0x995/notes": { status: 404, json: { error: { code: "not_found", message: "item M20/P8 not found" } } },
+      },
+    });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await user.type(input(), "check the retries");
+    await waitFor(() => expect(titles()[0]).toBe("Send: check the retries"));
+    await user.keyboard("{Enter}");
+    expect((await screen.findByTestId("toast")).textContent).toContain("item M20/P8 not found");
+    expect(palette().getAttribute("data-mode")).toBe("note");
+    expect(input().value).toBe("check the retries");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("acts on a project the list offers, and tells its agent without naming an item", async () => {
+    const { user, calls } = openPalette("/", {
+      api: { "GET /api/v1/said-before": { json: [] }, "POST /api/v1/projects/0x7aa/notes": noteSent },
+    });
+    await waitFor(() => expect(titles()).toContain("search"));
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(screen.getByTestId("palette-mode").textContent).toContain("search (0x7aa)");
+    expect(titles()).toEqual(["Tell the agent…", "Line it up for when the agent finishes", "Copy a prompt for the agent", "Open"]);
+    await user.keyboard("{Enter}");
+    await user.type(input(), "pull first");
+    await waitFor(() => expect(titles()[0]).toBe("Send: pull first"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/v1/projects/0x7aa/notes")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/v1/projects/0x7aa/notes")!.body).toEqual({ body: "pull first" });
+  });
+
+  const toNote = async (user: ReturnType<typeof userEvent.setup>) => {
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(titles()[0]).toBe("Tell the agent about it"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("note"));
+  };
+
+  it("keeps the words in the field when Tab is pressed while writing, and completes from what was said before", async () => {
+    const { user, calls } = openPalette("/", { api: { "GET /api/v1/said-before": { json: said } } });
+    await toNote(user);
+    await user.type(input(), "Run");
+    await waitFor(() => expect(titles()).toEqual(["Send: Run", "Run the tests first"]));
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(input().value).toBe("Run the tests first"));
+    expect(document.activeElement).toBe(input());
+    await user.clear(input());
+    await user.type(input(), "zzz");
+    await waitFor(() => expect(titles()).toEqual(["Send: zzz"]));
+    await user.keyboard("{Tab}");
+    expect(input().value).toBe("zzz");
+    expect(document.activeElement).toBe(input());
+    expect(palette().getAttribute("data-mode")).toBe("note");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("offers an earlier instruction of several lines as one line, and sends what the field shows", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { user, calls } = openPalette("/", {
+      api: {
+        "GET /api/v1/said-before": { json: [{ ...said[0]!, body: "Run the tests.\n  Then commit." }] },
+        "POST /api/v1/projects/0x995/notes": noteSent,
+      },
+    });
+    await toNote(user);
+    await waitFor(() => expect(titles()).toEqual(["Run the tests. Then commit."]));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(input().value).toBe("Run the tests. Then commit."));
+    await waitFor(() => expect(titles()[0]).toBe("Send: Run the tests. Then commit."));
+    now += 2_000;
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ body: "Run the tests. Then commit.", item: "M20/P8", plan: "PL1" });
+  });
+
+  it("does not send on a second tap right after an earlier instruction was put in the field", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { user, calls } = openPalette("/", {
+      api: { "GET /api/v1/said-before": { json: said }, "POST /api/v1/projects/0x995/notes": noteSent },
+    });
+    await toNote(user);
+    await waitFor(() => expect(titles()[0]).toBe("Run the tests first"));
+    await user.click(results()[0]!);
+    await waitFor(() => expect(titles()[0]).toBe("Send: Run the tests first"));
+    await user.click(results()[0]!);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    now += 2_000;
+    await user.click(results()[0]!);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+  });
+
+  it("goes back one step with the Back button, and to the list with what was typed there", async () => {
+    const { user } = openPalette("/", { api: { "GET /api/v1/said-before": { json: [] } } });
+    await toNote(user);
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    await user.click(screen.getByTestId("palette-back"));
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("list"));
+    expect(input().value).toBe("m20 p8");
+  });
+
+  it("paints the bar in the target's colours, the global ones when it has none of its own, not the page's", async () => {
+    const themed = { ...overview, projects: [overview.projects[0]!, { ...overview.projects[1]!, theme: "ocean" }] };
+    const { user } = openPalette("/p/0x7aa", {
+      overview: themed,
+      prefs: prefs({ palette: "forest" }),
+      api: { "GET /api/v1/projects/0x7aa": { json: makeDetail({ project: themed.projects[1]! }) } },
+    });
+    await typeAndWait(user, "m20 p8");
+    // The open project's (themed) match is first; act on the other one.
+    await user.keyboard("{ArrowDown}{Tab}");
+    await waitFor(() => expect(screen.getByTestId("palette-mode").getAttribute("data-handle")).toBe("0x995"));
+    const style = screen.getByTestId("palette-mode").getAttribute("style") ?? "";
+    expect(style).toContain("--accent");
+    expect(style).toBe(styleOf(themeScope("forest")));
+  });
+
+  it("says Tab acts, on a keyboard", async () => {
+    openPalette("/");
+    expect((await screen.findByTestId("palette-tab-hint")).textContent).toContain("act on it");
+  });
+});
+

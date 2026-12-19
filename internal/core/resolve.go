@@ -154,6 +154,7 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 			if err != nil {
 				return out, err
 			}
+			byID := itemsByID(items)
 			for j := range items {
 				it := &items[j]
 				score := 0
@@ -169,7 +170,7 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 				if active != nil && pl.ID == active.ID {
 					score += 5
 				}
-				add(score, itemMatch(p, pl, active, it))
+				add(score, itemMatch(p, pl, active, it, byID))
 			}
 			if !hasItemQuery || len(text) >= 3 {
 				if len(planCodes) == 0 && len(text) >= 3 && strings.Contains(strings.ToLower(pl.Title+" "+pl.Goal), text) {
@@ -312,29 +313,50 @@ func (s *Service) matchPath(ctx context.Context, p *projectRow, plans []planRow,
 	want := strings.Join(path, "/")
 	for i := range items {
 		if strings.EqualFold(items[i].Path, want) {
-			m := itemMatch(p, pl, active, &items[i])
+			m := itemMatch(p, pl, active, &items[i], itemsByID(items))
 			return &m, nil
 		}
 	}
 	return nil, nil
 }
 
-// itemMatch is an item as resolve lists it. Its address names the plan unless it is the current one.
-func itemMatch(p *projectRow, pl, active *planRow, it *itemRow) gen.ResolveMatch {
+// itemMatch is an item as resolve lists it. Its address names the plan unless it is the current
+// one; the match always says its plan, its path and the items it sits in (from items, the
+// plan's), so the web UI can act on it without reading the address.
+func itemMatch(p *projectRow, pl, active *planRow, it *itemRow, byID map[string]*itemRow) gen.ResolveMatch {
 	address := p.Handle + "/" + it.Path
 	if active == nil || pl.ID != active.ID {
 		address = p.Handle + "/" + pl.Code + "/" + it.Path
 	}
 	return gen.ResolveMatch{Kind: gen.ResolveMatchKindItem, Address: address, Title: it.Title,
 		Summary: emptyPtr(it.Summary), Status: ptr(it.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-		Url: "/p/" + p.Handle + "?plan=" + pl.Code + "&item=" + url.QueryEscape(it.Path)}
+		Url:      "/p/" + p.Handle + "?plan=" + pl.Code + "&item=" + url.QueryEscape(it.Path),
+		PlanCode: ptr(pl.Code), ItemPath: ptr(it.Path), Parents: ptr(parentsOf(it, byID))}
+}
+
+// itemsByID indexes a plan's items, once per plan, for parentsOf.
+func itemsByID(items []itemRow) map[string]*itemRow {
+	byID := make(map[string]*itemRow, len(items))
+	for i := range items {
+		byID[items[i].ID] = &items[i]
+	}
+	return byID
+}
+
+// parentsOf names the modules and phases an item sits in, nearest first.
+func parentsOf(it *itemRow, byID map[string]*itemRow) []gen.ItemName {
+	out := []gen.ItemName{}
+	for parent := byID[it.ParentID]; parent != nil && len(out) < len(byID); parent = byID[parent.ParentID] {
+		out = append(out, gen.ItemName{Ref: parent.Ref, Title: parent.Title})
+	}
+	return out
 }
 
 // planMatch is a plan as resolve lists it.
 func planMatch(p *projectRow, pl *planRow) gen.ResolveMatch {
 	return gen.ResolveMatch{Kind: gen.ResolveMatchKindPlan, Address: p.Handle + "/" + pl.Code, Title: pl.Title,
 		Summary: emptyPtr(pl.Goal), Status: ptr(pl.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-		Url: "/p/" + p.Handle + "?plan=" + pl.Code}
+		Url: "/p/" + p.Handle + "?plan=" + pl.Code, PlanCode: ptr(pl.Code)}
 }
 
 func matchItem(it *itemRow, required, alternatives map[string]bool) int {

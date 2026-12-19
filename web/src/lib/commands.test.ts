@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeDecision, makeDetail, makePlan, makeProject, makeSession } from "../test/fixtures";
-import { buildCommands, filterCommands, type CommandContext, type PaletteCommand } from "./commands";
+import { actionsFor, buildCommands, filterCommands, targetLabel, type ActTarget, type CommandContext, type PaletteCommand } from "./commands";
 
 const shop = makeProject();
 const search = makeProject({ id: "p2", handle: "0x7aa", name: "search", location: "root@build1:/opt/search" });
@@ -70,12 +70,15 @@ describe("what the palette offers", () => {
       "filter:Roadmap: Not started",
       "filter:Roadmap: Done",
       "action:Tell the agent…",
+      "action:Line it up for when the agent finishes…",
       "action:Copy a prompt for the agent",
       "action:Archive this project",
     ]);
     expect(find(mine, "Decisions")!.run).toEqual({ type: "go", url: "/p/0x7aa/decisions" });
     expect(find(mine, "Roadmap: Not done")!.run).toEqual({ type: "go", url: "/p/0x7aa?status=open" });
-    expect(find(mine, "Tell the agent…")!.run).toEqual({ type: "note", handle: "0x7aa", name: "search" });
+    const searchTarget = { handle: "0x7aa", name: "search", url: "/p/0x7aa" };
+    expect(find(mine, "Tell the agent…")!.run).toEqual({ type: "note", target: searchTarget });
+    expect(find(mine, "Line it up for when the agent finishes…")!.run).toEqual({ type: "queue", target: searchTarget });
     expect(find(mine, "Copy a prompt for the agent")!.run).toMatchObject({ type: "copy" });
     expect(mine.every((c) => c.context === "search")).toBe(true);
     // The project being looked at is not offered as a place to switch to.
@@ -123,6 +126,14 @@ describe("matching what is typed", () => {
     expect(titles("0x995")).toEqual(["payments-api"]);
   });
 
+  it("puts the title that holds every typed word before one that only starts the same", () => {
+    // "Act 1" matches "act 2" only through its location; "Act 2" is what was meant.
+    const one = makeProject({ id: "a1", handle: "0xa01", name: "Act 1", location: "dev@build2:/srv/act1" });
+    const two = makeProject({ id: "a2", handle: "0xa02", name: "Act 2", location: "dev@build:/srv/act2" });
+    const cmds = buildCommands({ ...base, projects: [one, two] });
+    expect(filterCommands(cmds, "act 2").map((c) => c.title)).toEqual(["Act 2", "Act 1"]);
+  });
+
   it("puts titles that start with what was typed first", () => {
     expect(titles("de")[0]).toBe("Decisions");
     expect(titles("board")[0]).toBe("Board");
@@ -131,6 +142,7 @@ describe("matching what is typed", () => {
   it("a leading > shows only things to do", () => {
     expect(titles(">")).toEqual([
       "Tell the agent…",
+      "Line it up for when the agent finishes…",
       "Copy a prompt for the agent",
       "Archive this project",
       "Switch to light mode",
@@ -189,3 +201,60 @@ describe("stack tags in the palette", () => {
     expect(find(cmds, "search")!.context).toContain("rust, wasm");
   });
 });
+
+describe("what can be done to something found (Tab in the palette)", () => {
+  const phase: ActTarget = {
+    handle: "0x995",
+    name: "payments-api",
+    url: "/p/0x995?plan=PL1&item=M20/P8",
+    item: { path: "M20/P8", plan: "PL1", title: "Retry logic", parents: [{ ref: "M20", title: "Billing webhooks" }] },
+  };
+  const project: ActTarget = { handle: "0x7aa", name: "search", url: "/p/0x7aa" };
+
+  it("offers, for a module or phase: tell its agent, line it up, copy a reference, open it", () => {
+    const acts = actionsFor(phase);
+    expect(acts.map((a) => a.title)).toEqual([
+      "Tell the agent about it",
+      "Line it up for when the agent finishes",
+      "Copy a reference for the chat",
+      "Open on the roadmap",
+    ]);
+    expect(acts[0]!.run).toEqual({ type: "note", target: phase });
+    expect(acts[1]!.run).toEqual({ type: "queue", target: phase });
+    expect(acts[2]!.run).toMatchObject({ type: "copy", text: "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8" });
+    expect(acts[3]!.run).toEqual({ type: "go", url: phase.url });
+  });
+
+  it("offers, for a project: tell, line up, wake an ended session, copy the prompt, open", () => {
+    expect(actionsFor(project).map((a) => a.title)).toEqual([
+      "Tell the agent…",
+      "Line it up for when the agent finishes",
+      "Copy a prompt for the agent",
+      "Open",
+    ]);
+    const sessions = [makeSession({ id: "claude:old", state: "ended", resumable: true }), makeSession({ id: "claude:live" })];
+    const acts = actionsFor(project, sessions);
+    expect(acts.map((a) => a.title)).toEqual([
+      "Tell the agent…",
+      "Line it up for when the agent finishes",
+      "Wake the ended Claude session",
+      "Copy a prompt for the agent",
+      "Open",
+    ]);
+    expect(find(acts, "Wake the ended Claude session")!.run).toEqual({ type: "wake", sessionId: "claude:old" });
+    expect(find(acts, "Copy a prompt for the agent")!.run).toMatchObject({ type: "copy", text: "Check AIPM for project 0x7aa: there are messages waiting for you." });
+  });
+
+  it("names the target title first, with the ref beside it", () => {
+    expect(targetLabel(phase)).toBe("Retry logic (P8) of Billing webhooks (M20)");
+    expect(targetLabel(project)).toBe("search (0x7aa)");
+    expect(targetLabel({ ...phase, item: { ...phase.item!, title: "Retry\u202E logic" } })).toBe("Retry logic (P8) of Billing webhooks (M20)");
+  });
+
+  it("lets Tab act on the projects the list offers, and not on tabs, filters or pages", () => {
+    const cmds = buildCommands({ ...base, here: { handle: "0x7aa" } });
+    expect(cmds.filter((c) => c.target).map((c) => c.key)).toEqual(["project:0x995"]);
+    expect(find(cmds, "payments-api")!.target).toEqual({ handle: "0x995", name: "payments-api", url: "/p/0x995" });
+  });
+});
+

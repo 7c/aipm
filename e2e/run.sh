@@ -216,15 +216,6 @@ JSON
   eventually "choosing a result opens that phase" "location.search.includes('item=M1')" 5
 
   # --- quick actions: switch and act from the same palette
-  open_palette() {
-    js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.getClientRects().length > 0)?.click(); true" >/dev/null
-    eventually "$1" "$(q palette-input) !== null" 5
-  }
-  pick() { # type into the palette, wait for a result whose title contains the text, choose it
-    ab fill '[data-testid="palette-input"]' "$1" >/dev/null 2>&1 || ko "type $1 into the palette"
-    eventually "the palette offers: $2" "document.querySelector('[data-testid=palette-result] [data-title]')?.textContent.includes('$2') === true" 6
-    ab press Enter >/dev/null 2>&1
-  }
   go "/p/$HANDLE/board"
   eventually "the project board is ready" "$(q board) !== null"
   open_palette "the palette opens on a project page"
@@ -1074,6 +1065,138 @@ JSON
 
 copyref_flow desktop 1280 900 1
 copyref_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Acting on what you find: Tab (the › of a row on a phone) on a module, phase or project in the
+# palette tells its agent about exactly that, lines it up, or copies a reference, from any page.
+palette_act_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Acting on what you find in the palette, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/act$n" name="Act $n"
+  mkdir -p "$dir/.git"
+  agent_cli() { (cd "$dir" && AIPM_SESSION="claude:e2e-act$n" "$BIN" "$@"); }
+  agent_cli project --name "$name" >/dev/null
+  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  agent_cli plan -f - >/dev/null <<JSON
+{"title":"Shop launch ($n)","items":[{"ref":"M1","title":"Payments ($n)","children":[{"ref":"P1","title":"Card form"},{"ref":"P2","title":"Retry logic ($n)"}]}]}
+JSON
+  agent_cli item M1/P2 in_progress -m "Started" >/dev/null
+  # A second plan with the same refs is the current one: what is sent must still name the first.
+  agent_cli plan -f - >/dev/null <<JSON
+{"title":"After the launch ($n)","items":[{"ref":"M1","title":"Feedback ($n)","children":[{"ref":"P2","title":"Survey ($n)"}]}]}
+JSON
+  agent_cli item M1/P2 in_progress -m "Asking" --plan PL2 >/dev/null
+  local reference="Retry logic ($n) (P2) of Payments ($n) (M1), AIPM $handle/PL1/M1/P2"
+  local spy="(() => { if (window.__aipmSpy) return true; window.__aipmSpy = true;
+    const c = navigator.clipboard; if (c) { const w = c.writeText.bind(c); c.writeText = t => { window.__aipmCopied = t; return w(t) } }
+    const e = document.execCommand.bind(document);
+    document.execCommand = (cmd, ...a) => { if (cmd === 'copy') window.__aipmCopied = document.activeElement?.value; return e(cmd, ...a) };
+    return true })()"
+  # find_first <text> <title>: type into the palette and wait for the first result to be that title.
+  find_first() {
+    ab fill '[data-testid="palette-input"]' "$1" >/dev/null 2>&1 || ko "type $1 into the palette"
+    eventually "the palette finds $2 first, with actions" "(r => r?.querySelector('[data-title]')?.textContent === '$2' && r.dataset.actions === 'true')(document.querySelector('[data-testid=palette-result]'))" 8
+  }
+  # act_on: Tab with a keyboard; on a phone the › at the end of the first result.
+  act_on() {
+    if [ "$width" -lt 600 ]; then
+      js "document.querySelectorAll('[data-press]').forEach(e => e.removeAttribute('data-press')); document.querySelector('[data-testid=palette-result] [data-testid=palette-act]')?.setAttribute('data-press', ''); true" >/dev/null
+      ab click '[data-press]' >/dev/null 2>&1 || ko "tap the › of the first result"
+    else
+      ab press Tab >/dev/null 2>&1 || ko "press Tab"
+    fi
+    eventually "$1" "$(q palette)?.dataset.mode === 'act'" 5
+  }
+  inbox_has() { # inbox_has <text>: the agent's inbox, once it holds the text
+    local out=""; for _ in $(seq 1 30); do out=$(agent_cli inbox 2>&1); case "$out" in *"$1"*) break ;; esac; sleep 0.2; done
+    echo "$out"
+  }
+
+  go "/"
+  eventually "Home is ready" "$(q palette-open) !== null || document.querySelector('[data-testid=palette-open]') !== null" 6
+  open_palette "the palette opens on Home"
+  find_first "$reference" "Retry logic ($n)"
+  [ "$width" -lt 600 ] && eventually "the › of a result is a comfortable tap target" "(r => r && r.width >= 44 && r.height >= 44)($(q palette-act)?.getBoundingClientRect())" 3
+  act_on "what can be done to the phase opens, on Home"
+  eventually "the bar names it title first, with its project" "(t => t.includes('Retry logic ($n) (P2) of Payments ($n) (M1)') && t.includes('$name ($handle)'))($(q palette-mode)?.textContent ?? '')"
+  eventually "nothing was opened" "location.pathname === '/'"
+  if [ "$width" -lt 600 ]; then
+    eventually "its rows are comfortable tap targets" "[...document.querySelectorAll('[data-testid=palette-result]')].every(e => e.getBoundingClientRect().height >= 44) && $(q palette-back)?.getBoundingClientRect().height >= 44" 3
+    no_sideways_scroll "the palette's actions"
+  else
+    eventually "the keyboard stays in the field" "document.activeElement === $(q palette-input)"
+  fi
+  pick "tell" "Tell the agent about it"
+  eventually "it asks for the note" "$(q palette)?.dataset.mode === 'note'" 5
+  pick "Act note $n" "Send: Act note $n"
+  eventually "the palette closes after sending" "$(q palette-input) === null" 6
+  local out; out=$(inbox_has "Act note $n")
+  contains "the agent gets the note, about that phase" "$out" "about Retry logic ($n) (P2)"
+  contains "in the human's words" "$out" "Act note $n"
+  case "$out" in *"Survey ($n)"*) ko "and not about the item with the same ref in the current plan" "$out" ;; *) ok "and not about the item with the same ref in the current plan" ;; esac
+  agent_cli ack $(echo "$out" | grep -o 'msg_[a-z0-9]*') >/dev/null
+
+  open_palette "the palette opens again"
+  find_first "$reference" "Retry logic ($n)"
+  act_on "the phase's actions open again"
+  pick "tell" "Tell the agent about it"
+  eventually "it offers what the human said before, this project's first" "(r => r?.dataset.kind === 'said' && r.querySelector('[data-title]')?.textContent === 'Act note $n')(document.querySelector('[data-testid=palette-result]'))" 6
+  local before; before=$(curl -fsS "$URL/api/v1/projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)
+  ab press Enter >/dev/null 2>&1
+  eventually "picking it puts it in the field" "$(q palette-input)?.value === 'Act note $n' && $(q palette)?.dataset.mode === 'note'" 5
+  check "and sends nothing" test "$(curl -fsS "$URL/api/v1/projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)" = "$before"
+  eventually "the field's words are what Enter sends" "document.querySelector('[data-testid=palette-result] [data-title]')?.textContent === 'Send: Act note $n'" 5
+  sleep 0.7 # a second press right after picking is not taken: the human reads it first
+  ab press Enter >/dev/null 2>&1
+  eventually "the palette closes after sending again" "$(q palette-input) === null" 6
+  out=$(inbox_has "Act note $n")
+  contains "the second Enter sends it" "$out" "Act note $n"
+  agent_cli ack $(echo "$out" | grep -o 'msg_[a-z0-9]*') >/dev/null
+
+  open_palette "the palette opens to line something up"
+  find_first "$reference" "Retry logic ($n)"
+  act_on "the phase's actions open for Up next"
+  pick "line" "Line it up for when the agent finishes"
+  eventually "it asks what to line up" "$(q palette)?.dataset.mode === 'queue'" 5
+  pick "Act later $n" "Line it up: Act later $n"
+  eventually "the palette closes after lining it up" "$(q palette-input) === null" 6
+  # Lined up, or handed over at once when the agent was not working: either way about that phase.
+  local lined; lined=$(curl -fsS "$URL/api/v1/projects/$handle" | node -e '
+    let s = ""; process.stdin.on("data", d => (s += d)).on("end", () => {
+      const e = (JSON.parse(s).queue?.entries ?? []).find(e => e.body === process.argv[1]);
+      process.stdout.write(e ? `${e.item_path} ${e.item_title}` : "");
+    })' "Act later $n")
+  if [ -n "$lined" ]; then
+    check "it is lined up about that phase, in its plan" test "$lined" = "M1/P2 Retry logic ($n)"
+  else
+    out=$(inbox_has "Act later $n")
+    contains "it was handed over at once, about that phase" "$(echo "$out" | grep -B1 -F "Act later $n" | head -1)" "about Retry logic ($n) (P2)"
+  fi
+
+  js "$spy" >/dev/null
+  open_palette "the palette opens to copy a reference"
+  find_first "$reference" "Retry logic ($n)"
+  act_on "the phase's actions open for copying"
+  pick "copy" "Copy a reference for the chat"
+  eventually "it copies the same reference as the roadmap's button" "window.__aipmCopied === '$reference'" 5
+  eventually "the palette closes after copying" "$(q palette-input) === null" 6
+
+  open_palette "the palette opens on a project"
+  find_first "$name" "$name"
+  act_on "what can be done to the project opens"
+  eventually "the bar names the project" "$(q palette-mode)?.textContent.includes('$name ($handle)') === true"
+  eventually "telling, lining up and opening are offered" "(t => ['Tell the agent…', 'Line it up for when the agent finishes', 'Open'].every(x => t.includes(x)))([...document.querySelectorAll('[data-testid=palette-result] [data-title]')].map(e => e.textContent))"
+  ab press Escape >/dev/null 2>&1
+  eventually "Escape goes back to the list, with what was typed" "$(q palette)?.dataset.mode === 'list' && $(q palette-input)?.value === '$name'" 5
+  ab press Escape >/dev/null 2>&1
+  ab press Escape >/dev/null 2>&1
+  eventually "and then closes" "$(q palette-input) === null" 5
+  check "what was said before is read by the human only, and audited" test "$(audit_count 'said-before')" -ge 1
+}
+
+palette_act_flow desktop 1280 900 1
+palette_act_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.

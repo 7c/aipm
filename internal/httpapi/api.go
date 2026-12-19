@@ -457,6 +457,18 @@ func (a *api) GetSendoff(ctx context.Context, _ gen.GetSendoffRequestObject) (ge
 	return gen.GetSendoff200JSONResponse(out), nil
 }
 
+func (a *api) GetSaidBefore(ctx context.Context, r gen.GetSaidBeforeRequestObject) (gen.GetSaidBeforeResponseObject, error) {
+	project := ""
+	if r.Params.Project != nil {
+		project = *r.Params.Project
+	}
+	out, err := a.s.svc.SaidBefore(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetSaidBefore200JSONResponse(out), nil
+}
+
 func (a *api) SendOff(ctx context.Context, r gen.SendOffRequestObject) (gen.SendOffResponseObject, error) {
 	out, err := a.s.svc.SendOff(ctx, val(r.Body))
 	if err != nil {

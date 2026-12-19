@@ -96,10 +96,15 @@ export function itemUrl(handle: string, itemPath: string, planCode?: string): st
  * "Retry logic (P2) of Webhook handlers (M6), AIPM 0x995/PL1/M6/P2".
  */
 export function itemReference(items: Item[], item: Item, handle: string, planCode: string): string {
-  const names = [item, ...ancestorPaths(item.path).reverse().map((p) => findByPath(items, p))]
-    .filter((it): it is Item => it !== undefined)
-    .map((it) => `${it.title} (${it.ref})`);
-  return visibleOnly(`${names.join(" of ")}, AIPM ${handle}/${planCode}/${item.path}`);
+  const names = [item, ...ancestorPaths(item.path).reverse().map((p) => findByPath(items, p))].filter(
+    (it): it is Item => it !== undefined,
+  );
+  return referenceText(names, handle, planCode, item.path);
+}
+
+/** The reference from names alone, the item's first and then its parents, nearest first. */
+export function referenceText(names: { title: string; ref: string }[], handle: string, planCode: string, path: string): string {
+  return visibleOnly(`${names.map((n) => `${n.title} (${n.ref})`).join(" of ")}, AIPM ${handle}/${planCode}/${path}`);
 }
 
 /**
@@ -107,6 +112,6 @@ export function itemReference(items: Item[], item: Item, handle: string, planCod
  * tag characters. Titles are agents' words, and what the human pastes into a chat must be what
  * they read. Line breaks and tabs become spaces; the joiners that make up emoji and some scripts stay.
  */
-function visibleOnly(text: string): string {
+export function visibleOnly(text: string): string {
   return text.replace(/[\t\n\r]/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\u200C" || c === "\u200D" ? c : ""));
 }

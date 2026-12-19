@@ -60,11 +60,11 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ![Sessions of a project and the messages sent to the agent](assets/screenshots/sessions.png)
 
-**Quick actions.** Press Cmd+K (Ctrl+K) to switch projects, answer a question, tell the agent something, change the theme, or look up agent shorthand such as "M3 P2".
+**Quick actions.** Press Cmd+K (Ctrl+K) to switch projects, answer a question, tell the agent something, change the theme, or look up agent shorthand such as "M3 P2". Press **Tab** on a project, module or phase you found (on a phone, the › at the end of its row) to act on it without going there: tell its agent about exactly that item, line something up for when the agent finishes, copy a reference for the chat (for a project: the prompt, or wake an ended session), or open it. A reference pasted from the chat finds its item too. When you write, your own earlier instructions are offered, the ones you gave that project first; Enter puts one in the field and sends nothing yet.
 
-| Things to do here | Search |
-|---|---|
-| ![Quick actions for the open project](assets/screenshots/quick-actions.png) | ![Searching for "webhook"](assets/screenshots/quick-actions-search.png) |
+| Things to do here | Search | Tab on what you found |
+|---|---|---|
+| ![Quick actions for the open project](assets/screenshots/quick-actions.png) | ![Searching for "webhook"](assets/screenshots/quick-actions-search.png) | ![What can be done to a phase found by its shorthand](assets/screenshots/quick-actions-act.png) |
 
 **Activity and plan document.** A live feed of what the agent reported, and the plan text it uploaded, with versions.
 
@@ -636,7 +636,7 @@ When an agent sets an item to wait on you without saying what for, `aipm item` a
 - **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something.
 - **Board**: all modules of all projects in columns.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
-- **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, change theme; or type a handle, a ref or an agent's shorthand to find it. A leading `>` shows only actions.
+- **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
 - **Roadmap filters**: All, Not done, Needs attention, Working, Not started, Done, kept in the link.
 
 It updates live, works on a phone, and follows the system light or dark theme.

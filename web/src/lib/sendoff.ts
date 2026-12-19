@@ -85,5 +85,8 @@ export function previewWords(h: SendoffHandover): string {
 /** "once", "2 times", "5 times in 3 projects". */
 export function saidBeforeWords(s: SaidBefore): string {
   const times = s.times === 1 ? "once" : `${s.times} times`;
+  // Asked about one project: how often it was said there.
+  const here = s.here ?? 0;
+  if (here > 0) return here >= s.times ? `${times} here` : `${times}, ${here} here`;
   return s.projects > 1 ? `${times} in ${s.projects} projects` : times;
 }

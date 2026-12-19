@@ -73,7 +73,7 @@ var humanOnly = map[string]bool{
 	"PatchSettings": true, "ListTokens": true, "CreateToken": true, "RevokeToken": true,
 	"MarkCaughtUp": true, "SnoozeDecision": true, "DismissDecisions": true,
 	"AddToQueue": true, "PatchQueue": true, "PatchQueueEntry": true, "RemoveQueueEntry": true,
-	"SendOff":      true,
+	"SendOff": true, "GetSaidBefore": true,
 	"ListPairings": true, "ApprovePairing": true, "RefusePairing": true, "CreateLoginLink": true,
 	"ListBrowsers": true, "SignOutBrowser": true,
 }

@@ -11,6 +11,7 @@ import {
   isHere,
   itemReference,
   itemUrl,
+  referenceText,
   pickPlan,
 } from "./items";
 
@@ -130,6 +131,13 @@ describe("a reference to name an item in the chat", () => {
     // Joiners that make up emoji and some scripts stay.
     const emoji = makeItem({ ref: "M8", title: "Dev setup \u{1F469}\u200D\u{1F4BB}" });
     expect(itemReference([emoji], emoji, "0x995", "PL1")).toBe("Dev setup \u{1F469}\u200D\u{1F4BB} (M8), AIPM 0x995/PL1/M8");
+  });
+
+  it("is built the same way from names alone, as the palette has them", () => {
+    expect(referenceText([{ title: "Retry logic", ref: "P2" }, { title: "Webhook handlers", ref: "M6" }], "0x995", "PL1", "M6/P2")).toBe(
+      itemReference(tree, tree[0]!.children[0]!, "0x995", "PL1"),
+    );
+    expect(referenceText([{ title: "Retry\u202E logic", ref: "P2" }], "0x995", "PL1", "M6/P2")).toBe("Retry logic (P2), AIPM 0x995/PL1/M6/P2");
   });
 
   it("leaves out a parent it cannot find, and keeps the address whole", () => {

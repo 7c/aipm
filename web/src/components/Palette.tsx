@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMatch, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
@@ -19,11 +19,24 @@ import {
   useOverview,
   usePatchProject,
   useProject,
+  useQueueActions,
+  useSaidBefore,
   useWakeSession,
 } from "../api/queries";
-import { buildCommands, filterCommands, type CommandRun, type PaletteCommand } from "../lib/commands";
+import { copyToClipboard } from "../lib/clipboard";
+import {
+  actionsFor,
+  buildCommands,
+  filterCommands,
+  targetLabel,
+  type ActTarget,
+  type CommandRun,
+  type PaletteCommand,
+} from "../lib/commands";
 import type { NotifyState, ThemeChoice } from "../lib/prefs";
+import { saidBeforeWords } from "../lib/sendoff";
 import { statusWords } from "../lib/status";
+import { themeScope } from "../lib/themes";
 import { askConfirm, confirmWake, toast } from "./kit";
 import { Ref } from "./ui";
 
@@ -35,6 +48,8 @@ export interface PaletteEntry {
   context?: string;
   status?: string | null;
   url: string;
+  /** What Tab acts on: the project, or the module or phase, the entry is. */
+  target?: ActTarget;
 }
 
 /** What the palette may change in the app around it. */
@@ -84,20 +99,43 @@ export function matchEntries(matches: ResolveMatch[], currentProject?: string): 
     context: m.kind === "project" ? (m.summary ?? undefined) : m.project_name,
     status: m.status ? statusWords(m.status) : null,
     url: m.url,
+    target: matchTarget(m),
   }));
+}
+
+/** Text of several lines as the one line a field shows. */
+function oneLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ").trim();
+}
+
+/** A project, or an item whose plan and path the server named, can be acted on. */
+function matchTarget(m: ResolveMatch): ActTarget | undefined {
+  const at = { handle: m.project_handle, name: m.project_name, url: m.url };
+  if (m.kind === "project") return at;
+  if (m.kind === "item" && m.item_path && m.plan_code) {
+    return { ...at, item: { path: m.item_path, plan: m.plan_code, title: m.title, parents: m.parents ?? [] } };
+  }
+  return undefined;
 }
 
 /* ---- what is on screen ---- */
 
-/** The palette is a list, or one step into an action that needs a second input. */
-type Mode =
-  | { type: "list" }
-  | { type: "note"; handle: string; name: string }
+/**
+ * The palette is a list, or steps into it: what can be done to something found (act), a note or
+ * an Up next entry for its agent, or an answer. Steps stack; going back pops one.
+ */
+type Step =
+  | { type: "act"; target: ActTarget }
+  | { type: "note"; target: ActTarget }
+  | { type: "queue"; target: ActTarget }
   | { type: "answer"; decision: Decision };
+type Mode = { type: "list" } | Step;
 
 type Run =
   | CommandRun
-  | { type: "send-note"; handle: string; body: string }
+  | { type: "fill"; text: string }
+  | { type: "send-note"; target: ActTarget; body: string }
+  | { type: "send-queue"; target: ActTarget; body: string }
   | { type: "send-answer"; decision: Decision; option?: string; text?: string };
 
 interface Entry {
@@ -109,6 +147,7 @@ interface Entry {
   context?: string;
   status?: string | null;
   tag?: string;
+  target?: ActTarget;
   run: Run;
 }
 
@@ -131,7 +170,9 @@ function Item({ e, bare }: { e: Entry; bare?: boolean }) {
       data-testid="palette-result"
       data-kind={e.kind}
       data-url={e.run.type === "go" ? e.run.url : undefined}
-      className="popup-item items-start"
+      data-actions={e.target ? "true" : undefined}
+      aria-keyshortcuts={e.target ? "Tab" : undefined}
+      className="popup-item group items-start max-md:min-h-11"
     >
       <span className="w-16 shrink-0 pt-0.5 font-display text-[11px] font-semibold tracking-wide uppercase opacity-75">
         {e.kind}
@@ -150,6 +191,18 @@ function Item({ e, bare }: { e: Entry; bare?: boolean }) {
         </span>
         {detail && <span className="block truncate text-xs opacity-80">{detail}</span>}
       </span>
+      {e.target && (
+        // Tab does the same from the keyboard; on a phone this is the way to the actions.
+        <span
+          data-palette-act
+          data-testid="palette-act"
+          aria-hidden="true"
+          title="What can be done to it (Tab)"
+          className="-my-1 grid size-7 shrink-0 place-items-center self-center rounded-lg border-[1.5px] border-current font-display text-base leading-none font-bold opacity-0 group-hover:opacity-100 group-data-[highlighted]:opacity-100 max-md:size-11 max-md:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11"
+        >
+          ›
+        </span>
+      )}
     </CommandItem>
   );
 }
@@ -164,19 +217,52 @@ function PaletteBody({
   onMode: (mode: Mode["type"]) => void;
 }) {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<Mode>({ type: "list" });
+  const [stack, setStack] = useState<Step[]>([]);
+  const mode: Mode = stack.at(-1) ?? { type: "list" };
   useEffect(() => onMode(mode.type), [mode.type, onMode]);
   const [q, setQ] = useState("");
+  // What was typed in the list, for when the human comes back to it.
+  const listQuery = useRef("");
+  // Set while the list widget goes back a step: the text it sets then is not the one we keep.
+  const popping = useRef(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  // When an earlier instruction was last put in the field: a second press right after it lands
+  // on the Send row that took its place, and must not send what the human has not read yet.
+  const filledAt = useRef(0);
+  const fill = (text: string) => {
+    setQ(text);
+    filledAt.current = Date.now();
+  };
+  const justFilled = () => Date.now() - filledAt.current < 600;
   const typed = q.trim();
   const term = useDebounced(typed, 140);
   const here = useMatch("/p/:handle/*")?.params.handle;
   const overview = useOverview();
   const detail = useProject(here ?? "", { enabled: !!here });
 
+  const target = mode.type === "act" || mode.type === "note" || mode.type === "queue" ? mode.target : undefined;
   const answer = useAnswerDecision();
-  const note = useCreateNote(mode.type === "note" ? mode.handle : (here ?? ""));
+  const note = useCreateNote(target?.handle ?? here ?? "");
+  const queue = useQueueActions(target?.handle ?? here ?? "");
+  const said = useSaidBefore(target?.handle ?? "", mode.type === "note" || mode.type === "queue");
   const patch = usePatchProject(here ?? "");
   const wake = useWakeSession();
+
+  const push = (step: Step) => {
+    if (stack.length === 0) listQuery.current = q;
+    setStack([...stack, step]);
+    setQ("");
+  };
+  const popTo = (depth: number) => {
+    const next = stack.slice(0, depth);
+    setStack(next);
+    setQ(next.length === 0 ? listQuery.current : "");
+  };
+  const reset = () => {
+    setStack([]);
+    setQ("");
+    listQuery.current = "";
+  };
 
   // Agent shorthand ("M20 P8", "D4") is resolved by the server; a leading ">" asks for actions only.
   const wantsResolve = mode.type === "list" && term.length > 0 && !term.startsWith(">");
@@ -204,10 +290,31 @@ function PaletteBody({
   );
 
   const entries = useMemo<Entry[]>(() => {
-    if (mode.type === "note") {
-      return typed
-        ? [{ key: "send", group: "step", kind: "send", title: `Send: ${typed}`, run: { type: "send-note", handle: mode.handle, body: typed } }]
-        : [];
+    if (mode.type === "act") {
+      const sessions = overview.data?.projects.find((p) => p.handle === mode.target.handle)?.sessions ?? [];
+      return filterCommands(actionsFor(mode.target, sessions), typed).map((c) => ({ ...c, group: "step" as const }));
+    }
+    if (mode.type === "note" || mode.type === "queue") {
+      // The human's own earlier words, to use again: picking one fills the field, never sends.
+      // The field is one line: an instruction of several is offered as the line it becomes.
+      const words = typed.toLowerCase();
+      const earlier: Entry[] = (said.data ?? [])
+        .map((sb) => ({ sb, text: oneLine(sb.body) }))
+        .filter(({ text }) => !typed || (text.toLowerCase().includes(words) && text !== typed))
+        .map(({ sb, text }, i) => ({
+          key: `said:${i}`,
+          group: "step",
+          kind: "said",
+          title: text,
+          context: saidBeforeWords(sb),
+          run: { type: "fill", text },
+        }));
+      if (!typed) return earlier;
+      const send: Entry =
+        mode.type === "note"
+          ? { key: "send", group: "step", kind: "send", title: `Send: ${typed}`, run: { type: "send-note", target: mode.target, body: typed } }
+          : { key: "send", group: "step", kind: "send", title: `Line it up: ${typed}`, run: { type: "send-queue", target: mode.target, body: typed } };
+      return [send, ...earlier];
     }
     if (mode.type === "answer") {
       const d = mode.decision;
@@ -249,12 +356,7 @@ function PaletteBody({
       .filter((m) => !seen.has(m.url) && !offered.has(`${m.kind}:${m.address}`))
       .map((m) => ({ ...m, group: "found", run: { type: "go", url: m.url } }));
     return [...local, ...found];
-  }, [mode, typed, commands, wantsResolve, resolved.data, here]);
-
-  const back = () => {
-    setMode({ type: "list" });
-    setQ("");
-  };
+  }, [mode, typed, commands, wantsResolve, resolved.data, here, said.data, overview.data]);
 
   const fail = (what: string) => (err: unknown) => toast.error(what, { description: errorMessage(err) });
 
@@ -262,6 +364,7 @@ function PaletteBody({
     const r = entry.run;
     switch (r.type) {
       case "go":
+        reset();
         onDone();
         navigate(r.url);
         return;
@@ -282,36 +385,69 @@ function PaletteBody({
         onDone();
         return;
       case "copy":
-        try {
-          await navigator.clipboard.writeText(r.text);
+        if (await copyToClipboard(r.text)) {
           toast.success("Copied", { description: r.done });
-        } catch {
-          toast.error("Could not copy", { description: r.text });
+        } else {
+          toast.error("Could not copy", { description: `Select it and copy it by hand: ${r.text}`, duration: 30_000 });
         }
+        reset();
         onDone();
         return;
       case "note":
-        setMode({ type: "note", handle: r.handle, name: r.name });
-        setQ("");
+      case "queue":
+        push({ type: r.type, target: r.target });
+        return;
+      case "fill":
+        fill(r.text);
         return;
       case "answer":
-        setMode({ type: "answer", decision: r.decision });
-        setQ("");
+        push({ type: "answer", decision: r.decision });
         return;
-      case "send-note":
-        await note.mutateAsync({ body: r.body }).then(
-          () => toast.success("Note sent", { description: "Delivered at the agent's next checkpoint." }),
-          fail("The note was not sent"),
-        );
-        back();
+      case "send-note": {
+        const { target: t, body } = r;
+        if (justFilled()) return;
+        try {
+          await note.mutateAsync(t.item ? { body, item: t.item.path, plan: t.item.plan } : { body });
+        } catch (err) {
+          // The words stay, and so does the step: nothing typed is lost to a failed send.
+          fail("The note was not sent")(err);
+          return;
+        }
+        toast.success(`Note sent to ${t.name} (${t.handle})`, {
+          description: t.item ? `About ${targetLabel(t)}. Delivered at the agent's next checkpoint.` : "Delivered at the agent's next checkpoint.",
+        });
+        reset();
         onDone();
         return;
+      }
+      case "send-queue": {
+        const { target: t, body } = r;
+        if (justFilled()) return;
+        let lined;
+        try {
+          lined = await queue.add.mutateAsync(t.item ? { body, item: t.item.path, plan: t.item.plan } : { body });
+        } catch (err) {
+          fail("It was not lined up")(err);
+          return;
+        }
+        const waits = lined.entries.some((e) => e.body === body);
+        toast.success(`Lined up for ${t.name} (${t.handle})`, {
+          description: waits ? (lined.holding ?? "The agent gets it when it finishes its current work.") : "The agent was not working, so it has it already.",
+        });
+        reset();
+        onDone();
+        return;
+      }
       case "send-answer":
-        await answer.mutateAsync({ id: r.decision.id, option: r.option, text: r.text }).then(
-          () => toast.success(`Answered ${r.decision.code}`, { description: "It is on its way to the agent." }),
-          fail("The answer was not sent"),
-        );
-        back();
+        try {
+          await answer.mutateAsync({ id: r.decision.id, option: r.option, text: r.text });
+        } catch (err) {
+          // As with a note: the question and the typed answer stay.
+          fail("The answer was not sent")(err);
+          return;
+        }
+        toast.success(`Answered: ${r.decision.question} (${r.decision.code})`, { description: "It is on its way to the agent." });
+        reset();
         onDone();
         return;
       case "archive":
@@ -338,34 +474,81 @@ function PaletteBody({
     }
   };
 
+  // Tab acts on the highlighted row when it is something to act on (in the list), or fills in
+  // an earlier instruction (in a note). Otherwise it is the browser's, like Shift+Tab always.
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+    const entry = entries.find((x) => x.key === highlight);
+    if (mode.type === "list") {
+      if (entry?.target) {
+        e.preventDefault();
+        push({ type: "act", target: entry.target });
+      }
+      return;
+    }
+    // In a step Tab never leaves the field, where Back would be one key from losing the words.
+    // While writing it completes from the earlier instruction highlighted, or else the first shown.
+    e.preventDefault();
+    const earlier = entry?.run.type === "fill" ? entry.run : entries.map((x) => x.run).find((run) => run.type === "fill");
+    if (earlier?.type === "fill") fill(earlier.text);
+  };
+
   const waiting = wantsResolve && (resolved.isFetching || term !== typed);
   const emptyText =
-    mode.type === "note"
-      ? "Type the note. Enter sends it."
-      : mode.type === "answer"
-        ? "Type your answer. Enter sends it."
-        : resolved.isError
-          ? errorMessage(resolved.error)
-          : waiting
-            ? "Searching…"
-            : typed.length > 0
-              ? `Nothing matches “${typed}”.`
-              : "No projects yet.";
+    mode.type === "act"
+      ? "Nothing to do matches."
+      : mode.type === "note"
+        ? "Type the note. Enter sends it."
+        : mode.type === "queue"
+          ? "Type the instruction. Enter lines it up."
+          : mode.type === "answer"
+            ? "Type your answer. Enter sends it."
+            : resolved.isError
+              ? errorMessage(resolved.error)
+              : waiting
+                ? "Searching…"
+                : typed.length > 0
+                  ? `Nothing matches “${typed}”.`
+                  : "No projects yet.";
 
   const placeholder =
-    mode.type === "note"
-      ? "Write the note for the agent…"
-      : mode.type === "answer"
-        ? mode.decision.options.length > 0
-          ? "Pick an option…"
-          : "Type your answer…"
-        : "Switch or act: a project, a tab, M20 P8, D4, theme… (> for actions)";
+    mode.type === "act"
+      ? "What to do with it…"
+      : mode.type === "note"
+        ? "Write the note for the agent…"
+        : mode.type === "queue"
+          ? "Write what the agent gets when it finishes…"
+          : mode.type === "answer"
+            ? mode.decision.options.length > 0
+              ? "Pick an option…"
+              : "Type your answer…"
+            : "Switch or act: a project, a tab, M20 P8, D4, theme… (> for actions, Tab on a project or item)";
+  const where = target ? `${target.name} (${target.handle})` : "";
+  const about = target?.item ? ` about ${targetLabel(target)}` : "";
   const inputLabel =
-    mode.type === "note"
-      ? `Note for the agent in ${mode.name}`
-      : mode.type === "answer"
-        ? `Answer: ${mode.decision.question}`
-        : "Find a project, plan, item or decision";
+    mode.type === "act"
+      ? `What to do with ${targetLabel(mode.target)}`
+      : mode.type === "note"
+        ? `Note for the agent in ${where}${about}`
+        : mode.type === "queue"
+          ? `Line up for the agent in ${where}${about}`
+          : mode.type === "answer"
+            ? `Answer: ${mode.decision.question}`
+            : "Find a project, plan, item or decision";
+  const barTitle =
+    mode.type === "act"
+      ? targetLabel(mode.target)
+      : mode.type === "note"
+        ? `Tell the agent in ${where}${about}`
+        : mode.type === "queue"
+          ? `Line up for the agent in ${where}${about}`
+          : mode.type === "answer"
+            ? `Answer: ${mode.decision.question} (${mode.decision.code})`
+            : "";
+  const barDetail = mode.type === "act" && mode.target.item ? `in ${where}` : undefined;
+  // The bar wears the colours of the project the words go to, so a slip shows before sending:
+  // its own theme, or else the global one, never those of the page being looked at.
+  const barTheme = target ? (overview.data?.projects.find((p) => p.handle === target.handle)?.theme ?? prefs?.palette ?? "sunny") : undefined;
 
   // With nothing typed the list is shown in its sections; once something is typed it is one ranked list.
   const sections = useMemo(() => {
@@ -374,36 +557,53 @@ function PaletteBody({
     return order.map((g) => ({ group: g, items: entries.filter((e) => e.group === g) })).filter((s) => s.items.length > 0);
   }, [mode.type, typed, entries]);
   const hereName = detail.data?.project.name ?? overview.data?.projects.find((p) => p.handle === here)?.name;
+  const saidList = (mode.type === "note" || mode.type === "queue") && !typed && entries.length > 0;
 
   return (
     <Command
       filter={false}
       loop
       query={q}
-      onQueryChange={(next) => setQ(next)}
-      pages={mode.type === "list" ? [] : [mode.type]}
-      onPagesChange={(pages) => {
-        if (pages.length === 0) back();
+      onQueryChange={(next, details) => {
+        // Going back, the step's own text comes from popTo; the widget's would empty it.
+        if (popping.current && (details.reason === "back" || details.reason === "escape-key")) return;
+        setQ(next);
       }}
-      onAction={(value) => {
+      onValueChange={(value) => setHighlight(value)}
+      pages={stack.map((m) => m.type)}
+      onPagesChange={(pages) => {
+        if (pages.length < stack.length) {
+          // The widget sets its text in the same go, right after this; only that is ignored.
+          popping.current = true;
+          queueMicrotask(() => (popping.current = false));
+          popTo(pages.length);
+        }
+      }}
+      onAction={(value, details) => {
         const entry = entries.find((e) => e.key === value);
-        if (entry) return run(entry);
+        if (!entry) return;
+        const clicked = details.event?.target;
+        if (entry.target && clicked instanceof Element && clicked.closest("[data-palette-act]")) {
+          push({ type: "act", target: entry.target });
+          return;
+        }
+        return run(entry);
       }}
     >
       {mode.type !== "list" && (
         <div
           data-testid="palette-mode"
-          className="flex items-center gap-2 border-b-2 border-dashed border-line bg-accent-soft px-4 py-1.5 text-xs"
+          data-handle={target?.handle}
+          style={target ? themeScope(barTheme) : undefined}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b-2 border-dashed border-line bg-accent-soft px-4 py-1.5 text-xs text-fg"
         >
-          <span className="font-display font-semibold">
-            {mode.type === "note" ? `Tell the agent in ${mode.name}` : `Answer ${mode.decision.code}`}
-          </span>
-          {mode.type === "answer" && <span className="min-w-0 truncate text-muted">{mode.decision.question}</span>}
+          <span className="min-w-0 font-display font-semibold break-words">{barTitle}</span>
+          {barDetail && <span className="min-w-0 truncate text-muted">{barDetail}</span>}
           <button
             type="button"
             data-testid="palette-back"
-            onClick={back}
-            className="ml-auto shrink-0 rounded-full border-[1.5px] border-ink bg-panel px-2 font-display font-semibold max-md:min-h-9"
+            onClick={() => popTo(stack.length - 1)}
+            className="ml-auto shrink-0 rounded-full border-[1.5px] border-ink bg-panel px-2 font-display font-semibold max-md:min-h-11 max-md:px-3"
           >
             Back
           </button>
@@ -413,6 +613,7 @@ function PaletteBody({
         aria-label={inputLabel}
         placeholder={placeholder}
         data-testid="palette-input"
+        onKeyDown={onInputKeyDown}
         className="w-full border-b-2 border-ink bg-transparent px-4 py-3 text-[15px] text-fg outline-none placeholder:text-faint"
       />
       {entries.length === 0 && (
@@ -425,23 +626,43 @@ function PaletteBody({
         data-testid="palette-results"
         className="max-h-[min(56vh,28rem)] overflow-y-auto p-1.5"
       >
-        {sections
-          ? sections.map((s) => (
-              <CommandGroup key={s.group} data-testid={`palette-group-${s.group}`}>
-                <CommandGroupLabel className="px-2 pt-2 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
-                  {s.group === "here" && hereName ? hereName : GROUP_LABEL[s.group]}
-                </CommandGroupLabel>
-                {s.items.map((e) => (
-                  <Item key={e.key} e={e} bare={s.group === "here"} />
-                ))}
-              </CommandGroup>
-            ))
-          : entries.map((e) => <Item key={e.key} e={e} />)}
+        {sections ? (
+          sections.map((s) => (
+            <CommandGroup key={s.group} data-testid={`palette-group-${s.group}`}>
+              <CommandGroupLabel className="px-2 pt-2 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+                {s.group === "here" && hereName ? hereName : GROUP_LABEL[s.group]}
+              </CommandGroupLabel>
+              {s.items.map((e) => (
+                <Item key={e.key} e={e} bare={s.group === "here"} />
+              ))}
+            </CommandGroup>
+          ))
+        ) : saidList ? (
+          <CommandGroup data-testid="palette-said">
+            <CommandGroupLabel className="px-2 pt-2 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+              You said before · Enter puts it in the field
+            </CommandGroupLabel>
+            {entries.map((e) => (
+              <Item key={e.key} e={e} />
+            ))}
+          </CommandGroup>
+        ) : (
+          entries.map((e) => <Item key={e.key} e={e} />)
+        )}
       </CommandList>
       <div className="flex flex-wrap items-center gap-x-3 border-t-2 border-dashed border-line px-4 py-1.5 text-[11px] text-muted">
         <span>↑↓ move</span>
         <span>↵ choose</span>
-        {mode.type === "list" ? <span>&gt; actions only</span> : <span>⌫ back</span>}
+        {mode.type === "list" ? (
+          <>
+            <span data-testid="palette-tab-hint" className="max-md:hidden">
+              ⇥ act on it
+            </span>
+            <span>&gt; actions only</span>
+          </>
+        ) : (
+          <span>⌫ back</span>
+        )}
         <span>esc {mode.type === "list" ? "close" : "back"}</span>
         {waiting && entries.length > 0 && <span className="ml-auto">Searching…</span>}
       </div>

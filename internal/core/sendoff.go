@@ -21,11 +21,13 @@ const (
 	maxSaidBefore = 6
 	// maxSaidBeforeLen leaves out long notes: they are about one thing, not worth repeating.
 	maxSaidBeforeLen = 500
-	// saidBeforeScan is how many of the latest instructions are looked at.
-	saidBeforeScan = 1000
 	// maxSendoffProjects is how many projects one send-off can reach.
 	maxSendoffProjects = 100
 )
+
+// saidBeforeScan is how many of the latest instructions are looked at, everywhere and, when a
+// project is asked about, in that project too. A variable so tests can make it small.
+var saidBeforeScan = 1000
 
 // outlookOrder is the order rows are shown in: what stops an agent first.
 var outlookOrder = map[gen.SendoffOutlook]int{
@@ -55,7 +57,7 @@ func (s *Service) GetSendoff(ctx context.Context) (gen.Sendoff, error) {
 		}
 		return a.Since != nil && (b.Since == nil || a.Since.Before(*b.Since)) // longest first
 	})
-	out.SaidBefore, err = s.saidBefore(ctx, s.db)
+	out.SaidBefore, err = s.saidBefore(ctx, s.db, "")
 	return out, err
 }
 
@@ -329,27 +331,71 @@ func (s *Service) sendOffTx(ctx context.Context, t *txn, body string, refs []str
 		Data:    map[string]any{"projects": handles}})
 }
 
-// saidBefore is the human's own earlier instructions (their notes and what they lined up),
-// the same words counted once however they were spaced or capitalised, most used first.
-func (s *Service) saidBefore(ctx context.Context, db q) ([]gen.SaidBefore, error) {
-	rows, err := db.QueryContext(ctx, `SELECT body, project_id, created_at FROM (
-		SELECT body, project_id, created_at FROM messages WHERE kind = ?
-		UNION ALL SELECT body, project_id, created_at FROM queue_entries
-	) ORDER BY created_at DESC LIMIT ?`, kindNote, saidBeforeScan)
+// SaidBefore is the human's own earlier instructions, to use again. With a project (id or
+// handle), those said there come first and say how often.
+func (s *Service) SaidBefore(ctx context.Context, projectRef string) ([]gen.SaidBefore, error) {
+	if projectRef == "" {
+		return s.saidBefore(ctx, s.db, "")
+	}
+	p, err := s.projectByRef(ctx, s.db, projectRef)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return s.saidBefore(ctx, s.db, p.ID)
+}
+
+// saidBefore is the human's own earlier instructions (their notes and what they lined up),
+// the same words counted once however they were spaced or capitalised, most used first. With
+// projectID, those said in that project come first, most often there first, and every entry
+// says how often it was said there; the cut to six comes after, so they are not lost to a top
+// six of everything.
+func (s *Service) saidBefore(ctx context.Context, db q, projectID string) ([]gen.SaidBefore, error) {
+	// The latest everywhere, and with a project its own latest too: a project worked on less
+	// than others would otherwise have nothing of its own in the window.
+	const instructions = `SELECT src, id, body, project_id, created_at FROM (
+		SELECT 'note' AS src, id, body, project_id, created_at FROM messages WHERE kind = ?
+		UNION ALL SELECT 'next', id, body, project_id, created_at FROM queue_entries
+	)`
+	type row struct{ key, body, projectID, created string }
+	var found []row
+	read := func(where string, args ...any) error {
+		rows, err := db.QueryContext(ctx, instructions+where+` ORDER BY created_at DESC LIMIT ?`, append(append([]any{kindNote}, args...), saidBeforeScan)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var src, id string
+			var r row
+			if err := rows.Scan(&src, &id, &r.body, &r.projectID, &r.created); err != nil {
+				return err
+			}
+			r.key = src + ":" + id
+			found = append(found, r)
+		}
+		return rows.Err()
+	}
+	if err := read(""); err != nil {
+		return nil, err
+	}
+	if projectID != "" {
+		if err := read(` WHERE project_id = ?`, projectID); err != nil {
+			return nil, err
+		}
+	}
 	type tally struct {
 		said     gen.SaidBefore
 		projects map[string]bool
+		here     int
 	}
 	byWords := map[string]*tally{}
-	for rows.Next() {
-		var body, projectID, created string
-		if err := rows.Scan(&body, &projectID, &created); err != nil {
-			return nil, err
+	seen := map[string]bool{}
+	for _, r := range found {
+		if seen[r.key] {
+			continue
 		}
+		seen[r.key] = true
+		body, created := r.body, r.created
 		body = strings.TrimSpace(body)
 		if body == "" || len(body) > maxSaidBeforeLen {
 			continue
@@ -364,17 +410,23 @@ func (s *Service) saidBefore(ctx context.Context, db q) ([]gen.SaidBefore, error
 			tl.said.Body, tl.said.LastAt = body, at
 		}
 		tl.said.Times++
-		tl.projects[projectID] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		tl.projects[r.projectID] = true
+		if projectID != "" && r.projectID == projectID {
+			tl.here++
+		}
 	}
 	out := make([]gen.SaidBefore, 0, len(byWords))
 	for _, tl := range byWords {
 		tl.said.Projects = len(tl.projects)
+		if projectID != "" {
+			tl.said.Here = ptr(tl.here)
+		}
 		out = append(out, tl.said)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if hi, hj := deref(out[i].Here, 0), deref(out[j].Here, 0); hi != hj {
+			return hi > hj
+		}
 		if out[i].Times != out[j].Times {
 			return out[i].Times > out[j].Times
 		}

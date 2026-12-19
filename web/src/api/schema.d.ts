@@ -387,6 +387,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/said-before": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The human's own earlier instructions, to use again (human only)
+         * @description Up to six of the human's notes and Up next entries, the same words counted once however they were spaced or capitalised, most used first. With project, those said there come first and say how often. Answers and anything an agent wrote are never in it.
+         */
+        get: operations["getSaidBefore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -1376,6 +1396,8 @@ export interface components {
             times: number;
             /** @description In how many projects */
             projects: number;
+            /** @description How often in the project asked about; only when one was named */
+            here?: number;
             /** Format: date-time */
             last_at: string;
         };
@@ -2113,6 +2135,16 @@ export interface components {
             project_name: string;
             /** @description Path in the web UI */
             url: string;
+            /** @description For a plan or an item: the code of its plan, such as PL1, also when the address leaves it out */
+            plan_code?: string | null;
+            /** @description For an item: its path in the plan, such as M20/P8 */
+            item_path?: string | null;
+            /** @description For an item, the modules and phases it sits in, nearest first */
+            parents?: components["schemas"]["ItemName"][];
+        };
+        ItemName: {
+            ref: string;
+            title: string;
         };
         ResolveResult: {
             matches: components["schemas"]["ResolveMatch"][];
@@ -2702,6 +2734,31 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getSaidBefore: {
+        parameters: {
+            query?: {
+                /** @description A project, by id or handle, whose instructions come first */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaidBefore"][];
+                };
+            };
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };

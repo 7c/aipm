@@ -1,4 +1,5 @@
-import type { Decision, Project, ProjectDetail } from "../api/client";
+import type { Decision, Project, ProjectDetail, Schemas, Session } from "../api/client";
+import { referenceText, visibleOnly } from "./items";
 import type { NotifyState, ThemeChoice } from "./prefs";
 import { nudgePrompt } from "./projects";
 import { agentLabel } from "./status";
@@ -13,7 +14,8 @@ export type CommandRun =
   | { type: "palette"; scope: "project"; handle: string; value: string }
   | { type: "alerts" }
   | { type: "copy"; text: string; done: string }
-  | { type: "note"; handle: string; name: string }
+  | { type: "note"; target: ActTarget }
+  | { type: "queue"; target: ActTarget }
   | { type: "answer"; decision: Decision }
   | { type: "archive"; handle: string; name: string }
   | { type: "wake"; sessionId: string };
@@ -32,7 +34,71 @@ export interface PaletteCommand {
   keywords?: string;
   /** Offered only once something is typed: too many to list up front. */
   quiet?: boolean;
+  /** What Tab in the palette acts on: a project the entry stands for. */
+  target?: ActTarget;
   run: CommandRun;
+}
+
+/**
+ * Something the palette can act on from anywhere: a project, or a module or phase of one of its
+ * plans. An item's ref is the last part of its path; parents are nearest first.
+ */
+export interface ActTarget {
+  handle: string;
+  name: string;
+  url: string;
+  item?: { path: string; plan: string; title: string; parents: Schemas["ItemName"][] };
+}
+
+/** What a target is called in the palette, title first: "Retry logic (P8) of Billing webhooks (M20)", or "shop (0x995)". */
+export function targetLabel(t: ActTarget): string {
+  if (!t.item) return visibleOnly(`${t.name} (${t.handle})`);
+  return visibleOnly([{ title: t.item.title, ref: refOf(t.item.path) }, ...t.item.parents].map((n) => `${n.title} (${n.ref})`).join(" of "));
+}
+
+const refOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/**
+ * What can be done to a target without going there, in the order offered. sessions are the
+ * project's, for waking one that ended.
+ */
+export function actionsFor(t: ActTarget, sessions: Session[] = []): PaletteCommand[] {
+  const act = (key: string, title: string, keywords: string, run: CommandRun): PaletteCommand => ({
+    key: `act:${key}`,
+    group: "action",
+    kind: "do",
+    title,
+    keywords,
+    run,
+  });
+  const tell = "note message write send say instruct";
+  const later = "up next queue later when done finished";
+  if (t.item) {
+    const { item } = t;
+    return [
+      act("note", "Tell the agent about it", tell, { type: "note", target: t }),
+      act("queue", "Line it up for when the agent finishes", later, { type: "queue", target: t }),
+      act("copy", "Copy a reference for the chat", "clipboard paste chat reference", {
+        type: "copy",
+        text: referenceText([{ title: item.title, ref: refOf(item.path) }, ...item.parents], t.handle, item.plan, item.path),
+        done: "Paste it into the chat with the agent.",
+      }),
+      act("open", "Open on the roadmap", "go show roadmap", { type: "go", url: t.url }),
+    ];
+  }
+  return [
+    act("note", "Tell the agent…", tell, { type: "note", target: t }),
+    act("queue", "Line it up for when the agent finishes", later, { type: "queue", target: t }),
+    ...sessions
+      .filter((s) => s.resumable)
+      .map((s) => act(`wake:${s.id}`, `Wake the ended ${agentLabel(s.agent)} session`, "resume restart headless continue", { type: "wake", sessionId: s.id })),
+    act("copy", "Copy a prompt for the agent", "clipboard nudge paste check inbox", {
+      type: "copy",
+      text: nudgePrompt(t.handle),
+      done: "Prompt copied. Paste it into the agent's session.",
+    }),
+    act("open", "Open", "go show switch", { type: "go", url: t.url }),
+  ];
 }
 
 export interface CommandContext {
@@ -137,13 +203,21 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         );
       }
     }
+    const target: ActTarget = { handle, name, url: base };
     out.push(
       here({
         key: "do:note",
         kind: "action",
         title: "Tell the agent…",
         keywords: "note message write send say instruct",
-        run: { type: "note", handle, name },
+        run: { type: "note", target },
+      }),
+      here({
+        key: "do:queue",
+        kind: "action",
+        title: "Line it up for when the agent finishes…",
+        keywords: "up next queue later when done finished",
+        run: { type: "queue", target },
       }),
       here({
         key: "do:copy",
@@ -215,6 +289,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       context: p.stacks.length > 0 ? `${p.location} · ${p.stacks.join(", ")}` : p.location,
       status: p.now ?? null,
       keywords: `switch open ${p.stacks.join(" ")}`,
+      target: { handle: p.handle, name: p.name, url: `/p/${p.handle}` },
       run: { type: "go", url: `/p/${p.handle}` },
     });
   }
@@ -286,8 +361,8 @@ const DOES_SOMETHING = new Set(["action"]);
 
 /**
  * Narrows the entries to what was typed. Every word must appear somewhere in the entry;
- * entries whose title starts with the first word come first. A leading ">" keeps only
- * things to do.
+ * entries whose title holds every word come first, and among them those whose title starts
+ * with the first word. A leading ">" keeps only things to do.
  */
 export function filterCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
   let q = query.trim().toLowerCase();
@@ -304,7 +379,13 @@ export function filterCommands(commands: PaletteCommand[], query: string): Palet
     return words.every((w) => hay.includes(w));
   });
   const first = words[0]!;
-  const rank = (c: PaletteCommand) => (c.title.toLowerCase().startsWith(first) ? 0 : c.title.toLowerCase().includes(first) ? 1 : 2);
+  // A title that holds every typed word comes before one that only shares the first: "act 2"
+  // means the project Act 2, not Act 1 whose location happens to hold a 2.
+  const rank = (c: PaletteCommand) => {
+    const title = c.title.toLowerCase();
+    const all = words.every((w) => title.includes(w)) ? 0 : 3;
+    return all + (title.startsWith(first) ? 0 : title.includes(first) ? 1 : 2);
+  };
   return hits
     .map((c, i) => ({ c, i }))
     .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)

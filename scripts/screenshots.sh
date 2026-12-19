@@ -295,6 +295,14 @@ shot quick-actions
 ab fill '[data-testid="palette-input"]' "webhook" >/dev/null 2>&1
 settle "document.querySelector('[data-testid=palette-result] [data-title]') !== null"
 shot quick-actions-search
+# Tab on a phase that was found: what can be done to it, without going there.
+ab fill '[data-testid="palette-input"]' "M3 P2" >/dev/null 2>&1
+settle "document.querySelector('[data-testid=palette-result]')?.dataset.actions === 'true'"
+ab press Tab >/dev/null 2>&1
+settle "document.querySelector('[data-testid=palette]')?.dataset.mode === 'act'"
+shot quick-actions-act
+ab press Escape >/dev/null 2>&1
+ab press Escape >/dev/null 2>&1
 ab press Escape >/dev/null 2>&1
 
 # Send-off: tick the agents that would stop for lack of work and pick an earlier instruction.
@@ -381,7 +389,7 @@ settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySel
 shot pairing
 
 section "Result"
-want=28
+want=29
 if [ "$shots" -eq "$want" ]; then
   echo "  ${G}$shots screenshots written to $OUT${N}"
 else

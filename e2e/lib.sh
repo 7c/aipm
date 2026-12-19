@@ -145,6 +145,18 @@ no_secrets() {
   if [ "$lines" -gt 0 ] && [ "$hits" = 0 ]; then ok "$name"; else ko "$name" "$hits of $lines lines match"; fi
 }
 
+# open_palette <check name>: opens the Cmd+K palette from whichever of its buttons is on screen.
+open_palette() {
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.getClientRects().length > 0)?.click(); true" >/dev/null
+  eventually "$1" "$(q palette-input) !== null" 5
+}
+# pick <text> <title>: types into the palette, waits for the first result to hold the title, chooses it.
+pick() {
+  ab fill '[data-testid="palette-input"]' "$1" >/dev/null 2>&1 || ko "type $1 into the palette"
+  eventually "the palette offers: $2" "document.querySelector('[data-testid=palette-result] [data-title]')?.textContent.includes('$2') === true" 6
+  ab press Enter >/dev/null 2>&1
+}
+
 # machine <dir> <aipm arguments>: the aipm command as on another machine: a home folder, data
 # directory and project folder of its own under <dir>, and nothing of this machine's set-up.
 machine() {

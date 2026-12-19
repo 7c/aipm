@@ -43,6 +43,8 @@ Everything has an address you can type into the search box (Cmd+K) or give to `a
 
 To name a module or phase in the chat, copy its reference with the small button on its row of the roadmap: "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8". You read the titles; the agent looks up the address at the end.
 
+The other way round works too: paste a reference, or type an agent's shorthand, into the search box (Cmd+K), and press **Tab** on what it finds (on a phone, the › at the end of the row). Without going there, you can tell its agent about exactly that item, line something up for when the agent finishes, copy its reference, or open it; on a project, also wake an ended session or copy the prompt. When you write, your own earlier instructions are offered, those you gave that project first; Enter puts one in the field and sends nothing yet.
+
 ## Statuses
 
 | Module or phase | Means |

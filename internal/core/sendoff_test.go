@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -356,5 +357,112 @@ func TestYouSaidBeforeShowsOnlyTheHumansOwnInstructions(t *testing.T) {
 	}
 	if !said[0].LastAt.After(said[1].LastAt) {
 		t.Errorf("last_at is when it was last used: %v %v", said[0].LastAt, said[1].LastAt)
+	}
+}
+
+// Asked about one project, the human's earlier instructions said there come first, with how
+// often; the rest follow as on the send-off page. Six at most, and never what was not theirs.
+func TestYouSaidBeforeInThisProjectComesFirst(t *testing.T) {
+	s, clock := newTestService(t)
+	shop := sendoffProject(t, s, "shop", true)
+	blog := sendoffProject(t, s, "blog", true)
+	agentHook(t, s, "s-shop", "UserPromptSubmit", "/opt/shop") // working: what is lined up stays lined up
+	note := func(handle, body string) {
+		t.Helper()
+		clock.advance(time.Minute)
+		if _, err := s.CreateNote(ctx, handle, gen.NoteCreate{Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The blog's chores are used most, so the shop's would not make a top six of everything.
+	for i := 0; i < 3; i++ {
+		note(blog.Handle, "Run the linter")
+		for c := 0; c < 6; c++ {
+			note(blog.Handle, fmt.Sprintf("Blog chore %d", c))
+		}
+	}
+	note(blog.Handle, "Update the docs")
+	note(blog.Handle, "Update the docs")
+	note(shop.Handle, "Check the checkout page")
+	note(shop.Handle, "update the  docs")
+	clock.advance(time.Minute)
+	lineUp(t, s, shop.Handle, "Check the checkout page")
+	note(shop.Handle, strings.Repeat("A very long note. ", 40))
+	d, err := s.AskDecision(ctx, shop.Handle, gen.DecisionCreate{Question: "Which database?", AllowText: ptr(true)}, "claude:s-shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerDecision(ctx, d.Id, gen.DecisionAnswer{Text: ptr("Use Postgres")}); err != nil {
+		t.Fatal(err)
+	}
+
+	said, err := s.SaidBefore(ctx, shop.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 6 {
+		t.Fatalf("up to six: %+v", said)
+	}
+	here := func(sb gen.SaidBefore) int { return deref(sb.Here, -1) }
+	if said[0].Body != "Check the checkout page" || said[0].Times != 2 || here(said[0]) != 2 {
+		t.Errorf("what was said most in this project comes first: %+v", said[0])
+	}
+	if said[1].Body != "update the  docs" || said[1].Times != 3 || here(said[1]) != 1 || said[1].Projects != 2 {
+		t.Errorf("then what was said there less often, counted everywhere: %+v", said[1])
+	}
+	for _, sb := range said[2:] {
+		if here(sb) != 0 || sb.Times != 3 {
+			t.Errorf("the rest were said elsewhere, most used first: %+v", sb)
+		}
+	}
+	for _, sb := range said {
+		if strings.Contains(sb.Body, "Postgres") || strings.Contains(sb.Body, "very long") {
+			t.Errorf("%q should not be offered", sb.Body)
+		}
+	}
+	// By id too; without a project it is the send-off's list, which says nothing of "here".
+	if byID, err := s.SaidBefore(ctx, shop.Id); err != nil || len(byID) != 6 || byID[0].Body != said[0].Body {
+		t.Errorf("by id: %+v %v", byID, err)
+	}
+	all, err := s.SaidBefore(ctx, "")
+	if err != nil || len(all) != 6 || all[0].Here != nil {
+		t.Errorf("without a project: %+v %v", all, err)
+	}
+	for _, sb := range getSendoff(t, s).SaidBefore {
+		if sb.Here != nil || sb.Body == "Check the checkout page" {
+			t.Errorf("the send-off's list is as before: %+v", sb)
+		}
+	}
+	if _, err := s.SaidBefore(ctx, "0xfff"); !isNotFound(err) {
+		t.Errorf("a project that is not there: %v", err)
+	}
+}
+
+// A project worked on less than the others still finds its own earlier instructions, though
+// they are older than everything the scan of the latest ones reaches.
+func TestYouSaidBeforeInAQuietProjectIsFoundToo(t *testing.T) {
+	s, clock := newTestService(t)
+	shop := sendoffProject(t, s, "shop", true)
+	blog := sendoffProject(t, s, "blog", true)
+	old := saidBeforeScan
+	saidBeforeScan = 5
+	t.Cleanup(func() { saidBeforeScan = old })
+	note := func(handle, body string) {
+		t.Helper()
+		clock.advance(time.Minute)
+		if _, err := s.CreateNote(ctx, handle, gen.NoteCreate{Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note(shop.Handle, "Check the checkout page")
+	for i := 0; i < 8; i++ {
+		note(blog.Handle, fmt.Sprintf("Blog chore %d", i))
+	}
+	said, err := s.SaidBefore(ctx, shop.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(said) == 0 || said[0].Body != "Check the checkout page" || deref(said[0].Here, 0) != 1 || said[0].Times != 1 {
+		t.Fatalf("the shop's own instruction comes first, counted once: %+v", said)
 	}
 }

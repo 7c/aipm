@@ -21,6 +21,8 @@ export const keys = {
   catchup: ["catchup"] as const,
   rounds: ["rounds"] as const,
   sendoff: ["sendoff"] as const,
+  saidBeforeAll: ["said-before"] as const,
+  saidBefore: (handle: string) => ["said-before", handle] as const,
   decisionAll: ["decision"] as const,
   decision: (id: string) => ["decision", id] as const,
 };
@@ -297,6 +299,7 @@ function useRefreshAll() {
     void qc.invalidateQueries({ queryKey: keys.rounds });
     void qc.invalidateQueries({ queryKey: keys.decisionAll });
     void qc.invalidateQueries({ queryKey: keys.sendoff });
+    void qc.invalidateQueries({ queryKey: keys.saidBeforeAll });
   };
 }
 
@@ -393,6 +396,17 @@ export function useSendoff() {
     queryKey: keys.sendoff,
     queryFn: () => unwrap(api.GET("/api/v1/sendoff")),
     refetchInterval: FALLBACK_POLL,
+    retry: false,
+  });
+}
+
+/** The human's own earlier instructions, those said in this project first (human only). */
+export function useSaidBefore(handle: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.saidBefore(handle),
+    queryFn: () => unwrap(api.GET("/api/v1/said-before", { params: { query: { project: handle } } })),
+    enabled: enabled && handle !== "",
+    staleTime: 30_000,
     retry: false,
   });
 }

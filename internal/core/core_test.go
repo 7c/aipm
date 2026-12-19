@@ -838,6 +838,64 @@ func TestACopiedReferenceIsReadLetterForLetter(t *testing.T) {
 	}
 }
 
+// A match says where its item is, so the palette can act on it without reading addresses: the
+// code of its plan (also when the address leaves it out), its path, and the modules and phases
+// it sits in, nearest first.
+func TestResolveGivesThePlanPathAndParentsOfAnItem(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	h := p.Handle
+	if _, err := s.CreatePlan(ctx, h, gen.PlanCreate{Title: "Stripe migration", Items: &[]gen.ItemInput{
+		{Ref: "M20", Title: "Billing webhooks", Children: &[]gen.ItemInput{{Ref: "P8", Title: "Retry logic"}}},
+		{Ref: "M6", Title: "Webhook handlers", Children: &[]gen.ItemInput{
+			{Ref: "P2", Title: "Retry the handlers", Children: &[]gen.ItemInput{{Ref: "S1", Title: "Write the test"}}},
+		}},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	first := func(q string) gen.ResolveMatch {
+		t.Helper()
+		res, err := s.Resolve(ctx, q, "")
+		if err != nil || len(res.Matches) == 0 {
+			t.Fatalf("resolve(%q): %+v %v", q, res, err)
+		}
+		return res.Matches[0]
+	}
+	names := func(m gen.ResolveMatch) string {
+		if m.Parents == nil {
+			return "<none>"
+		}
+		var out []string
+		for _, n := range *m.Parents {
+			out = append(out, n.Title+" ("+n.Ref+")")
+		}
+		return strings.Join(out, " < ")
+	}
+	m := first("M20 P8")
+	if deref(m.PlanCode, "") != "PL1" || deref(m.ItemPath, "") != "M20/P8" || names(m) != "Billing webhooks (M20)" {
+		t.Errorf("a phase: %s %s %s", deref(m.PlanCode, ""), deref(m.ItemPath, ""), names(m))
+	}
+	if m = first(h + "/M20"); deref(m.ItemPath, "") != "M20" || m.Parents == nil || len(*m.Parents) != 0 {
+		t.Errorf("a module sits in nothing: %s %s", deref(m.ItemPath, ""), names(m))
+	}
+	if m = first(h + "/M6/P2/S1"); names(m) != "Retry the handlers (P2) < Webhook handlers (M6)" {
+		t.Errorf("a step, nearest parent first: %s", names(m))
+	}
+	if m = first("PL1"); m.Kind != gen.ResolveMatchKindPlan || deref(m.PlanCode, "") != "PL1" || m.ItemPath != nil {
+		t.Errorf("a plan: %+v", m)
+	}
+	// Another plan becomes the current one: a reference to the first still says which plan.
+	if _, err := s.CreatePlan(ctx, h, gen.PlanCreate{Title: "Shop launch", Items: &[]gen.ItemInput{{Ref: "M20", Title: "Payments", Status: ptr(gen.ItemStatus("in_progress"))}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if m = first("Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8"); deref(m.PlanCode, "") != "PL1" || deref(m.ItemPath, "") != "M20/P8" {
+		t.Errorf("a reference to a plan that is not the current one: %+v", m)
+	}
+	if m = first("M20"); deref(m.PlanCode, "") != "PL2" || m.Address != h+"/M20" {
+		t.Errorf("the current plan's item has its plan too, though the address leaves it out: %+v", m)
+	}
+}
+
 func TestEventsAreLoggedAndPublished(t *testing.T) {
 	s, _ := newTestService(t)
 	ch, cancel := s.Bus().Subscribe()

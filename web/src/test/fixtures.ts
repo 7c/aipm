@@ -192,6 +192,9 @@ export function makeMatch(over: Partial<ResolveMatch> = {}): ResolveMatch {
     project_handle: "0x995",
     project_name: "payments-api",
     url: "/p/0x995?plan=PL1&item=M20/P8",
+    plan_code: "PL1",
+    item_path: "M20/P8",
+    parents: [{ ref: "M20", title: "Billing webhooks" }],
     ...over,
   };
 }

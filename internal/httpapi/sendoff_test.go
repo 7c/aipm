@@ -40,3 +40,29 @@ func TestOnlyTheHumanSendsOff(t *testing.T) {
 		t.Fatalf("the instruction is offered again: %v", said)
 	}
 }
+
+// What the human said before is theirs: the palette offers it again to them, not to agents.
+func TestOnlyTheHumanReadsWhatTheySaidBefore(t *testing.T) {
+	e := newEnv(t)
+	var reg obj
+	if code := e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &reg, session("claude:s1")); code != 200 {
+		t.Fatalf("register: %d", code)
+	}
+	handle := reg["project"].(obj)["handle"].(string)
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/notes", obj{"body": "Run the tests first"}, nil, asHuman); code != 201 {
+		t.Fatalf("a note: %d", code)
+	}
+	if code := e.do("GET", "/api/v1/said-before?project="+handle, nil, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent must not read it, got %d", code)
+	}
+	var said []obj
+	if code := e.do("GET", "/api/v1/said-before?project="+handle, nil, &said, asHuman); code != 200 {
+		t.Fatalf("the human reads it: %d", code)
+	}
+	if len(said) != 1 || said[0]["body"] != "Run the tests first" || said[0]["here"] != 1.0 {
+		t.Fatalf("their note, said here once: %v", said)
+	}
+	if code := e.do("GET", "/api/v1/said-before?project=0xfff", nil, nil, asHuman); code != 404 {
+		t.Fatalf("a project that is not there, got %d", code)
+	}
+}
