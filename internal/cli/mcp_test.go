@@ -223,6 +223,11 @@ func TestMCPToolsCoverTheAgentWorkflow(t *testing.T) {
 	if text, isErr = call(t, cs, "resolve", map[string]any{"query": "P1 of M1"}); isErr || !strings.Contains(text, "Add customer table") {
 		t.Fatalf("resolve: %v %q", isErr, text)
 	}
+	// What the human copies from a row of the roadmap and pastes into the chat.
+	pasted := "Add customer table (P1) of Schema changes (M1), AIPM " + handle + "/PL1/M1/P1"
+	if text, isErr = call(t, cs, "resolve", map[string]any{"query": pasted}); isErr || !strings.HasPrefix(strings.TrimSpace(text), handle+"/M1/P1  Add customer table") {
+		t.Fatalf("resolve a pasted reference: %v %q", isErr, text)
+	}
 
 	// Revising a plan keeps its code and updates the tree.
 	text, isErr = call(t, cs, "plan_submit", map[string]any{"revise": "PL1", "title": "Stripe migration",

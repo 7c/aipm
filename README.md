@@ -34,7 +34,7 @@ The pictures show a demo with four made-up projects. They are taken from the rea
 
 ![Send-off: what each agent does once you leave, with two ticked for one instruction](assets/screenshots/sendoff.png)
 
-**Roadmap.** The agent's plan as modules and phases, always by title with the agent's short code beside it. You see what is in progress now, how long each part took, and questions shown on the item they hold up.
+**Roadmap.** The agent's plan as modules and phases, always by title with the agent's short code beside it. You see what is in progress now, how long each part took, and questions shown on the item they hold up. A small button on each row copies a reference to it, to name it in the chat: "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8". The agent's `resolve` tool finds the item by the address at the end, also in a plan that is not the current one.
 
 ![Roadmap of one project with a question on the phase it blocks](assets/screenshots/roadmap.png)
 

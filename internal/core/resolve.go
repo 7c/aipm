@@ -17,6 +17,9 @@ var (
 	tokenSplit = regexp.MustCompile(`[\s/>.,:;›→]+`)
 	decisionRe = regexp.MustCompile(`^d\d+$`)
 	planRe     = regexp.MustCompile(`^pl\d+$`)
+	// copiedRe is the address at the end of a reference copied from the roadmap: "AIPM 0x995/PL1/M20/P8".
+	// A ref is any short word without spaces or slashes (validateItems).
+	copiedRe = regexp.MustCompile(`(?i)\bAIPM\s+(0x[0-9a-f]{3,4}(?:/[^\s/]+)+)`)
 )
 
 var stopwords = map[string]bool{"of": true, "in": true, "the": true, "and": true, "for": true, "from": true, "to": true,
@@ -35,6 +38,11 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return out, nil
+	}
+	// A reference copied from the roadmap carries the titles too ("Retry logic (P8) of Billing
+	// webhooks (M20), AIPM 0x995/PL1/M20/P8"); its address alone says which item it is.
+	if copied := copiedRe.FindAllStringSubmatch(query, -1); len(copied) == 1 {
+		query = copied[0][1]
 	}
 	var projects []*projectRow
 	handles := handleRe.FindAllString(query, -1)

@@ -9,6 +9,7 @@ import {
   flatten,
   hasLiveWork,
   isHere,
+  itemReference,
   itemUrl,
   pickPlan,
 } from "./items";
@@ -98,5 +99,30 @@ describe("pickPlan", () => {
     const allDone = makeDetail({ project: makeProject({ active_plan: null }), plans: [finished] });
     expect(pickPlan(allDone, null, null)?.code).toBe("PL0");
     expect(pickPlan(makeDetail({ plans: [] }), null, null)).toBeUndefined();
+  });
+});
+
+describe("a reference to name an item in the chat", () => {
+  const step = makeItem({ ref: "S1", path: "M6/P2/S1", depth: 3, title: "Write the test" });
+  const tree = [
+    makeItem({
+      ref: "M6",
+      title: "Webhook handlers",
+      children: [makeItem({ ref: "P2", path: "M6/P2", depth: 2, title: "Retry logic", children: [step] })],
+    }),
+  ];
+
+  it("names the item by title and ref, inside its parents, with the address that finds it", () => {
+    expect(itemReference(tree, tree[0], "0x995", "PL1")).toBe("Webhook handlers (M6), AIPM 0x995/PL1/M6");
+    expect(itemReference(tree, tree[0].children[0], "0x995", "PL1")).toBe(
+      "Retry logic (P2) of Webhook handlers (M6), AIPM 0x995/PL1/M6/P2",
+    );
+    expect(itemReference(tree, step, "0x995", "PL3")).toBe(
+      "Write the test (S1) of Retry logic (P2) of Webhook handlers (M6), AIPM 0x995/PL3/M6/P2/S1",
+    );
+  });
+
+  it("leaves out a parent it cannot find, and keeps the address whole", () => {
+    expect(itemReference([], step, "0x995", "PL1")).toBe("Write the test (S1), AIPM 0x995/PL1/M6/P2/S1");
   });
 });

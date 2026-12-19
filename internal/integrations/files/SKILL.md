@@ -83,6 +83,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 
 - Give every module and phase a short ref (`M3`, `P2`) and a real title ("Billing webhooks"). A title that is only a code is rejected.
 - When you write to the human, say the title first with the ref beside it: "Billing webhooks (M20), phase Retry logic (P8)". Never write "P8-9 of M20" on its own.
+- The human may paste a reference copied from the board, such as "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8": it names that phase, in plan PL1 of project 0x995, also when that is not the current plan. `resolve` (`aipm resolve`) finds it with its status.
 - Notes are one line and say what a human needs: what was done, what is blocking, what comes next.
 
 ## Asking for a decision

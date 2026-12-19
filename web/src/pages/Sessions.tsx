@@ -6,30 +6,12 @@ import { DeliveryTrail } from "../components/DeliveryTrail";
 import { UpNextPanel } from "../components/UpNextPanel";
 import { confirmWake, Fold, toast } from "../components/kit";
 import { Button, Code, Empty, formatTitled, Panel, Pill, Ref, SectionTitle, Titled } from "../components/ui";
+import { copyToClipboard } from "../lib/clipboard";
 import { flatten } from "../lib/items";
 import { nudgePrompt } from "../lib/projects";
 import { agentLabel, SESSION_STATE } from "../lib/status";
 import { Ago, fmtDateTime } from "../lib/time";
 import { useProjectContext } from "./ProjectLayout";
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Clipboard access can be refused; fall back to a selection the browser can copy.
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  }
-}
 
 function CopyPrompt({ handle }: { handle: string }) {
   const [copied, setCopied] = useState(false);
@@ -49,7 +31,7 @@ function CopyPrompt({ handle }: { handle: string }) {
         data-copied={copied ? "true" : "false"}
         className="max-sm:w-full"
         onClick={async () => {
-          const ok = await copyText(prompt);
+          const ok = await copyToClipboard(prompt);
           setCopied(ok);
           if (ok) toast.success("Prompt copied");
           else toast.error("Could not copy", { description: "Select the text and copy it by hand." });

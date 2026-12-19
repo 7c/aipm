@@ -1000,6 +1000,68 @@ waiting_flow desktop 1280 900 1
 waiting_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
+# A reference to a module or phase, copied from its row of the roadmap, to name it in the chat.
+copyref_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A reference for the chat, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/copyref$n" name="Copy $n"
+  mkdir -p "$dir/.git"
+  shop() { (cd "$dir" && AIPM_SESSION="claude:e2e-copyref$n" "$BIN" "$@"); }
+  shop project --name "$name" >/dev/null
+  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  shop plan -f - >/dev/null <<JSON
+{"title":"Shop launch ($n)","items":[{"ref":"M1","title":"Payments ($n)","children":[{"ref":"P1","title":"Card form"},{"ref":"P2","title":"Retry logic ($n)"}]},{"ref":"M2","title":"Shipping"}]}
+JSON
+  shop item M1/P2 in_progress -m "Started" >/dev/null
+  # A second plan with the same refs becomes the current one; the reference still names the first.
+  shop plan -f - >/dev/null <<JSON
+{"title":"After the launch ($n)","items":[{"ref":"M1","title":"Feedback ($n)","children":[{"ref":"P2","title":"Survey ($n)"}]}]}
+JSON
+  shop item M1/P2 in_progress -m "Asking" --plan PL2 >/dev/null
+  local reference="Retry logic ($n) (P2) of Payments ($n) (M1), AIPM $handle/PL1/M1/P2"
+  # Paste the way a person does on this machine.
+  local paste=Control+v; [ "$(uname)" = Darwin ] && paste=Meta+v
+  # tap_copy <path>: the copy button of that row, as a finger does: in the middle of the screen, clear
+  # of the bar at the bottom of a phone and of the toast of the copy before.
+  tap_copy() {
+    js "$(q "item-$1").querySelector('[data-testid=copy-ref]').scrollIntoView({ block: 'center' }); true" >/dev/null
+    local why; why=$(ab click "[data-testid=\"item-$1\"] [data-testid=\"copy-ref\"]" 2>&1) || ko "press the copy button of $1" "$(echo "$why" | tail -1)"
+  }
+
+  go "/p/$handle?plan=PL1"
+  eventually "the roadmap of the first plan is open" "$(q item-M1/P2)?.textContent.includes('Retry logic ($n)') === true"
+  eventually "every row has a button that copies a reference to it" "(r => r.length === 4 && r.every(row => row.querySelectorAll('[data-testid=copy-ref]').length === 1))([...$(q roadmap).querySelectorAll('[data-testid^=item-]')])"
+  eventually "the button says what it copies" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.getAttribute('aria-label') === 'Copy a reference to Retry logic ($n) (P2) for the chat'"
+  no_sideways_scroll "a roadmap with copy buttons"
+  [ "$width" -lt 600 ] && eventually "they are comfortable tap targets" "[...document.querySelectorAll('[data-testid=copy-ref]')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 44 && r.width >= 44 })" 3
+
+  tap_copy M1
+  eventually "the module's reference is copied" "$(q item-M1)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true'"
+  eventually "and the module stays open" "$(q item-M1)?.querySelector('[data-testid=row-toggle]')?.getAttribute('aria-expanded') === 'true' && $(q item-M1/P2) !== null"
+  tap_copy M1/P2
+  eventually "the phase's reference is copied, and the toast shows it" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && [...document.querySelectorAll('[data-testid=toast]')].some(t => t.textContent.includes('Reference copied') && t.textContent.includes('$reference'))"
+
+  js "$(q note-toggle).click(); true" >/dev/null
+  eventually "a box to write in opens" "$(q note-text) !== null"
+  ab click '[data-testid="note-text"]' >/dev/null 2>&1 || ko "click into the box"
+  ab press "$paste" >/dev/null 2>&1 || ko "paste"
+  eventually "what is pasted is the reference: titles first, then the address" "$(q note-text)?.value === '$reference'"
+  eventually "it can be sent" "$(q note-send)?.disabled === false" 5
+  js "$(q note-send).click(); true" >/dev/null
+  local out=""; for _ in $(seq 1 30); do out=$(shop inbox 2>&1); case "$out" in *"$handle/PL1/M1/P2"*) break ;; esac; sleep 0.2; done
+  contains "the agent gets it as the human pasted it" "$out" "$reference"
+  out=$(shop resolve "$reference")
+  case "$out" in
+  "$handle/PL1/M1/P2  Retry logic ($n)"*) ok "the agent's lookup finds that phase first, in the plan that is not the current one" ;;
+  *) ko "the agent's lookup finds that phase first, in the plan that is not the current one" "$(echo "$out" | head -3)" ;;
+  esac
+}
+
+copyref_flow desktop 1280 900 1
+copyref_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.
 docs_flow() {
   local label=$1 width=$2 height=$3

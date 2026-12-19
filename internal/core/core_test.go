@@ -675,6 +675,8 @@ func TestResolveAgentShorthand(t *testing.T) {
 	h := p.Handle
 	expect("P8-9 of M20", "", "item:Retry logic@"+h+"/M20/P8", "item:Dead letter queue@"+h+"/M20/P9")
 	expect(h+"/M20/P8", "", "item:Retry logic@"+h+"/M20/P8")
+	expect("P8-9 of "+h+"/M20", "", "item:Retry logic@"+h+"/M20/P8", "item:Dead letter queue@"+h+"/M20/P9")
+	expect(h+"/M20 P9", "", "item:Dead letter queue@"+h+"/M20/P9")
 	expect("m20 p9", "", "item:Dead letter queue@"+h+"/M20/P9")
 	expect("M20", h, "item:Billing webhooks@"+h+"/M20")
 	expect(h, "", "project:shop@"+h)
@@ -688,6 +690,50 @@ func TestResolveAgentShorthand(t *testing.T) {
 	}
 	if got := titles("zzz-nothing", ""); len(got) != 0 {
 		t.Fatalf("nonsense should resolve to nothing: %v", got)
+	}
+}
+
+// The roadmap copies a reference to a module or phase for the human to paste into the chat, such
+// as "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8". An agent that looks it
+// up, the address alone or the whole line, finds that item first, also in a plan that is not the
+// current one and when another plan has an item with the same ref.
+func TestAReferenceCopiedFromTheRoadmapFindsItsItem(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	h := p.Handle
+	plan := gen.PlanCreate{Title: "Stripe migration", Items: &[]gen.ItemInput{
+		{Ref: "M20", Title: "Billing webhooks", Children: &[]gen.ItemInput{
+			{Ref: "P8", Title: "Retry logic"}, {Ref: "P9", Title: "Dead letter queue"},
+		}},
+	}}
+	if _, err := s.CreatePlan(ctx, h, plan, ""); err != nil {
+		t.Fatal(err)
+	}
+	later := gen.PlanCreate{Title: "Shop launch", Items: &[]gen.ItemInput{
+		{Ref: "M20", Title: "Payments", Children: &[]gen.ItemInput{{Ref: "P8", Title: "Card form"}}},
+		{Ref: "Setup", Title: "Accounts and keys", Children: &[]gen.ItemInput{{Ref: "S2b", Title: "Staging key"}}},
+	}}
+	if _, err := s.CreatePlan(ctx, h, later, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ ref, url string }{
+		{"Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8", "plan=PL1&item=M20%2FP8"},
+		{h + "/PL1/M20/P8", "plan=PL1&item=M20%2FP8"},
+		{"Billing webhooks (M20), AIPM " + h + "/PL1/M20", "plan=PL1&item=M20"},
+		{"Card form (P8) of Payments (M20), AIPM " + h + "/PL2/M20/P8", "plan=PL2&item=M20%2FP8"},
+		{"Payments (M20), AIPM " + h + "/PL2/M20", "plan=PL2&item=M20"},
+		// A ref is any short word without spaces or slashes.
+		{"Staging key (S2b) of Accounts and keys (Setup), AIPM " + h + "/PL2/Setup/S2b", "plan=PL2&item=Setup%2FS2b"},
+		{"Accounts and keys (Setup), AIPM " + h + "/PL2/Setup.", "plan=PL2&item=Setup"},
+	} {
+		res, err := s.Resolve(ctx, c.ref, "")
+		if err != nil || len(res.Matches) == 0 {
+			t.Errorf("resolve(%q): nothing (%v)", c.ref, err)
+			continue
+		}
+		if first := res.Matches[0]; first.Kind != gen.ResolveMatchKindItem || !strings.HasSuffix(first.Url, "?"+c.url) {
+			t.Errorf("resolve(%q) finds first %s %q at %s, want the item at %s", c.ref, first.Kind, first.Title, first.Url, c.url)
+		}
 	}
 }
 

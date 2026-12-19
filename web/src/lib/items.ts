@@ -89,3 +89,15 @@ export function itemUrl(handle: string, itemPath: string, planCode?: string): st
   q.set("item", itemPath);
   return `/p/${encodeURIComponent(handle)}?${q.toString()}`;
 }
+
+/**
+ * What the human pastes into the chat to name an item: its title and ref inside those of its
+ * parents, then its full address, which the agent's resolve tool looks up. For example
+ * "Retry logic (P2) of Webhook handlers (M6), AIPM 0x995/PL1/M6/P2".
+ */
+export function itemReference(items: Item[], item: Item, handle: string, planCode: string): string {
+  const names = [item, ...ancestorPaths(item.path).reverse().map((p) => findByPath(items, p))]
+    .filter((it): it is Item => it !== undefined)
+    .map((it) => `${it.title} (${it.ref})`);
+  return `${names.join(" of ")}, AIPM ${handle}/${planCode}/${item.path}`;
+}

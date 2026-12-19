@@ -110,7 +110,7 @@ For agents (run inside the project directory)
   aipm say "text"                                                one line on what you are doing now
   aipm todo sync                                                 mirror the project's TODO.md, the main copy of its todo list, on the board
   aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
-  aipm resolve <text>                                            look up a ref such as "P8-9 of M20"
+  aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
 Integration

@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Overview, ProjectDetail } from "../api/client";
 import { routes } from "../router";
 import { makeDecision, makeDetail, makeItem, makeMessage, makePlan, makeProject, makeSession } from "../test/fixtures";
@@ -220,6 +220,47 @@ describe("project roadmap", () => {
       await row("M9");
       expect(within(await row("M7")).queryByTestId("waits-on-you")).toBeNull();
       expect(within(await row("M6")).queryByTestId("waits-on-you")).toBeNull();
+    });
+  });
+
+  describe("a reference to paste into the chat", () => {
+    it("is copied from every row, title first, with the address the agent looks up", async () => {
+      const { user } = open("/p/0x995");
+      const phase = await row("M6/P2");
+      const shown = screen.getAllByTestId(/^item-/);
+      expect(screen.getAllByTestId("copy-ref")).toHaveLength(shown.length);
+
+      const copy = within(phase).getByTestId("copy-ref");
+      expect(copy.getAttribute("aria-label")).toBe("Copy a reference to Retry logic (P2) for the chat");
+      await user.click(copy);
+      expect(await navigator.clipboard.readText()).toBe("Retry logic (P2) of Webhook handlers (M6), AIPM 0x995/PL1/M6/P2");
+      expect(copy.getAttribute("data-copied")).toBe("true");
+      const toast = await screen.findByTestId("toast");
+      expect(toast.textContent).toContain("Reference copied");
+      expect(toast.textContent).toContain("AIPM 0x995/PL1/M6/P2");
+    });
+
+    it("leaves a module with phases open when its reference is copied", async () => {
+      const { user } = open("/p/0x995");
+      const module6 = await row("M6");
+      await user.click(within(module6).getByTestId("copy-ref"));
+      expect(await navigator.clipboard.readText()).toBe("Webhook handlers (M6), AIPM 0x995/PL1/M6");
+      expect(within(module6).getByTestId("row-toggle").getAttribute("aria-expanded")).toBe("true");
+      expect(await row("M6/P2")).toBeTruthy();
+    });
+
+    it("shows the reference to copy by hand when the browser does not let it copy", async () => {
+      const { user } = open("/p/0x995");
+      const m1 = await row("M1");
+      vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
+      const execCommand = vi.fn(() => false);
+      Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+      await user.click(within(m1).getByTestId("copy-ref"));
+      const toast = await screen.findByTestId("toast");
+      expect(toast.textContent).toContain("Could not copy");
+      expect(toast.textContent).toContain("Schema changes (M1), AIPM 0x995/PL1/M1");
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(within(m1).getByTestId("copy-ref").getAttribute("data-copied")).toBe("false");
     });
   });
 

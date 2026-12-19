@@ -37,8 +37,11 @@ Everything has an address you can type into the search box (Cmd+K) or give to `a
 |---|---|
 | `0x995` | A project |
 | `0x995/M20/P8` | Phase P8 of module M20 in that project |
+| `0x995/PL1/M20/P8` | The same phase in plan PL1, also when PL1 is not the current plan |
 | `0x995/D4` | Decision D4 |
 | `P8-9 of M20` | The agent's own shorthand; AIPM works out what it refers to |
+
+To name a module or phase in the chat, copy its reference with the small button on its row of the roadmap: "Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8". You read the titles; the agent looks up the address at the end.
 
 ## Statuses
 

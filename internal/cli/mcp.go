@@ -560,7 +560,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "resolve",
-		Description: "Look up shorthand such as \"P8-9 of M20\", \"0x995/M20/P8\" or \"D4\" and get the human titles, statuses and addresses it refers to."},
+		Description: "Look up shorthand such as \"P8-9 of M20\", \"0x995/M20/P8\" or \"D4\", or a reference the human copied from the board (\"Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8\"), and get the human titles, statuses and addresses it refers to."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error { return a.cmdResolve(append([]string{in.Query}, flagArgs(in.Project)...)) })
 		})

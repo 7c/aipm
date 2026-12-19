@@ -3,12 +3,13 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type { Decision, Item, Plan } from "../api/client";
+import { CopyRef } from "../components/CopyRef";
 import { DecisionCard } from "../components/DecisionCard";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Chevron } from "../components/kit";
 import { Button, Code, Empty, Panel, Pill, ProgressBar, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
-import { ancestorPaths, childProgress, decisionsByItem, flatten, hasLiveWork, isHere } from "../lib/items";
+import { ancestorPaths, childProgress, decisionsByItem, flatten, hasLiveWork, isHere, itemReference } from "../lib/items";
 import { isWaiting, ITEM_STATUS, PLAN_STATUS } from "../lib/status";
 import {
   filterCounts,
@@ -32,6 +33,8 @@ const INDENT = "pl-[calc(var(--depth)*14px)] md:pl-[calc(var(--depth)*22px)]";
 
 interface TreeState {
   handle: string;
+  /** Every item of the plan, also those a filter hides: references name the parents. */
+  items: Item[];
   filtered: boolean;
   highlight: string | null;
   gates: Map<string, Decision[]>;
@@ -76,7 +79,10 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
     >
       <div className={cx(GRID, "px-3 py-2")}>
         <div className={cx("col-span-3 min-w-0 md:col-span-1", INDENT)}>
-          {title}
+          <div className="flex min-w-0 items-start gap-1 max-md:items-center">
+            <div className="min-w-0 flex-1">{title}</div>
+            <CopyRef text={itemReference(tree.items, item, tree.handle, tree.planCode)} name={`${item.title} (${item.ref})`} />
+          </div>
           {item.summary && <p className="mt-0.5 pl-6 text-xs text-muted">{item.summary}</p>}
           {item.note && (
             <p className="mt-0.5 pl-6 text-xs text-muted" data-testid="row-note">
@@ -229,6 +235,7 @@ function Tree({
 
   const tree: TreeState = {
     handle,
+    items: plan.items,
     filtered,
     highlight,
     gates,
