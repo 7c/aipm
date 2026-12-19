@@ -613,6 +613,11 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 				if err := s.emitTodo(ctx, t, proj, typ, td, who, what); err != nil {
 					return err
 				}
+				if *in.Done && who.Human {
+					if err := s.tellWhatWasTicked(ctx, t, proj, td); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		out, err = s.todoByID(ctx, t, id)

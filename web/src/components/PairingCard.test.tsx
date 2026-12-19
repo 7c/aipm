@@ -42,7 +42,7 @@ async function open(pairings: Pairing[], over: { authRequired?: boolean; tokens?
   const table: Parameters<typeof mockApi>[0] = {
     "GET /api/v1/me": { json: { role: "human", auth_required: over.authRequired ?? true } },
     "GET /api/v1/overview": {
-      json: { projects: [], decisions: Array.from({ length: over.decisions ?? 0 }, (_, i) => makeDecision({ id: `d${i}`, code: `D${i}` })), untracked_sessions: [], last_seq: 0 },
+      json: { projects: [], decisions: Array.from({ length: over.decisions ?? 0 }, (_, i) => makeDecision({ id: `d${i}`, code: `D${i}` })), waiting: [], untracked_sessions: [], last_seq: 0 },
     },
     "GET /api/v1/rounds": { json: { stops: over.stops ?? [], snoozed: 0 } },
     "GET /api/v1/pairings": () => ({ json: w.pairings }),

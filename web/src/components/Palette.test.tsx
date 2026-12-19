@@ -13,6 +13,7 @@ const overview: Overview = {
     makeProject({ id: "p2", handle: "0x7aa", name: "search", location: "root@build1:/opt/search", now: null }),
   ],
   decisions: [],
+  waiting: [],
   untracked_sessions: [],
   last_seq: 10,
 };

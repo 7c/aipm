@@ -137,7 +137,9 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
     if (isThemeName(next)) patchSettings.mutate({ theme: next });
   };
 
-  const needsYou = overview.data?.decisions.length ?? 0;
+  const questions = overview.data?.decisions.length ?? 0;
+  const waitingItems = overview.data?.waiting?.length ?? 0;
+  const needsYou = questions + waitingItems;
   // Who asks to be let in. A server in local mode lets nobody in and is not asked.
   const pairings = usePairings(remote && listRequests);
   const wantIn = pairings.data?.filter((p) => p.state === "waiting").length ?? 0;
@@ -221,7 +223,12 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
                 <Link
                   to="/"
                   data-testid="needs-you-count"
-                  title={`${needsYou} open ${needsYou === 1 ? "decision" : "decisions"} waiting for you`}
+                  title={[
+                    questions > 0 && `${questions} open ${questions === 1 ? "decision" : "decisions"}`,
+                    waitingItems > 0 && `${waitingItems} ${waitingItems === 1 ? "module or phase" : "modules or phases"}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" and ") + " waiting for you"}
                   className="flex min-h-11 items-center"
                 >
                   <span className="hop flex items-center gap-1 rounded-full border-2 border-ink bg-warn-fill px-2 font-display text-xs font-bold text-onfill">

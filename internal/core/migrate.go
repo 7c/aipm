@@ -56,6 +56,8 @@ var migrations = []string{
 	`ALTER TABLE decisions ADD COLUMN dismissed_as TEXT;
 	 ALTER TABLE decisions ADD COLUMN dismissed_at TEXT;
 	 CREATE INDEX IF NOT EXISTS idx_messages_decision ON messages (decision_id);`,
+	// When the human wrote a message, if that was before it went out: an Up next entry.
+	`ALTER TABLE messages ADD COLUMN written_at TEXT;`,
 }
 
 // browserIDsSQL gives browsers that signed in before they were listed an id and a name. It runs

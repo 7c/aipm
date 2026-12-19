@@ -636,7 +636,30 @@ func (a *app) cmdItem(args []string) error {
 	}
 	st := a.look()
 	a.done("%s is now %s.\n", st.named(item.Title, item.Ref), st.status(string(item.Status)))
+	// An item that waits on the human must say what for, or the board has nothing they can act on.
+	if item.Status == gen.ItemStatusWaitingDecision && len(item.OpenDecisions) == 0 && (item.TodosForYou == nil || len(*item.TodosForYou) == 0) {
+		fmt.Fprintln(a.Stdout, waitHint(st, item, deref(in.Plan), strings.HasPrefix(a.Via, "mcp")))
+	}
 	return nil
+}
+
+// waitHint tells an agent whose item waits on the human without saying what for how to say it,
+// in the words of the tools when a tool asked.
+func waitHint(st style, item gen.Item, plan string, tool bool) string {
+	head := st.warn("Nothing on the board says what the human should do for " + item.Title + " (" + item.Ref + ").")
+	tail := " They can also reply about it on the board, and that reaches you as a note."
+	if tool {
+		ask := "decision_ask with item " + item.Path
+		if plan != "" {
+			ask += " and plan " + plan
+		}
+		return head + " Ask them with " + ask + `, or name the code of their todo in the note ("Waiting for your look at the site (T5)").` + tail
+	}
+	ask := `aipm ask "…" --item ` + item.Path
+	if plan != "" {
+		ask += " --plan " + plan
+	}
+	return head + " Ask them with `" + ask + "`, or name the code of their todo in the note (-m \"Waiting for your look at the site (T5)\")." + tail
 }
 
 // itemStatus reads the status of a module or phase as an agent says it: as the API has it, or

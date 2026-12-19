@@ -7,7 +7,7 @@ import { routes } from "../router";
 import { mockApi, newQueryClient } from "../test/harness";
 
 function open(route: string, more: Parameters<typeof mockApi>[0] = {}) {
-  mockApi({ "GET /api/v1/overview": { json: { projects: [], decisions: [], untracked_sessions: [], last_seq: 0 } }, ...more });
+  mockApi({ "GET /api/v1/overview": { json: { projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 } }, ...more });
   const router = createMemoryRouter(routes, { initialEntries: [route] });
   render(
     <QueryClientProvider client={newQueryClient()}>

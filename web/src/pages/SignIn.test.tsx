@@ -74,7 +74,7 @@ function server(start: { role?: "human" | "none"; authRequired?: boolean } = {})
       return next ?? new Promise<Answer>((resolve) => s.held.push(resolve));
     },
     "POST /api/v1/pairings/cancel": () => s.cancel(),
-    "GET /api/v1/overview": { json: { projects: [], decisions: [], untracked_sessions: [], last_seq: 0 } },
+    "GET /api/v1/overview": { json: { projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 } },
     "GET /api/v1/pairings": () => ({ json: s.pairings }),
   });
   return s;

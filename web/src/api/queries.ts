@@ -316,7 +316,8 @@ export function useQueueActions(handle: string) {
   const project = { params: { path: { project: handle } } };
   return {
     add: useMutation({
-      mutationFn: (v: { body: string; item?: string }) => unwrap(api.POST("/api/v1/projects/{project}/queue", { ...project, body: v })),
+      mutationFn: (v: { body: string; item?: string; plan?: string }) =>
+        unwrap(api.POST("/api/v1/projects/{project}/queue", { ...project, body: v })),
       onSuccess: store,
     }),
     pause: useMutation({
@@ -463,7 +464,7 @@ export function useDismissDecisions() {
 export function useCreateNote(handle: string) {
   const refresh = useRefreshAll();
   return useMutation({
-    mutationFn: (v: { body: string; item?: string; target_session?: string }) =>
+    mutationFn: (v: { body: string; item?: string; plan?: string; target_session?: string }) =>
       unwrap(
         api.POST("/api/v1/projects/{project}/notes", {
           params: { path: { project: handle } },

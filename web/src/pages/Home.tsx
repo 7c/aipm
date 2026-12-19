@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { errorMessage, type Project, type Session } from "../api/client";
+import { errorMessage, type Project, type RoundStop, type Session } from "../api/client";
 import { useArchivedProjects, useMe, useOverview } from "../api/queries";
 import { AgentFace, Doodle, moodOfAttention } from "../components/Bot";
 import { CatchupCard } from "../components/CatchupCard";
@@ -9,13 +9,14 @@ import { ConnectCommand } from "../components/ConnectCommand";
 import { DecisionCard } from "../components/DecisionCard";
 import { Fold } from "../components/kit";
 import { SessionChip } from "../components/SessionChip";
+import { WaitsOnYou } from "../components/WaitsOnYou";
 import { buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, SectionTitle, StackChips, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { sortProjects, stackCounts } from "../lib/projects";
 import { agentLabel, ATTENTION, PLAN_STATUS } from "../lib/status";
 import { themeScope } from "../lib/themes";
-import { Ago, Since } from "../lib/time";
+import { Ago, fmtDuration, Since } from "../lib/time";
 
 /** Narrow the project list to one stack. Kept in `?stack=` so the view can be linked. */
 function StackFilter({
@@ -155,6 +156,50 @@ function ProjectCard({ project }: { project: Project }) {
         )}
       </div>
     </Link>
+  );
+}
+
+/**
+ * A module or phase that waits on the human with no question to answer: they tick off what is
+ * theirs to do, or reply about it, right here.
+ */
+function WaitingItems({ stops }: { stops: RoundStop[] }) {
+  if (stops.length === 0) return null;
+  return (
+    <ul className="space-y-2.5">
+      {stops.map((stop) => (
+        <li
+          key={stop.id}
+          data-testid="waiting-item"
+          data-item={stop.item_path ?? undefined}
+          data-project={stop.project_handle}
+          data-theme-name={stop.theme ?? undefined}
+          style={themeScope(stop.theme) as CSSProperties}
+          className="sticker-warn space-y-2 rounded-2xl bg-panel px-3.5 py-3 text-sm"
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <AgentFace mood="asking" size={26} />
+            <Link
+              to={stop.url}
+              data-testid="waiting-item-link"
+              className="inline-flex min-w-0 items-baseline font-display font-semibold hover:underline max-md:min-h-11 max-md:items-center"
+            >
+              <Titled title={stop.title} code={stop.item_ref ?? stop.item_path ?? ""} codeTitle={`${stop.item_path ?? ""} in plan ${stop.plan_title ?? ""} (${stop.plan_code ?? ""})`} />
+            </Link>
+            <Pill tone="warn">waiting on you</Pill>
+            <Link
+              to={`/p/${stop.project_handle}`}
+              className="inline-flex items-baseline gap-1.5 hover:underline max-md:min-h-11 max-md:items-center"
+            >
+              <span className="text-muted">in</span> {stop.project_name} <Ref>{stop.project_handle}</Ref>
+            </Link>
+            <span className="ml-auto font-display text-xs font-semibold text-warn">for {fmtDuration(stop.waiting_seconds)}</span>
+          </div>
+          {stop.detail && <p className="text-muted">{stop.detail}</p>}
+          <WaitsOnYou handle={stop.project_handle} planCode={stop.plan_code} itemPath={stop.item_path ?? ""} todos={stop.todos ?? []} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -342,7 +387,8 @@ export function Home() {
   }
 
   const decisions = data.decisions;
-  const needs = decisions.length + terminalWaits.length;
+  const waiting = data.waiting ?? [];
+  const needs = decisions.length + waiting.length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
   return (
@@ -358,7 +404,7 @@ export function Home() {
             <Doodle kind="clear" className="!mx-0 h-14 w-auto shrink-0" />
             <p className="text-sm text-muted">
               <span className="font-display font-semibold text-fg">All clear. </span>
-              Nothing is waiting on you. Questions that agents raise appear here and can be answered in place.
+              Nothing is waiting on you. Questions that agents raise, and work that waits on you, appear here and can be answered in place.
             </p>
           </Panel>
         ) : (
@@ -372,6 +418,7 @@ export function Home() {
                 theme={projects.find((p) => p.handle === d.project_handle)?.theme}
               />
             ))}
+            <WaitingItems stops={waiting} />
             <TerminalWaits waits={terminalWaits} />
           </div>
         )}

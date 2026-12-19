@@ -148,10 +148,10 @@ func (s *Service) GetQueue(ctx context.Context, projectRef string) (gen.Queue, e
 // back. ending is the session whose turn is ending (inside its Stop hook), or "" elsewhere.
 // It reports whether an entry went out.
 func (s *Service) releaseNext(ctx context.Context, t *txn, proj *projectRow, ending string) (bool, error) {
-	var id, body string
+	var id, body, written string
 	var itemID sql.NullString
-	err := t.QueryRowContext(ctx, `SELECT id, body, item_id FROM queue_entries WHERE project_id = ?
-		ORDER BY position, created_at, id LIMIT 1`, proj.ID).Scan(&id, &body, &itemID)
+	err := t.QueryRowContext(ctx, `SELECT id, body, item_id, created_at FROM queue_entries WHERE project_id = ?
+		ORDER BY position, created_at, id LIMIT 1`, proj.ID).Scan(&id, &body, &itemID, &written)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -187,6 +187,10 @@ func (s *Service) releaseNext(ctx context.Context, t *txn, proj *projectRow, end
 		proj.label(), about, body)
 	msgID, err := s.createMessage(ctx, t, proj, kindNote, "", itemID.String, body, text, "")
 	if err != nil {
+		return false, err
+	}
+	// Words lined up before an item began to wait answer nothing about that wait.
+	if _, err := t.ExecContext(ctx, `UPDATE messages SET written_at = ? WHERE id = ?`, written, msgID); err != nil {
 		return false, err
 	}
 	if _, err := t.ExecContext(ctx, `DELETE FROM queue_entries WHERE id = ?`, id); err != nil {
@@ -246,7 +250,7 @@ func (s *Service) AddToQueue(ctx context.Context, projectRef string, in gen.Queu
 		}
 		itemID := ""
 		if in.Item != nil && strings.TrimSpace(*in.Item) != "" {
-			plan, err := s.planByRef(ctx, t, proj.ID, "")
+			plan, err := s.planByRef(ctx, t, proj.ID, deref(in.Plan, ""))
 			if err != nil {
 				return err
 			}

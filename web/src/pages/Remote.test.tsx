@@ -9,7 +9,7 @@ import { mockApi, newQueryClient, type Call } from "../test/harness";
 import type { AgentToken, SignedInBrowser } from "../api/client";
 import { keys } from "../api/queries";
 
-const emptyOverview = { projects: [], decisions: [], untracked_sessions: [], last_seq: 0 };
+const emptyOverview = { projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 };
 
 interface World {
   calls: Call[];

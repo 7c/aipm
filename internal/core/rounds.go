@@ -420,6 +420,16 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 		}
 	}
 
+	waiting, err := s.waitingStops(ctx, byID)
+	if err != nil {
+		return out, err
+	}
+	out.Stops = append(out.Stops, waiting...)
+	waits := map[string]bool{}
+	for _, st := range waiting {
+		waits[st.ProjectHandle] = true
+	}
+
 	var terminal, idle []gen.RoundStop
 	for i := range projects {
 		p := &projects[i]
@@ -446,7 +456,8 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 		plan := p.ActivePlan
 		unfinished := plan != nil && plan.Progress.Total > 0 && plan.Progress.Done < plan.Progress.Total &&
 			(plan.Status == gen.Active || plan.Status == gen.Planned)
-		if busy || resting == nil || !unfinished || p.OpenDecisions > 0 {
+		// An agent that waits on the human stopped for that; the stop that says so is enough.
+		if busy || resting == nil || !unfinished || p.OpenDecisions > 0 || waits[p.Handle] {
 			continue
 		}
 		agent := string(resting.Agent)
@@ -465,7 +476,7 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 	longestFirst(idle)
 	out.Stops = append(append(out.Stops, terminal...), idle...)
 
-	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.path, i.title, i.status_since, i.note, pl.project_id, pl.code
+	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.path, i.ref, i.title, i.status_since, i.note, pl.project_id, pl.code
 		FROM items i JOIN plans pl ON pl.id = i.plan_id JOIN projects p ON p.id = pl.project_id
 		WHERE i.status = 'review' AND p.archived = 0 ORDER BY i.status_since, i.id`)
 	if err != nil {
@@ -473,9 +484,9 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, path, title, since, projectID, planCode string
+		var id, path, ref, title, since, projectID, planCode string
 		var note sql.NullString
-		if err := rows.Scan(&id, &path, &title, &since, &note, &projectID, &planCode); err != nil {
+		if err := rows.Scan(&id, &path, &ref, &title, &since, &note, &projectID, &planCode); err != nil {
 			return out, err
 		}
 		p := byID[projectID]
@@ -484,7 +495,7 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 		}
 		out.Stops = append(out.Stops, gen.RoundStop{Id: "item:" + id, Kind: gen.Review, ProjectHandle: p.Handle, ProjectName: p.Name,
 			Theme: p.Theme, Title: title, Detail: strPtr(note), WaitingSeconds: secondsSince(now, parseTS(since)),
-			Url: "/p/" + p.Handle + "?plan=" + planCode + "&item=" + path, ItemPath: &path})
+			Url: "/p/" + p.Handle + "?plan=" + planCode + "&item=" + path, ItemPath: &path, ItemRef: &ref, PlanCode: &planCode})
 	}
 	return out, rows.Err()
 }

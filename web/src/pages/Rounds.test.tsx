@@ -8,6 +8,7 @@ import { keys } from "../api/queries";
 import { Picker } from "../components/kit";
 import { makeDecision, makeSession } from "../test/fixtures";
 import { mockApi, renderApp, type Call } from "../test/harness";
+import { makeTodo } from "../test/fixtures";
 import { RoundsPage } from "./Rounds";
 
 function question(decision: Decision, over: Partial<RoundStop> = {}): RoundStop {
@@ -311,6 +312,78 @@ describe("rounds", () => {
     await w.user.type(await screen.findByTestId("round-note"), "Looks good, ship it{Enter}");
     await waitFor(() => expect(sent(w, "/api/v1/projects/0x995/notes")).toHaveLength(1));
     expect(sent(w, "/api/v1/projects/0x995/notes")[0]!.body).toEqual({ body: "Looks good, ship it", item: "M4" });
+  });
+
+  it("answers a module that waits on the human: their todo ticked off in place, or a reply about it", async () => {
+    const look = makeTodo({ id: "t5", code: "T5", title: "Look through the site", owner: "human" });
+    const base = {
+      kind: "waiting" as const,
+      project_handle: "0x995",
+      project_name: "payments-api",
+      waiting_seconds: 3600,
+      plan_code: "PL2",
+      plan_title: "Partner site",
+    };
+    const looks: RoundStop = {
+      ...base,
+      id: "waiting:i9",
+      title: "Your look through the site",
+      detail: "Review rounds are live; waiting for your look (T5)",
+      url: "/p/0x995?plan=PL2&item=M4",
+      item_path: "M4",
+      item_ref: "M4",
+      todos: [look],
+    };
+    const day: RoundStop = { ...base, id: "waiting:i10", title: "Launch day", url: "/p/0x995?plan=PL2&item=M5", item_path: "M5", item_ref: "M5", todos: [] };
+    const w = start([looks, day], 30, { "PATCH /api/v1/todos/t5": { json: { ...look, state: "done" } } });
+    await waitFor(() => expect(stop().textContent).toContain("Your look through the site"));
+    expect(stop().getAttribute("data-kind")).toBe("waiting");
+    for (const words of ["waiting on you", "waits on you", "M4", "in plan Partner site", "PL2", "waiting for your look (T5)", "Look through the site"]) {
+      expect(stop().textContent).toContain(words);
+    }
+    // Ticked off, it goes out a moment later, like an answer, and the round moves on.
+    await w.user.click(within(stop()).getByTestId("waits-todo-tick"));
+    await waitFor(() => expect(stop().textContent).toContain("Launch day"));
+    await waitFor(() => expect(w.calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/api/v1/todos/t5", body: { done: true } }));
+
+    expect(screen.getByTestId("round-add-note").textContent).toContain("Reply");
+    await w.user.keyboard("n");
+    const note = await screen.findByTestId("round-note");
+    expect(note.getAttribute("placeholder")).toContain("Reply about this");
+    await w.user.type(note, "Friday works{Enter}");
+    await waitFor(() => expect(sent(w, "/api/v1/projects/0x995/notes")).toHaveLength(1));
+    expect(sent(w, "/api/v1/projects/0x995/notes")[0]!.body).toEqual({ body: "Friday works", item: "M5", plan: "PL2" });
+    const ticked = await screen.findByTestId("round-summary-ticked");
+    expect(ticked.textContent).toContain("You ticked off: Look through the site (T5)");
+    expect(screen.getByTestId("round-summary").textContent).toContain("2 sent");
+  });
+
+  it("takes a tick back with Z before it is sent", async () => {
+    const look = makeTodo({ id: "t5", code: "T5", title: "Look through the site", owner: "human" });
+    const w = start(
+      [
+        {
+          id: "waiting:i9",
+          kind: "waiting",
+          project_handle: "0x995",
+          project_name: "payments-api",
+          title: "Your look through the site",
+          waiting_seconds: 60,
+          url: "/p/0x995?plan=PL2&item=M4",
+          item_path: "M4",
+          plan_code: "PL2",
+          todos: [look],
+        },
+        idle,
+      ],
+      4000,
+    );
+    await waitFor(() => expect(stop().textContent).toContain("Your look through the site"));
+    await w.user.click(within(stop()).getByTestId("waits-todo-tick"));
+    await waitFor(() => expect(stop().textContent).toContain("Claude stopped with the plan unfinished"));
+    await w.user.keyboard("z");
+    await waitFor(() => expect(stop().textContent).toContain("Your look through the site"));
+    expect(w.calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 
   it("ends with a summary that says whether each answer has reached its agent", async () => {

@@ -26,7 +26,7 @@ async function open(loaded: string | null, over: Parameters<typeof mockApi>[0] =
   const server = { build: loaded ?? "aaa", up: true };
   const calls = mockApi({
     "GET /api/v1/me": { json: { auth_required: false, role: "human" } },
-    "GET /api/v1/overview": { json: { projects: [], decisions: [], untracked_sessions: [], last_seq: 0 } },
+    "GET /api/v1/overview": { json: { projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 } },
     "GET /api/v1/settings": { json: { theme: "sunny" } },
     "GET /api/v1/health": () => {
       if (!server.up) throw new TypeError("connection refused");

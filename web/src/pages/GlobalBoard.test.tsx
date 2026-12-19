@@ -16,7 +16,7 @@ const search = makeProject({
   name: "search",
   active_plan: { id: "plan-b", code: "PL1", title: "Index rebuild", status: "active", progress: { done: 0, total: 1 } },
 });
-const overview: Overview = { projects: [shop, search], decisions: [], untracked_sessions: [], last_seq: 1 };
+const overview: Overview = { projects: [shop, search], decisions: [], waiting: [], untracked_sessions: [], last_seq: 1 };
 
 const fullBoard: Schemas["Board"] = {
   projects: [

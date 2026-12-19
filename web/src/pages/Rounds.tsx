@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, unwrap, type Decision, type RoundStop } from "../api/client";
+import { api, errorMessage, unwrap, type Decision, type RoundStop, type Todo } from "../api/client";
 import { keys, useDecisionsById, useRounds } from "../api/queries";
 import { AgentFace, Doodle } from "../components/Bot";
 import { Markdown } from "../components/Markdown";
+import { TodoTicks } from "../components/WaitsOnYou";
 import { toast } from "../components/kit";
 import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
@@ -16,7 +17,7 @@ import { agentLabel, mechanismLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { fmtDuration } from "../lib/time";
 
-type Result = "answered" | "noted" | "dismissed" | "snoozed" | "skipped";
+type Result = "answered" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipped";
 
 /** What the human did at one stop. */
 interface Outcome {
@@ -35,6 +36,7 @@ interface Draft {
 
 const KIND_WORDS: Record<RoundStop["kind"], string> = {
   question: "question",
+  waiting: "waiting on you",
   terminal: "waiting in the terminal",
   idle: "stopped",
   review: "for review",
@@ -319,13 +321,26 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
       unwrap(
         api.POST("/api/v1/projects/{project}/notes", {
           params: { path: { project: stop.project_handle } },
-          body: { body: text, item: stop.item_path ?? undefined },
+          body: { body: text, item: stop.item_path ?? undefined, plan: stop.plan_code ?? undefined },
           keepalive: true,
         }),
       ),
     );
     advance();
   }, [advance, answer, closeNote, noteText, record, sendLater, stop]);
+
+  // A todo the item waits on, ticked off: like an answer, it goes out a moment later and Z takes it back.
+  const tick = useCallback(
+    (todo: Todo) => {
+      if (!stop) return;
+      record(stop, "ticked", `${todo.title} (${todo.code})`);
+      sendLater(stop.id, `Ticked off ${todo.title}`, () =>
+        unwrap(api.PATCH("/api/v1/todos/{todo}", { params: { path: { todo: todo.id } }, body: { done: true }, keepalive: true })),
+      );
+      advance();
+    },
+    [advance, record, sendLater, stop],
+  );
 
   /* ---- keys ---- */
 
@@ -450,7 +465,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
             <div>
               <h1 className="text-xl leading-tight font-semibold">Rounds done</h1>
               <p className="text-sm text-muted">
-                {by("answered").length + by("noted").length} sent,{" "}
+                {by("answered").length + by("noted").length + by("ticked").length} sent,{" "}
                 {by("dismissed").length > 0 && `${by("dismissed").length} dismissed, `}
                 {by("snoozed").length} snoozed, {by("skipped").length} skipped.
               </p>
@@ -462,6 +477,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
             return `You answered: ${o.label} · ${deliveryWords(d)}`;
           })}
           {group("Notes sent", by("noted"), "round-summary-noted", (o) => `You wrote: ${o.label}`)}
+          {group("Ticked off", by("ticked"), "round-summary-ticked", (o) => `You ticked off: ${o.label}`)}
           {group("Closed without an answer here", by("dismissed"), "round-summary-dismissed", (o) => o.label)}
           {group("Snoozed", by("snoozed"), "round-summary-snoozed", (o) => `Comes back ${o.label.replace("for", "in")}`)}
           {group("Skipped, still waiting", by("skipped"), "round-summary-skipped", () => "")}
@@ -493,11 +509,15 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
   const recommended = recommendedOption(d);
   const who = agentLabel(stop.agent ?? "agent");
   const canNote = !d || d.allow_text;
+  // A module or phase that waits on the human without a question: they answer it with a reply.
+  const waits = stop.kind === "waiting";
   const notePlaceholder = d
     ? d.options.length > 0
       ? "A note to go with your answer; Enter, then choose an option"
       : "Your answer; Enter sends it"
-    : `Tell ${who} what to do next; Enter sends it`;
+    : waits
+      ? `Reply about this: what you decided, did or need; Enter sends it to ${who}`
+      : `Tell ${who} what to do next; Enter sends it`;
 
   return (
     <div className="mx-auto max-w-2xl space-y-3">
@@ -541,14 +561,14 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           swipeFrom.current = null;
           setDrag(0);
         }}
-        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5", d ? "sticker-warn" : "sticker")}
+        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5", d || waits ? "sticker-warn" : "sticker")}
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
           <Link to={stop.url} className="inline-flex items-baseline gap-1.5 font-display text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
             {stop.project_name}
             <Ref>{stop.project_handle}</Ref>
           </Link>
-          <Pill tone={d ? "warn" : stop.kind === "review" ? "rev" : "neutral"}>{KIND_WORDS[stop.kind]}</Pill>
+          <Pill tone={d || waits ? "warn" : stop.kind === "review" ? "rev" : "neutral"}>{KIND_WORDS[stop.kind]}</Pill>
           {d && !d.blocking && <span>not blocking</span>}
           <span className="ml-auto">waiting {fmtDuration(stop.waiting_seconds)}</span>
         </div>
@@ -560,7 +580,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
         )}
 
         <div className="mt-3 flex items-start gap-3">
-          <AgentFace mood={d ? "asking" : stop.kind === "review" ? "happy" : "idle"} size={44} title={who} />
+          <AgentFace mood={d || waits ? "asking" : stop.kind === "review" ? "happy" : "idle"} size={44} title={who} />
           <div className="min-w-0 flex-1 space-y-2">
             <h2 className="text-xl leading-snug font-semibold break-words">
               {stop.title} {d && <Ref className="align-middle">{d.code}</Ref>}
@@ -575,6 +595,17 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
                 marked for your review <Ref>{stop.item_path}</Ref>
               </p>
             )}
+            {waits && stop.item_path && (
+              <p className="text-sm text-muted">
+                waits on you <Ref>{stop.item_path}</Ref>
+                {stop.plan_code && (
+                  <>
+                    {" "}
+                    in plan <Titled title={stop.plan_title ?? stop.plan_code} code={stop.plan_code} className="text-fg" />
+                  </>
+                )}
+              </p>
+            )}
             {d?.context ? <Markdown className="text-sm text-muted">{d.context}</Markdown> : null}
             {d && autoAnswerLine(d) && (
               <p className="text-xs font-medium text-info" data-testid="round-auto-at">
@@ -582,6 +613,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
               </p>
             )}
             {!d && stop.detail && <p className="text-sm text-muted">{stop.detail}</p>}
+            {waits && stop.todos && <TodoTicks handle={stop.project_handle} todos={stop.todos} onTick={tick} />}
           </div>
         </div>
 
@@ -655,7 +687,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
               </Button>
             ) : (
               <Button data-testid="round-add-note" className="max-md:min-h-11" onClick={() => act({ type: "note" })}>
-                {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : `Tell ${who}`} <Key>N</Key>
+                {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : waits ? "Reply" : `Tell ${who}`} <Key>N</Key>
               </Button>
             ))}
           {d && (

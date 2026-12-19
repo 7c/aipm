@@ -227,19 +227,22 @@ func (e MeRole) Valid() bool {
 
 // Defines values for MessageKind.
 const (
-	Answer MessageKind = "answer"
-	Closed MessageKind = "closed"
-	Note   MessageKind = "note"
+	MessageKindAnswer MessageKind = "answer"
+	MessageKindClosed MessageKind = "closed"
+	MessageKindNote   MessageKind = "note"
+	MessageKindTodo   MessageKind = "todo"
 )
 
 // Valid indicates whether the value is a known member of the MessageKind enum.
 func (e MessageKind) Valid() bool {
 	switch e {
-	case Answer:
+	case MessageKindAnswer:
 		return true
-	case Closed:
+	case MessageKindClosed:
 		return true
-	case Note:
+	case MessageKindNote:
+		return true
+	case MessageKindTodo:
 		return true
 	default:
 		return false
@@ -351,6 +354,7 @@ const (
 	Question RoundStopKind = "question"
 	Review   RoundStopKind = "review"
 	Terminal RoundStopKind = "terminal"
+	Waiting  RoundStopKind = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the RoundStopKind enum.
@@ -363,6 +367,8 @@ func (e RoundStopKind) Valid() bool {
 	case Review:
 		return true
 	case Terminal:
+		return true
+	case Waiting:
 		return true
 	default:
 		return false
@@ -879,13 +885,19 @@ type Item struct {
 	Position int    `json:"position"`
 
 	// Ref The agent's own short ref
-	Ref         string     `json:"ref"`
+	Ref string `json:"ref"`
+
+	// RepliedAt Only for an item that waits on the human or is blocked: when the human last sent a note about it, or ticked off one of its todos, since it began waiting
+	RepliedAt   *time.Time `json:"replied_at,omitempty"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	Status      ItemStatus `json:"status"`
 	StatusSince time.Time  `json:"status_since"`
 	Summary     string     `json:"summary"`
 	Title       string     `json:"title"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+
+	// TodosForYou Only for an item that waits on the human or is blocked: the open todos for the human that it waits on. A todo belongs to it when it was added for the item, or when the item's summary or latest note names its code.
+	TodosForYou *[]Todo   `json:"todos_for_you,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 
 	// WaitingSeconds Time spent waiting on a decision or blocked
 	WaitingSeconds int64 `json:"waiting_seconds"`
@@ -969,7 +981,7 @@ type Message struct {
 	ItemPath     *string    `json:"item_path,omitempty"`
 	ItemTitle    *string    `json:"item_title,omitempty"`
 
-	// Kind `closed`: a question was closed without an answer in AIPM
+	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
 	Kind          MessageKind    `json:"kind"`
 	ProjectHandle string         `json:"project_handle"`
 	ProjectId     string         `json:"project_id"`
@@ -980,7 +992,7 @@ type Message struct {
 	Text string `json:"text"`
 }
 
-// MessageKind `closed`: a question was closed without an answer in AIPM
+// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
 type MessageKind string
 
 // NoteCreate defines model for NoteCreate.
@@ -988,7 +1000,10 @@ type NoteCreate struct {
 	Body string `json:"body"`
 
 	// Item Item path the note is about
-	Item          *string `json:"item,omitempty"`
+	Item *string `json:"item,omitempty"`
+
+	// Plan The plan the item is in
+	Plan          *string `json:"plan,omitempty"`
 	TargetSession *string `json:"target_session,omitempty"`
 }
 
@@ -1001,6 +1016,9 @@ type Overview struct {
 
 	// UntrackedSessions Live sessions in directories that are not registered as projects
 	UntrackedSessions []Session `json:"untracked_sessions"`
+
+	// Waiting Modules and phases that wait on the human with no question to answer, longest waiting first; the same as the rounds' stops of kind `waiting`. One the human replied to after the agent last updated it is left out until the agent writes to it again.
+	Waiting []RoundStop `json:"waiting"`
 }
 
 // Pairing defines model for Pairing.
@@ -1305,6 +1323,9 @@ type QueueAdd struct {
 
 	// Item Item path the instruction is about
 	Item *string `json:"item,omitempty"`
+
+	// Plan The plan the item is in
+	Plan *string `json:"plan,omitempty"`
 }
 
 // QueueEntry defines model for QueueEntry.
@@ -1363,20 +1384,32 @@ type RoundStop struct {
 	Id       string    `json:"id"`
 	ItemPath *string   `json:"item_path,omitempty"`
 
-	// Kind `question` a decision; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
-	Kind          RoundStopKind `json:"kind"`
-	ProjectHandle string        `json:"project_handle"`
-	ProjectName   string        `json:"project_name"`
-	Session       *Session      `json:"session,omitempty"`
-	Theme         *string       `json:"theme,omitempty"`
-	Title         string        `json:"title"`
+	// ItemRef The item's own short ref
+	ItemRef *string `json:"item_ref,omitempty"`
+
+	// Kind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+	Kind RoundStopKind `json:"kind"`
+
+	// PlanCode The plan of the item
+	PlanCode *string `json:"plan_code,omitempty"`
+
+	// PlanTitle The title of that plan
+	PlanTitle     *string  `json:"plan_title,omitempty"`
+	ProjectHandle string   `json:"project_handle"`
+	ProjectName   string   `json:"project_name"`
+	Session       *Session `json:"session,omitempty"`
+	Theme         *string  `json:"theme,omitempty"`
+	Title         string   `json:"title"`
+
+	// Todos `waiting`: the open todos for the human that the item waits on
+	Todos *[]Todo `json:"todos,omitempty"`
 
 	// Url Where in the web UI this can be looked at in full
 	Url            string `json:"url"`
 	WaitingSeconds int64  `json:"waiting_seconds"`
 }
 
-// RoundStopKind `question` a decision; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+// RoundStopKind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
 type RoundStopKind string
 
 // Rounds defines model for Rounds.

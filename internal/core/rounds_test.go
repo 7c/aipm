@@ -235,7 +235,7 @@ func TestRoundsGoThroughWhatNeedsTheHumanInOrder(t *testing.T) {
 		t.Fatalf("idle stop: %+v %v", idle, idle.Detail)
 	}
 	rev := r.Stops[5]
-	if rev.ItemPath == nil || *rev.ItemPath != "M2" || rev.WaitingSeconds < 5*60 {
+	if rev.ItemPath == nil || *rev.ItemPath != "M2" || rev.WaitingSeconds < 5*60 || deref(rev.ItemRef, "") != "M2" || deref(rev.PlanCode, "") != "PL1" {
 		t.Fatalf("review stop: %+v", rev)
 	}
 

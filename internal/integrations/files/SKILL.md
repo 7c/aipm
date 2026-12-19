@@ -23,10 +23,20 @@ AIPM is a local board where one human follows several projects and agent session
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
+
+## Waiting on the human
+
+A module or phase that waits on the human (`waiting_decision`) must say what they are to do, so they can do it on the board:
+
+- **A choice:** `decision_ask` with `item`. The item waits until the question is answered and is released by itself.
+- **Something to do:** a todo for the human, and a note on the item that names its code ("Waiting for your look at the site (T5)"). A todo added with `item` set to the module or phase counts too. Without either, the board shows the human nothing to act on, and `item_update` says so.
+
+The human answers where the item waits: they tick the todo off, or reply about the item. Both reach your session like any note, naming the item. The item keeps the status you gave it: when you go on, set it to `in_progress`, or to `done`.
 
 ## What never goes on the board
 

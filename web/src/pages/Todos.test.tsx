@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { Overview, ProjectDetail, Todo } from "../api/client";
-import { makeTodo } from "../lib/todos.test";
+import { makeTodo } from "../test/fixtures";
 import { routes } from "../router";
 import { makeDetail, makeProject } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
@@ -21,7 +21,7 @@ const todos: Todo[] = [
 
 const project = makeProject({ todos_open: 4, todos_human: 1 });
 const detail: ProjectDetail = makeDetail({ project, todos });
-const overview: Overview = { projects: [project], decisions: [], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [], waiting: [], untracked_sessions: [], last_seq: 3 };
 
 function open(extra: Parameters<typeof mockApi>[0] = {}, data: ProjectDetail = detail) {
   const calls = mockApi({

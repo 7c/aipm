@@ -1303,10 +1303,10 @@ export interface components {
             snoozed: number;
         };
         /**
-         * @description `question` a decision; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+         * @description `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
          * @enum {string}
          */
-        RoundStopKind: "question" | "terminal" | "idle" | "review";
+        RoundStopKind: "question" | "waiting" | "terminal" | "idle" | "review";
         RoundStop: {
             id: string;
             kind: components["schemas"]["RoundStopKind"];
@@ -1322,6 +1322,14 @@ export interface components {
             decision?: components["schemas"]["Decision"];
             session?: components["schemas"]["Session"];
             item_path?: string | null;
+            /** @description The item's own short ref */
+            item_ref?: string | null;
+            /** @description The plan of the item */
+            plan_code?: string | null;
+            /** @description The title of that plan */
+            plan_title?: string | null;
+            /** @description `waiting`: the open todos for the human that the item waits on */
+            todos?: components["schemas"]["Todo"][];
             /** @description Which agent this is about (claude */
             agent?: string | null;
         };
@@ -1421,6 +1429,8 @@ export interface components {
             body: string;
             /** @description Item path the instruction is about */
             item?: string;
+            /** @description The plan the item is in */
+            plan?: string;
         };
         QueuePatch: {
             paused?: boolean;
@@ -1816,6 +1826,13 @@ export interface components {
             waiting_seconds: number;
             /** @description Codes of open decisions blocking this item */
             open_decisions: string[];
+            /** @description Only for an item that waits on the human or is blocked: the open todos for the human that it waits on. A todo belongs to it when it was added for the item, or when the item's summary or latest note names its code. */
+            todos_for_you?: components["schemas"]["Todo"][];
+            /**
+             * Format: date-time
+             * @description Only for an item that waits on the human or is blocked: when the human last sent a note about it, or ticked off one of its todos, since it began waiting
+             */
+            replied_at?: string | null;
             children: components["schemas"]["Item"][];
             /** Format: date-time */
             updated_at: string;
@@ -1954,10 +1971,10 @@ export interface components {
             text?: string;
         };
         /**
-         * @description `closed`: a question was closed without an answer in AIPM
+         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed";
+        MessageKind: "answer" | "note" | "closed" | "todo";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -2003,6 +2020,8 @@ export interface components {
             body: string;
             /** @description Item path the note is about */
             item?: string;
+            /** @description The plan the item is in */
+            plan?: string;
             target_session?: string;
         };
         /** @enum {string} */
@@ -2066,6 +2085,8 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** @description Open decisions, oldest first */
             decisions: components["schemas"]["Decision"][];
+            /** @description Modules and phases that wait on the human with no question to answer, longest waiting first; the same as the rounds' stops of kind `waiting`. One the human replied to after the agent last updated it is left out until the agent writes to it again. */
+            waiting: components["schemas"]["RoundStop"][];
             /** @description Live sessions in directories that are not registered as projects */
             untracked_sessions: components["schemas"]["Session"][];
             /** Format: int64 */

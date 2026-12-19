@@ -28,16 +28,16 @@ const Instructions = `AIPM is the human's live board for agent work: the human f
 
 Rules:
 - Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for titles, plans, notes, questions, options, todos and metadata. Say what kind of thing it is and where it is kept instead ("the staging key in .env", "the referral letter in docs/"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
-- Call status first when you join or resume a project, so you know the plan, what is in progress and what is waiting on the human.
+- Call status first when you join or resume a project, to see the plan, what is in progress and what waits on the human.
 - When you register a project with project_open, give its stacks: the one to three dominant things it is built with (for example go, react). Only the major ones; a few scripts or config files of another kind do not count.
 - Registering writes AIPM.conf at the project root. It names the project by its id and holds no secrets: commit it, so the project is still found after the folder moves or is renamed. If status says a directory is not registered but it is a project that moved, call project_open with project set to its handle; to make a copy a project of its own, call project_open with new set to true. A registered project keeps its name; project_rename changes it.
 - Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks". Bare codes are rejected.
 - When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
 - When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more.
-- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
-- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: it is kept and committed like any other file, so nothing is lost when AIPM loses its data. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
-- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. If AIPM cannot be reached, keep the file all the same. Todos for the human are theirs to tick off. Every line with a box goes to the board: what must not be there (personal data, credentials) does not belong in one.
+- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished. A note on a waiting item says what the human is to do.
+- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: committed like any other file, it outlives anything AIPM loses. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
+- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. If AIPM cannot be reached, keep the file all the same. Todos for the human are theirs to tick off. Every line with a box goes to the board: keep personal data and credentials out of it.
 Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped.`
 
 // noPrivate closes the description of every tool that takes words of the agent's own: a
@@ -218,6 +218,7 @@ type askIn struct {
 	Options   []optionIn `json:"options,omitempty" jsonschema:"Choices to offer; leave out for a free-text answer"`
 	Recommend string     `json:"recommend,omitempty" jsonschema:"Key of the option you recommend"`
 	Item      string     `json:"item,omitempty" jsonschema:"Path of the module or phase this blocks, for example M2; it is shown as waiting on the human"`
+	Plan      string     `json:"plan,omitempty" jsonschema:"Plan code when the item is in another plan than the active one"`
 	NoText    bool       `json:"no_text,omitempty" jsonschema:"Set true to accept only the listed options"`
 	// NonBlocking marks a question the agent can keep working without.
 	NonBlocking bool   `json:"non_blocking,omitempty" jsonschema:"Set true when you can keep working without the answer. With a recommendation, the human's standing answer for the project (if they set one) may answer it for them."`
@@ -397,7 +398,9 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "item_update",
-		Description: "Report on one module or phase: set its status and leave a one-line note for the human. Call it when you start (in_progress) and when you finish (done) each module or phase, and when something is blocked." + noPrivate},
+		Description: "Report on one module or phase: set its status and leave a one-line note for the human. Call it when you start (in_progress) and when you finish (done) each module or phase, and when something is blocked. " +
+			"An item that waits on the human (waiting_decision) must say what they are to do, so they can do it on the board: name the code of their todo in the note " +
+			"(\"Waiting for your look at the site (T5)\"), or ask with decision_ask and item instead. They can reply about the item or tick the todo off there; you are told." + noPrivate},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
 				args := []string{in.Item}
@@ -419,7 +422,7 @@ func NewMCPServer(env Env) *mcp.Server {
 			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + noPrivate},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
 			return m.run(func(a *app) error {
-				d := gen.DecisionCreate{Question: in.Question, Context: strOrNil(in.Context), Item: strOrNil(in.Item)}
+				d := gen.DecisionCreate{Question: in.Question, Context: strOrNil(in.Context), Item: strOrNil(in.Item), Plan: strOrNil(in.Plan)}
 				if len(in.Options) > 0 {
 					opts := make([]gen.DecisionOption, 0, len(in.Options))
 					for _, o := range in.Options {

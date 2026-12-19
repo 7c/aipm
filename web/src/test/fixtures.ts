@@ -9,6 +9,7 @@ import type {
   ProjectDetail,
   ResolveMatch,
   Session,
+  Todo,
 } from "../api/client";
 
 const T0 = "2026-11-19T10:00:00Z";
@@ -207,6 +208,26 @@ export function makePairing(over: Partial<Pairing> = {}): Pairing {
     created_at: T0,
     expires_at: "2026-11-19T10:10:00Z",
     expires_in: 600,
+    ...over,
+  };
+}
+
+export function makeTodo(over: Partial<Todo> = {}): Todo {
+  return {
+    id: "t1",
+    project_id: "p1",
+    project_handle: "0x995",
+    code: "T1",
+    title: "Write the tests",
+    notes: "",
+    owner: "ai",
+    state: "open",
+    metadata: {},
+    done_count: 0,
+    listed: false,
+    created_by: "claude:3f9a1c2e-0000",
+    created_at: "2026-11-19T09:00:00Z",
+    updated_at: "2026-11-19T09:00:00Z",
     ...over,
   };
 }

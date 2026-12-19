@@ -7,6 +7,7 @@ import type { Overview, ProjectDetail } from "../api/client";
 import { routes } from "../router";
 import { makeDecision, makeDetail, makeItem, makeMessage, makePlan, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
+import { makeTodo } from "../test/fixtures";
 
 const session = makeSession({ state: "working", listening: false });
 const ended = makeSession({ id: "claude:9bbb0000-1111", native_id: "9bbb0000-1111", state: "ended", resumable: true });
@@ -59,7 +60,7 @@ const detail: ProjectDetail = makeDetail({
   messages: [makeMessage({ id: "m2", decision_id: "d2", decision_code: "D2", body: "Postgres 17", status: "delivered", delivered_via: "stop_gate", delivered_to: session.id })],
 });
 
-const overview: Overview = { projects: [project], decisions: [gate], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [gate], waiting: [], untracked_sessions: [], last_seq: 3 };
 
 function open(route: string, extra: Parameters<typeof mockApi>[0] = {}) {
   const calls = mockApi({
@@ -154,6 +155,72 @@ describe("project roadmap", () => {
     expect(card.textContent).toContain("not blocking");
     expect(card.textContent).not.toContain("Gate");
     expect(card.textContent).not.toContain("waits for your decision");
+  });
+
+  describe("an item that waits on the human without a question", () => {
+    const look = makeTodo({ id: "t5", code: "T5", title: "Look through the site", owner: "human" });
+    const waiting = makeItem({
+      ref: "M9",
+      id: "item-M9",
+      title: "Your look through the site",
+      status: "waiting_decision",
+      note: "Review rounds are live; waiting for your look (T5)",
+      todos_for_you: [look],
+      replied_at: null,
+    });
+    const blocked = makeItem({ ref: "M10", id: "item-M10", title: "Larger database machine", status: "blocked", todos_for_you: [] });
+    const withItems = (...items: ReturnType<typeof makeItem>[]) => ({
+      "GET /api/v1/projects/0x995": { json: { ...detail, plans: [{ ...plan, items: [...plan.items, ...items] }] } },
+    });
+
+    it("lists what is theirs to do there, ticked off in place", async () => {
+      const { user, calls } = open("/p/0x995", {
+        ...withItems(waiting),
+        "PATCH /api/v1/todos/t5": { json: { ...look, state: "done", done_at: "2026-11-19T11:00:00Z" } },
+      });
+      const m9 = await row("M9");
+      const todo = within(m9).getByTestId("waits-todo-T5");
+      expect(todo.textContent).toContain("Look through the site");
+      expect(todo.textContent).toContain("T5");
+      await user.click(within(todo).getByTestId("waits-todo-tick"));
+      await waitFor(() => expect(calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/api/v1/todos/t5", body: { done: true } }));
+    });
+
+    it("takes a reply about the item, sent with its plan", async () => {
+      const { user, calls } = open("/p/0x995", {
+        ...withItems(waiting),
+        "POST /api/v1/projects/0x995/notes": { status: 201, json: makeMessage({ id: "m9", body: "Looks good" }) },
+      });
+      const m9 = await row("M9");
+      expect(within(m9).getByTestId("waits-on-you").textContent).toContain("Answer here instead of in the chat.");
+      await user.click(within(m9).getByTestId("waits-reply"));
+      const box = within(m9).getByTestId("waits-reply-box");
+      expect(within(box).queryByTestId("note-item")).toBeNull();
+      await user.type(within(box).getByTestId("note-text"), "Looks good, the colours are off on the phone");
+      await user.click(within(box).getByTestId("note-send"));
+      await waitFor(() =>
+        expect(calls.find((c) => c.method === "POST")).toMatchObject({
+          path: "/api/v1/projects/0x995/notes",
+          body: { body: "Looks good, the colours are off on the phone", item: "M9", plan: "PL1" },
+        }),
+      );
+      await waitFor(() => expect(within(m9).queryByTestId("waits-reply-box")).toBeNull());
+    });
+
+    it("says that the human replied, and lets them reply to a blocked item too", async () => {
+      open("/p/0x995", withItems({ ...waiting, todos_for_you: [], replied_at: "2026-11-19T10:30:00Z" }, blocked));
+      const m9 = await row("M9");
+      expect(within(m9).getByTestId("waits-replied").textContent).toContain("You replied");
+      expect(within(m9).queryByTestId("waits-todos")).toBeNull();
+      expect(within(await row("M10")).getByTestId("waits-reply")).toBeTruthy();
+    });
+
+    it("leaves an item with a question to its card, and one at work alone", async () => {
+      open("/p/0x995", withItems(waiting));
+      await row("M9");
+      expect(within(await row("M7")).queryByTestId("waits-on-you")).toBeNull();
+      expect(within(await row("M6")).queryByTestId("waits-on-you")).toBeNull();
+    });
   });
 
   it("opens and highlights the item named in the address", async () => {

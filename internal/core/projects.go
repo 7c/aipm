@@ -645,6 +645,13 @@ func (s *Service) Overview(ctx context.Context) (gen.Overview, error) {
 		`d.status = 'open' AND p.archived = 0 ORDER BY d.created_at ASC`); err != nil {
 		return out, err
 	}
+	byID := map[string]*gen.Project{}
+	for i := range out.Projects {
+		byID[out.Projects[i].Id] = &out.Projects[i]
+	}
+	if out.Waiting, err = s.waitingStops(ctx, byID); err != nil {
+		return out, err
+	}
 	cutoff := ts(s.now().Add(-24 * time.Hour))
 	untracked, err := s.sessionsWhere(ctx, s.db,
 		`project_id IS NULL AND state != 'ended' AND last_seen > ? ORDER BY last_seen DESC LIMIT 50`, cutoff)

@@ -1585,8 +1585,11 @@ components:
 
     RoundStopKind:
       type: string
-      description: "`question` a decision; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review"
-      enum: [question, terminal, idle, review]
+      description: >
+        `question` a decision; `waiting` a module or phase waits on the human without a question to
+        answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished
+        plan; `review` work marked for review
+      enum: [question, waiting, terminal, idle, review]
 
     RoundStop:
       type: object
@@ -1604,6 +1607,13 @@ components:
         decision: { $ref: "#/components/schemas/Decision" }
         session: { $ref: "#/components/schemas/Session" }
         item_path: { type: string, nullable: true }
+        item_ref: { type: string, nullable: true, description: The item's own short ref, for a stop about a module or phase }
+        plan_code: { type: string, nullable: true, description: The plan of the item, for a stop about a module or phase }
+        plan_title: { type: string, nullable: true, description: The title of that plan }
+        todos:
+          type: array
+          description: "`waiting`: the open todos for the human that the item waits on"
+          items: { $ref: "#/components/schemas/Todo" }
         agent: { type: string, nullable: true, description: Which agent this is about (claude, codex) }
 
     SendoffOutlook:
@@ -1747,6 +1757,7 @@ components:
       properties:
         body: { type: string }
         item: { type: string, description: Item path the instruction is about }
+        plan: { type: string, description: The plan the item is in, by code or id; without it the current plan }
 
     QueuePatch:
       type: object
@@ -2170,6 +2181,20 @@ components:
           type: array
           description: Codes of open decisions blocking this item
           items: { type: string }
+        todos_for_you:
+          type: array
+          description: >
+            Only for an item that waits on the human or is blocked: the open todos for the human that
+            it waits on. A todo belongs to it when it was added for the item, or when the item's
+            summary or latest note names its code.
+          items: { $ref: "#/components/schemas/Todo" }
+        replied_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            Only for an item that waits on the human or is blocked: when the human last sent a note
+            about it, or ticked off one of its todos, since it began waiting
         children:
           type: array
           items: { $ref: "#/components/schemas/Item" }
@@ -2332,8 +2357,8 @@ components:
 
     MessageKind:
       type: string
-      description: "`closed`: a question was closed without an answer in AIPM"
-      enum: [answer, note, closed]
+      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on"
+      enum: [answer, note, closed, todo]
 
     DeliveryAttempt:
       type: object
@@ -2393,6 +2418,7 @@ components:
       properties:
         body: { type: string }
         item: { type: string, description: Item path the note is about }
+        plan: { type: string, description: The plan the item is in, by code or id; without it the current plan }
         target_session: { type: string }
 
     SessionState:
@@ -2452,7 +2478,7 @@ components:
 
     Overview:
       type: object
-      required: [projects, decisions, untracked_sessions, last_seq]
+      required: [projects, decisions, waiting, untracked_sessions, last_seq]
       properties:
         projects:
           type: array
@@ -2461,6 +2487,13 @@ components:
           type: array
           description: Open decisions, oldest first
           items: { $ref: "#/components/schemas/Decision" }
+        waiting:
+          type: array
+          description: >
+            Modules and phases that wait on the human with no question to answer, longest waiting
+            first; the same as the rounds' stops of kind `waiting`. One the human replied to after
+            the agent last updated it is left out until the agent writes to it again.
+          items: { $ref: "#/components/schemas/RoundStop" }
         untracked_sessions:
           type: array
           description: Live sessions in directories that are not registered as projects

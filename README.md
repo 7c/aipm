@@ -552,7 +552,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 |---|---|
 | Project | One piece of work, known by its id and a short handle such as `0x995`. The agent registers it once; the id is kept in `AIPM.conf` at the project root, so the project is still found after the folder moves or is renamed. Where it lives (`user@host:/abs/path`) is where it was registered last. A session anywhere below the root belongs to it. |
 | Plan | What an agent intends to do: a title, a goal, the full text as markdown (versioned), and a tree of modules and phases. A project can have several plans. |
-| Module, phase | The agent keeps its own short ref (`M20`, `P8`) but must give a real title. Statuses: not started (agents report it as `todo`), working, waiting on you, blocked, in review, done, skipped. Time spent working and time spent waiting on you are tracked per item. |
+| Module, phase | The agent keeps its own short ref (`M20`, `P8`) but must give a real title. Statuses: not started (agents report it as `todo`), working, waiting on you, blocked, in review, done, skipped. One that waits on you says what for: a question, or a todo of yours. Time spent working and time spent waiting on you are tracked per item. |
 | Decision | A question from an agent with options. It marks the item it is about as waiting on you. With one that is "not blocking" the agent goes on with other work meanwhile. |
 | Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
 | Session | One agent session, with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and will wake on a message. |
@@ -610,9 +610,25 @@ What you typed into the note goes along. The work a question held up goes on, an
 
 The agents on each machine need the new instructions for this: run `aipm install claude` or `aipm install codex` there again after the update.
 
+## Work that waits on you
+
+An agent often stops a module or phase on you without a question: look at the site, choose a day, put a key in a file. It writes that as a todo for you, sets the item to "waiting on you" and names the todo in its note: "Waiting for your look through the site (T5)". You answer it where you see it, instead of in the chat:
+
+- **On the roadmap**, under the item: the todos of yours it waits on, each with its tick, and **Reply**.
+- **On Home**, under "Needs you", and **in the rounds**, where N writes the reply.
+
+| You | The agent gets |
+|---|---|
+| Tick off one of the todos it waits on | 'The human ticked off their todo "Look through the site" (T5) … Your look through the site (M4) waits on it.' |
+| Reply | Your words, as a note about the item, delivered like any note |
+
+A todo belongs to an item when the agent added it for the item, or when the item's summary or latest note names its code. The item keeps the status the agent gave it: the agent moves it on once it has what it needs. Until then the roadmap says "You replied 5m ago", and an item you replied to with nothing of yours left to tick off leaves "Needs you" until the agent writes to it again. A question about an item is answered on its card, as before.
+
+When an agent sets an item to wait on you without saying what for, `aipm item` and the `item_update` tool tell it to ask a question or to name your todo. The agents on each machine get these instructions with `aipm install claude` or `aipm install codex`.
+
 ## The web UI
 
-- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision, answerable in place; a live card per project.
+- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision and all [work that waits on you](#work-that-waits-on-you), answerable in place; a live card per project.
 - **Rounds** (`/rounds`, or R on home): everything that needs you in one keyboard-driven run. See [Rounds](#rounds).
 - **Todos** (a tab of every project): the todo list, grouped by who each todo is for, with recurring todos and metadata. See [Todos](#todos).
 - **Up next** (on a project's Sessions tab): instructions you line up; the agent gets the next one when it finishes. See [Up next](#up-next).
@@ -633,13 +649,13 @@ Rounds is for coming back to several projects after a break. It has two parts.
 
 **Catch-up.** The card on top of the home screen lists, per project that changed, the modules and phases finished, how long the agent worked and how long it waited on you, and the questions it asked. Projects where nothing happened are only counted. "I'm caught up" moves the marker; it is kept on the server, so your phone and your desktop agree.
 
-**The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
+**The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, [work that waits on you](#work-that-waits-on-you) without a question, agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
 
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
-| N | Add a note to the answer, write the answer when there are no options, or tell a stopped agent what to do |
+| N | Add a note to the answer, write the answer when there are no options, reply about work that waits on you, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour; it comes back by itself |

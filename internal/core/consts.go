@@ -33,6 +33,7 @@ const (
 	kindAnswer = "answer"
 	kindNote   = "note"
 	kindClosed = "closed" // a question was closed without an answer in AIPM
+	kindTodo   = "todo"   // the human ticked off a todo that a module or phase waits on
 )
 
 var itemStatuses = map[string]bool{

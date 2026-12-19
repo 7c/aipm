@@ -538,3 +538,48 @@ func TestMCPAskWithAStandingAnswer(t *testing.T) {
 		t.Fatalf("the agent learns the rule answered at once: %v %q", isErr, text)
 	}
 }
+
+// An item set to wait on the human must say what they are to do: otherwise the board has nothing
+// for them to act on. The agent is told so, in the command and in the tool.
+func TestAWaitThatSaysNothingIsPointedOut(t *testing.T) {
+	f := newFixture(t)
+	cs := connectMCP(t, f, f.dir)
+	if text, isErr := call(t, cs, "project_open", map[string]any{"name": "Shop"}); isErr {
+		t.Fatal(text)
+	}
+	if text, isErr := call(t, cs, "plan_submit", map[string]any{"title": "Launch", "modules": []any{
+		map[string]any{"ref": "M1", "title": "Your look through the site"}, map[string]any{"ref": "M2", "title": "Launch day"}}}); isErr {
+		t.Fatal(text)
+	}
+	text, isErr := call(t, cs, "item_update", map[string]any{"item": "M1", "status": "waiting_decision", "note": "Waiting for you"})
+	for _, want := range []string{"Nothing on the board says what the human should do for Your look through the site (M1)", "decision_ask with item M1", "(\"Waiting for your look at the site (T5)\")", "reply"} {
+		if isErr || !strings.Contains(text, want) {
+			t.Errorf("the tool should say %q: %v %q", want, isErr, text)
+		}
+	}
+	if strings.Contains(text, "aipm ask") || strings.Contains(text, "-m \"") {
+		t.Errorf("the tool speaks of tools, not commands: %q", text)
+	}
+	code, out, _ := f.run("", "item", "M2", "waiting_decision", "-m", "Pick the day")
+	if code != 0 || !strings.Contains(out, "Nothing on the board says what the human should do for Launch day (M2)") ||
+		!strings.Contains(out, "aipm ask \"…\" --item M2") || !strings.Contains(out, "-m \"Waiting for your look at the site (T5)\"") {
+		t.Errorf("the command: %d %q", code, out)
+	}
+	// With a plan named, the way out names it too, and the tool can ask in that plan.
+	if text, isErr = call(t, cs, "item_update", map[string]any{"item": "M2", "plan": "PL1", "status": "waiting_decision", "note": "Waiting"}); isErr || !strings.Contains(text, "decision_ask with item M2 and plan PL1") {
+		t.Errorf("the tool with a plan: %v %q", isErr, text)
+	}
+	if code, out, _ = f.run("", "item", "M2", "waiting_decision", "--plan", "PL1"); code != 0 || !strings.Contains(out, "aipm ask \"…\" --item M2 --plan PL1`") {
+		t.Errorf("the command with a plan: %d %q", code, out)
+	}
+	if text, isErr = call(t, cs, "decision_ask", map[string]any{"question": "Which day?", "item": "M2", "plan": "PL1"}); isErr || !strings.Contains(text, "D1") {
+		t.Errorf("asking about an item of a named plan: %v %q", isErr, text)
+	}
+	// A todo of theirs named in the note says it.
+	if code, out, _ = f.run("", "todo", "add", "Choose the launch day", "--for", "human"); code != 0 {
+		t.Fatal(out)
+	}
+	if code, out, _ = f.run("", "item", "M2", "-m", "Waiting for you to choose the day (T1)"); code != 0 || strings.Contains(out, "Nothing on the board") {
+		t.Errorf("T1 says what to do: %d %q", code, out)
+	}
+}

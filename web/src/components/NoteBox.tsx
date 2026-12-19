@@ -11,22 +11,34 @@ const WHOLE_PROJECT = "@project";
 /**
  * "Tell the agent": a note from the human that lands in the project's agent inbox and is
  * delivered through the same push-back ladder as a decision answer.
+ *
+ * With `fixedItem` it is a reply about that module or phase, of the plan `planCode`, and
+ * offers no other.
  */
 export function NoteBox({
   handle,
   plan,
   defaultItem,
+  fixedItem,
+  planCode,
+  placeholder,
+  autoFocus,
   onSent,
 }: {
   handle: string;
   plan?: Plan;
   defaultItem?: string;
+  fixedItem?: string;
+  planCode?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
   onSent?: () => void;
 }) {
   const create = useCreateNote(handle);
   const queue = useQueueActions(handle).add;
   const [body, setBody] = useState("");
-  const [item, setItem] = useState(defaultItem ?? WHOLE_PROJECT);
+  const [picked, setItem] = useState(defaultItem ?? WHOLE_PROJECT);
+  const item = fixedItem ?? picked;
   const [sent, setSent] = useState(false);
   const trimmed = body.trim();
 
@@ -41,12 +53,15 @@ export function NoteBox({
       })),
     ];
   }, [plan]);
-  const known = options.some((o) => o.value === item);
+  const known = fixedItem !== undefined || options.some((o) => o.value === item);
+  // The item in the plan it belongs to, which need not be the current one.
+  const about = () =>
+    item === WHOLE_PROJECT || !known ? {} : { item, plan: planCode ?? plan?.code };
 
   const send = () => {
     if (!trimmed || create.isPending) return;
     create.mutate(
-      { body: trimmed, item: item === WHOLE_PROJECT || !known ? undefined : item },
+      { body: trimmed, ...about() },
       {
         onSuccess: () => {
           setBody("");
@@ -62,7 +77,7 @@ export function NoteBox({
   const lineUp = () => {
     if (!trimmed || queue.isPending) return;
     queue.mutate(
-      { body: trimmed, item: item === WHOLE_PROJECT || !known ? undefined : item },
+      { body: trimmed, ...about() },
       {
         onSuccess: () => {
           setBody("");
@@ -85,13 +100,14 @@ export function NoteBox({
         onSubmit={send}
         autoResize
         rows={3}
-        placeholder="Tell the agent something: a change of priority, a constraint, a correction…"
+        autoFocus={autoFocus}
+        placeholder={placeholder ?? "Tell the agent something: a change of priority, a constraint, a correction…"}
         aria-label="Note for the agent"
         data-testid="note-text"
         className="max-h-64 w-full resize-y rounded-xl border-2 border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint"
       />
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        {options.length > 1 && (
+        {fixedItem === undefined && options.length > 1 && (
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <span className="shrink-0">About</span>
             <Picker

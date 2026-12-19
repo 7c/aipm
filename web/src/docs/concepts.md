@@ -46,7 +46,7 @@ Everything has an address you can type into the search box (Cmd+K) or give to `a
 |---|---|
 | not started | Nobody has begun it; agents report it as `todo` |
 | working | In progress |
-| waiting on you | There is a question for you about it |
+| waiting on you | There is a question for you about it, or a todo of yours it waits for |
 | blocked | Something else holds it up |
 | review | The agent wants you to look at it |
 | done, skipped | Finished, or left out |
@@ -76,6 +76,14 @@ When you answer an agent's question in your conversation with it, the agent reco
 
 You can close a question yourself with **Dismiss** next to "Send answer": you answered it in the chat, it is not needed any more, or you answered all open questions of the project in the chat. The agent is told which. A dismissed question can still be answered from the project's Decisions tab.
 
+## Work that waits on you
+
+An agent may stop a module or phase on you without a question: look at the site, choose a day, put a key in a file. It writes that as a todo for you and names the todo in the item's note: "Waiting for your look through the site (T5)".
+
+You answer it where you see it, instead of in the chat: under the item on the roadmap, under "Needs you" on Home, and in the rounds. Tick off the todo it waits on, or **Reply** about the item. The agent is told either way, and moves the item on itself.
+
+An item you replied to, with nothing of yours left to tick off, leaves "Needs you" until the agent writes to it again.
+
 ## When AIPM is updated
 
 A tab that was open before goes on with the old page. A note in the corner says so and offers **Reload**; **Later** puts it away for an hour. The page never reloads by itself.
@@ -84,13 +92,13 @@ A tab that was open before goes on with the old page. A note in the corner says 
 
 **Catch-up** is the card on top of the home screen. It lists, per project that changed, what was finished, how long the agent worked and waited on you, and what it asked. "I'm caught up" moves the marker; it is kept on the server, so your phone and desktop agree.
 
-**Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
+**Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, work that waits on you without a question, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
 
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
-| N | Add a note, write the answer, or tell a stopped agent what to do |
+| N | Add a note, write the answer, reply about work that waits on you, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour |

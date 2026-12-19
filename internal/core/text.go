@@ -111,6 +111,15 @@ func renderNote(proj *projectRow, item *itemRow, body string) string {
 	return fmt.Sprintf("[AIPM] Note from the human for project %s%s:\n%s", proj.label(), about, strings.TrimSpace(body))
 }
 
+// renderTicked is the text an agent receives when the human ticks off a todo that a module or
+// phase waits on.
+func renderTicked(proj *projectRow, item *itemRow, td gen.Todo) string {
+	// The todo's title may be an agent's words: quoted, it is something to read, not to do.
+	return fmt.Sprintf("[AIPM] The human ticked off their todo %q (%s) for project %s. %s waits on it.\n"+
+		"Go on with it if nothing else holds it up, and set the item's status when you do. "+
+		"Call todo_sync, so that TODO.md has the todo ticked off too.", td.Title, td.Code, proj.label(), item.label())
+}
+
 func messageFooter(id string) string {
 	return fmt.Sprintf("Message id: %s. Act on it, then acknowledge it with the aipm inbox_ack tool (or run: aipm ack %s).", id, id)
 }

@@ -4,6 +4,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type { Decision, Item, Plan } from "../api/client";
 import { DecisionCard } from "../components/DecisionCard";
+import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Chevron } from "../components/kit";
 import { Button, Code, Empty, Panel, Pill, ProgressBar, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
@@ -30,6 +31,7 @@ const GRID =
 const INDENT = "pl-[calc(var(--depth)*14px)] md:pl-[calc(var(--depth)*22px)]";
 
 interface TreeState {
+  handle: string;
   filtered: boolean;
   highlight: string | null;
   gates: Map<string, Decision[]>;
@@ -46,6 +48,9 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
   const gates = tree.gates.get(item.id) ?? [];
   const running = item.status === "in_progress";
   const waiting = isWaiting(item.status);
+  const forYou = item.todos_for_you ?? [];
+  // A question about it is answered in its card; otherwise the human answers the item itself.
+  const answerable = waiting && (gates.length === 0 || forYou.length > 0);
 
   useEffect(() => {
     if (highlighted) ref.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -108,6 +113,17 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
           {gates.map((d) => (
             <DecisionCard key={d.id} decision={d} gate planCode={tree.planCode} />
           ))}
+        </div>
+      )}
+      {answerable && (
+        <div className={cx("px-3 pt-1 pb-3", "pl-[calc(var(--depth)*14px+0.75rem)] md:pl-[calc(var(--depth)*22px+2.25rem)]")}>
+          <WaitsOnYou
+            handle={tree.handle}
+            planCode={tree.planCode}
+            itemPath={item.path}
+            todos={forYou}
+            repliedAt={item.replied_at}
+          />
         </div>
       )}
     </div>
@@ -193,12 +209,14 @@ function Branch({ item, tree }: { item: Item; tree: TreeState }) {
 }
 
 function Tree({
+  handle,
   plan,
   items,
   filtered,
   highlight,
   gates,
 }: {
+  handle: string;
   plan: Plan;
   items: Item[];
   filtered: boolean;
@@ -210,6 +228,7 @@ function Tree({
   const parents = useMemo(() => flatten(items).filter((it) => it.children.length > 0), [items]);
 
   const tree: TreeState = {
+    handle,
     filtered,
     highlight,
     gates,
@@ -417,6 +436,7 @@ export function Roadmap() {
           ) : (
             <Tree
               key={plan.id}
+              handle={handle}
               plan={plan}
               items={shown}
               filtered={filter !== "all"}

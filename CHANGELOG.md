@@ -5,6 +5,8 @@ What is new in each version of AIPM, newest first. The version at the top may st
 ## 0.3.0
 
 - When a proxy in front of AIPM fails, the `aipm` command says so, with the size of the request and where to look, instead of only "HTTP 500", which looked like a fault in AIPM.
+- Work that waits on you is answered where you see it. Under the item on the roadmap, under "Needs you" on Home and in the rounds, you tick off the todo it waits on or reply about it, instead of answering in the chat; the agent is told either way and moves the item on itself. An agent that sets an item to wait on you without saying what for is told to ask a question or to name your todo. Run `aipm install claude` or `aipm install codex` again to give your agents the new instructions. See [Work that waits on you](README.md#work-that-waits-on-you).
+- A note or an Up next entry about a module or phase of a plan that is not the current one reaches that item, and no longer an item with the same ref in the current plan.
 - The nginx example in the README keeps large requests in memory. Without that, nginx answers long plans and long todo lists with HTTP 500 when it may not write to its temporary folder. If you use the example, add `client_body_buffer_size 16m;`.
 
 ## 0.2.0

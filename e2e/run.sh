@@ -928,6 +928,77 @@ JSON
 sendoff_flow desktop 1280 900 1
 sendoff_flow phone 390 844 2
 
+# A module that waits on the human without a question says what for, and the human answers it
+# where it waits: on the roadmap, on Home and in the rounds. The agent hears of every answer, and
+# only the agent moves the item on.
+waiting_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Waiting on you, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/site$n" name="Site $n"
+  mkdir -p "$dir/.git"
+  site() { (cd "$dir" && AIPM_SESSION="claude:e2e-site$n" "$BIN" "$@"); }
+  card() { echo "[...document.querySelectorAll('[data-testid=waiting-item]')].find(c => c.dataset.project === '$handle' && c.dataset.item === '$1')"; }
+  site project --name "$name" >/dev/null
+  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  site plan -f - >/dev/null <<JSON
+{"title":"Partner site","items":[{"ref":"M1","title":"Your look through the site ($n)"},{"ref":"M2","title":"Launch day ($n)"}]}
+JSON
+  site todo add "Look through the site on your phone ($n)" --for human >/dev/null
+  contains "an agent that waits on the human without saying what for is told so" "$(site item M2 waiting_decision -m "Pick the day")" "Nothing on the board says what the human should do for Launch day ($n) (M2)"
+  local out; out=$(site item M1 waiting_decision -m "Waiting for your look (T1)")
+  case "$out" in *"Nothing on the board"*) ko "a wait that names the human's todo says enough" "$out" ;; *) ok "a wait that names the human's todo says enough" ;; esac
+
+  go "/p/$handle"
+  eventually "the roadmap lists the todo under the item that waits on it" "$(q item-M1)?.querySelector('[data-testid=waits-todo-T1]')?.textContent.includes('Look through the site on your phone ($n)') === true"
+  eventually "and offers a reply on both" "$(q item-M1)?.querySelector('[data-testid=waits-reply]') !== null && $(q item-M2)?.querySelector('[data-testid=waits-reply]') !== null"
+  no_sideways_scroll "a roadmap with work that waits on you"
+  [ "$width" -lt 600 ] && eventually "its tick and reply are comfortable tap targets" "[...document.querySelectorAll('[data-testid=waits-todo-tick], [data-testid=waits-reply]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+
+  js "$(q item-M2).querySelector('[data-testid=waits-reply]').click(); true" >/dev/null
+  eventually "the reply opens under the item, without asking what it is about" "$(q item-M2)?.querySelector('[data-testid=waits-reply-box] [data-testid=note-text]') !== null && $(q item-M2).querySelector('[data-testid=note-item]') === null"
+  ab fill '[data-testid="item-M2"] [data-testid="note-text"]' "Thursday the 7th ($n)" >/dev/null 2>&1 || ko "type a reply"
+  eventually "it can be sent" "$(q item-M2)?.querySelector('[data-testid=note-send]')?.disabled === false" 5
+  js "$(q item-M2).querySelector('[data-testid=note-send]').click(); true" >/dev/null
+  eventually "the row says the human replied" "$(q item-M2)?.querySelector('[data-testid=waits-replied]')?.textContent.includes('You replied') === true"
+  out=$(site inbox)
+  contains "the agent gets the reply as a note about the item" "$out" "about Launch day ($n) (M2)"
+  contains "in the human's words" "$out" "Thursday the 7th ($n)"
+
+  go "/"
+  eventually "Home lists what still waits on the human" "$(card M1) !== undefined && $(card M1).textContent.includes('Your look through the site ($n)')"
+  eventually "but not what they replied to" "$(card M2) === undefined"
+  eventually "the bar counts it among what needs the human" "$(q needs-you-count)?.title.includes('module or phase') === true"
+  no_sideways_scroll "home with work that waits on you"
+  js "$(card M1).querySelector('[data-testid=waits-todo-tick]').click(); true" >/dev/null
+  eventually "ticked off on Home, it leaves the list" "$(card M1) === undefined"
+  out=$(site inbox)
+  contains "the agent is told what the human ticked off" "$out" "ticked off their todo \"Look through the site on your phone ($n)\" (T1)"
+  contains "and which item waited on it" "$out" "Your look through the site ($n) (M1) waits on it"
+  contains "the item keeps the status the agent gave it" "$(site status)" "[waiting on you] Your look through the site ($n) (M1)"
+
+  site item M2 -m "Thursday is taken; would Friday do? ($n)" >/dev/null
+  go "/rounds"
+  # Other projects may have stops before it: skip them.
+  eventually "the rounds come to the item the agent wrote to again" "(() => { const s = $(q round-stop); if (!s) return false; if (s.dataset.kind === 'waiting' && s.textContent.includes('Launch day ($n)')) return true; $(q round-skip)?.click(); return false; })()" 30
+  eventually "with what the agent wrote" "$(q round-stop)?.textContent.includes('would Friday do? ($n)') === true"
+  js "$(q round-add-note).click(); true" >/dev/null
+  eventually "a reply can be written there" "$(q round-note) !== null"
+  ab fill '[data-testid="round-note"]' "Friday works ($n)" >/dev/null 2>&1 || ko "type a reply in the rounds"
+  js "$(q round-send-note).click(); true" >/dev/null
+  # The rounds send it after the moment in which it can be taken back.
+  out=""; for _ in $(seq 1 60); do out=$(site inbox 2>&1); case "$out" in *"Friday works ($n)"*) break ;; esac; sleep 0.2; done
+  contains "the reply from the rounds reaches the agent, about the item" "$out" "about Launch day ($n) (M2)"
+
+  site item M1 in_progress -m "On it" >/dev/null
+  site item M2 done -m "Friday it is" >/dev/null
+  go "/"
+  eventually "once the agent moves on, nothing of it waits on the human" "$(card M1) === undefined && $(card M2) === undefined"
+}
+
+waiting_flow desktop 1280 900 1
+waiting_flow phone 390 844 2
+
 # ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.
 docs_flow() {

@@ -45,8 +45,13 @@ type itemRow struct {
 // label names an item for humans: title first, ref beside it.
 func (it *itemRow) label() string { return fmt.Sprintf("%s (%s)", it.Title, it.Ref) }
 
-const itemCols = `id, plan_id, COALESCE(parent_id,''), ref, path, title, summary, status, COALESCE(prev_status,''), note,
-	depth, position, started_at, finished_at, status_since, active_seconds, waiting_seconds, updated_at`
+var itemCols = itemColumns("")
+
+// itemColumns lists what scanItem reads, each with the given table prefix such as "i.".
+func itemColumns(t string) string {
+	return strings.NewReplacer("$", t).Replace(`$id, $plan_id, COALESCE($parent_id,''), $ref, $path, $title, $summary, $status, COALESCE($prev_status,''), $note,
+	$depth, $position, $started_at, $finished_at, $status_since, $active_seconds, $waiting_seconds, $updated_at`)
+}
 
 func scanItem(sc scanner) (*itemRow, error) {
 	var it itemRow
@@ -295,12 +300,12 @@ func (s *Service) buildPlan(ctx context.Context, db q, p *planRow, proj *project
 	if err != nil {
 		return out, err
 	}
-	open, err := s.openDecisionCodes(ctx, db, p.ID)
+	ex, err := s.extrasFor(ctx, db, p.ID, p.ProjectID, items)
 	if err != nil {
 		return out, err
 	}
 	out.Progress = planProgress(items)
-	out.Items = buildItemTree(items, open, "")
+	out.Items = buildItemTree(items, ex, "")
 	return out, nil
 }
 
@@ -322,28 +327,39 @@ func (s *Service) openDecisionCodes(ctx context.Context, db q, planID string) (m
 	return out, rows.Err()
 }
 
-func buildItem(it *itemRow, open map[string][]string) gen.Item {
-	codes := open[it.ID]
+func buildItem(it *itemRow, ex *itemExtras) gen.Item {
+	codes := ex.open[it.ID]
 	if codes == nil {
 		codes = []string{}
 	}
-	return gen.Item{
+	out := gen.Item{
 		Id: it.ID, PlanId: it.PlanID, Ref: it.Ref, Path: it.Path, Title: it.Title, Summary: it.Summary,
 		Status: gen.ItemStatus(it.Status), Note: strPtr(it.Note), Depth: it.Depth, Position: it.Position,
 		StartedAt: parseTSPtr(it.StartedAt), FinishedAt: parseTSPtr(it.FinishedAt), StatusSince: it.StatusSince,
 		ActiveSeconds: it.ActiveSeconds, WaitingSeconds: it.WaitingSeconds, OpenDecisions: codes,
 		Children: []gen.Item{}, UpdatedAt: it.UpdatedAt,
 	}
+	if waitsOnHuman(it.Status) {
+		todos := ex.forYou[it.ID]
+		if todos == nil {
+			todos = []gen.Todo{}
+		}
+		out.TodosForYou = &todos
+		if at, ok := ex.replied[it.ID]; ok {
+			out.RepliedAt = &at
+		}
+	}
+	return out
 }
 
-func buildItemTree(items []itemRow, open map[string][]string, parentID string) []gen.Item {
+func buildItemTree(items []itemRow, ex *itemExtras, parentID string) []gen.Item {
 	out := []gen.Item{}
 	for i := range items {
 		if items[i].ParentID != parentID {
 			continue
 		}
-		node := buildItem(&items[i], open)
-		node.Children = buildItemTree(items, open, items[i].ID)
+		node := buildItem(&items[i], ex)
+		node.Children = buildItemTree(items, ex, items[i].ID)
 		out = append(out, node)
 	}
 	return out
@@ -1017,11 +1033,15 @@ func (s *Service) reloadItem(ctx context.Context, db q, id string) (gen.Item, er
 	if err != nil {
 		return gen.Item{}, err
 	}
-	open, err := s.openDecisionCodes(ctx, db, it.PlanID)
+	plan, err := s.planByID(ctx, db, it.PlanID)
 	if err != nil {
 		return gen.Item{}, err
 	}
-	node := buildItem(it, open)
-	node.Children = buildItemTree(all, open, it.ID)
+	ex, err := s.extrasFor(ctx, db, it.PlanID, plan.ProjectID, all)
+	if err != nil {
+		return gen.Item{}, err
+	}
+	node := buildItem(it, ex)
+	node.Children = buildItemTree(all, ex, it.ID)
 	return node, nil
 }

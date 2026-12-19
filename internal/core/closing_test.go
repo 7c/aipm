@@ -69,7 +69,7 @@ func TestTheHumanDismissesAQuestionAnsweredInTheChat(t *testing.T) {
 		t.Fatalf("the item should go on: %s", got)
 	}
 	in := inboxOf(t, s, p.Handle, "claude:s1")
-	if len(in.Messages) != 1 || in.Messages[0].Kind != gen.Closed {
+	if len(in.Messages) != 1 || in.Messages[0].Kind != gen.MessageKindClosed {
 		t.Fatalf("messages: %+v", in.Messages)
 	}
 	for _, want := range []string{"D1", "Which limit?", "already answered", "in the chat", "decision_close", "aipm close D1 --answer", "Message id: "} {
@@ -156,7 +156,7 @@ func TestADismissedQuestionCanStillBeAnswered(t *testing.T) {
 	}
 	// The agent had not heard of the dismissal, so it hears only the answer.
 	in := inboxOf(t, s, p.Handle, "claude:s1")
-	if len(in.Messages) != 1 || in.Messages[0].Kind != gen.Answer || !strings.Contains(in.Text, "$50 in total") {
+	if len(in.Messages) != 1 || in.Messages[0].Kind != gen.MessageKindAnswer || !strings.Contains(in.Text, "$50 in total") {
 		t.Fatalf("messages: %+v", in.Messages)
 	}
 

@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import type { Overview } from "../api/client";
 import { askConfirm } from "../components/kit";
 import { routes } from "../router";
-import { makeDecision, makeProject, makeSession } from "../test/fixtures";
+import { makeDecision, makeMessage, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
+import { makeTodo } from "../test/fixtures";
 
 const working = makeSession({ id: "claude:aa110000", native_id: "aa110000", state: "working" });
 const listening = makeSession({ id: "codex:0199a213", agent: "codex", native_id: "0199a213", state: "idle", listening: true });
@@ -40,6 +41,7 @@ const overview: Overview = {
     makeDecision({ id: "d2", code: "D2", project_handle: "0x3c1", project_name: "infra-remote", question: "Postgres 16 or 17?", options: [] }),
     makeDecision(),
   ],
+  waiting: [],
   untracked_sessions: [stuck],
   last_seq: 12,
 };
@@ -74,6 +76,60 @@ describe("home", () => {
     const wait = within(strip).getByTestId("terminal-wait");
     expect(wait.textContent).toContain("Claude is waiting for you in its terminal");
     expect(wait.textContent).toContain("permission to run npm install");
+  });
+
+  it("lists a module that waits on the human without a question, answered in place", async () => {
+    const look = makeTodo({ id: "t5", code: "T5", title: "Look through the site", owner: "human", project_handle: "0x995" });
+    const { user, calls } = open(
+      {
+        ...overview,
+        waiting: [
+          {
+            id: "waiting:item-M4",
+            kind: "waiting",
+            project_handle: "0x995",
+            project_name: "payments-api",
+            title: "Your look through the site",
+            detail: "Review rounds are live; waiting for your look (T5)",
+            waiting_seconds: 8 * 3600 + 15 * 60,
+            url: "/p/0x995?plan=PL2&item=M4",
+            item_path: "M4",
+            item_ref: "M4",
+            plan_code: "PL2",
+            todos: [look],
+          },
+        ],
+      },
+      {
+        "PATCH /api/v1/todos/t5": { json: { ...look, state: "done" } },
+        "POST /api/v1/projects/0x995/notes": { status: 201, json: makeMessage({ id: "m9", body: "Looks good" }) },
+      },
+    );
+    const strip = await screen.findByTestId("needs-you");
+    expect(strip.getAttribute("data-count")).toBe("4");
+    const card = within(strip).getByTestId("waiting-item");
+    expect(card.textContent).toContain("Your look through the site");
+    expect(card.textContent).toContain("M4");
+    expect(card.textContent).toContain("payments-api");
+    expect(card.textContent).toContain("waiting on you");
+    expect(card.textContent).toContain("for 8h 15m");
+    expect(card.textContent).toContain("waiting for your look (T5)");
+    expect(within(card).getByTestId("waiting-item-link").getAttribute("href")).toBe("/p/0x995?plan=PL2&item=M4");
+    // The badge in the bar counts it with the questions.
+    expect(screen.getByTestId("needs-you-count").textContent).toContain("3");
+    expect(screen.getByTestId("needs-you-count").getAttribute("title")).toBe("2 open decisions and 1 module or phase waiting for you");
+
+    await user.click(within(card).getByTestId("waits-todo-tick"));
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/api/v1/todos/t5", body: { done: true } }));
+    await user.click(within(card).getByTestId("waits-reply"));
+    await user.type(within(card).getByTestId("note-text"), "Looks good");
+    await user.click(within(card).getByTestId("note-send"));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: "/api/v1/projects/0x995/notes",
+        body: { body: "Looks good", item: "M4", plan: "PL2" },
+      }),
+    );
   });
 
   it("orders project cards by who needs you, and shows each one's state", async () => {
@@ -144,7 +200,7 @@ describe("home", () => {
   });
 
   it("says all clear and explains how projects appear when there is nothing yet", async () => {
-    open({ projects: [], decisions: [], untracked_sessions: [], last_seq: 0 });
+    open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 });
     expect((await screen.findByTestId("needs-you-empty")).textContent).toContain("All clear.");
     expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install claude");

@@ -1,26 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Todo } from "../api/client";
+import { makeTodo } from "../test/fixtures";
 import { dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue } from "./todos";
-
-export function makeTodo(over: Partial<Todo> = {}): Todo {
-  return {
-    id: "t1",
-    project_id: "p1",
-    project_handle: "0x995",
-    code: "T1",
-    title: "Write the tests",
-    notes: "",
-    owner: "ai",
-    state: "open",
-    metadata: {},
-    done_count: 0,
-    listed: false,
-    created_by: "claude:3f9a1c2e-0000",
-    created_at: "2026-11-19T09:00:00Z",
-    updated_at: "2026-11-19T09:00:00Z",
-    ...over,
-  };
-}
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 

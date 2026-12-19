@@ -93,6 +93,8 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 		summary = "Answer queued for the agent: " + clip(body, 120)
 	case kindClosed:
 		summary = "The agent will be told about a closed question: " + clip(body, 120)
+	case kindTodo:
+		summary = "The agent will be told that a todo was ticked off: " + clip(body, 120)
 	}
 	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: actor,
 		Summary: summary, Data: map[string]any{"message_id": id, "kind": kind}}); err != nil {
@@ -188,10 +190,12 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 			m.Status, m.DeliveredAt, m.DeliveredVia, m.DeliveredTo = gen.Delivered, &now, &via, emptyPtr(session)
 			what := "Note"
 			switch m.Kind {
-			case gen.Answer:
+			case gen.MessageKindAnswer:
 				what = "Answer to " + deref(m.DecisionCode, "decision")
-			case gen.Closed:
+			case gen.MessageKindClosed:
 				what = "The end of " + deref(m.DecisionCode, "decision")
+			case gen.MessageKindTodo:
+				what = "News of a ticked-off todo"
 			}
 			if err := t.emit(ctx, evt{Type: "message.delivered", Project: proj, Decision: deref(m.DecisionId, ""),
 				Session: sessionField(session), Actor: "system",
@@ -353,7 +357,7 @@ func (s *Service) CreateNote(ctx context.Context, projectRef string, in gen.Note
 		}
 		var item *itemRow
 		if in.Item != nil && strings.TrimSpace(*in.Item) != "" {
-			plan, err := s.planByRef(ctx, t, proj.ID, "")
+			plan, err := s.planByRef(ctx, t, proj.ID, deref(in.Plan, ""))
 			if err != nil {
 				return err
 			}
