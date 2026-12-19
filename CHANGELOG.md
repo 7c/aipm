@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.4.0
+
+Nothing yet.
+
 ## 0.3.0
 
 - When a proxy in front of AIPM fails, the `aipm` command says so, with the size of the request and where to look, instead of only "HTTP 500", which looked like a fault in AIPM.
