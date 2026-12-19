@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -734,6 +736,105 @@ func TestAReferenceCopiedFromTheRoadmapFindsItsItem(t *testing.T) {
 		if first := res.Matches[0]; first.Kind != gen.ResolveMatchKindItem || !strings.HasSuffix(first.Url, "?"+c.url) {
 			t.Errorf("resolve(%q) finds first %s %q at %s, want the item at %s", c.ref, first.Kind, first.Title, first.Url, c.url)
 		}
+	}
+}
+
+// The address in a copied reference is read letter for letter: the project by its handle, the
+// plan by its code, the item by its path. Refs may be numbers, repeat along a path, look like a
+// decision code or a stopword, or hold dots and dashes; the human may type punctuation right
+// after the reference, paste two, or ask about a project the agent did not name.
+func TestACopiedReferenceIsReadLetterForLetter(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	h := p.Handle
+	s.AskDecision(ctx, h, gen.DecisionCreate{Question: "Which queue should we use?"}, "")
+	first := gen.PlanCreate{Title: "Stripe migration", Items: &[]gen.ItemInput{
+		{Ref: "M20", Title: "Billing webhooks", Children: &[]gen.ItemInput{{Ref: "P8", Title: "Retry logic"}, {Ref: "P9", Title: "Dead letter queue"}}},
+	}}
+	numbers := gen.PlanCreate{Title: "Odd refs", Items: &[]gen.ItemInput{
+		{Ref: "1", Title: "Foundations", Children: &[]gen.ItemInput{{Ref: "1", Title: "Set up repo"}, {Ref: "2", Title: "Add CI"}}},
+		{Ref: "2", Title: "Features", Children: &[]gen.ItemInput{{Ref: "1", Title: "Login page"}, {Ref: "2", Title: "Profile page"}}},
+		{Ref: "M1", Title: "Mod one", Children: &[]gen.ItemInput{{Ref: "P1", Title: "Phase one", Children: &[]gen.ItemInput{{Ref: "P1", Title: "Sub phase one"}}}}},
+		{Ref: "D1", Title: "Design pass", Children: &[]gen.ItemInput{{Ref: "P8", Title: "Design retry"}}},
+		{Ref: "plan", Title: "Planning work"},
+		{Ref: "M9", Title: "Odd names", Children: &[]gen.ItemInput{{Ref: "1.1", Title: "First dotted"}, {Ref: "own-key", Title: "Hyphen word"}, {Ref: "P1-2", Title: "Hyphen range ref"}, {Ref: "P1", Title: "Plain P1"}, {Ref: "P2", Title: "Plain P2"}}},
+		{Ref: "M3", Title: "Port AIPM " + h + "/M3 to the new host", Children: &[]gen.ItemInput{{Ref: "P3", Title: "Copy the data"}}},
+	}}
+	for _, plan := range []gen.PlanCreate{first, numbers} {
+		if _, err := s.CreatePlan(ctx, h, plan, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := mustProject(t, s, "/opt/blog")
+	if _, err := s.CreatePlan(ctx, other.Handle, gen.PlanCreate{Title: "Comments", Items: &[]gen.ItemInput{
+		{Ref: "M20", Title: "Comment form", Children: &[]gen.ItemInput{{Ref: "P8", Title: "Spam check"}}},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	urls := func(q, project string) []string {
+		t.Helper()
+		res, err := s.Resolve(ctx, q, project)
+		if err != nil {
+			t.Fatalf("resolve(%q): %v", q, err)
+		}
+		var out []string
+		for _, m := range res.Matches {
+			out = append(out, m.Url)
+		}
+		return out
+	}
+	item := func(handle, plan, path string) string {
+		return "/p/" + handle + "?plan=" + plan + "&item=" + url.QueryEscape(path)
+	}
+	for _, c := range []struct{ q, project, want string }{
+		{"Add CI (2) of Foundations (1), AIPM " + h + "/PL2/1/2", "", item(h, "PL2", "1/2")},
+		{"Foundations (1), AIPM " + h + "/PL2/1", "", item(h, "PL2", "1")},
+		{"Set up repo (1) of Foundations (1), AIPM " + h + "/PL2/1/1", "", item(h, "PL2", "1/1")},
+		{"Profile page (2) of Features (2), AIPM " + h + "/PL2/2/2", "", item(h, "PL2", "2/2")},
+		{"Sub phase one (P1) of Phase one (P1) of Mod one (M1), AIPM " + h + "/PL2/M1/P1/P1", "", item(h, "PL2", "M1/P1/P1")},
+		{"Design retry (P8) of Design pass (D1), AIPM " + h + "/PL2/D1/P8", "", item(h, "PL2", "D1/P8")},
+		{"Planning work (plan), AIPM " + h + "/PL2/plan", "", item(h, "PL2", "plan")},
+		{"First dotted (1.1) of Odd names (M9), AIPM " + h + "/PL2/M9/1.1", "", item(h, "PL2", "M9/1.1")},
+		{"Hyphen word (own-key) of Odd names (M9), AIPM " + h + "/PL2/M9/own-key", "", item(h, "PL2", "M9/own-key")},
+		{"Hyphen range ref (P1-2) of Odd names (M9), AIPM " + h + "/PL2/M9/P1-2", "", item(h, "PL2", "M9/P1-2")},
+		{"Copy the data (P3) of Port AIPM " + h + "/M3 to the new host (M3), AIPM " + h + "/PL2/M3/P3", "", item(h, "PL2", "M3/P3")},
+		// Written around by the human.
+		{"Is Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8?", "", item(h, "PL1", "M20/P8")},
+		{"Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8!", "", item(h, "PL1", "M20/P8")},
+		{"`Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8`", "", item(h, "PL1", "M20/P8")},
+		{"“Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8”", "", item(h, "PL1", "M20/P8")},
+		{"(see Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8).", "", item(h, "PL1", "M20/P8")},
+		{"aipm " + h + "/pl1/m20/p8", "", item(h, "PL1", "M20/P8")},
+		// The bare address with its plan, as the docs list it.
+		{h + "/PL2/1/2", "", item(h, "PL2", "1/2")},
+		// The reference names its project; an agent that looks it up in its own finds the right one.
+		{"Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8", other.Handle, item(h, "PL1", "M20/P8")},
+	} {
+		got := urls(c.q, c.project)
+		if len(got) == 0 || got[0] != c.want {
+			t.Errorf("resolve(%q, %q) = %v, want %s first", c.q, c.project, got, c.want)
+		}
+	}
+
+	// Two references in one message: both, and nothing else.
+	two := "Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8 and Dead letter queue (P9) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P9"
+	if got := urls(two, ""); len(got) != 2 || !slices.Contains(got, item(h, "PL1", "M20/P8")) || !slices.Contains(got, item(h, "PL1", "M20/P9")) {
+		t.Errorf("two references: %v", got)
+	}
+	// The same one twice is one.
+	twice := "Retry logic (P8) of Billing webhooks (M20), AIPM " + h + "/PL1/M20/P8, AIPM " + h + "/PL1/M20/P8"
+	if got := urls(twice, ""); len(got) != 1 || got[0] != item(h, "PL1", "M20/P8") {
+		t.Errorf("one reference twice: %v", got)
+	}
+	// A decision keeps its address, also when an item has the same ref.
+	if got := urls(h+"/D1", ""); len(got) == 0 || got[0] != "/p/"+h+"/decisions?d=D1" {
+		t.Errorf("decision address: %v", got)
+	}
+	// An address that names nothing is read as shorthand: written by hand without its plan, it
+	// still finds the item of the plan that is not the current one.
+	if got := urls("Retry logic (P8) of Billing webhooks (M20), AIPM "+h+"/M20/P8", ""); len(got) == 0 || got[0] != item(h, "PL1", "M20/P8") {
+		t.Errorf("a hand-written address without its plan: %v", got)
 	}
 }
 

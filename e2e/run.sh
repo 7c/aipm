@@ -1020,8 +1020,13 @@ JSON
 JSON
   shop item M1/P2 in_progress -m "Asking" --plan PL2 >/dev/null
   local reference="Retry logic ($n) (P2) of Payments ($n) (M1), AIPM $handle/PL1/M1/P2"
-  # Paste the way a person does on this machine.
-  local paste=Control+v; [ "$(uname)" = Darwin ] && paste=Meta+v
+  # copied: what the page last handed to the clipboard, by either of its two ways. Browsers do not
+  # let a test read the clipboard itself.
+  local spy="(() => { if (window.__aipmSpy) return true; window.__aipmSpy = true;
+    const c = navigator.clipboard; if (c) { const w = c.writeText.bind(c); c.writeText = t => { window.__aipmCopied = t; return w(t) } }
+    const e = document.execCommand.bind(document);
+    document.execCommand = (cmd, ...a) => { if (cmd === 'copy') window.__aipmCopied = document.activeElement?.value; return e(cmd, ...a) };
+    return true })()"
   # tap_copy <path>: the copy button of that row, as a finger does: in the middle of the screen, clear
   # of the bar at the bottom of a phone and of the toast of the copy before.
   tap_copy() {
@@ -1034,19 +1039,28 @@ JSON
   eventually "every row has a button that copies a reference to it" "(r => r.length === 4 && r.every(row => row.querySelectorAll('[data-testid=copy-ref]').length === 1))([...$(q roadmap).querySelectorAll('[data-testid^=item-]')])"
   eventually "the button says what it copies" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.getAttribute('aria-label') === 'Copy a reference to Retry logic ($n) (P2) for the chat'"
   no_sideways_scroll "a roadmap with copy buttons"
+  js "$spy" >/dev/null
   [ "$width" -lt 600 ] && eventually "they are comfortable tap targets" "[...document.querySelectorAll('[data-testid=copy-ref]')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 44 && r.width >= 44 })" 3
 
   tap_copy M1
-  eventually "the module's reference is copied" "$(q item-M1)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true'"
+  eventually "the module's reference is copied" "$(q item-M1)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && window.__aipmCopied === 'Payments ($n) (M1), AIPM $handle/PL1/M1'"
   eventually "and the module stays open" "$(q item-M1)?.querySelector('[data-testid=row-toggle]')?.getAttribute('aria-expanded') === 'true' && $(q item-M1/P2) !== null"
   tap_copy M1/P2
-  eventually "the phase's reference is copied, and the toast shows it" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && [...document.querySelectorAll('[data-testid=toast]')].some(t => t.textContent.includes('Reference copied') && t.textContent.includes('$reference'))"
+  eventually "the phase's reference is copied: titles first, then the address" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && window.__aipmCopied === '$reference'"
+  eventually "and the toast shows it" "[...document.querySelectorAll('[data-testid=toast]')].some(t => t.textContent.includes('Reference copied') && t.textContent.includes('$reference'))"
 
   js "$(q note-toggle).click(); true" >/dev/null
   eventually "a box to write in opens" "$(q note-text) !== null"
-  ab click '[data-testid="note-text"]' >/dev/null 2>&1 || ko "click into the box"
-  ab press "$paste" >/dev/null 2>&1 || ko "paste"
-  eventually "what is pasted is the reference: titles first, then the address" "$(q note-text)?.value === '$reference'"
+  if [ "$(uname)" = Darwin ]; then
+    # On a Mac a key press sent by a test does not paste (Cmd+V goes through the browser's menu),
+    # so the reference is typed in.
+    ab fill '[data-testid="note-text"]' "$reference" >/dev/null 2>&1 || ko "type the reference into the box"
+    eventually "the reference is in the box" "$(q note-text)?.value === '$reference'"
+  else
+    ab click '[data-testid="note-text"]' >/dev/null 2>&1 || ko "click into the box"
+    ab press Control+v >/dev/null 2>&1 || ko "paste"
+    eventually "what the clipboard gives back is the reference" "$(q note-text)?.value === '$reference'"
+  fi
   eventually "it can be sent" "$(q note-send)?.disabled === false" 5
   js "$(q note-send).click(); true" >/dev/null
   local out=""; for _ in $(seq 1 30); do out=$(shop inbox 2>&1); case "$out" in *"$handle/PL1/M1/P2"*) break ;; esac; sleep 0.2; done

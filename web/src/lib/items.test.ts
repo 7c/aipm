@@ -122,6 +122,16 @@ describe("a reference to name an item in the chat", () => {
     );
   });
 
+  it("leaves out characters nobody sees, so the human pastes only what they read", () => {
+    // Bidi overrides, zero-width spaces, tag characters and line breaks in an agent's title.
+    const sneaky = makeItem({ ref: "M7", title: "Retry\u200B logic\u202E\u{E0069}\u{E0067}\nnow" });
+    const ref = itemReference([sneaky], sneaky, "0x995", "PL1");
+    expect(ref).toBe("Retry logic now (M7), AIPM 0x995/PL1/M7");
+    // Joiners that make up emoji and some scripts stay.
+    const emoji = makeItem({ ref: "M8", title: "Dev setup \u{1F469}\u200D\u{1F4BB}" });
+    expect(itemReference([emoji], emoji, "0x995", "PL1")).toBe("Dev setup \u{1F469}\u200D\u{1F4BB} (M8), AIPM 0x995/PL1/M8");
+  });
+
   it("leaves out a parent it cannot find, and keeps the address whole", () => {
     expect(itemReference([], step, "0x995", "PL1")).toBe("Write the test (S1), AIPM 0x995/PL1/M6/P2/S1");
   });

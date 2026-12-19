@@ -25,7 +25,8 @@ export function CopyRef({ text, name }: { text: string; name: string }) {
         const ok = await copyToClipboard(text);
         setCopied(ok);
         if (ok) toast.success("Reference copied", { description: text });
-        else toast.error("Could not copy", { description: `Select it and copy it by hand: ${text}` });
+        // Long enough to select it by hand on a phone, where touching the toast does not hold it.
+        else toast.error("Could not copy", { description: `Select it and copy it by hand: ${text}`, duration: 30_000 });
       }}
       className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-neutral-fill hover:text-fg data-[copied=true]:text-ok max-md:size-11"
     >

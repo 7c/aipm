@@ -309,8 +309,8 @@ func optArgs(pairs ...string) []string {
 }
 
 type resolveIn struct {
-	Query   string `json:"query" jsonschema:"Shorthand or text to look up, for example P8-9 of M20, 0x995/M20/P8, D4"`
-	Project string `json:"project,omitempty" jsonschema:"Limit the search to one project handle"`
+	Query   string `json:"query" jsonschema:"Shorthand or text to look up, for example P8-9 of M20, 0x995/M20/P8, D4, or a reference the human pasted, as it is"`
+	Project string `json:"project,omitempty" jsonschema:"Limit the search to one project handle; a pasted reference keeps the project it names"`
 }
 
 func strOrNil(s string) *string {

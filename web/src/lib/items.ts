@@ -99,5 +99,14 @@ export function itemReference(items: Item[], item: Item, handle: string, planCod
   const names = [item, ...ancestorPaths(item.path).reverse().map((p) => findByPath(items, p))]
     .filter((it): it is Item => it !== undefined)
     .map((it) => `${it.title} (${it.ref})`);
-  return `${names.join(" of ")}, AIPM ${handle}/${planCode}/${item.path}`;
+  return visibleOnly(`${names.join(" of ")}, AIPM ${handle}/${planCode}/${item.path}`);
+}
+
+/**
+ * Text without the characters nobody sees: control characters, bidi overrides, zero-width spaces,
+ * tag characters. Titles are agents' words, and what the human pastes into a chat must be what
+ * they read. Line breaks and tabs become spaces; the joiners that make up emoji and some scripts stay.
+ */
+function visibleOnly(text: string): string {
+  return text.replace(/[\t\n\r]/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\u200C" || c === "\u200D" ? c : ""));
 }

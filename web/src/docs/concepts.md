@@ -37,7 +37,7 @@ Everything has an address you can type into the search box (Cmd+K) or give to `a
 |---|---|
 | `0x995` | A project |
 | `0x995/M20/P8` | Phase P8 of module M20 in that project |
-| `0x995/PL1/M20/P8` | The same phase in plan PL1, also when PL1 is not the current plan |
+| `0x995/PL1/M20/P8` | Phase P8 of module M20 in plan PL1, also when PL1 is not the current plan |
 | `0x995/D4` | Decision D4 |
 | `P8-9 of M20` | The agent's own shorthand; AIPM works out what it refers to |
 

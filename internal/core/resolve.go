@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -20,7 +22,14 @@ var (
 	// copiedRe is the address at the end of a reference copied from the roadmap: "AIPM 0x995/PL1/M20/P8".
 	// A ref is any short word without spaces or slashes (validateItems).
 	copiedRe = regexp.MustCompile(`(?i)\bAIPM\s+(0x[0-9a-f]{3,4}(?:/[^\s/]+)+)`)
+	// planAddressRe is an address alone that names its plan: "0x995/PL1/M20/P8".
+	planAddressRe = regexp.MustCompile(`(?i)^0x[0-9a-f]{3,4}/pl\d+(?:/[^\s/]+)*$`)
 )
+
+// typedAfter is what a human may type right after a pasted reference: a question mark, a full
+// stop, a closing quote or bracket. It is taken off the address only when the address with it
+// names nothing, as a ref may end in one too.
+const typedAfter = "?!.,;:)]}\"'`”’»…"
 
 var stopwords = map[string]bool{"of": true, "in": true, "the": true, "and": true, "for": true, "from": true, "to": true,
 	"module": true, "modules": true, "phase": true, "phases": true, "step": true, "steps": true, "stage": true, "milestone": true,
@@ -39,10 +48,19 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 	if query == "" {
 		return out, nil
 	}
-	// A reference copied from the roadmap carries the titles too ("Retry logic (P8) of Billing
-	// webhooks (M20), AIPM 0x995/PL1/M20/P8"); its address alone says which item it is.
-	if copied := copiedRe.FindAllStringSubmatch(query, -1); len(copied) == 1 {
-		query = copied[0][1]
+	// A reference copied from the roadmap ("Retry logic (P8) of Billing webhooks (M20), AIPM
+	// 0x995/PL1/M20/P8") or an address with its plan names one item exactly.
+	exact, err := s.exactMatches(ctx, query)
+	if err != nil {
+		return out, err
+	}
+	if len(exact) > 0 {
+		out.Matches = exact
+		return out, nil
+	}
+	// Otherwise the last address is read as shorthand, without the titles around it.
+	if copied := copiedRe.FindAllStringSubmatch(query, -1); len(copied) > 0 {
+		query = copied[len(copied)-1][1]
 	}
 	var projects []*projectRow
 	handles := handleRe.FindAllString(query, -1)
@@ -125,9 +143,7 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 				if strings.EqualFold(c, pl.Code) {
 					planWanted = true
 					if !hasItemQuery {
-						add(85, gen.ResolveMatch{Kind: gen.ResolveMatchKindPlan, Address: p.Handle + "/" + pl.Code, Title: pl.Title,
-							Summary: emptyPtr(pl.Goal), Status: ptr(pl.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-							Url: "/p/" + p.Handle + "?plan=" + pl.Code})
+						add(85, planMatch(p, pl))
 					}
 				}
 			}
@@ -153,19 +169,11 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 				if active != nil && pl.ID == active.ID {
 					score += 5
 				}
-				address := p.Handle + "/" + it.Path
-				if active == nil || pl.ID != active.ID {
-					address = p.Handle + "/" + pl.Code + "/" + it.Path
-				}
-				add(score, gen.ResolveMatch{Kind: gen.ResolveMatchKindItem, Address: address, Title: it.Title,
-					Summary: emptyPtr(it.Summary), Status: ptr(it.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-					Url: "/p/" + p.Handle + "?plan=" + pl.Code + "&item=" + url.QueryEscape(it.Path)})
+				add(score, itemMatch(p, pl, active, it))
 			}
 			if !hasItemQuery || len(text) >= 3 {
 				if len(planCodes) == 0 && len(text) >= 3 && strings.Contains(strings.ToLower(pl.Title+" "+pl.Goal), text) {
-					add(35, gen.ResolveMatch{Kind: gen.ResolveMatchKindPlan, Address: p.Handle + "/" + pl.Code, Title: pl.Title,
-						Summary: emptyPtr(pl.Goal), Status: ptr(pl.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
-						Url: "/p/" + p.Handle + "?plan=" + pl.Code})
+					add(35, planMatch(p, pl))
 				}
 			}
 		}
@@ -216,6 +224,119 @@ func (s *Service) Resolve(ctx context.Context, query, projectRef string) (gen.Re
 }
 
 // matchItem scores an item against required path refs and alternatives for its own ref.
+// exactMatches finds what copied references, or an address alone that names its plan, refer to,
+// letter for letter: the project by its handle, the plan by its code, the item by its path. The
+// project in the address counts, whatever project the caller limits the search to. Several
+// references give several items, the last first: the roadmap writes the address at the end, so
+// an earlier one may be part of a title. Nil when none names anything.
+func (s *Service) exactMatches(ctx context.Context, query string) ([]gen.ResolveMatch, error) {
+	var addresses []string
+	for _, m := range copiedRe.FindAllStringSubmatch(query, -1) {
+		addresses = append(addresses, m[1])
+	}
+	if len(addresses) == 0 && planAddressRe.MatchString(query) {
+		addresses = []string{query}
+	}
+	var out []gen.ResolveMatch
+	seen := map[string]bool{}
+	for i := len(addresses) - 1; i >= 0; i-- {
+		m, err := s.matchAddress(ctx, addresses[i])
+		if err != nil {
+			return nil, err
+		}
+		if m != nil && !seen[m.Url] {
+			seen[m.Url] = true
+			out = append(out, *m)
+		}
+	}
+	return out, nil
+}
+
+// matchAddress looks up one address such as 0x995/PL1/M20/P8. What a human typed right after it
+// is taken off one character at a time until it names something.
+func (s *Service) matchAddress(ctx context.Context, address string) (*gen.ResolveMatch, error) {
+	parts := strings.Split(address, "/")
+	p, err := s.projectByRef(ctx, s.db, parts[0])
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	plans, err := s.plansForProject(ctx, s.db, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	path := slices.Clone(parts[1:])
+	for len(path) > 0 {
+		m, err := s.matchPath(ctx, p, plans, path)
+		if err != nil || m != nil {
+			return m, err
+		}
+		last := path[len(path)-1]
+		r, size := utf8.DecodeLastRuneInString(last)
+		if size == 0 || !strings.ContainsRune(typedAfter, r) {
+			return nil, nil
+		}
+		if last = last[:len(last)-size]; last == "" {
+			path = path[:len(path)-1]
+		} else {
+			path[len(path)-1] = last
+		}
+	}
+	return nil, nil
+}
+
+// matchPath finds the item at path in a project: in the plan its first part names, or else in the
+// current plan. A plan code alone is the plan.
+func (s *Service) matchPath(ctx context.Context, p *projectRow, plans []planRow, path []string) (*gen.ResolveMatch, error) {
+	active := activePlan(plans)
+	pl := active
+	for i := range plans {
+		if strings.EqualFold(plans[i].Code, path[0]) {
+			pl, path = &plans[i], path[1:]
+			break
+		}
+	}
+	if pl == nil {
+		return nil, nil
+	}
+	if len(path) == 0 {
+		m := planMatch(p, pl)
+		return &m, nil
+	}
+	items, err := s.itemsForPlan(ctx, s.db, pl.ID)
+	if err != nil {
+		return nil, err
+	}
+	want := strings.Join(path, "/")
+	for i := range items {
+		if strings.EqualFold(items[i].Path, want) {
+			m := itemMatch(p, pl, active, &items[i])
+			return &m, nil
+		}
+	}
+	return nil, nil
+}
+
+// itemMatch is an item as resolve lists it. Its address names the plan unless it is the current one.
+func itemMatch(p *projectRow, pl, active *planRow, it *itemRow) gen.ResolveMatch {
+	address := p.Handle + "/" + it.Path
+	if active == nil || pl.ID != active.ID {
+		address = p.Handle + "/" + pl.Code + "/" + it.Path
+	}
+	return gen.ResolveMatch{Kind: gen.ResolveMatchKindItem, Address: address, Title: it.Title,
+		Summary: emptyPtr(it.Summary), Status: ptr(it.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
+		Url: "/p/" + p.Handle + "?plan=" + pl.Code + "&item=" + url.QueryEscape(it.Path)}
+}
+
+// planMatch is a plan as resolve lists it.
+func planMatch(p *projectRow, pl *planRow) gen.ResolveMatch {
+	return gen.ResolveMatch{Kind: gen.ResolveMatchKindPlan, Address: p.Handle + "/" + pl.Code, Title: pl.Title,
+		Summary: emptyPtr(pl.Goal), Status: ptr(pl.Status), ProjectHandle: p.Handle, ProjectName: p.Name,
+		Url: "/p/" + p.Handle + "?plan=" + pl.Code}
+}
+
 func matchItem(it *itemRow, required, alternatives map[string]bool) int {
 	segments := strings.Split(strings.ToLower(it.Path), "/")
 	last := segments[len(segments)-1]

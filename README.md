@@ -178,7 +178,7 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 go install github.com/7c/aipm/cmd/aipm@v0.1.0
 ```
 
-Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Version 0.2.0 was tried with data from 0.3.0 and works, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
+Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
 
 **Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code and Codex on this machine, and what each of the two got from AIPM. When something is out of step it says what to do:
 
@@ -557,7 +557,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
 | Session | One agent session, with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and will wake on a message. |
 
-Anything can be addressed and looked up: `0x995/M20/P8`, `0x995/D4`, or the agent's own phrase "P8-9 of M20" (the search box, or `aipm resolve`).
+Anything can be addressed and looked up: `0x995/M20/P8`, `0x995/PL1/M20/P8` (in plan PL1), `0x995/D4`, the agent's own phrase "P8-9 of M20", or a reference copied from the roadmap (the search box, or `aipm resolve`).
 
 ## When a project moves
 
