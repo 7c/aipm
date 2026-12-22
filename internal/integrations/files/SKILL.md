@@ -75,7 +75,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 
 - If there is no `TODO.md` yet, `todo_sync` writes it from the board. If the project has one in another form, put boxes before what is to be done; other text stays as it is and is not sent.
 - If AIPM cannot be reached, keep the file all the same and sync later.
-- Todos for the human are theirs to tick off, on the board. You cannot do it, also not through the file.
+- Cross the box of a todo for the human too when it is done: they said so in the chat, or you can see it is (the key is in `.env`). The board shows them who ticked it off. What the human ticked off, only they reopen; what they wrote for themselves keeps their words, and you cannot remove it.
 - A chore that comes back keeps its empty box. Tick off a round with `todo_update` (action `done`); it rests and returns by itself.
 - Every line with a box goes to the board as it is. Keep personal data and credentials out of those lines.
 

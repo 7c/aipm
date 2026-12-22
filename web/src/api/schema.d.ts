@@ -987,7 +987,7 @@ export interface paths {
         get: operations["listTodos"];
         /**
          * Mirror a todo list in one call (the TODO.md an agent keeps)
-         * @description Each entry is matched by its `ref` (the agent's own key, or the code of a todo such as T5) and created or updated. An entry whose code is not in use here is created with that code, so a list that outlived what AIPM had stored restores it. With `prune`, todos an agent mirrored earlier that are no longer in the list are removed. Todos of the human are never ticked off, reopened or removed this way.
+         * @description Each entry is matched by its `ref` (the agent's own key, or the code of a todo such as T5) and created or updated. An entry whose code is not in use here is created with that code, so a list that outlived what AIPM had stored restores it. With `prune`, todos an agent mirrored earlier that are no longer in the list are removed, never those for the human. The list may tick off the human's todos too; it cannot reopen what the human ticked off, or change what the human wrote for themselves.
          *     The server remembers what the list said the last time. What is new in the list comes to the board; what was changed, ticked off or removed on the board stays that way while the list says what it said before. Compare the answer with the list to see what it lacks. Sending the same list again changes nothing.
          */
         put: operations["syncTodos"];
@@ -1018,7 +1018,7 @@ export interface paths {
         head?: never;
         /**
          * Change a todo, tick it off (`done` true) or reopen it (`done` false)
-         * @description A recurring todo that is ticked off rests until it is due again. Agents cannot tick off, reopen or reassign a todo that belongs to the human, and cannot change one the human wrote for themselves.
+         * @description A recurring todo that is ticked off rests until it is due again. Agents may tick off a todo that belongs to the human, and reopen it when an agent ticked it off; what the human ticked off only the human reopens. Agents cannot give the human's todo to someone else, and cannot change or remove one the human wrote for themselves.
          */
         patch: operations["updateTodo"];
         trace?: never;

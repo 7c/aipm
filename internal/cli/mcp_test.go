@@ -383,8 +383,11 @@ func TestMCPTodoTools(t *testing.T) {
 	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T1", "action": "done"}); isErr || !strings.Contains(text, "comes back") {
 		t.Fatalf("todo_update done: %v %q", isErr, text)
 	}
-	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T2", "action": "done"}); !isErr || !strings.Contains(text, "belongs to the human") {
-		t.Fatalf("ticking off the human's todo must be refused: %v %q", isErr, text)
+	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T2", "action": "done"}); isErr || !strings.Contains(text, "Give me the staging key (T2) is done") {
+		t.Fatalf("an agent ticks off the human's todo when it is done: %v %q", isErr, text)
+	}
+	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T2", "action": "edit", "owner": "ai"}); !isErr || !strings.Contains(text, "belongs to the human") {
+		t.Fatalf("giving the human's todo away must be refused: %v %q", isErr, text)
 	}
 	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T1", "action": "edit", "title": "Update all dependencies", "once": true}); isErr || !strings.Contains(text, "Update all dependencies (T1)") {
 		t.Fatalf("todo_update edit: %v %q", isErr, text)
@@ -413,6 +416,38 @@ func TestMCPTodoTools(t *testing.T) {
 	for _, want := range []string{"todo_list", "todo_add", "todo_update", "todo_sync"} {
 		if !strings.Contains(names, want) {
 			t.Errorf("tool %s is not offered: %s", want, names)
+		}
+	}
+}
+
+// Agents may tick off the human's todos (the human, 2026-12-22): what they read says so, with
+// the limit that what the human ticked off only the human reopens, and nothing still forbids it.
+func TestAgentsAreToldTheyMayTickOffTheHumansTodos(t *testing.T) {
+	skill, err := os.ReadFile("../integrations/files/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newTodoFile(t, "# TODO", "- [ ] Make CI faster")
+	tools, err := connectMCP(t, f.fixture, f.dir).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := ""
+	for _, tool := range tools.Tools {
+		if tool.Name == "todo_update" {
+			update = tool.Description
+		}
+	}
+	for where, text := range map[string]string{"the MCP instructions": Instructions, "the skill": string(skill), "todo_update": update} {
+		for _, part := range []string{"for the human", "when it is done", "only they reopen"} {
+			if !strings.Contains(text, part) {
+				t.Errorf("%s do not say %q", where, part)
+			}
+		}
+		for _, old := range []string{"theirs to tick off", "You cannot do it"} {
+			if strings.Contains(text, old) {
+				t.Errorf("%s still say %q", where, old)
+			}
 		}
 	}
 }

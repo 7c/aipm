@@ -81,9 +81,15 @@ func TestTodosThroughTheCLI(t *testing.T) {
 	if code, out, _ = f.run("", "todo", "--all"); code != 0 || !strings.Contains(out, "DONE") || !strings.Contains(out, "Write the migration tests (T1)") {
 		t.Fatalf("todo --all: %d %q", code, out)
 	}
-	// What is the human's stays the human's.
-	if code, _, errOut = f.run("", "todo", "done", "T2"); code != 1 || !strings.Contains(errOut, "belongs to the human") {
-		t.Fatalf("ticking off the human's todo: %d %q", code, errOut)
+	// An agent may tick off the human's todo, and take its own tick back; it may not give it away.
+	if code, out, _ = f.run("", "todo", "done", "T2"); code != 0 || !strings.Contains(out, "Give me the staging key (T2)") {
+		t.Fatalf("ticking off the human's todo: %d %q", code, out)
+	}
+	if code, out, _ = f.run("", "todo", "reopen", "T2"); code != 0 || !strings.Contains(out, "open again") {
+		t.Fatalf("taking back its own tick: %d %q", code, out)
+	}
+	if code, _, errOut = f.run("", "todo", "edit", "T2", "--for", "ai"); code != 1 || !strings.Contains(errOut, "belongs to the human") {
+		t.Fatalf("giving the human's todo away: %d %q", code, errOut)
 	}
 	if code, _, errOut = f.run("", "todo", "done", "T99"); code != 1 || !strings.Contains(errOut, "T99") {
 		t.Fatalf("an unknown code: %d %q", code, errOut)
@@ -156,8 +162,11 @@ func TestASessionCalledHumanCannotTouchTheHumansTodos(t *testing.T) {
 	if len(todos) != 1 || todos[0].State != gen.TodoStateOpen || todos[0].Title != "Call the bank" || todos[0].Owner != "human" {
 		t.Fatalf("the human's todo must be untouched and alone: %+v", todos)
 	}
-	// With its real session id the agent is told whose todo it is.
-	if code, _, errOut := f.run("", "todo", "done", own.Code); code != 1 || !strings.Contains(errOut, "belongs to the human") {
-		t.Fatalf("ticking off the human's todo: %d %q", code, errOut)
+	// With its real session id the agent is told whose todo it is, and may tick it off.
+	if code, _, errOut := f.run("", "todo", "edit", own.Code, "--title", "Not yours any more"); code != 1 || !strings.Contains(errOut, "the human wrote this todo") {
+		t.Fatalf("rewording the human's own todo: %d %q", code, errOut)
+	}
+	if code, out, _ := f.run("", "todo", "done", own.Code); code != 0 || !strings.Contains(out, "Call the bank") {
+		t.Fatalf("ticking off the human's todo: %d %q", code, out)
 	}
 }

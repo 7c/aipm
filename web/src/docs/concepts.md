@@ -137,7 +137,7 @@ Each project has a todo list in its Todos tab. The main copy is the file `TODO.m
 - A todo can **recur**. Ticking it off lets it rest; it is due again by itself.
 - A todo can carry **metadata**: keys and values such as a file, a link or a priority.
 - What you add, tick off or reword here reaches the file when an agent syncs it (`aipm todo sync`). Nothing you change here is undone by the file.
-- What is for you is yours to tick off. An agent can ask you for something and later reword or withdraw it, but cannot tick it off.
+- Agents keep the file, so they tick off your todos too once they are done. The row says who ticked it off ("done by Claude …"). What you ticked off, only you open again, and a todo you wrote yourself keeps your words: an agent cannot reword or remove it.
 
 ## Themes and stacks
 

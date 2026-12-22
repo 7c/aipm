@@ -709,17 +709,24 @@ func TestTodosOverREST(t *testing.T) {
 		t.Fatalf("a todo without a title: %d", code)
 	}
 
-	// The human's todo is theirs to tick off.
+	// An agent may tick off the human's todo, and take its own tick back; what the human
+	// ticked off, and what the human wrote, stay theirs.
 	mineURL, weeklyURL := "/api/v1/todos/"+mine["id"].(string), "/api/v1/todos/"+weekly["id"].(string)
-	if code := e.do("PATCH", mineURL, obj{"done": true}, nil, agent); code != 403 {
-		t.Fatalf("an agent ticking off the human's todo: %d", code)
+	var out obj
+	if code := e.do("PATCH", mineURL, obj{"done": true}, &out, agent); code != 200 || out["state"] != "done" || out["done_by"] != "claude:s1" {
+		t.Fatalf("an agent ticking off the human's todo: %d %v", code, out)
+	}
+	if code := e.do("PATCH", mineURL, obj{"done": false}, &out, agent); code != 200 || out["state"] != "open" {
+		t.Fatalf("an agent taking back its own tick: %d %v", code, out)
 	}
 	if code := e.do("DELETE", mineURL, nil, nil, agent); code != 403 {
 		t.Fatalf("an agent deleting the human's todo: %d", code)
 	}
-	var out obj
 	if code := e.do("PATCH", mineURL, obj{"done": true}, &out, asHuman); code != 200 || out["state"] != "done" || out["done_by"] != "human" {
 		t.Fatalf("the human ticking off their todo: %d %v", code, out)
+	}
+	if code := e.do("PATCH", mineURL, obj{"done": false}, nil, agent); code != 403 {
+		t.Fatalf("an agent reopening what the human ticked off: %d", code)
 	}
 	// A recurring todo rests after it is done.
 	if code := e.do("PATCH", weeklyURL, obj{"done": true}, &out, agent); code != 200 || out["state"] != "resting" || out["done_count"] != float64(1) || out["due_at"] == nil {

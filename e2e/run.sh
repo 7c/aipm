@@ -509,8 +509,9 @@ upnext_flow desktop 1280 900 1
 upnext_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
-# Todos: the agent keeps the list from the command line, the human in the browser, and what
-# belongs to the human only the human ticks off.
+# Todos: the agent keeps the list from the command line, the human in the browser. An agent may
+# tick off what is for the human, and the board says who did; what the human ticked off, only the
+# human opens again.
 todos_flow() {
   local label=$1 width=$2 height=$3 n=$4
   section "Todos, $label (${width}x${height})"
@@ -539,12 +540,16 @@ todos_flow() {
   no_sideways_scroll "todos tab"
   [ "$width" -lt 600 ] && eventually "tick boxes and buttons are comfortable tap targets" "[...document.querySelectorAll('[data-testid=todo-tick], [data-testid=todo-edit], [data-testid=todo-add]')].every(b => b.getBoundingClientRect().height >= 44)" 3
 
-  local out; out=$(chores todo done T2 2>&1)
-  contains "the agent cannot tick off what belongs to the human" "$out" "belongs to the human"
-  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
-  eventually "the human ticks it off and it leaves the list" "$(trow T2) === null"
+  contains "the agent may tick off what is for the human" "$(chores todo done T2 2>&1)" "is done"
+  eventually "it leaves the list without reload" "$(trow T2) === null"
   tap "todo-filter-all"
-  eventually "finished todos show under All" "$(q todo-done)?.textContent.includes('Hand over the staging key ($n)') === true"
+  eventually "finished todos show under All, saying which agent ticked it off" "$(q todo-done)?.textContent.includes('Hand over the staging key ($n)') === true && $(trow T2)?.textContent.includes('done by Claude') === true"
+  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
+  eventually "the human can open it again" "$(trow T2)?.dataset.state === 'open'"
+  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
+  eventually "and tick it off themselves" "$(trow T2)?.dataset.state === 'done' && $(trow T2)?.textContent.includes('done by Claude') === false"
+  contains "what the human ticked off, the agent cannot open again" "$(chores todo reopen T2 2>&1)" "only they can reopen it"
+  eventually "it stays done" "$(trow T2)?.dataset.state === 'done'"
   tap "todo-filter-todo"
 
   contains "the agent ticks off its recurring todo" "$(chores todo done T1)" "comes back"

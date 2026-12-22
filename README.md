@@ -678,7 +678,11 @@ Each project has a todo list, in its Todos tab. Its main copy is a plain file, `
 - **Metadata**: free key and value pairs on a todo, for example `file=db/migrate.go`, `priority=high`, a link. Plus details as markdown, an optional due date, and the plan item it belongs to.
 - **Named like everything else**: a title with its code beside it, "Update the dependencies (T3)".
 
-One rule keeps the list honest: what is for you is yours to tick off. An agent can add a todo for you ("Put the staging key in .env") and reword or withdraw it, but it cannot tick it off, reopen it or give it to someone else, and it cannot touch a todo you wrote for yourself.
+Agents keep the file, so they tick off your todos too once they are done: you said so in the chat, or the agent can see it is ("Put the staging key in .env", and the key is there). The board says who ticked each one off. A few rules keep the list yours:
+
+- What you ticked off, only you open again. An agent can reopen only what an agent ticked off.
+- A todo for you stays yours: an agent cannot give it to someone else.
+- A todo you wrote for yourself keeps your words: an agent can tick it off, but cannot reword or remove it. What an agent asked of you, it can reword or withdraw.
 
 ### TODO.md and the board
 
@@ -712,7 +716,7 @@ A line with a box is a todo; all other text in the file is left alone and stays 
 | AIPM lost its data, or you start with a new server | The board is filled from the file again, with the same codes |
 | There is no `TODO.md` yet | It is written from the board |
 
-The instructions that AIPM installs tell agents to change the file first, to sync when they join a project, after every change and before they stop, and to commit the file. Agents with instructions from before version 0.2.0 keep their todos in AIPM only: run `aipm install claude` or `aipm install codex` once more on each machine after the update.
+The instructions that AIPM installs tell agents to change the file first, to sync when they join a project, after every change and before they stop, and to commit the file. Agents with instructions from before version 0.2.0 keep their todos in AIPM only, and agents with instructions from before 0.6.0 think your todos are not theirs to tick off: run `aipm install claude` or `aipm install codex` once more on each machine after the update.
 
 Every line with a box is sent to the AIPM server as it is. Personal data and credentials do not belong in one.
 

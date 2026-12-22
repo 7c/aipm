@@ -197,7 +197,7 @@ func TestTodoDoneReopenAndRecurring(t *testing.T) {
 	}
 }
 
-func TestAgentsCannotTickOffWhatBelongsToTheHuman(t *testing.T) {
+func TestAgentsTickOffButDoNotTakeWhatBelongsToTheHuman(t *testing.T) {
 	s, _ := newTestService(t)
 	p := mustProject(t, s, "/opt/shop")
 	own := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Call the bank"}, asHuman)
@@ -211,11 +211,7 @@ func TestAgentsCannotTickOffWhatBelongsToTheHuman(t *testing.T) {
 			t.Errorf("%s: want a refusal, got %v", name, err)
 		}
 	}
-	_, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA)
-	refused("ticking off the human's todo", err)
-	_, err = s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA)
-	refused("ticking off a todo the agent filed for the human", err)
-	_, err = s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Owner: ptr("ai")}, asAgentA)
+	_, err := s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Owner: ptr("ai")}, asAgentA)
 	refused("taking a todo away from the human", err)
 	_, err = s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Title: ptr("Call the bank tomorrow")}, asAgentA)
 	refused("rewording what the human wrote for themselves", err)
@@ -224,6 +220,10 @@ func TestAgentsCannotTickOffWhatBelongsToTheHuman(t *testing.T) {
 	// What an agent asked the human for, it may reword or withdraw.
 	if out, err := s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Title: ptr("Approve the staging deploy of v2")}, asAgentA); err != nil || out.Title != "Approve the staging deploy of v2" {
 		t.Fatalf("rewording its own request: %+v %v", out, err)
+	}
+	// Done is done, whoever did it: an agent may tick off what is the human's.
+	if out, err := s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA); err != nil || out.State != gen.TodoStateDone {
+		t.Fatalf("an agent ticking off a todo it filed for the human: %+v %v", out, err)
 	}
 	if err := s.DeleteTodo(ctx, asked.Id, asAgentA); err != nil {
 		t.Fatalf("withdrawing its own request: %v", err)
@@ -281,9 +281,9 @@ func TestAgentsMirrorTheirTodoList(t *testing.T) {
 		byRef(list, "old").State != gen.TodoStateOpen {
 		t.Fatalf("second mirror: %+v", list)
 	}
-	// The human's todo is never ticked off by a mirror.
-	if byRef(list, "key").State != gen.TodoStateOpen {
-		t.Fatal("a mirror ticked off a todo that belongs to the human")
+	// A mirror ticks off the human's todo too.
+	if byRef(list, "key").State != gen.TodoStateDone {
+		t.Fatal("a mirror did not tick off the human's todo")
 	}
 	// Without prune nothing is removed; with prune, only what was mirrored and is gone, and
 	// never what is for the human (the agent can withdraw that one by deleting it).

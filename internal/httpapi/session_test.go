@@ -62,11 +62,11 @@ func TestAnAgentTokenWithASessionCalledHumanIsNotTheHuman(t *testing.T) {
 	path := "/api/v1/todos/" + todo["id"].(string)
 
 	// With an honest session id, and with none, the rule holds as before.
-	if code := e.do("PATCH", path, obj{"done": true}, nil, agent, session("claude:s1")); code != 403 {
-		t.Fatalf("an agent ticking off the human's todo: %d, want 403", code)
+	if code := e.do("PATCH", path, obj{"title": "Reworded by an agent"}, nil, agent, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent rewording the human's own todo: %d, want 403", code)
 	}
-	if code := e.do("PATCH", path, obj{"done": true}, nil, agent); code != 403 {
-		t.Fatalf("an agent without a session ticking off the human's todo: %d, want 403", code)
+	if code := e.do("PATCH", path, obj{"title": "Reworded by an agent"}, nil, agent); code != 403 {
+		t.Fatalf("an agent without a session rewording the human's own todo: %d, want 403", code)
 	}
 
 	// Calling the session "human" (or anything else that is not a session id) changes
@@ -178,8 +178,8 @@ func TestWithoutRemoteModeASessionCalledHumanIsRefusedToo(t *testing.T) {
 			t.Fatalf("X-AIPM-Session %q: delete: %d, want 400", posing, code)
 		}
 	}
-	if code := e.do("PATCH", path, obj{"done": true}, nil, session("claude:s1")); code != 403 {
-		t.Fatalf("an agent ticking off the human's todo: %d, want 403", code)
+	if code := e.do("PATCH", path, obj{"title": "Reworded by an agent"}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent rewording the human's own todo: %d, want 403", code)
 	}
 	// The human is the human whatever session header the browser might send along.
 	var done obj

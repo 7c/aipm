@@ -262,11 +262,12 @@ func TestTodoFileRestoresWhatAIPMLost(t *testing.T) {
 	lost := newTodoFile(t, "# TODO", "", "- [ ] Make CI faster (T9)", "- [x] Write the guide (T12)", "- [ ] Just thought of", "", "## For the human", "- [ ] Give me the key (T4)", "- [x] Approve the budget (T11)")
 	out := lost.sync()
 	b := lost.board()
-	if b["T9"].Title != "Make CI faster" || b["T12"].State != gen.TodoStateDone || b["T4"].Owner != "human" || b["T13"].Title != "Just thought of" || b["T11"].Code != "" {
-		t.Fatalf("restored: %+v", b)
+	if b["T9"].Title != "Make CI faster" || b["T12"].State != gen.TodoStateDone || b["T4"].Owner != "human" || b["T13"].Title != "Just thought of" ||
+		b["T11"].Owner != "human" || b["T11"].State != gen.TodoStateDone {
+		t.Fatalf("restored, what was finished as finished: %+v", b)
 	}
 	if strings.Contains(out, "LEFT") {
-		t.Fatalf("a finished todo of the human is no news: %s", out)
+		t.Fatalf("a finished todo is no news: %s", out)
 	}
 	want(t, "the new one has the next code", lost.text(), "- [ ] Just thought of (T13)\n")
 }
@@ -392,9 +393,41 @@ func TestTodoFileRecurringAndTheHumansOwn(t *testing.T) {
 	}
 	f.write("# TODO", "- [x] Update the dependencies (T1, every week)", "## For the human", "- [x] Approve the budget (T2)")
 	out := f.sync()
-	want(t, "boxes that mean nothing to the board", out, "line 2", "comes back every week", "line 4", "only they can tick it off")
-	if b := f.board(); b["T2"].State != gen.TodoStateOpen {
-		t.Fatalf("an agent ticked off the human's todo through the file: %+v", b["T2"])
+	want(t, "a box that means nothing to the board", out, "line 2", "comes back every week")
+	if strings.Contains(out, "line 4") || strings.Contains(out, "only they") {
+		t.Fatalf("the human's todo ticked off in the file needs nothing more: %s", out)
+	}
+	// An agent ticks off the human's todo through the file, as its own work.
+	if b := f.board(); b["T2"].State != gen.TodoStateDone || deref(b["T2"].DoneBy) == "human" {
+		t.Fatalf("the human's todo ticked off in the file: %+v", b["T2"])
+	}
+}
+
+// A todo the human wrote on the board comes into the file; ticked off there, it is ticked off on
+// the board with the human's words, and what the human ticked off on the board stays ticked off.
+func TestTodoFileTicksOffWhatTheHumanWrote(t *testing.T) {
+	f := newTodoFile(t, "# TODO", "- [ ] Write the tests")
+	f.sync()
+	f.humanAdds("Renew the domain", "human", "")
+	f.humanAdds("Pay the hosting bill", "human", "")
+	f.sync()
+	want(t, "the human's todos in the file", f.text(), "- [ ] Renew the domain (T2)", "- [ ] Pay the hosting bill (T3)")
+	f.write(strings.TrimSuffix(strings.Replace(f.text(), "- [ ] Renew the domain (T2)", "- [x] Renew the domain, reworded (T2)", 1), "\n"))
+	out := f.sync()
+	b := f.board()
+	if b["T2"].State != gen.TodoStateDone || b["T2"].Title != "Renew the domain" {
+		t.Fatalf("ticked off in the file, with the human's words: %+v\n%s", b["T2"], out)
+	}
+	// The human opens it again on the board: the file is told so, not that only they may tick it.
+	f.human("T2", gen.TodoPatch{Done: ptr(false)})
+	if out := f.sync(); !strings.Contains(out, "was opened again on the board") || strings.Contains(out, "only they") || f.board()["T2"].State != gen.TodoStateOpen {
+		t.Fatalf("reopened on the board after an agent ticked it off: %s %+v", out, f.board()["T2"])
+	}
+	// The human ticks one off on the board; the file unticked does not reopen it, it is ticked there.
+	f.human("T3", gen.TodoPatch{Done: ptr(true)})
+	f.sync()
+	if !strings.Contains(f.text(), "- [x] Pay the hosting bill (T3)") || f.board()["T3"].State != gen.TodoStateDone {
+		t.Fatalf("what the human ticked off on the board: %q %+v", f.text(), f.board()["T3"])
 	}
 }
 

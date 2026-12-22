@@ -25,9 +25,10 @@ import (
 // A todo may recur; ticking a recurring todo off lets it rest until it is due again. Each
 // todo can carry free key and value metadata.
 //
-// Agents and the human share the list, with one rule: what belongs to the human is the
-// human's to tick off. An agent may file a todo for the human and later reword or withdraw
-// it, but cannot tick it off, reopen it, reassign it, or touch one the human wrote.
+// Agents and the human share the list. An agent may file a todo for the human, reword or
+// withdraw it, and tick off any of the human's todos, as agents keep TODO.md themselves (the
+// human, 2026-12-22). It may reopen what an agent ticked off, never what the human did, and it
+// cannot give the human's todo to someone else or change or remove one the human wrote.
 
 const (
 	ownerHuman  = "human"
@@ -414,19 +415,42 @@ func (s *Service) CreateTodo(ctx context.Context, projectRef string, in gen.Todo
 	return out, err
 }
 
-// mayChange enforces the one rule between agents and the human's todos. Whether the caller
-// is the human is what the transport layer authenticated, never a name the caller gave.
-func mayChange(td gen.Todo, who Caller, tick, reassign, other bool) error {
+// todoChange is what a caller does to a todo, as far as the rules between agents and the
+// human's todos care.
+type todoChange int
+
+const (
+	changeTick    todoChange = iota // tick it off, or a change of rhythm or due date that does
+	changeReopen                    // open it again, also by a change of rhythm or due date
+	changeOwner                     // give it to someone else
+	changeContent                   // its words, notes, rhythm, due date or metadata, or removing it
+)
+
+// stateChange is the change a todo going from one state to another amounts to.
+func stateChange(to gen.TodoState) todoChange {
+	if to == gen.TodoStateOpen {
+		return changeReopen
+	}
+	return changeTick
+}
+
+// mayChange enforces the rules between agents and the human's todos. Whether the caller is the
+// human is what the transport layer authenticated, never a name the caller gave.
+func mayChange(td gen.Todo, who Caller, change todoChange) error {
 	if who.Human || td.Owner != ownerHuman {
 		return nil
 	}
-	switch {
-	case tick:
-		return Forbidden("this todo belongs to the human: only they can tick it off or reopen it")
-	case reassign:
+	switch change {
+	case changeReopen:
+		if deref(td.DoneBy, "") == ownerHuman {
+			return Forbidden("the human ticked this todo off: only they can reopen it")
+		}
+	case changeOwner:
 		return Forbidden("this todo belongs to the human: an agent cannot give it to someone else")
-	case other && td.CreatedBy == ownerHuman:
-		return Forbidden("the human wrote this todo for themselves: an agent cannot change or remove it")
+	case changeContent:
+		if td.CreatedBy == ownerHuman {
+			return Forbidden("the human wrote this todo for themselves: an agent cannot change or remove it")
+		}
 	}
 	return nil
 }
@@ -492,7 +516,7 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 			return false, err
 		}
 		if owner != td.Owner {
-			if err := mayChange(td, who, false, true, false); err != nil {
+			if err := mayChange(td, who, changeOwner); err != nil {
 				return false, err
 			}
 			add("owner", owner)
@@ -554,11 +578,11 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	if len(set) == 0 {
 		return false, nil
 	}
-	if err := mayChange(td, who, false, false, true); err != nil {
+	if err := mayChange(td, who, changeContent); err != nil {
 		return false, err
 	}
-	if todoStateOf(recurring, done, due, now) != before {
-		if err := mayChange(td, who, true, false, false); err != nil {
+	if after := todoStateOf(recurring, done, due, now); after != before {
+		if err := mayChange(td, who, stateChange(after)); err != nil {
 			return false, Forbidden(err.Error() + ", also not by changing when it is due or how often it comes back")
 		}
 	}
@@ -593,7 +617,11 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 			}
 		}
 		if in.Done != nil {
-			if err := mayChange(td, who, true, false, false); err != nil {
+			change := changeTick
+			if !*in.Done {
+				change = changeReopen
+			}
+			if err := mayChange(td, who, change); err != nil {
 				return err
 			}
 			ticked, err := s.setTodoDone(ctx, t, td, *in.Done, who)
@@ -633,7 +661,7 @@ func (s *Service) DeleteTodo(ctx context.Context, id string, who Caller) error {
 		if err != nil {
 			return err
 		}
-		if err := mayChange(td, who, false, false, true); err != nil {
+		if err := mayChange(td, who, changeContent); err != nil {
 			return err
 		}
 		proj, err := s.projectByRef(ctx, t, td.ProjectId)
@@ -655,7 +683,8 @@ func (s *Service) DeleteTodo(ctx context.Context, id string, who Caller) error {
 // said the last time, so it can tell on which side something changed: what is new in the list
 // comes here, and what was changed, ticked off or removed here stays that way while the list
 // still says what it said before. When both sides changed the same thing, the board keeps its
-// version. What belongs to the human is never ticked off, reopened or removed by an agent.
+// version. A list may tick off the human's todos, never reopen what the human ticked off, and
+// never change or remove what the human wrote for themselves.
 func (s *Service) SyncTodos(ctx context.Context, projectRef string, in gen.TodoSync, who Caller) ([]gen.Todo, error) {
 	if len(in.Todos) > maxTodosSynced {
 		return nil, errBad("at most %d todos can be mirrored in one call", maxTodosSynced)
@@ -751,9 +780,6 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		if err != nil {
 			return err
 		}
-		if checked.owner == ownerHuman && deref(e.Done, false) && !who.Human {
-			return nil // finished by the human, says the list: nothing to do, and not for an agent to say here
-		}
 		checked.code = code
 		id, err := s.insertTodo(ctx, t, proj, checked, who)
 		if err != nil {
@@ -786,32 +812,40 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 	if err := s.rememberListed(ctx, t, td.Id, now); err != nil {
 		return err
 	}
-	if mayChange(td, who, false, false, true) != nil {
-		return nil // the human's own todo: left exactly as it is
-	}
-	patch, err := newInList(td, e, before, who)
-	if err != nil {
-		return err
-	}
-	changed, err := s.applyTodoPatch(ctx, t, td, patch, who)
-	var refused *Error
-	if errors.As(err, &refused) && refused.Status == http.StatusForbidden {
-		return nil // it would tick off or reopen the human's todo: left exactly as it is
-	}
-	if err != nil {
-		return err
-	}
-	if changed {
-		if td, err = s.todoByID(ctx, t, td.Id); err != nil {
+	// The words of the human's own todo stay as the human wrote them; only its tick may come
+	// from the list.
+	if mayChange(td, who, changeContent) == nil {
+		patch, err := newInList(td, e, before, who)
+		if err != nil {
 			return err
 		}
-		if err := s.emitTodo(ctx, t, proj, "todo.updated", td, who, "changed"); err != nil {
+		changed, err := s.applyTodoPatch(ctx, t, td, patch, who)
+		var refused *Error
+		if errors.As(err, &refused) && refused.Status == http.StatusForbidden {
+			return nil // it would reopen what the human ticked off: left exactly as it is
+		}
+		if err != nil {
 			return err
+		}
+		if changed {
+			if td, err = s.todoByID(ctx, t, td.Id); err != nil {
+				return err
+			}
+			if err := s.emitTodo(ctx, t, proj, "todo.updated", td, who, "changed"); err != nil {
+				return err
+			}
 		}
 	}
 	// A list cannot tell one round of a recurring todo from the next: ticking off a round is
 	// todo_update's job, never a repeated mirror's.
-	if e.Done == nil || td.Recurrence != nil || mayChange(td, who, true, false, false) != nil {
+	if e.Done == nil || td.Recurrence != nil {
+		return nil
+	}
+	change := changeTick
+	if !*e.Done {
+		change = changeReopen
+	}
+	if mayChange(td, who, change) != nil {
 		return nil
 	}
 	saidBefore := before != nil && deref(before.Done, false)
@@ -1023,9 +1057,9 @@ func (s *Service) todoBrief(ctx context.Context, proj *projectRow) (string, erro
 			b.WriteString("\nTodos:\n")
 		}
 		if forHuman == 1 {
-			b.WriteString("- 1 todo is for the human (only they can tick it off)\n")
+			b.WriteString("- 1 todo is for the human\n")
 		} else {
-			fmt.Fprintf(&b, "- %d todos are for the human (only they can tick them off)\n", forHuman)
+			fmt.Fprintf(&b, "- %d todos are for the human\n", forHuman)
 		}
 	}
 	return b.String(), nil

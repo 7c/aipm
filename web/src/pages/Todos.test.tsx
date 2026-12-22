@@ -223,6 +223,16 @@ describe("the todos tab", () => {
     expect(row("T1").textContent).not.toContain("added by");
   });
 
+  it("says which agent ticked off a todo the human wrote for themselves", async () => {
+    const own = makeTodo({ id: "t7", code: "T7", title: "Renew the domain", owner: "human", created_by: "human", state: "done", done_at: "2026-12-22T00:00:00Z", done_by: "claude:3f9a1c2e-0000", done_count: 1 });
+    const { user } = open({}, makeDetail({ project, todos: [...todos, own] }));
+    await screen.findByTestId("todos-page");
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(row("T7").textContent).toContain("Renew the domain");
+    expect(row("T7").textContent).toContain("done by Claude");
+    expect(row("T7").textContent).not.toContain("added by");
+  });
+
   it("explains itself when the list is empty", async () => {
     open({}, makeDetail({ project: makeProject({ todos_open: 0 }), todos: [] }));
     expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");

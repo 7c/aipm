@@ -45,8 +45,9 @@ func TestAMirrorFindsATodoByItsCode(t *testing.T) {
 	if len(got) != 3 || got["T1"].Title != "Make CI twice as fast" || got["T3"].State != gen.TodoStateDone || *got["T3"].Ref != "guide" {
 		t.Fatalf("todos named by their code: %+v", got)
 	}
-	if got["T2"].Title != "Call the bank" || got["T2"].State != gen.TodoStateOpen {
-		t.Fatalf("what the human wrote for themselves stays as it is: %+v", got["T2"])
+	// What the human wrote for themselves keeps their words; it may be ticked off from the list.
+	if got["T2"].Title != "Call the bank" || got["T2"].State != gen.TodoStateDone {
+		t.Fatalf("what the human wrote for themselves keeps their words, and is ticked off: %+v", got["T2"])
 	}
 	// One todo, named in two ways.
 	_, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{{Ref: "guide", Title: "Write the guide"}, {Ref: "T3", Title: "Write it"}}}, asAgentA)
@@ -73,9 +74,10 @@ func TestAMirrorRestoresALostListWithItsCodes(t *testing.T) {
 		gen.TodoSyncEntry{Ref: "T9", Title: "Make CI faster"},
 		gen.TodoSyncEntry{Ref: "T4", Title: "Give me the staging key", Owner: ptr("human")},
 		gen.TodoSyncEntry{Ref: "T7", Title: "Write the guide", Done: ptr(true)},
-		// What the human finished is not put back as something to do, and an agent cannot say they did it.
+		// What was finished comes back finished, for the human as for agents.
 		gen.TodoSyncEntry{Ref: "T8", Title: "Approve the budget", Owner: ptr("human"), Done: ptr(true)})
-	if len(got) != 4 || got["T9"].Title != "Make CI faster" || got["T4"].Owner != "human" || got["T7"].State != gen.TodoStateDone {
+	if len(got) != 5 || got["T9"].Title != "Make CI faster" || got["T4"].Owner != "human" || got["T7"].State != gen.TodoStateDone ||
+		got["T8"].Owner != "human" || got["T8"].State != gen.TodoStateDone {
 		t.Fatalf("restored: %+v", got)
 	}
 	if got["T10"].Title != "Just added to the file" {

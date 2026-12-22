@@ -355,8 +355,6 @@ func (d *todoDoc) compare(st style, refs []string, taken map[string]bool, added,
 			write(t, "ticked off on the board"+by(t.DoneBy))
 		case e.done && t.Recurrence != nil:
 			say(e.line, t, "comes back "+core.RecurrenceWords(t.Recurrence)+": leave its box empty, and tick off a round with `aipm todo done <code>`")
-		case e.done && t.Owner == "human":
-			say(e.line, t, "is for the human: only they can tick it off, on the board")
 		case e.done:
 			say(e.line, t, "was opened again on the board: empty its box")
 		}

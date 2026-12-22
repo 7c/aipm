@@ -65,8 +65,15 @@ func TestNamingASessionHumanGivesNoAuthorityOverTodos(t *testing.T) {
 			t.Errorf("%s: want a refusal, got %v", name, err)
 		}
 	}
-	_, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(true)}, poser)
-	refused("ticking off the human's todo", err)
+	// An agent may tick it off, and a poser is one: its tick is an agent's, which an agent may
+	// take back, never the human's.
+	ticked, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(true)}, poser)
+	if err != nil || deref(ticked.DoneBy, "") == "human" {
+		t.Fatalf("a poser's tick must be an agent's: %+v %v", ticked, err)
+	}
+	if _, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(false)}, poser); err != nil {
+		t.Fatal(err)
+	}
 	_, err = s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Title: ptr("Rewritten by an agent posing as the human")}, poser)
 	refused("rewording the human's todo", err)
 	_, err = s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Owner: ptr("ai")}, poser)

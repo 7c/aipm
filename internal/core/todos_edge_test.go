@@ -30,9 +30,92 @@ func TestMakingAnOpenRecurringTodoOneTimeKeepsItOpen(t *testing.T) {
 	}
 }
 
-// Changing the rhythm or the due date of the human's todo must not tick it off or reopen it
-// for an agent either.
-func TestAgentsCannotTickOffTheHumansTodoThroughRhythmOrDueDate(t *testing.T) {
+// Agents may tick off the human's todos (the human, 2026-12-22: "most agents maintain TODO.md
+// themselves anyway") and reopen what an agent ticked off. What the human ticked off only the
+// human reopens; giving the human's todo to someone else, and changing or removing one the human
+// wrote for themselves, stay theirs.
+func TestAgentsMayTickOffTheHumansTodos(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	own := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Renew the domain"}, asHuman)
+	asked := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Give me the staging key", Owner: ptr("human")}, asAgentA)
+	refused := func(name string, err error, words string) {
+		t.Helper()
+		var ce *Error
+		if err == nil || !errors.As(err, &ce) || ce.Status != 403 || !strings.Contains(err.Error(), words) {
+			t.Errorf("%s: want a refusal saying %q, got %v", name, words, err)
+		}
+	}
+
+	for _, td := range []gen.Todo{own, asked} {
+		out, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA)
+		if err != nil || out.State != gen.TodoStateDone || deref(out.DoneBy, "") != agentA {
+			t.Fatalf("an agent ticking off %q: %+v %v", td.Title, out, err)
+		}
+		// Ticked off by mistake: the agent may take its own tick back.
+		if out, err = s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Done: ptr(false)}, asAgentA); err != nil || out.State != gen.TodoStateOpen {
+			t.Fatalf("an agent reopening what it ticked off: %+v %v", out, err)
+		}
+	}
+	// What the human ticked off stays ticked off.
+	if _, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(false)}, asAgentA)
+	refused("reopening what the human ticked off", err, "only they can reopen it")
+
+	// The rest is as before.
+	_, err = s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Owner: ptr("ai")}, asAgentA)
+	refused("giving the human's todo to an agent", err, "cannot give it to someone else")
+	_, err = s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Title: ptr("Renew it some day")}, asAgentA)
+	refused("rewording what the human wrote for themselves", err, "cannot change or remove it")
+	refused("removing what the human wrote for themselves", s.DeleteTodo(ctx, own.Id, asAgentA), "cannot change or remove it")
+	if out, err := s.UpdateTodo(ctx, asked.Id, gen.TodoPatch{Title: ptr("Give me the staging key, please")}, asAgentA); err != nil || out.Title != "Give me the staging key, please" {
+		t.Fatalf("rewording what an agent asked of the human: %+v %v", out, err)
+	}
+
+	// A mirrored list ticks off the human's todo too, also one the human wrote for themselves,
+	// whose words stay theirs.
+	key := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Pay the hosting bill"}, asHuman)
+	list, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{
+		{Ref: "bill", Code: ptr(key.Code), Title: "Pay the bill (reworded in the file)", Done: ptr(true)},
+	}}, asAgentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := todoState(t, s, key.Id); got.State != gen.TodoStateDone || got.Title != "Pay the hosting bill" || deref(got.DoneBy, "") != agentA {
+		t.Fatalf("a list ticking off the human's own todo: %+v (list %d)", got, len(list))
+	}
+
+	// A line for the human that comes to the board already ticked is added as done, the same
+	// as a line for agents, so a list that outlived the board brings back what was finished.
+	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{
+		{Ref: "bill", Code: ptr(key.Code), Title: "Pay the hosting bill", Done: ptr(true)},
+		{Ref: "budget", Title: "Approve the budget", Owner: ptr("human"), Done: ptr(true)},
+		{Ref: "ci", Title: "Make CI faster", Done: ptr(true)},
+	}}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListTodos(ctx, p.Handle, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Approve the budget", "Make CI faster"} {
+		var found *gen.Todo
+		for i := range all {
+			if all[i].Title == title {
+				found = &all[i]
+			}
+		}
+		if found == nil || found.State != gen.TodoStateDone || deref(found.DoneBy, "") != agentA {
+			t.Fatalf("a ticked line %q comes to the board done: %+v", title, found)
+		}
+	}
+}
+
+// Changing the rhythm or the due date of the human's todo ticks it off or reopens it as surely
+// as done does: an agent may do the first, and not reopen what the human ticked off.
+func TestAgentsCannotReopenWhatTheHumanTickedOffThroughRhythmOrDueDate(t *testing.T) {
 	s, clock := newTestService(t)
 	p := mustProject(t, s, "/opt/shop")
 	weekly := &gen.TodoRecurrence{Every: 1, Unit: gen.Week}
@@ -49,6 +132,7 @@ func TestAgentsCannotTickOffTheHumansTodoThroughRhythmOrDueDate(t *testing.T) {
 	clock.advance(8 * 24 * time.Hour) // due again
 	ticked := ask(gen.TodoCreate{Title: "Approve the release"})
 	resting := ask(gen.TodoCreate{Title: "Renew the certificate", Recurrence: weekly})
+	resting2 := ask(gen.TodoCreate{Title: "Back up the mail", Recurrence: weekly})
 	past, future := clock.now().Add(-time.Hour), clock.now().Add(300*24*time.Hour)
 
 	for _, c := range []struct {
@@ -60,17 +144,22 @@ func TestAgentsCannotTickOffTheHumansTodoThroughRhythmOrDueDate(t *testing.T) {
 		{"making a ticked-off one recurring", ticked, gen.TodoPatch{Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Day}}, gen.TodoStateDone},
 		{"clearing the due date of a resting one", resting, gen.TodoPatch{ClearDue: ptr(true)}, gen.TodoStateResting},
 		{"moving a resting one's due date to the past", resting, gen.TodoPatch{DueAt: &past}, gen.TodoStateResting},
-		{"moving a due one's date far ahead", due, gen.TodoPatch{DueAt: &future}, gen.TodoStateOpen},
-		{"making a resting one one-time", resting, gen.TodoPatch{ClearRecurrence: ptr(true)}, gen.TodoStateResting},
 	} {
 		_, err := s.UpdateTodo(ctx, c.todo.Id, c.patch, asAgentA)
 		var ce *Error
-		if err == nil || !errors.As(err, &ce) || ce.Status != 403 {
+		if err == nil || !errors.As(err, &ce) || ce.Status != 403 || !strings.Contains(err.Error(), "only they can reopen it") {
 			t.Errorf("%s: want a refusal, got %v", c.name, err)
 		}
 		if got := todoState(t, s, c.todo.Id); got.State != c.state {
 			t.Errorf("%s: the todo became %s", c.name, got.State)
 		}
+	}
+	// What ticks off is allowed, as done is.
+	if out, err := s.UpdateTodo(ctx, due.Id, gen.TodoPatch{DueAt: &future}, asAgentA); err != nil || out.State != gen.TodoStateResting {
+		t.Fatalf("moving a due one's date far ahead: %+v %v", out, err)
+	}
+	if out, err := s.UpdateTodo(ctx, resting2.Id, gen.TodoPatch{ClearRecurrence: ptr(true)}, asAgentA); err != nil || out.State != gen.TodoStateDone {
+		t.Fatalf("making a resting one one-time: %+v %v", out, err)
 	}
 	// What does not tick off or reopen stays allowed, and the human may do all of it.
 	if out, err := s.UpdateTodo(ctx, resting.Id, gen.TodoPatch{Recurrence: &gen.TodoRecurrence{Every: 2, Unit: gen.Week}}, asAgentA); err != nil || out.State != gen.TodoStateResting {
