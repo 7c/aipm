@@ -153,7 +153,7 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Report progress, ask a decision, record what you answered in the chat, add a todo | Agents (and you, for todos) |
 | Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
 | Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive, delete, change themes, set a standing answer | Only you |
-| Tick off a todo that is for you | Only you |
+| Tick off a todo that is for you | You and agents; what you ticked off, only you open again |
 | Let a machine or a browser in, take its access back | Only you |
 
 On your own machine the web UI is "you". When the server is reachable from other machines it lets nobody in without your word.

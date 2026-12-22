@@ -585,6 +585,11 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 		if err := mayChange(td, who, stateChange(after)); err != nil {
 			return false, Forbidden(err.Error() + ", also not by changing when it is due or how often it comes back")
 		}
+		if before == gen.TodoStateOpen {
+			// A due round that rests now was ticked off by whoever moved its date, so that
+			// their reopen rule applies to it.
+			add("done_by", who.Name())
+		}
 	}
 	add("updated_at", ts(now))
 	args = append(args, td.Id)
@@ -848,7 +853,9 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 	if mayChange(td, who, change) != nil {
 		return nil
 	}
-	saidBefore := before != nil && deref(before.Done, false)
+	// An earlier [x] that never ticked the todo off does not count: up to 0.5.0 a mirror
+	// remembered the list's tick of the human's todo and refused it.
+	saidBefore := before != nil && deref(before.Done, false) && td.DoneCount > 0
 	if *e.Done == saidBefore {
 		return nil // the list says what it said before: the board may know better
 	}

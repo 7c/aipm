@@ -554,6 +554,7 @@ todos_flow() {
 
   contains "the agent ticks off its recurring todo" "$(chores todo done T1)" "comes back"
   eventually "a recurring todo rests instead of disappearing" "$(q todo-resting)?.textContent.includes('Update the dependencies ($n)') === true && $(q todo-resting)?.textContent.includes('back in') === true"
+  eventually "and says which agent ticked off its round" "$(trow T1)?.textContent.includes('done by Claude') === true"
   js "$(trow T1).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
   eventually "and can be made due again" "$(trow T1)?.dataset.state === 'open'"
 

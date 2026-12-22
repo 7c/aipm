@@ -233,6 +233,14 @@ describe("the todos tab", () => {
     expect(row("T7").textContent).not.toContain("added by");
   });
 
+  it("says who ticked off the round of a chore that rests", async () => {
+    const chore = makeTodo({ id: "t8", code: "T8", title: "Water the plants", owner: "human", created_by: "human", state: "resting", recurrence: { every: 1, unit: "week" }, done_at: "2026-12-22T00:00:00Z", due_at: "2099-01-01T00:00:00Z", done_by: "claude:3f9a1c2e-0000", done_count: 1 });
+    open({}, makeDetail({ project, todos: [...todos, chore] }));
+    await screen.findByTestId("todos-page");
+    expect(row("T8").textContent).toContain("done by Claude");
+    expect(row("T5").textContent).not.toContain("done by");
+  });
+
   it("explains itself when the list is empty", async () => {
     open({}, makeDetail({ project: makeProject({ todos_open: 0 }), todos: [] }));
     expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");

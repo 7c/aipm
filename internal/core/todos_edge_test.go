@@ -329,3 +329,82 @@ func TestAMirrorNeverTicksOffARecurringTodoThatCameBack(t *testing.T) {
 		t.Fatalf("todo_update still ticks a round off: %+v %v", td, err)
 	}
 }
+
+// Up to 0.5.0 a mirror remembered that the list ticked off the human's todo while it refused
+// the tick. After the upgrade such an earlier [x] must tick it off, not read as "the board
+// reopened it".
+func TestAnEarlierRefusedTickOfTheHumansTodoCountsAfterTheUpgrade(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	own := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Renew the domain"}, asHuman)
+	asked := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Give me the staging key", Owner: ptr("human")}, asAgentA)
+	list := func(done bool) []gen.TodoSyncEntry {
+		return []gen.TodoSyncEntry{
+			{Ref: own.Code, Code: ptr(own.Code), Title: own.Title, Owner: ptr("human"), Done: ptr(done)},
+			{Ref: asked.Code, Code: ptr(asked.Code), Title: asked.Title, Owner: ptr("human"), Done: ptr(done)},
+		}
+	}
+	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: list(false)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	// What 0.5.0 left behind: the list said [x], the todo stayed open and was never ticked off.
+	if _, err := s.db.ExecContext(ctx, `UPDATE todos SET listed = json_set(listed, '$.done', json('true')) WHERE listed IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	for _, td := range []gen.Todo{own, asked} {
+		if got := todoState(t, s, td.Id); got.State != gen.TodoStateOpen || got.DoneCount != 0 {
+			t.Fatalf("the state 0.5.0 left: %+v", got)
+		}
+	}
+	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: list(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	for _, td := range []gen.Todo{own, asked} {
+		if got := todoState(t, s, td.Id); got.State != gen.TodoStateDone || deref(got.DoneBy, "") != agentA {
+			t.Errorf("%s after the upgrade: %+v", td.Title, got)
+		}
+	}
+	// What the board really reopened stays open while the list still says [x].
+	if _, err := s.UpdateTodo(ctx, own.Id, gen.TodoPatch{Done: ptr(false)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: list(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if got := todoState(t, s, own.Id); got.State != gen.TodoStateOpen {
+		t.Errorf("what the human reopened came back ticked: %+v", got)
+	}
+}
+
+// A change of the due date that lets a due round rest counts as a tick by whoever made it, so
+// that only the reopen rule of that one applies, for the human and for agents.
+func TestWhoMadeARoundRestIsWhoTickedItOff(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	weekly := &gen.TodoRecurrence{Every: 1, Unit: gen.Week}
+	byHuman := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Review the invoices", Owner: ptr("human"), Recurrence: weekly}, asAgentA)
+	byAgent := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Back up the mail", Owner: ptr("human"), Recurrence: weekly}, asAgentA)
+	if _, err := s.UpdateTodo(ctx, byHuman.Id, gen.TodoPatch{Done: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateTodo(ctx, byAgent.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(8 * 24 * time.Hour) // both are due again
+	ahead, past := clock.now().Add(3*24*time.Hour), clock.now().Add(-time.Hour)
+
+	// The agent lets the round the human ticked last rest, and may take that back.
+	if out, err := s.UpdateTodo(ctx, byHuman.Id, gen.TodoPatch{DueAt: &ahead}, asAgentA); err != nil || out.State != gen.TodoStateResting || deref(out.DoneBy, "") != agentA {
+		t.Fatalf("the agent lets it rest: %+v %v", out, err)
+	}
+	if out, err := s.UpdateTodo(ctx, byHuman.Id, gen.TodoPatch{DueAt: &past}, asAgentA); err != nil || out.State != gen.TodoStateOpen {
+		t.Fatalf("the agent takes its own rest back: %+v %v", out, err)
+	}
+	// The human lets the round an agent ticked last rest: an agent cannot take that back.
+	if out, err := s.UpdateTodo(ctx, byAgent.Id, gen.TodoPatch{DueAt: &ahead}, asHuman); err != nil || deref(out.DoneBy, "") != "human" {
+		t.Fatalf("the human lets it rest: %+v %v", out, err)
+	}
+	if _, err := s.UpdateTodo(ctx, byAgent.Id, gen.TodoPatch{DueAt: &past}, asAgentA); err == nil || !strings.Contains(err.Error(), "only they can reopen it") {
+		t.Fatalf("an agent undoing the human's rest: %v", err)
+	}
+}

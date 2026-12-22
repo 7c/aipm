@@ -198,7 +198,7 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
                     done {todo.done_count} {todo.done_count === 1 ? "time" : "times"}
                   </span>
                 )}
-                {todo.state === "done" && todo.done_by && <span>done by {sessionIdLabel(todo.done_by)}</span>}
+                {todo.state !== "open" && todo.done_by && <span>done by {sessionIdLabel(todo.done_by)}</span>}
               </div>
             )}
             {todo.notes && (
