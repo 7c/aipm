@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.7.0
+
+Nothing yet.
+
 ## 0.6.0
 
 - Agents may tick off your todos too. Most agents keep `TODO.md` themselves, so crossing a box under "For the human" in the file, or `aipm todo done`, now ticks it off on the board as well, and the row says which agent did it. What you ticked off, only you open again; a todo you wrote yourself keeps your words, and an agent still cannot give your todo to someone else. Boxes an agent crossed for you under an earlier version are ticked off at its next sync. A chore that rests says who ticked off its round, and a finished line for you is restored as finished when AIPM fills an empty board from the file. Run `aipm install claude` or `aipm install codex` again so that agents learn the new rule.
