@@ -753,3 +753,44 @@ func TestTodosOverREST(t *testing.T) {
 		t.Fatalf("project detail: %d todos, open %v, human %v", len(detail["todos"].([]any)), detail["project"].(obj)["todos_open"], detail["project"].(obj)["todos_human"])
 	}
 }
+
+// A finished plan is archived and restored over REST; who did it is what was authenticated, not
+// a name the caller gives.
+func TestPlansAreArchivedOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens, plan, out obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/plans", obj{"title": "Stripe migration", "items": []obj{{"ref": "M1", "title": "Schema changes"}}}, &plan, agent); code != 201 {
+		t.Fatalf("plan: %d %v", code, plan)
+	}
+	if plan["finished_at"] != nil || plan["archived_at"] != nil || plan["review_due"] != false {
+		t.Fatalf("a new plan: %v", plan)
+	}
+	url := "/api/v1/plans/" + plan["id"].(string)
+	if code := e.do("PATCH", url, obj{"archived": true}, &out, agent); code != 400 || !strings.Contains(out["error"].(obj)["message"].(string), "only a done or abandoned plan") {
+		t.Fatalf("archiving an open plan: %d %v", code, out)
+	}
+	if code := e.do("PATCH", url, obj{"status": "done"}, &out, agent); code != 200 || out["finished_at"] == nil {
+		t.Fatalf("done: %d %v", code, out)
+	}
+	if code := e.do("PATCH", url, obj{"archived": true}, &out, agent); code != 200 || out["archived_by"] != "claude:s1" {
+		t.Fatalf("archived by the agent: %d %v", code, out)
+	}
+	e.do("PATCH", url, obj{"archived": false}, nil, agent)
+	if code := e.do("PATCH", url, obj{"archived": true}, nil, session("human")); code != 400 {
+		t.Fatalf("an agent that names itself human is refused: %d", code)
+	}
+	if code := e.do("PATCH", url, obj{"archived": false}, &out, asHuman); code != 200 || out["archived_at"] != nil {
+		t.Fatalf("restored by the human: %d %v", code, out)
+	}
+	if code := e.do("PATCH", url, obj{"archived": true}, &out, asHuman); code != 200 || out["archived_by"] != "human" {
+		t.Fatalf("archived by the human: %d %v", code, out)
+	}
+	var detail obj
+	e.do("GET", "/api/v1/projects/"+handle, nil, &detail)
+	if detail["project"].(obj)["active_plan"] != nil || len(detail["plans"].([]any)) != 1 {
+		t.Fatalf("an archived plan is listed but not current: %v", detail["project"].(obj)["active_plan"])
+	}
+}

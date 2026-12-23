@@ -695,7 +695,12 @@ paths:
     patch:
       tags: [plans]
       operationId: patchPlan
-      summary: Change a plan's title, goal or status
+      summary: Change a plan's title, goal or status, archive or restore it
+      description: >
+        Only a done or abandoned plan can be archived. An archived plan is never the project's
+        current plan; it is restored when it is opened again. Agents look at a finished plan 14
+        days after it was finished: they archive it when it is no longer relevant, or keep it
+        (`kept`), and are asked again 14 days later.
       parameters:
         - { $ref: "#/components/parameters/SessionHeader" }
       requestBody:
@@ -2121,7 +2126,7 @@ components:
 
     Plan:
       type: object
-      required: [id, project_id, project_handle, code, title, goal, status, doc_version, progress, items, created_at, updated_at]
+      required: [id, project_id, project_handle, code, title, goal, status, doc_version, progress, items, finished_at, archived_at, review_due, created_at, updated_at]
       properties:
         id: { type: string }
         project_id: { type: string }
@@ -2135,6 +2140,21 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/Item" }
+        finished_at: { type: string, format: date-time, nullable: true, description: "When it became done or abandoned; null while it is open" }
+        archived_at: { type: string, format: date-time, nullable: true, description: "When it was archived; null when it is not. Only a finished plan is archived, and one that is opened again is not archived any more" }
+        archived_by: { type: string, nullable: true, description: "`human` or the agent session that archived it" }
+        kept_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            When an agent last decided that the finished plan is still relevant. Agents are asked
+            to look at a finished plan again 14 days after it was finished or last kept.
+        review_due:
+          type: boolean
+          description: >
+            True when the plan was finished, or last kept, 14 days ago or more and is not archived:
+            an agent is to decide whether it is still relevant, and archive or keep it.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -2156,6 +2176,8 @@ components:
         title: { type: string }
         goal: { type: string }
         status: { $ref: "#/components/schemas/PlanStatus" }
+        archived: { type: boolean, description: "True archives a done or abandoned plan, false restores an archived one" }
+        kept: { type: boolean, description: "True says that the finished plan is still relevant: agents are asked again in 14 days" }
 
     PlanDocument:
       type: object

@@ -16,6 +16,8 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import {
   Select,
   SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
   SelectItem,
   SelectItemIndicator,
   SelectTrigger,
@@ -40,6 +42,22 @@ export interface PickerOption {
   value: string;
   label: string;
   hint?: string;
+  /** Options with a group are listed under its label, groups in the order they first appear. */
+  group?: { key: string; label: string };
+  /** Shown before the label in the list, for example a check mark. */
+  mark?: ReactNode;
+}
+
+/** The options in groups of consecutive keys, in the order the groups first appear. */
+function grouped(options: PickerOption[]): { key: string; label: string; options: PickerOption[] }[] {
+  const out: { key: string; label: string; options: PickerOption[] }[] = [];
+  for (const o of options) {
+    const key = o.group?.key ?? "";
+    let g = out.find((x) => x.key === key);
+    if (!g) out.push((g = { key, label: o.group?.label ?? "", options: [] }));
+    g.options.push(o);
+  }
+  return out;
 }
 
 /** A select: trigger shows the chosen label, the list opens in the top layer. */
@@ -51,6 +69,7 @@ export function Picker({
   testId,
   className,
   small,
+  placeholder,
 }: {
   /** Accessible name; the trigger itself only shows the chosen option. */
   label: string;
@@ -60,7 +79,20 @@ export function Picker({
   testId: string;
   className?: string;
   small?: boolean;
+  /** What the trigger says while nothing is chosen. */
+  placeholder?: string;
 }) {
+  const item = (o: PickerOption) => (
+    <SelectItem key={o.value} value={o.value} label={o.label} data-testid={`${testId}-option-${o.value}`} className="popup-item max-md:min-h-11">
+      {o.mark}
+      <span className="min-w-0 flex-1">
+        <span className="block">{o.label}</span>
+        {o.hint && <span className="block text-xs font-normal opacity-80">{o.hint}</span>}
+      </span>
+      <SelectItemIndicator className="font-bold">✓</SelectItemIndicator>
+    </SelectItem>
+  );
+  const groups = options.some((o) => o.group) ? grouped(options) : null;
   return (
     <Select
       items={options.map((o) => ({ value: o.value, label: o.label }))}
@@ -75,12 +107,12 @@ export function Picker({
         data-value={value}
         className={cx(
           "sticker-sm pressable inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-xl bg-panel text-left font-display font-semibold text-fg",
-          small ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-sm",
+          small ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-sm max-md:min-h-11",
           className,
         )}
       >
         <span className="min-w-0 truncate">
-          <SelectValue />
+          {value === "" && placeholder ? <span className="text-muted">{placeholder}</span> : <SelectValue />}
         </span>
         <Chevron className="rotate-90" />
       </SelectTrigger>
@@ -89,21 +121,16 @@ export function Picker({
         align="start"
         className="popup max-h-(--available-height) max-w-[min(24rem,calc(100vw-1.5rem))] min-w-(--anchor-width) overflow-y-auto"
       >
-        {options.map((o) => (
-          <SelectItem
-            key={o.value}
-            value={o.value}
-            label={o.label}
-            data-testid={`${testId}-option-${o.value}`}
-            className="popup-item"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block">{o.label}</span>
-              {o.hint && <span className="block text-xs font-normal opacity-80">{o.hint}</span>}
-            </span>
-            <SelectItemIndicator className="font-bold">✓</SelectItemIndicator>
-          </SelectItem>
-        ))}
+        {groups
+          ? groups.map((g) => (
+              <SelectGroup key={g.key} data-testid={`${testId}-group-${g.key}`} className="not-first:mt-1 not-first:border-t-2 not-first:border-line not-first:pt-1">
+                <SelectGroupLabel className="px-3 pt-1.5 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+                  {g.label}
+                </SelectGroupLabel>
+                {g.options.map(item)}
+              </SelectGroup>
+            ))
+          : options.map(item)}
       </SelectContent>
     </Select>
   );

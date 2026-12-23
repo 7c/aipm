@@ -377,7 +377,7 @@ func TestWhatWaitsInAPlanThatEndedWaitsOnNobody(t *testing.T) {
 		if got := waitingNow(t, s); len(got) != 1 {
 			t.Fatalf("M2 waits: %v", got)
 		}
-		if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Status: &end}, agentA); err != nil {
+		if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Status: &end}, asAgentA); err != nil {
 			t.Fatal(err)
 		}
 		if got := waitingNow(t, s); len(got) != 0 {

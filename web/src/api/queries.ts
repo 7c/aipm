@@ -522,6 +522,16 @@ export function usePatchProject(handle: string) {
   });
 }
 
+/** Archive a finished plan, or restore an archived one. */
+export function useArchivePlan() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { planId: string; archived: boolean }) =>
+      unwrap(api.PATCH("/api/v1/plans/{plan}", { params: { path: { plan: v.planId } }, body: { archived: v.archived } })),
+    onSuccess: () => refresh(),
+  });
+}
+
 /** Another name for a project. Only people read it; everything finds the project by its id or handle. */
 export function useRenameProject(handle: string) {
   const qc = useQueryClient();

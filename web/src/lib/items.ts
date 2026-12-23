@@ -67,8 +67,10 @@ export function pickPlan(
     if (holder) return holder;
   }
   if (active) return active;
-  const open = plans.filter((p) => p.status !== "done" && p.status !== "abandoned");
-  return open[open.length - 1] ?? plans[plans.length - 1];
+  // An archived plan is shown only when asked for by name.
+  const shown = plans.filter((p) => !p.archived_at);
+  const open = shown.filter((p) => p.status !== "done" && p.status !== "abandoned");
+  return open[open.length - 1] ?? shown[shown.length - 1];
 }
 
 export function decisionsByItem(decisions: Decision[]): Map<string, Decision[]> {

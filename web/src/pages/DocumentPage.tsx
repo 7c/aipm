@@ -5,7 +5,7 @@ import { Picker } from "../components/kit";
 import { Markdown } from "../components/Markdown";
 import { Code, Empty, ErrorNote, Loading, Panel, Titled } from "../components/ui";
 import { fmtDateTime } from "../lib/time";
-import { PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
+import { AllPlansArchived, PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
 
 /** The plan as the agent wrote it, with every uploaded version kept. */
 export function DocumentPage() {
@@ -18,6 +18,7 @@ export function DocumentPage() {
   const doc = usePlanDocument(hasDocument ? plan.id : undefined, version);
 
   if (!plan) {
+    if (detail.plans.length > 0) return <AllPlansArchived detail={detail} />;
     return (
       <Empty title="No plan yet" doodle="plan">
         The plan document appears once an agent uploads a plan for this project.

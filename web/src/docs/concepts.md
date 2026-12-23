@@ -11,7 +11,7 @@ You run several projects with AI agents (Claude Code, Codex). Each agent makes a
 | Thing | What it is |
 |---|---|
 | Project | One piece of work, known by its id and a short handle such as `0x995`. The agent registers it once; the id is kept in `AIPM.conf` at the project root, so the project is still found after the folder moves or is renamed. Where it lives (`user@host:/abs/path`) is where it was registered last. A session anywhere below the root belongs to it. |
-| Plan | What an agent intends to do: a title, a goal, the full text as markdown (kept in versions), and a tree of modules and phases. A project can have several plans. |
+| Plan | What an agent intends to do: a title, a goal, the full text as markdown (kept in versions), and a tree of modules and phases. A project can have several plans; a finished one can be archived. |
 | Module, phase | One piece of the plan. The agent keeps its own short ref (`M20`, `P8`) but must give a real title. |
 | Decision | A question from an agent, usually with options and a recommendation. It marks the item it is about as waiting on you. One that is “not blocking” needs your answer too, but the agent goes on with other work. |
 | Message | Your answer or a note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
@@ -89,6 +89,14 @@ You answer it where you see it, instead of in the chat: under the item on the ro
 
 An item you replied to, with nothing of yours left to tick off, leaves "Needs you" until the agent writes to it again.
 
+## Finished plans
+
+Open the **Plan** menu above the roadmap: every plan is under one heading, In progress, Completed, Abandoned or Archived. A completed plan has a green check and says when it was completed and how much of it is done ("completed 3d ago · 2/2 modules").
+
+An archived plan keeps everything in it and is still in the menu under Archived, but no page opens it by itself and the agents no longer work on it. Only a finished plan (done or abandoned) can be archived.
+
+**The agents decide.** Fourteen days after a plan was finished, its agent is asked whether it is still relevant. If not, the agent archives it; if it is, the agent keeps it and is asked again 14 days later. Beside the menu you see who archived the plan shown and when, and you can **Archive** or **Restore** it yourself.
+
 ## When AIPM is updated
 
 A tab that was open before goes on with the old page. A note in the corner says so and offers **Reload**; **Later** puts it away for an hour. The page never reloads by itself.
@@ -152,8 +160,9 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Read projects, plans, decisions, todos | Agents and you |
 | Report progress, ask a decision, record what you answered in the chat, add a todo | Agents (and you, for todos) |
 | Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
-| Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive, delete, change themes, set a standing answer | Only you |
+| Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive or delete a project, change themes, set a standing answer | Only you |
 | Tick off a todo that is for you | You and agents; what you ticked off, only you open again |
+| Archive or restore a finished plan | You and agents; agents decide 14 days after a plan was finished whether it is still relevant |
 | Let a machine or a browser in, take its access back | Only you |
 
 On your own machine the web UI is "you". When the server is reachable from other machines it lets nobody in without your word.

@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, us
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ApiError, errorMessage, type Plan, type ProjectDetail } from "../api/client";
-import { useDeleteProject, usePatchProject, useProject, useRenameProject } from "../api/queries";
+import { useArchivePlan, useDeleteProject, usePatchProject, useProject, useRenameProject } from "../api/queries";
 import { AgentFace, moodOfAttention } from "../components/Bot";
 import { askConfirm, Picker, toast } from "../components/kit";
 import { NoteBox } from "../components/NoteBox";
@@ -11,9 +11,10 @@ import { SessionChip } from "../components/SessionChip";
 import { Button, buttonClass, Empty, ErrorNote, formatTitled, Loading, Panel, Pill, Ref, StackChips, TAP, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { pickPlan } from "../lib/items";
-import { ATTENTION, PLAN_STATUS } from "../lib/status";
+import { archivedWords, finishedWords, PLAN_GROUPS, planGroup, planHint, plansInOrder } from "../lib/plans";
+import { ATTENTION } from "../lib/status";
 import { THEMES as COLOUR_THEMES } from "../lib/themes";
-import { Ago, Since } from "../lib/time";
+import { Ago, Since, useNow } from "../lib/time";
 import { STANDING_CHOICES, STANDING_EXPLAINED, standingLabel, type StandingChoice } from "../lib/standing";
 
 export interface ProjectContext {
@@ -31,17 +32,42 @@ export function useSelectedPlan(detail: ProjectDetail): Plan | undefined {
   return pickPlan(detail, params.get("plan"), params.get("item"));
 }
 
-/** Plan picker, shown when a project has more than one plan. Keeps the choice in `?plan=`. */
+/** The check mark of a completed plan, the cross of an abandoned one, the box of an archived one. */
+function PlanMark({ plan }: { plan: Plan }) {
+  const group = planGroup(plan);
+  const mark = group === "archived" ? "▣" : plan.status === "done" ? "✔" : plan.status === "abandoned" ? "✕" : "";
+  return (
+    <span
+      aria-hidden
+      data-testid="plan-mark"
+      data-mark={group === "archived" ? "archived" : mark ? plan.status : "open"}
+      className={cx(
+        "grid size-6 shrink-0 place-items-center rounded-full border-2 text-xs leading-none font-bold",
+        mark === "✔" && group !== "archived" ? "border-ink bg-ok-fill text-onfill" : "border-line text-muted",
+        !mark && "border-dashed",
+      )}
+    >
+      {mark}
+    </span>
+  );
+}
+
+/**
+ * Plan picker, shown when a project has more than one plan or a finished one: in progress first,
+ * then completed, abandoned and archived, each in its own group. Keeps the choice in `?plan=`.
+ */
 export function PlanSwitcher({ detail, selected }: { detail: ProjectDetail; selected?: Plan }) {
   const [params, setParams] = useSearchParams();
-  if (detail.plans.length < 2 || !selected) return null;
+  const at = useNow();
+  if (detail.plans.length < 2 && !detail.plans.some((p) => p.finished_at || p.archived_at)) return null;
   return (
-    <div className="mb-3 flex min-w-0 items-center gap-2" data-testid="plan-switcher">
+    <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2" data-testid="plan-switcher">
       <span className="shrink-0 font-display text-sm font-medium text-muted">Plan</span>
       <Picker
         label="Plan"
         testId="plan-select"
-        value={selected.code}
+        value={selected?.code ?? ""}
+        placeholder="Choose a plan"
         onChange={(code) => {
           const next = new URLSearchParams(params);
           next.set("plan", code);
@@ -49,14 +75,75 @@ export function PlanSwitcher({ detail, selected }: { detail: ProjectDetail; sele
           next.delete("v");
           setParams(next, { replace: true });
         }}
-        options={detail.plans.map((p) => ({
-          value: p.code,
-          label: formatTitled(p.title, p.code),
-          hint: `${PLAN_STATUS[p.status].label} · ${p.progress.done}/${p.progress.total} modules`,
-        }))}
+        options={plansInOrder(detail.plans).map((p) => {
+          const group = planGroup(p);
+          return {
+            value: p.code,
+            label: formatTitled(p.title, p.code),
+            hint: planHint(p, at),
+            group: { key: group, label: PLAN_GROUPS[group] },
+            mark: <PlanMark plan={p} />,
+          };
+        })}
         className="max-sm:flex-1"
       />
-      <span className="shrink-0 text-xs text-muted">{detail.plans.length} plans</span>
+      {selected && <PlanState plan={selected} at={at} />}
+      <span className="shrink-0 text-xs text-muted">
+        {detail.plans.length} {detail.plans.length === 1 ? "plan" : "plans"}
+      </span>
+    </div>
+  );
+}
+
+/** Beside the picker: how the plan shown ended, and archiving or restoring it. */
+function PlanState({ plan, at }: { plan: Plan; at: number }) {
+  const archive = useArchivePlan();
+  const archived = archivedWords(plan, at);
+  const finished = finishedWords(plan, at);
+  if (!archived && !finished) return null;
+  const name = formatTitled(plan.title, plan.code);
+  const act = (to: boolean) =>
+    archive.mutate(
+      { planId: plan.id, archived: to },
+      {
+        onSuccess: () =>
+          to
+            ? toast.success(`${name} is archived`, { description: "It is no longer the project's current plan. Restore brings it back." })
+            : toast.success(`${name} is restored`),
+        onError: (e) => toast.error(to ? "Could not archive it" : "Could not restore it", { description: errorMessage(e) }),
+      },
+    );
+  const words = archived || finished;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      <Pill tone={archived ? "faint" : plan.status === "done" ? "ok" : "faint"} data-testid="plan-state" data-group={planGroup(plan)}>
+        {!archived && plan.status === "done" && <span aria-hidden>✔</span>}
+        {words.charAt(0).toUpperCase() + words.slice(1)}
+      </Pill>
+      {archived ? (
+        <Button small kind="ghost" className={TAP} data-testid="plan-restore" disabled={archive.isPending} onClick={() => act(false)}>
+          Restore
+        </Button>
+      ) : (
+        <Button small kind="ghost" className={TAP} data-testid="plan-archive" disabled={archive.isPending} onClick={() => act(true)}>
+          Archive
+        </Button>
+      )}
+    </span>
+  );
+}
+
+/** What a tab shows when every plan of the project is archived: the picker to open one. */
+export function AllPlansArchived({ detail }: { detail: ProjectDetail }) {
+  return (
+    <div data-testid="plans-archived">
+      <Empty title="Every plan of this project is archived" doodle="plan">
+        Agents archive a finished plan once it is no longer relevant. Choose one to read it, or restore it; a new plan
+        appears here as soon as an agent uploads it.
+      </Empty>
+      <div className="mt-3 flex justify-center">
+        <PlanSwitcher detail={detail} />
+      </div>
     </div>
   );
 }

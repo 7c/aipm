@@ -81,7 +81,7 @@ func TestAgentsAreToldToKeepPrivateDataOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These only read, or carry nothing but ids and statuses.
-	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "inbox_ack": true, "todo_list": true, "resolve": true}
+	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "inbox_ack": true, "todo_list": true, "resolve": true, "plan_archive": true}
 	for _, tool := range tools.Tools {
 		if said := rule.MatchString(tool.Description); said == silent[tool.Name] {
 			t.Errorf("tool %s: says it: %v, should: %v", tool.Name, said, !silent[tool.Name])

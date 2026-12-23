@@ -551,7 +551,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | Thing | What it is |
 |---|---|
 | Project | One piece of work, known by its id and a short handle such as `0x995`. The agent registers it once; the id is kept in `AIPM.conf` at the project root, so the project is still found after the folder moves or is renamed. Where it lives (`user@host:/abs/path`) is where it was registered last. A session anywhere below the root belongs to it. |
-| Plan | What an agent intends to do: a title, a goal, the full text as markdown (versioned), and a tree of modules and phases. A project can have several plans. |
+| Plan | What an agent intends to do: a title, a goal, the full text as markdown (versioned), and a tree of modules and phases. A project can have several plans; a finished one can be [archived](#finished-plans). |
 | Module, phase | The agent keeps its own short ref (`M20`, `P8`) but must give a real title. Statuses: not started (agents report it as `todo`), working, waiting on you, blocked, in review, done, skipped. One that waits on you says what for: a question, or a todo of yours. Time spent working and time spent waiting on you are tracked per item. |
 | Decision | A question from an agent with options. It marks the item it is about as waiting on you. With one that is "not blocking" the agent goes on with other work meanwhile. |
 | Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
@@ -626,6 +626,24 @@ A todo belongs to an item when the agent added it for the item, or when the item
 
 When an agent sets an item to wait on you without saying what for, `aipm item` and the `item_update` tool tell it to ask a question or to name your todo. The agents on each machine get these instructions with `aipm install claude` or `aipm install codex`.
 
+## Finished plans
+
+A project collects plans over time. What is finished should not stand in the way of what is going on, and should not get lost either.
+
+**The plan picker** (the Plan menu above the roadmap, the board and the plan document) puts every plan under one heading: In progress, Completed, Abandoned, Archived. A completed plan has a green check and says when it was completed and how much of it is done: "Launch · PL1, completed 3d ago · 2/2 modules". Beside the picker, the plan shown says how it ended ("✔ Completed 3d ago") and offers **Archive**, or says who archived it and when, and offers **Restore**.
+
+**An archived plan** keeps everything in it. It is still under Archived in the picker and found by its address (`0x995/PL1/M2`), but no page opens it by itself, it is never the agents' current plan, and `aipm status` names it without its modules. Only a done or abandoned plan can be archived; one opened again is no longer archived.
+
+**The agents decide.** Fourteen days after a plan was finished, `aipm status` and the start of each session ask the agent whether it is still relevant. If it is not, the agent archives it (the `plan_archive` tool with action `archive`, or `aipm plan archive PL1`). If it is, the agent keeps it (action `keep`) and is asked again 14 days later. The activity and the note beside the picker say who did it, and you can archive or restore any finished plan yourself.
+
+```sh
+aipm plan archive PL1     # a finished plan out of the way
+aipm plan keep PL1        # still relevant: ask again in 14 days
+aipm plan restore PL1     # back among the plans
+```
+
+The agents on each machine get the tool and the instructions with `aipm install claude` or `aipm install codex`, run there again after the update.
+
 ## The web UI
 
 - **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision and all [work that waits on you](#work-that-waits-on-you), answerable in place; a live card per project.
@@ -633,7 +651,7 @@ When an agent sets an item to wait on you without saying what for, `aipm item` a
 - **Todos** (a tab of every project): the todo list, grouped by who each todo is for, with recurring todos and metadata. See [Todos](#todos).
 - **Up next** (on a project's Sessions tab): instructions you line up; the agent gets the next one when it finishes. See [Up next](#up-next).
 - **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
-- **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something.
+- **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something. With more than one plan, the plan picker groups them into in progress, completed, abandoned and archived (see [Finished plans](#finished-plans)).
 - **Board**: all modules of all projects in columns.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.

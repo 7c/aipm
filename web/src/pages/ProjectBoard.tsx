@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { BoardColumns, cardsForPlan } from "../components/BoardColumns";
 import { Code, Empty } from "../components/ui";
-import { PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
+import { AllPlansArchived, PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
 
 /** One plan's modules as cards. */
 export function ProjectBoard() {
@@ -19,6 +19,7 @@ export function ProjectBoard() {
   );
 
   if (!plan) {
+    if (detail.plans.length > 0) return <AllPlansArchived detail={detail} />;
     return (
       <Empty title="No plan yet" doodle="plan">
         Each module of a plan becomes a card here. The agent uploads a plan with the <Code>plan_submit</Code> tool.

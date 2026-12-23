@@ -4,7 +4,8 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.7.0
 
-Nothing yet.
+- The plan picker shows what is finished. Open it and every plan is under one heading, In progress, Completed, Abandoned or Archived; a completed plan has a green check and says when it was completed and how much is done ("completed 3d ago · 2/2 modules"). Beside the picker, the plan shown says how it ended, and you can archive or restore it. On a phone the picker and its entries are comfortable 44 px tap targets. See [Finished plans](README.md#finished-plans).
+- Finished plans can be archived, and the agents decide. Fourteen days after a plan was finished, `aipm status` and the start of each session ask its agent whether it is still relevant: the agent archives it (`aipm plan archive PL1`, tool `plan_archive`) or keeps it and is asked again 14 days later. An archived plan keeps everything in it and can be restored (`aipm plan restore PL1`), but it is never the current plan again and `aipm status` names it without its modules. Plans finished under an earlier version count from their last change. Run `aipm install claude` or `aipm install codex` again so that your agents get the tool and the instructions.
 
 ## 0.6.0
 

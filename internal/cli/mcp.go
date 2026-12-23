@@ -206,6 +206,12 @@ type itemIn struct {
 	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
 }
 
+type planArchiveIn struct {
+	Plan    string `json:"plan" jsonschema:"Code of the plan, for example PL1"`
+	Action  string `json:"action" jsonschema:"archive: it is finished and no longer relevant; keep: it is still relevant, ask again in 14 days; restore: bring an archived plan back"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
 type optionIn struct {
 	Key         string `json:"key" jsonschema:"Short key for the option, for example drop"`
 	Label       string `json:"label" jsonschema:"What the human sees on the button"`
@@ -414,6 +420,21 @@ func NewMCPServer(env Env) *mcp.Server {
 					args = append(args, "--plan", in.Plan)
 				}
 				return a.cmdItem(append(args, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "plan_archive",
+		Description: "Decide about a finished plan. 14 days after a plan was done or abandoned, status asks you whether it is still relevant: " +
+			"you decide, not the human. Archive it (action archive) when nothing refers to it any more and nobody needs it on the board; " +
+			"it leaves the board's current view and stays readable. Keep it (keep) when it still matters, and you are asked again in 14 days. " +
+			"restore brings an archived plan back."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in planArchiveIn) (*mcp.CallToolResult, any, error) {
+			return m.run(func(a *app) error {
+				action := strings.ToLower(strings.TrimSpace(in.Action))
+				if action != "archive" && action != "keep" && action != "restore" {
+					return fmt.Errorf("action must be archive, keep or restore, not %q", in.Action)
+				}
+				return a.cmdPlan(append([]string{action, strings.TrimSpace(in.Plan)}, flagArgs(in.Project)...))
 			})
 		})
 

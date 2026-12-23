@@ -1074,6 +1074,69 @@ copyref_flow desktop 1280 900 1
 copyref_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
+# Finished plans: the plan picker shows at a glance what is completed, abandoned or archived. An
+# agent archives a finished plan once it is no longer relevant (it is asked 14 days after; the Go
+# tests move that clock), and the human can archive and restore one beside the picker.
+plans_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Finished plans, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/plans$n" name="Plans $n"
+  mkdir -p "$dir/.git"
+  shop() { (cd "$dir" && AIPM_SESSION="claude:e2e-plans$n" "$BIN" "$@"); }
+  shop project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  shop plan -f - >/dev/null <<JSON
+{"title":"Launch ($n)","items":[{"ref":"M1","title":"Payments"},{"ref":"M2","title":"Shipping"}]}
+JSON
+  shop item M1 done >/dev/null
+  shop item M2 done >/dev/null
+  shop plan -f - >/dev/null <<JSON
+{"title":"After the launch ($n)","items":[{"ref":"M1","title":"Feedback"},{"ref":"M2","title":"Survey"}]}
+JSON
+  shop item M1 in_progress --plan PL2 >/dev/null
+  shop plan -f - >/dev/null <<JSON
+{"title":"Old idea ($n)","status":"abandoned","items":[{"ref":"M1","title":"Something"}]}
+JSON
+
+  go "/p/$handle"
+  eventually "the roadmap opens the plan in progress" "$(q plan-header)?.dataset.plan === 'PL2'"
+  [ "$width" -lt 600 ] && eventually "the plan picker is a comfortable tap target" "$(q plan-select).getBoundingClientRect().height >= 44" 3
+  tap plan-select
+  eventually "the picker groups the plans: in progress, completed, abandoned" "[...document.querySelectorAll('[data-testid^=plan-select-group-]')].map(g => g.dataset.testid.slice(18)).join() === 'progress,completed,abandoned'"
+  eventually "the completed plan has a check mark and says that it is completed" "(o => o?.querySelector('[data-testid=plan-mark]')?.dataset.mark === 'done' && o.textContent.includes('completed') && o.textContent.includes('2/2 modules'))($(q plan-select-option-PL1))"
+  eventually "the abandoned one says so" "$(q plan-select-group-abandoned)?.textContent.includes('Old idea ($n)') === true"
+  no_sideways_scroll "the open plan picker"
+  eventually "the picker has finished opening" "!document.querySelector('[data-starting-style]') && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)"
+  ab screenshot "$ART/plans-picker-$label.png" >/dev/null 2>&1
+  [ "$width" -lt 600 ] && eventually "its entries are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=plan-select-option-]')].every(o => o.getBoundingClientRect().height >= 44)" 3
+  tap plan-select-option-PL1
+  eventually "the completed plan opens, and beside the picker it says when it was completed" "$(q plan-header)?.dataset.plan === 'PL1' && $(q plan-state)?.textContent.includes('Completed') === true"
+
+  contains "the agent archives the completed plan" "$(shop plan archive PL1)" "is archived"
+  eventually "without reload, it says it is archived, and which agent did it" "$(q plan-state)?.textContent.includes('Archived') === true && $(q plan-state)?.textContent.includes('by Claude') === true"
+  [ "$width" -lt 600 ] && eventually "Restore is a comfortable tap target" "$(q plan-restore).getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "an archived plan"
+  ab screenshot "$ART/plans-archived-$label.png" >/dev/null 2>&1
+  tap plan-restore
+  eventually "the human restores it" "$(q plan-state)?.textContent.includes('Completed') === true && $(q plan-archive) !== null"
+  contains "the agent sees it among the plans again" "$(shop status)" "Launch ($n) (PL1) · done"
+  tap plan-archive
+  eventually "the human archives it again" "$(q plan-state)?.textContent.includes('Archived') === true && $(q plan-state)?.textContent.includes('by you') === true"
+  local out; out=$(shop status)
+  contains "the agent's status names it among the archived plans" "$out" "ARCHIVED PLANS"
+  case "$out" in *"Payments"*) ko "the agent's status does not list the modules of an archived plan" ;; *) ok "the agent's status does not list the modules of an archived plan" ;; esac
+  tap plan-select
+  eventually "in the picker it is under Archived" "$(q plan-select-group-archived)?.querySelector('[data-testid=plan-select-option-PL1]') !== null"
+  ab press Escape >/dev/null 2>&1
+  go "/p/$handle"
+  eventually "the roadmap does not open an archived plan by itself" "$(q plan-header)?.dataset.plan === 'PL2'"
+}
+
+plans_flow desktop 1280 900 1
+plans_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
 # Acting on what you find: Tab (the › of a row on a phone) on a module, phase or project in the
 # palette tells its agent about exactly that, lines it up, or copies a reference, from any page.
 palette_act_flow() {

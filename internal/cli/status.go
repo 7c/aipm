@@ -71,6 +71,22 @@ func (a *app) renderProjects(st style, all []gen.Project) {
 	}
 }
 
+// reviewHint asks an agent to decide about a plan finished, or last kept, two weeks ago or more,
+// in the words of the tools when a tool asked. It names dates: the agent's clock may not be the
+// server's, which said that it is time.
+func reviewHint(st style, pl gen.Plan, tool bool) string {
+	when := "was finished on " + pl.FinishedAt.Format("2006-01-02")
+	if pl.KeptAt != nil {
+		when += " and last kept on " + pl.KeptAt.Format("2006-01-02")
+	}
+	archive, keep := st.command("aipm plan archive "+pl.Code), st.command("aipm plan keep "+pl.Code)
+	if tool {
+		archive, keep = "plan_archive with action archive", "action keep"
+	}
+	return st.warn(pl.Title+" ("+pl.Code+") "+when+".") + " Decide whether it is still relevant: if it is not, archive it (" +
+		archive + "); if it is, keep it (" + keep + ") and you are asked again in 14 days."
+}
+
 func span(seconds int64) string {
 	d := time.Duration(seconds) * time.Second
 	switch {
@@ -128,18 +144,40 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 			}
 		}
 	}
+	var archived []gen.Plan
 	for _, pl := range plans {
+		if pl.ArchivedAt != nil {
+			archived = append(archived, pl)
+			continue
+		}
 		st.section(w, "PLAN", &started)
-		fmt.Fprintf(w, "  %s (%s) · %s\n", st.bold(pl.Title), st.ref(pl.Code), pl.Status)
+		line := fmt.Sprintf("  %s (%s) · %s", st.bold(pl.Title), st.ref(pl.Code), pl.Status)
+		if pl.FinishedAt != nil {
+			line += st.dim(" · finished " + ago(*pl.FinishedAt))
+		}
+		fmt.Fprintln(w, line)
 		fmt.Fprintf(w, "  %s  %d of %d modules done\n", st.bar(pl.Progress.Done, pl.Progress.Total, 20), pl.Progress.Done, pl.Progress.Total)
 		if pl.Goal != "" {
 			fmt.Fprintf(w, "  Goal: %s\n", pl.Goal)
+		}
+		if pl.ReviewDue {
+			fmt.Fprintln(w, "  "+reviewHint(st, pl, strings.HasPrefix(a.Via, "mcp")))
 		}
 		st.section(w, "MODULES", &started)
 		if len(pl.Items) == 0 {
 			fmt.Fprintln(w, st.dim("  This plan has no modules yet."))
 		}
 		a.renderItems(st, pl.Items, "  ")
+	}
+	if len(archived) > 0 && len(archived) == len(plans) {
+		st.section(w, "PLAN", &started)
+		fmt.Fprintln(w, st.prose("  Every plan of this project is archived. Submit a new one with `aipm plan -f plan.json`."))
+	}
+	if len(archived) > 0 {
+		st.section(w, "ARCHIVED PLANS", &started)
+		for _, pl := range archived {
+			fmt.Fprintf(w, "  %s%s\n", st.named(pl.Title, pl.Code), st.dim(" · archived "+ago(*pl.ArchivedAt)))
+		}
 	}
 
 	st.section(w, "WAITING ON YOU", &started)

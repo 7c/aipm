@@ -144,7 +144,7 @@ func (a *api) GetPlan(ctx context.Context, r gen.GetPlanRequestObject) (gen.GetP
 }
 
 func (a *api) PatchPlan(ctx context.Context, r gen.PatchPlanRequestObject) (gen.PatchPlanResponseObject, error) {
-	out, err := a.s.svc.PatchPlan(ctx, r.Plan, val(r.Body), val(r.Params.XAIPMSession))
+	out, err := a.s.svc.PatchPlan(ctx, r.Plan, val(r.Body), coreCaller(ctx))
 	if err != nil {
 		return nil, err
 	}

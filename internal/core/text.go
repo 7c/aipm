@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -154,11 +155,18 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 				fmt.Fprintf(&b, "In progress: %s\n", *now)
 			}
 		}
-		if others := len(plans) - 1; others > 0 {
+		if others := len(plans) - archivedPlans(plans) - 1; others > 0 {
 			fmt.Fprintf(&b, "The project has %d other plan(s); use the aipm status tool to see them.\n", others)
 		}
+	} else if n := archivedPlans(plans); n > 0 {
+		fmt.Fprintf(&b, "Every plan of this project is archived (%d). When you have a new multi-step plan, upload it with the aipm plan_submit tool.\n", n)
 	} else {
 		b.WriteString("No plan has been submitted yet. When you have a multi-step plan, upload it with the aipm plan_submit tool.\n")
+	}
+	for i := range plans {
+		if plans[i].reviewDue(s.now()) {
+			b.WriteString(reviewLine(&plans[i], s.now()) + "\n")
+		}
 	}
 	open, err := s.decisionsWhere(ctx, db, `d.project_id = ? AND d.status = 'open' ORDER BY d.created_at`, proj.ID)
 	if err != nil {
@@ -182,6 +190,24 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 	return b.String(), nil
 }
 
+func archivedPlans(plans []planRow) int {
+	n := 0
+	for i := range plans {
+		if plans[i].ArchivedAt != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// reviewLine asks an agent to decide about a plan finished two weeks ago or more. The agent
+// decides, not the human (the human, 2026-12-23).
+func reviewLine(p *planRow, now time.Time) string {
+	return fmt.Sprintf("%s was finished %d days ago. Decide whether it is still relevant: if it is not, archive it "+
+		"with the aipm plan_archive tool (action archive; shell: aipm plan archive %s); if it is, keep it (action keep) "+
+		"and you are asked again in 14 days.", p.label(), int(now.Sub(*p.FinishedAt)/(24*time.Hour)), p.Code)
+}
+
 // StatusText renders a full project status for agents (the `status` tool and CLI).
 func (s *Service) StatusText(ctx context.Context, projectRef string) (string, error) {
 	proj, err := s.projectByRef(ctx, s.db, projectRef)
@@ -197,8 +223,13 @@ func (s *Service) StatusText(ctx context.Context, projectRef string) (string, er
 	if len(plans) == 0 {
 		b.WriteString("No plans yet.\n")
 	}
+	var archived []string
 	for i := range plans {
 		p := &plans[i]
+		if p.ArchivedAt != nil {
+			archived = append(archived, p.label())
+			continue
+		}
 		items, err := s.itemsForPlan(ctx, s.db, p.ID)
 		if err != nil {
 			return "", err
@@ -209,6 +240,12 @@ func (s *Service) StatusText(ctx context.Context, projectRef string) (string, er
 			fmt.Fprintf(&b, "Goal: %s\n", p.Goal)
 		}
 		writeTree(&b, items, "", 1)
+		if p.reviewDue(s.now()) {
+			b.WriteString(reviewLine(p, s.now()) + "\n")
+		}
+	}
+	if len(archived) > 0 {
+		fmt.Fprintf(&b, "\nArchived plans: %s\n", strings.Join(archived, ", "))
 	}
 	open, err := s.decisionsWhere(ctx, s.db, `d.project_id = ? AND d.status = 'open' ORDER BY d.created_at`, proj.ID)
 	if err != nil {

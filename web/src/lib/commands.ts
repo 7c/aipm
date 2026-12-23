@@ -201,8 +201,8 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
             kind: "plan",
             title: plan.title,
             address: plan.code,
-            status: plan.status,
-            keywords: "switch plan",
+            status: plan.archived_at ? "archived" : plan.status,
+            keywords: plan.archived_at ? "switch plan archived" : plan.status === "done" ? "switch plan completed" : "switch plan",
             run: { type: "go", url: `${base}?plan=${plan.code}` },
           }),
         );

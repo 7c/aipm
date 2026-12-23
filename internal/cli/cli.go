@@ -100,6 +100,7 @@ For agents (run inside the project directory)
   aipm project rename "New name" [--project 0x995]               give a project another name
   aipm status                                                    where the project stands (plans, items, open decisions)
   aipm plan -f plan.json|- [--revise PL1]                        submit a plan, or revise an existing one
+  aipm plan archive|keep|restore PL1                             a finished plan: archive it when it is no longer relevant, or keep it
   aipm item <path> [status] [-m note]                            report on a module or phase, for example: aipm item M2/P1 done
   aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT]
   aipm close D1 --answer "what they said"                        the human answered in the chat: record it, so the question stops waiting
@@ -534,7 +535,10 @@ func confError(conf *Conf, err error) error {
 const planShape = `{"title": "...", "goal": "...", "document": "markdown", "items": [{"ref": "M1", "title": "Human title", "summary": "...", "children": [{"ref": "P1", "title": "..."}]}]}`
 
 func (a *app) cmdPlan(args []string) error {
-	flags, _ := parse(args, "f", "file", "revise", "project")
+	flags, pos := parse(args, "f", "file", "revise", "project")
+	if len(pos) > 0 {
+		return a.planState(flags, pos)
+	}
 	file := first(flags, "f")
 	if file == "" {
 		file = first(flags, "file")
@@ -547,6 +551,72 @@ func (a *app) cmdPlan(args []string) error {
 		return err
 	}
 	return a.submitPlan(flags, in)
+}
+
+const planStateUsage = "aipm plan archive|keep|restore PL1   archive a finished plan that is no longer relevant, " +
+	"keep one that still is (you are asked again in 14 days), or restore an archived one"
+
+// planState archives, keeps or restores a finished plan. Agents decide this themselves 14 days
+// after a plan was finished (the human, 2026-12-23).
+func (a *app) planState(flags map[string][]string, pos []string) error {
+	var patch gen.PlanPatch
+	switch pos[0] {
+	case "archive":
+		patch.Archived = ptr(true)
+	case "restore":
+		patch.Archived = ptr(false)
+	case "keep":
+		patch.Kept = ptr(true)
+	default:
+		return usageError("aipm plan -f plan.json|- [--revise PL1], or " + planStateUsage)
+	}
+	if len(pos) != 2 {
+		return usageError(planStateUsage)
+	}
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	plan, err := a.planByCode(ctx, p.Handle, pos[1])
+	if err != nil {
+		return err
+	}
+	if err := a.c.Do(ctx, "PATCH", "/api/v1/plans/"+plan.Id, patch, &plan); err != nil {
+		return err
+	}
+	if first(flags, "json") != "" {
+		return printJSON(a, plan)
+	}
+	st, tool := a.look(), strings.HasPrefix(a.Via, "mcp")
+	name := st.named(plan.Title, plan.Code)
+	switch pos[0] {
+	case "archive":
+		undo := st.command("aipm plan restore " + plan.Code)
+		if tool {
+			undo = "plan_archive with action restore"
+		}
+		a.done("Plan %s is archived. It is no longer the current plan, and %s brings it back.\n", name, undo)
+	case "restore":
+		a.done("Plan %s is restored.\n", name)
+	default:
+		a.done("Plan %s is kept: agents are asked again in 14 days whether it is still relevant.\n", name)
+	}
+	return nil
+}
+
+// planByCode finds a plan of a project by its code or id.
+func (a *app) planByCode(ctx context.Context, handle, code string) (gen.Plan, error) {
+	var plans []gen.Plan
+	if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+handle+"/plans", nil, &plans); err != nil {
+		return gen.Plan{}, err
+	}
+	for _, pl := range plans {
+		if strings.EqualFold(pl.Code, code) || pl.Id == code {
+			return pl, nil
+		}
+	}
+	return gen.Plan{}, fmt.Errorf("plan %q not found in project %s", code, handle)
 }
 
 // submitPlan creates a plan, or with the revise flag updates an existing one in place.

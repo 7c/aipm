@@ -58,7 +58,21 @@ var migrations = []string{
 	 CREATE INDEX IF NOT EXISTS idx_messages_decision ON messages (decision_id);`,
 	// When the human wrote a message, if that was before it went out: an Up next entry.
 	`ALTER TABLE messages ADD COLUMN written_at TEXT;`,
+	// When a plan was finished, archived (and by whom), and last kept by an agent.
+	`ALTER TABLE plans ADD COLUMN finished_at TEXT;
+	 ALTER TABLE plans ADD COLUMN archived_at TEXT;
+	 ALTER TABLE plans ADD COLUMN archived_by TEXT;
+	 ALTER TABLE plans ADD COLUMN kept_at TEXT;`,
 }
+
+// planRepairSQL keeps what a plan's status says and its finished, kept and archived times in
+// step: plans finished before those existed take their last change as the time they were
+// finished, and a plan that is open again is not finished, kept or archived. It runs at every
+// start, since an older version that is used again for a while changes the status alone.
+const planRepairSQL = `
+	 UPDATE plans SET finished_at = updated_at WHERE finished_at IS NULL AND status IN ('done', 'abandoned');
+	 UPDATE plans SET finished_at = NULL, archived_at = NULL, archived_by = NULL, kept_at = NULL
+	   WHERE status NOT IN ('done', 'abandoned') AND (finished_at IS NOT NULL OR archived_at IS NOT NULL OR kept_at IS NOT NULL);`
 
 // browserIDsSQL gives browsers that signed in before they were listed an id and a name. It runs
 // at every start: an older version that is used again for a while leaves such rows too.

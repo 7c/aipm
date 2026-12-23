@@ -110,7 +110,7 @@ func Open(opts Options) (*Service, error) {
 	db.SetMaxOpenConns(1)
 	err = migrate(db)
 	if err == nil {
-		_, err = db.Exec(browserIDsSQL)
+		_, err = db.Exec(browserIDsSQL + planRepairSQL)
 	}
 	if err != nil {
 		db.Close()
@@ -208,6 +208,14 @@ func parseTS(v string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// tsOrNull is a time as stored, or NULL.
+func tsOrNull(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return ts(*t)
 }
 
 func parseTSPtr(v sql.NullString) *time.Time {

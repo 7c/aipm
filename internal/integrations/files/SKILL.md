@@ -19,6 +19,7 @@ AIPM is a local board where one human follows several projects and agent session
 | The human wants the project called something else | Call `project_rename`, then commit `AIPM.conf`. `project_open` never changes the name of a registered project |
 | You have a multi-step plan | Call `plan_submit` with a title, a goal, the full plan as markdown, and modules with phases |
 | The plan changes | Call `plan_submit` again with `revise` set to the plan code |
+| `status` says a plan was finished two weeks ago or more | You decide, not the human: is it still relevant? If nothing refers to it any more, call `plan_archive` with action `archive`; it leaves the board's current view and stays readable. If it still matters, use action `keep`, and you are asked again in 14 days |
 | You start a module or phase | Call `item_update` with status `in_progress` |
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
@@ -108,6 +109,7 @@ aipm project --project 0x995       # this directory is that project, moved here
 aipm project --new                 # this copy is a new project
 aipm project rename "Web shop"     # another name for this project
 aipm plan -f plan.json            # or: aipm plan -f plan.json --revise PL1
+aipm plan archive PL1              # a finished plan nobody needs any more; keep PL1 if it still matters, restore PL1 to bring it back
 aipm item M2/P1 in_progress -m "started on the retry logic"
 aipm item M2/P1 done -m "retries with backoff, covered by tests"
 aipm ask "Keep v1 webhooks?" --item M2 --option keep="Keep v1" --option drop="Drop v1" --recommend drop

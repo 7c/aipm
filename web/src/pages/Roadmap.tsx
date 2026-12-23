@@ -21,7 +21,7 @@ import {
   type StatusFilter,
 } from "../lib/statusFilter";
 import { LiveDuration } from "../lib/time";
-import { PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
+import { AllPlansArchived, PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
 
 /*
  * One row is a grid. On a phone the title takes the full width and the status pill and both
@@ -358,6 +358,7 @@ export function Roadmap() {
   const gates = useMemo(() => decisionsByItem(openDecisions), [openDecisions]);
 
   if (!plan) {
+    if (detail.plans.length > 0) return <AllPlansArchived detail={detail} />;
     return (
       <Empty title="No plan yet" doodle="plan">
         The roadmap appears when the agent uploads its plan with the <Code>plan_submit</Code> tool: a title, a goal, and

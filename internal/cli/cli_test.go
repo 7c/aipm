@@ -31,7 +31,13 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	svc, err := core.Open(core.Options{DataDir: t.TempDir(), Version: "test"})
+	return newFixtureWith(t, nil)
+}
+
+// newFixtureWith runs the server on the given clock (nil: the real one).
+func newFixtureWith(t *testing.T, now func() time.Time) *fixture {
+	t.Helper()
+	svc, err := core.Open(core.Options{DataDir: t.TempDir(), Version: "test", Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

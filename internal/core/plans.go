@@ -17,18 +17,63 @@ type planRow struct {
 	ID, ProjectID, Code, Title, Goal, Status string
 	DocVersion                               int
 	CreatedAt, UpdatedAt                     time.Time
+	// FinishedAt is when it became done or abandoned; ArchivedAt and KeptAt are only set on a
+	// finished plan.
+	FinishedAt, ArchivedAt, KeptAt *time.Time
+	ArchivedBy                     string
 }
 
-const planCols = `id, project_id, code, title, goal, status, doc_version, created_at, updated_at`
+const planCols = `id, project_id, code, title, goal, status, doc_version, created_at, updated_at, finished_at, archived_at, archived_by, kept_at`
 
 func scanPlan(sc scanner) (*planRow, error) {
 	var p planRow
 	var created, updated string
-	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Code, &p.Title, &p.Goal, &p.Status, &p.DocVersion, &created, &updated); err != nil {
+	var finished, archived, archivedBy, kept sql.NullString
+	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Code, &p.Title, &p.Goal, &p.Status, &p.DocVersion, &created, &updated,
+		&finished, &archived, &archivedBy, &kept); err != nil {
 		return nil, err
 	}
 	p.CreatedAt, p.UpdatedAt = parseTS(created), parseTS(updated)
+	p.FinishedAt, p.ArchivedAt, p.KeptAt = parseTSPtr(finished), parseTSPtr(archived), parseTSPtr(kept)
+	p.ArchivedBy = archivedBy.String
 	return &p, nil
+}
+
+// reviewAfter is how long after a plan was finished, or last kept, an agent is asked whether it
+// is still relevant (the human, 2026-12-23: "after 14 days").
+const reviewAfter = 14 * 24 * time.Hour
+
+func planFinished(status string) bool { return status == planDone || status == planAbandoned }
+
+// moveStatus gives the plan its next status and what follows from it: a plan that is finished
+// now knows since when, and one that is open again is not finished, kept or archived.
+func (p *planRow) moveStatus(next string, now time.Time) {
+	switch {
+	case !planFinished(next):
+		p.FinishedAt, p.KeptAt, p.ArchivedAt, p.ArchivedBy = nil, nil, nil, ""
+	case p.FinishedAt == nil:
+		p.FinishedAt = &now
+	}
+	p.Status = next
+}
+
+// reviewDue says whether an agent is to decide now whether the finished plan is still relevant.
+func (p *planRow) reviewDue(now time.Time) bool {
+	if p.FinishedAt == nil || p.ArchivedAt != nil {
+		return false
+	}
+	since := *p.FinishedAt
+	if p.KeptAt != nil && p.KeptAt.After(since) {
+		since = *p.KeptAt
+	}
+	return now.Sub(since) >= reviewAfter
+}
+
+// savePlanState writes a plan's status with its finished, kept and archived times.
+func savePlanState(ctx context.Context, t *txn, p *planRow) error {
+	_, err := t.ExecContext(ctx, `UPDATE plans SET status = ?, finished_at = ?, archived_at = ?, archived_by = ?, kept_at = ?, updated_at = ? WHERE id = ?`,
+		p.Status, tsOrNull(p.FinishedAt), tsOrNull(p.ArchivedAt), emptyNull(p.ArchivedBy), tsOrNull(p.KeptAt), ts(p.UpdatedAt), p.ID)
+	return err
 }
 
 func (p *planRow) label() string { return fmt.Sprintf("%q (%s)", p.Title, p.Code) }
@@ -100,6 +145,9 @@ func (s *Service) planByRef(ctx context.Context, db q, projectID, ref string) (*
 		if p := activePlan(plans); p != nil {
 			return p, nil
 		}
+		if len(plans) > 0 {
+			return nil, errNotFound("every plan of this project is archived: name one by its code, or submit a new one")
+		}
 		return nil, errNotFound("this project has no plan yet; submit one first")
 	}
 	for i := range plans {
@@ -117,7 +165,7 @@ func activePlan(plans []planRow) *planRow {
 	for i := range plans {
 		p := &plans[i]
 		r, ok := rank[p.Status]
-		if !ok {
+		if !ok || p.ArchivedAt != nil {
 			continue
 		}
 		if best == nil || r < rank[best.Status] || (r == rank[best.Status] && p.UpdatedAt.After(best.UpdatedAt)) {
@@ -295,7 +343,11 @@ func nowLine(items []itemRow) *string {
 
 func (s *Service) buildPlan(ctx context.Context, db q, p *planRow, proj *projectRow) (gen.Plan, error) {
 	out := gen.Plan{Id: p.ID, ProjectId: p.ProjectID, ProjectHandle: proj.Handle, Code: p.Code, Title: p.Title, Goal: p.Goal,
-		Status: gen.PlanStatus(p.Status), DocVersion: p.DocVersion, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		Status: gen.PlanStatus(p.Status), DocVersion: p.DocVersion, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		FinishedAt: p.FinishedAt, ArchivedAt: p.ArchivedAt, KeptAt: p.KeptAt, ReviewDue: p.reviewDue(s.now())}
+	if p.ArchivedBy != "" {
+		out.ArchivedBy = &p.ArchivedBy
+	}
 	items, err := s.itemsForPlan(ctx, db, p.ID)
 	if err != nil {
 		return out, err
@@ -513,9 +565,10 @@ func (s *Service) CreatePlan(ctx context.Context, projectRef string, in gen.Plan
 		}
 		now := s.now()
 		plan := &planRow{ID: newID("pln"), ProjectID: proj.ID, Code: code, Title: title,
-			Goal: strings.TrimSpace(deref(in.Goal, "")), Status: status, CreatedAt: now, UpdatedAt: now}
-		if _, err := t.ExecContext(ctx, `INSERT INTO plans (id, project_id, code, title, goal, status, doc_version, created_by, created_at, updated_at)
-			VALUES (?,?,?,?,?,?,0,?,?,?)`, plan.ID, proj.ID, code, title, plan.Goal, status, emptyNull(session), ts(now), ts(now)); err != nil {
+			Goal: strings.TrimSpace(deref(in.Goal, "")), CreatedAt: now, UpdatedAt: now}
+		plan.moveStatus(status, now)
+		if _, err := t.ExecContext(ctx, `INSERT INTO plans (id, project_id, code, title, goal, status, doc_version, created_by, created_at, updated_at, finished_at)
+			VALUES (?,?,?,?,?,?,0,?,?,?,?)`, plan.ID, proj.ID, code, title, plan.Goal, status, emptyNull(session), ts(now), ts(now), tsOrNull(plan.FinishedAt)); err != nil {
 			return err
 		}
 		if doc := deref(in.Document, ""); strings.TrimSpace(doc) != "" {
@@ -592,16 +645,21 @@ func (s *Service) ListPlans(ctx context.Context, projectRef string) ([]gen.Plan,
 	return out, nil
 }
 
-// PatchPlan changes a plan's title, goal or status.
-func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch, session string) (gen.Plan, error) {
-	session = agentSession(session) // what is not a session id names nobody
+// PatchPlan changes a plan's title, goal or status, archives or restores it, or records that an
+// agent keeps it. Who is the human is what the transport authenticated.
+func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch, who Caller) (gen.Plan, error) {
+	session := ""
+	if !who.Human {
+		session = agentSession(who.Session) // what is not a session id names nobody
+	}
 	var out gen.Plan
 	err := s.write(ctx, func(t *txn) error {
 		plan, proj, err := s.planAndProject(ctx, t, planID)
 		if err != nil {
 			return err
 		}
-		summary := fmt.Sprintf("Plan %s updated", plan.label())
+		now := s.now()
+		var said []string
 		if in.Title != nil {
 			if strings.TrimSpace(*in.Title) == "" {
 				return errBad("plan title must not be empty")
@@ -615,16 +673,47 @@ func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch
 			if !planStatuses[string(*in.Status)] {
 				return errBad("unknown plan status %q", *in.Status)
 			}
-			plan.Status = string(*in.Status)
-			summary = fmt.Sprintf("Plan %s is now %s", plan.label(), plan.Status)
+			plan.moveStatus(string(*in.Status), now)
+			said = append(said, "is now "+plan.Status)
 		}
-		plan.UpdatedAt = s.now()
-		if _, err := t.ExecContext(ctx, `UPDATE plans SET title = ?, goal = ?, status = ?, updated_at = ? WHERE id = ?`,
-			plan.Title, plan.Goal, plan.Status, ts(plan.UpdatedAt), plan.ID); err != nil {
+		finishedOnly := func(what string) error {
+			if planFinished(plan.Status) {
+				return nil
+			}
+			return errBad("only a done or abandoned plan can be %s; %s is %s", what, plan.label(), plan.Status)
+		}
+		if in.Archived != nil && *in.Archived != (plan.ArchivedAt != nil) {
+			if *in.Archived {
+				if err := finishedOnly("archived"); err != nil {
+					return err
+				}
+				plan.ArchivedAt, plan.ArchivedBy = &now, who.Name()
+				said = append(said, "archived")
+			} else {
+				plan.ArchivedAt, plan.ArchivedBy = nil, ""
+				said = append(said, "restored")
+			}
+		}
+		if deref(in.Kept, false) {
+			if err := finishedOnly("kept"); err != nil {
+				return err
+			}
+			plan.KeptAt = &now
+			said = append(said, "kept: still relevant")
+		}
+		if len(said) == 0 {
+			said = append(said, "updated")
+		}
+		plan.UpdatedAt = now
+		if _, err := t.ExecContext(ctx, `UPDATE plans SET title = ?, goal = ? WHERE id = ?`, plan.Title, plan.Goal, plan.ID); err != nil {
 			return err
 		}
-		if err := t.emit(ctx, evt{Type: "plan.updated", Project: proj, PlanID: plan.ID, Session: session, Actor: actorOf(session),
-			Summary: summary, Data: map[string]any{"status": plan.Status}}); err != nil {
+		if err := savePlanState(ctx, t, plan); err != nil {
+			return err
+		}
+		if err := t.emit(ctx, evt{Type: "plan.updated", Project: proj, PlanID: plan.ID, Session: session, Actor: who.Name(),
+			Summary: fmt.Sprintf("Plan %s %s", plan.label(), strings.Join(said, ", ")),
+			Data:    map[string]any{"status": plan.Status, "archived": plan.ArchivedAt != nil}}); err != nil {
 			return err
 		}
 		if err := s.touchSession(ctx, t, session, proj); err != nil {
@@ -927,8 +1016,9 @@ func (s *Service) autoPlanStatus(ctx context.Context, t *txn, proj *projectRow, 
 	if next == plan.Status {
 		return nil
 	}
-	plan.Status, plan.UpdatedAt = next, s.now()
-	if _, err := t.ExecContext(ctx, `UPDATE plans SET status = ?, updated_at = ? WHERE id = ?`, next, ts(plan.UpdatedAt), plan.ID); err != nil {
+	plan.UpdatedAt = s.now()
+	plan.moveStatus(next, plan.UpdatedAt)
+	if err := savePlanState(ctx, t, plan); err != nil {
 		return err
 	}
 	return t.emit(ctx, evt{Type: "plan.updated", Project: proj, PlanID: plan.ID,

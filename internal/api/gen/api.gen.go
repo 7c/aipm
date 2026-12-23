@@ -1105,20 +1105,34 @@ type PairingState string
 
 // Plan defines model for Plan.
 type Plan struct {
-	Code      string    `json:"code"`
-	CreatedAt time.Time `json:"created_at"`
+	// ArchivedAt When it was archived; null when it is not. Only a finished plan is archived, and one that is opened again is not archived any more
+	ArchivedAt *time.Time `json:"archived_at"`
+
+	// ArchivedBy `human` or the agent session that archived it
+	ArchivedBy *string   `json:"archived_by,omitempty"`
+	Code       string    `json:"code"`
+	CreatedAt  time.Time `json:"created_at"`
 
 	// DocVersion 0 when no document was uploaded
-	DocVersion    int        `json:"doc_version"`
-	Goal          string     `json:"goal"`
-	Id            string     `json:"id"`
-	Items         []Item     `json:"items"`
+	DocVersion int `json:"doc_version"`
+
+	// FinishedAt When it became done or abandoned; null while it is open
+	FinishedAt *time.Time `json:"finished_at"`
+	Goal       string     `json:"goal"`
+	Id         string     `json:"id"`
+	Items      []Item     `json:"items"`
+
+	// KeptAt When an agent last decided that the finished plan is still relevant. Agents are asked to look at a finished plan again 14 days after it was finished or last kept.
+	KeptAt        *time.Time `json:"kept_at,omitempty"`
 	Progress      Progress   `json:"progress"`
 	ProjectHandle string     `json:"project_handle"`
 	ProjectId     string     `json:"project_id"`
-	Status        PlanStatus `json:"status"`
-	Title         string     `json:"title"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+
+	// ReviewDue True when the plan was finished, or last kept, 14 days ago or more and is not archived: an agent is to decide whether it is still relevant, and archive or keep it.
+	ReviewDue bool       `json:"review_due"`
+	Status    PlanStatus `json:"status"`
+	Title     string     `json:"title"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // PlanCreate defines model for PlanCreate.
@@ -1153,7 +1167,12 @@ type PlanDocumentPut struct {
 
 // PlanPatch defines model for PlanPatch.
 type PlanPatch struct {
-	Goal   *string     `json:"goal,omitempty"`
+	// Archived True archives a done or abandoned plan, false restores an archived one
+	Archived *bool   `json:"archived,omitempty"`
+	Goal     *string `json:"goal,omitempty"`
+
+	// Kept True says that the finished plan is still relevant: agents are asked again in 14 days
+	Kept   *bool       `json:"kept,omitempty"`
 	Status *PlanStatus `json:"status,omitempty"`
 	Title  *string     `json:"title,omitempty"`
 }
@@ -12454,7 +12473,7 @@ type ServerInterface interface {
 	// One plan with its tree of modules and phases
 	// (GET /api/v1/plans/{plan})
 	GetPlan(w http.ResponseWriter, r *http.Request, plan PlanId)
-	// Change a plan's title, goal or status
+	// Change a plan's title, goal or status, archive or restore it
 	// (PATCH /api/v1/plans/{plan})
 	PatchPlan(w http.ResponseWriter, r *http.Request, plan PlanId, params PatchPlanParams)
 	// The plan text as markdown, the latest version or a given one
@@ -17226,7 +17245,7 @@ type StrictServerInterface interface {
 	// One plan with its tree of modules and phases
 	// (GET /api/v1/plans/{plan})
 	GetPlan(ctx context.Context, request GetPlanRequestObject) (GetPlanResponseObject, error)
-	// Change a plan's title, goal or status
+	// Change a plan's title, goal or status, archive or restore it
 	// (PATCH /api/v1/plans/{plan})
 	PatchPlan(ctx context.Context, request PatchPlanRequestObject) (PatchPlanResponseObject, error)
 	// The plan text as markdown, the latest version or a given one

@@ -100,6 +100,20 @@ describe("what the palette offers", () => {
     expect(brief(buildCommands({ ...base, here: { handle: "0x7aa", detail: single } }))).not.toContain("plan:Stripe migration");
   });
 
+  it("says which plans are completed or archived, and finds archived ones by that word", () => {
+    const detail = makeDetail({
+      project: search,
+      plans: [
+        makePlan({ id: "a", code: "PL1", title: "Index rebuild", status: "done", finished_at: "2026-11-19T09:00:00Z" }),
+        makePlan({ id: "b", code: "PL2", title: "Query cache", status: "done", finished_at: "2026-11-01T09:00:00Z", archived_at: "2026-11-18T09:00:00Z" }),
+      ],
+    });
+    const mine = buildCommands({ ...base, here: { handle: "0x7aa", detail } }).filter((c) => c.group === "here");
+    expect(find(mine, "Index rebuild")).toMatchObject({ status: "done" });
+    expect(find(mine, "Query cache")).toMatchObject({ status: "archived", run: { type: "go", url: "/p/0x7aa?plan=PL2" } });
+    expect(find(mine, "Query cache")!.keywords).toContain("archived");
+  });
+
   it("offers only the themes that are not active, and alerts according to their state", () => {
     const titles = (ctx: Partial<CommandContext>) => brief(buildCommands({ ...base, ...ctx })).filter((t) => t.startsWith("action:"));
     expect(titles({ theme: "dark" })).toEqual(["action:Switch to light mode", "action:Follow the system for light or dark", "action:Turn browser alerts on"]);

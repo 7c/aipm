@@ -628,7 +628,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a plan's title, goal or status */
+        /**
+         * Change a plan's title, goal or status, archive or restore it
+         * @description Only a done or abandoned plan can be archived. An archived plan is never the project's current plan; it is restored when it is opened again. Agents look at a finished plan 14 days after it was finished: they archive it when it is no longer relevant, or keep it (`kept`), and are asked again 14 days later.
+         */
         patch: operations["patchPlan"];
         trace?: never;
     };
@@ -1774,6 +1777,25 @@ export interface components {
             doc_version: number;
             progress: components["schemas"]["Progress"];
             items: components["schemas"]["Item"][];
+            /**
+             * Format: date-time
+             * @description When it became done or abandoned; null while it is open
+             */
+            finished_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it was archived; null when it is not. Only a finished plan is archived, and one that is opened again is not archived any more
+             */
+            archived_at: string | null;
+            /** @description `human` or the agent session that archived it */
+            archived_by?: string | null;
+            /**
+             * Format: date-time
+             * @description When an agent last decided that the finished plan is still relevant. Agents are asked to look at a finished plan again 14 days after it was finished or last kept.
+             */
+            kept_at?: string | null;
+            /** @description True when the plan was finished, or last kept, 14 days ago or more and is not archived: an agent is to decide whether it is still relevant, and archive or keep it. */
+            review_due: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -1793,6 +1815,10 @@ export interface components {
             title?: string;
             goal?: string;
             status?: components["schemas"]["PlanStatus"];
+            /** @description True archives a done or abandoned plan, false restores an archived one */
+            archived?: boolean;
+            /** @description True says that the finished plan is still relevant: agents are asked again in 14 days */
+            kept?: boolean;
         };
         PlanDocument: {
             plan_id: string;
