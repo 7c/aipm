@@ -212,7 +212,7 @@ describe("connecting another machine", () => {
     open("/", { role: "human", authRequired: true });
     const empty = await screen.findByTestId("empty-state");
     expect(within(empty).getByTestId("connect-command").textContent).toBe(`aipm connect ${window.location.origin}`);
-    expect(empty.textContent).toMatch(/On the machine.*approve it.*Start Claude Code or Codex/s);
+    expect(empty.textContent).toMatch(/On the machine.*approve it.*Start Claude Code, Codex or Antigravity/s);
     expect(empty.textContent).not.toContain("curl");
   });
 

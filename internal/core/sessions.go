@@ -73,7 +73,7 @@ func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
 		EndedAt: parseTSPtr(r.EndedAt), Activity: strPtr(r.Activity), AttentionReason: strPtr(r.AttentionReason), Model: strPtr(r.Model),
 		Listening: s.Listening(r.ID),
 		Attended:  nullBool(r.Attended),
-		Resumable: r.State == sessEnded && r.Host == s.Host && r.Cwd != "",
+		Resumable: r.State == sessEnded && r.Host == s.Host && r.Cwd != "" && resumable(r.Agent),
 	}
 	if r.ProjectID != "" {
 		out.ProjectId = &r.ProjectID
@@ -220,18 +220,33 @@ func str(v any) string {
 // hookFields is all AIPM uses of what an agent hands its hooks. The rest is the human's prompts,
 // the agent's replies and the output of its commands; those are neither sent to the server nor
 // kept in its audit log.
-var hookFields = map[string]bool{
-	"hook_event_name": true, "session_id": true, "cwd": true, "source": true, "model": true,
-	"transcript_path": true, "notification_type": true,
+var hookFields = map[string]string{
+	"hook_event_name": "string", "session_id": "string", "cwd": "string", "source": "string", "model": "string",
+	"transcript_path": "string", "notification_type": "string",
+	// Antigravity names them in camelCase, and says where a turn stands.
+	"hookEventName": "string", "conversationId": "string", "modelName": "string", "transcriptPath": "string",
+	"terminationReason": "string", "invocationNum": "number", "continuationActive": "bool",
 }
 
 // SlimHook is the part of an agent's hook input that AIPM uses, and the names of what it left out.
 func SlimHook(native map[string]any) (slim map[string]any, leftOut []string) {
 	slim = map[string]any{}
 	for k, v := range native {
+		kind := hookFields[k]
 		// The text of a notification says what the agent wants permission for.
-		wanted := hookFields[k] || (k == "message" && native["hook_event_name"] == "Notification")
-		if _, text := v.(string); wanted && text {
+		if k == "message" && native["hook_event_name"] == "Notification" {
+			kind = "string"
+		}
+		var fits bool
+		switch kind {
+		case "string":
+			_, fits = v.(string)
+		case "number":
+			_, fits = v.(float64)
+		case "bool":
+			_, fits = v.(bool)
+		}
+		if fits {
 			slim[k] = v
 		} else {
 			leftOut = append(leftOut, k)
@@ -241,12 +256,51 @@ func SlimHook(native map[string]any) (slim map[string]any, leftOut []string) {
 	return slim, leftOut
 }
 
+// antigravityHook puts what Antigravity's hooks send into the words of the other agents. A turn
+// starts with the model call numbered 0, which is the human's prompt; later model calls of the
+// same turn are mid-turn. The events AIPM does not use keep the session alive and do nothing.
+func antigravityHook(native map[string]any) map[string]any {
+	event := str(native["hookEventName"])
+	switch event {
+	case "PreInvocation":
+		if n, _ := native["invocationNum"].(float64); n == 0 {
+			event = "UserPromptSubmit"
+		} else {
+			event = "PostToolBatch"
+		}
+	case "SessionStart", "Stop":
+	default:
+		event = ""
+	}
+	out := map[string]any{"hook_event_name": event, "session_id": str(native["conversationId"]), "cwd": str(native["cwd"]),
+		"model": str(native["modelName"]), "transcript_path": str(native["transcriptPath"])}
+	// The human stopped the turn: that stop is theirs, and nothing is to keep the agent going.
+	if event == "Stop" && str(native["terminationReason"]) == "USER_CANCELED" {
+		out["cancelled"] = true
+	}
+	return out
+}
+
 // HandleHook processes a native agent hook payload and decides what the hook prints.
 func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequest) (gen.HookResponse, error) {
-	var resp gen.HookResponse
-	if agent != "claude" && agent != "codex" {
-		return resp, errBad("unknown agent %q", agent)
+	if agent != "claude" && agent != "codex" && agent != "antigravity" {
+		return gen.HookResponse{}, errBad("unknown agent %q", agent)
 	}
+	if agent != "antigravity" {
+		return s.handleHook(ctx, agent, req, false)
+	}
+	// Antigravity reads what a hook prints strictly: it must always be JSON with only the keys of
+	// that event, or nothing reaches the agent.
+	req.Native = antigravityHook(req.Native)
+	resp, err := s.handleHook(ctx, agent, req, true)
+	if err == nil && resp.Stdout == "" {
+		resp.Stdout = "{}"
+	}
+	return resp, err
+}
+
+func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequest, ag bool) (gen.HookResponse, error) {
+	var resp gen.HookResponse
 	event, native := str(req.Native["hook_event_name"]), str(req.Native["session_id"])
 	if native == "" {
 		return resp, nil
@@ -275,6 +329,10 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 			}
 			out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
 				"hookEventName": event, "additionalContext": text}})
+			if ag {
+				out, _ = json.Marshal(map[string]any{"injectSteps": []any{
+					map[string]any{"systemMessage": map[string]any{"systemMessage": text}}}})
+			}
 			resp.Stdout = string(out)
 		}
 		switch event {
@@ -324,7 +382,7 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 			}
 			inject(msgs, "", trail)
 		case "Stop":
-			if proj != nil {
+			if proj != nil && req.Native["cancelled"] != true {
 				msgs, err := s.takeTx(ctx, t, proj, sid, "stop-gate", false)
 				if err != nil {
 					return err
@@ -343,7 +401,11 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 					}
 				}
 				if len(msgs) > 0 {
-					out, _ := json.Marshal(map[string]any{"decision": "block", "reason": StopGateLead + "\n\n" + inboxText(msgs)})
+					decision := "block"
+					if ag {
+						decision = "continue"
+					}
+					out, _ := json.Marshal(map[string]any{"decision": decision, "reason": StopGateLead + "\n\n" + inboxText(msgs)})
 					resp.Stdout = string(out)
 					return s.setSessionState(ctx, t, sess, proj, sessWorking, "")
 				}
@@ -504,6 +566,9 @@ func (s *Service) Reap(ctx context.Context) error {
 	})
 }
 
+// resumable says whether AIPM knows how to resume a session of the agent headlessly.
+func resumable(agent string) bool { return agent == "claude" || agent == "codex" }
+
 // WakePrompt is what a headlessly resumed session is told.
 const WakePrompt = "AIPM has messages from the human waiting for this project. Call the aipm inbox_check tool, act on what it returns, then continue the plan."
 
@@ -522,6 +587,9 @@ func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, e
 	}
 	if sess.Host != s.Host {
 		return out, errConflict("this session ran on %s; it can only be resumed there", sess.Host)
+	}
+	if !resumable(sess.Agent) {
+		return out, errConflict("AIPM cannot resume a session of %s yet: open the conversation there and write in it", agentName(sess.Agent))
 	}
 	var name string
 	var args []string

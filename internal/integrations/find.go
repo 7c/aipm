@@ -16,18 +16,28 @@ import (
 // relatives (~/.vscode, ~/.vscode-server, ~/.cursor, …), which bring their own copy of it.
 var agentPlaces = map[string]struct {
 	installed []string
-	extension string // its directory, up to the version
+	extension string // its directory, up to the version; empty when no editor brings it
 	program   string // in there
 }{
 	"claude": {[]string{".local/bin/claude", ".claude/local/claude"}, "anthropic.claude-code-", "resources/native-binary/claude"},
 	"codex":  {[]string{".local/bin/codex"}, "openai.chatgpt-", "bin/*/codex"},
+	// Antigravity's installer, and its IDE, put agy there.
+	"antigravity": {installed: []string{".gemini/bin/agy"}},
 }
 
-// FindAgent finds the program of an agent, "claude" or "codex": the one on the PATH, else the
-// one its installer left in the home directory, else that of the newest extension of any
-// editor. An extension's directory goes with its next update, so the answer is for now only.
+// AgentProgram is the name of an agent's program: agy for Antigravity, else the agent's name.
+func AgentProgram(agent string) string {
+	if agent == "antigravity" {
+		return "agy"
+	}
+	return agent
+}
+
+// FindAgent finds the program of an agent, "claude", "codex" or "antigravity": the one on the
+// PATH, else the one its installer left in the home directory, else that of the newest extension
+// of any editor. An extension's directory goes with its next update, so the answer is for now only.
 func FindAgent(name, home string, onPath func(string) (string, error)) (string, error) {
-	found, err := onPath(name)
+	found, err := onPath(AgentProgram(name))
 	if err == nil {
 		return found, nil
 	}
@@ -46,7 +56,10 @@ func FindAgent(name, home string, onPath func(string) (string, error)) (string, 
 		}
 	}
 	best, newest := "", []int(nil)
-	inside, _ := fs.Glob(root, path.Join(".*/extensions", places.extension+"*", places.program))
+	var inside []string
+	if places.extension != "" {
+		inside, _ = fs.Glob(root, path.Join(".*/extensions", places.extension+"*", places.program))
+	}
 	for _, file := range inside {
 		version := versionIn(strings.Split(file, "/")[2][len(places.extension):])
 		if runs(file) && (best == "" || slices.Compare(version, newest) > 0) {

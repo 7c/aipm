@@ -101,6 +101,7 @@ func TestSessionFromEnv(t *testing.T) {
 	}{
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "abc"}, "claude:abc"},
 		{map[string]string{"CODEX_THREAD_ID": "t1"}, "codex:t1"},
+		{map[string]string{"ANTIGRAVITY_CONVERSATION_ID": "01f5c5de"}, "antigravity:01f5c5de"},
 		{map[string]string{"AIPM_SESSION": "claude:override", "CLAUDE_CODE_SESSION_ID": "abc"}, "claude:override"},
 		{map[string]string{}, ""},
 	}

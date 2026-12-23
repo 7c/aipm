@@ -555,7 +555,8 @@ func (a *app) cmdVersion(args []string) error {
 	if len(pos) != 0 {
 		return usageError(versionUsage)
 	}
-	agents := []*anAgent{{Agent: "claude", name: "Claude Code", parts: "plugin"}, {Agent: "codex", name: "Codex", parts: "hooks and tools"}}
+	agents := []*anAgent{{Agent: "claude", name: "Claude Code", parts: "plugin"}, {Agent: "codex", name: "Codex", parts: "hooks and tools"},
+		{Agent: "antigravity", name: "Antigravity", parts: "plugin"}}
 	var server theServer
 	var onPath string
 	steps := []func(){func() { server = a.askServer() }, func() { onPath = a.pathAdvice() }}
@@ -567,8 +568,11 @@ func (a *app) cmdVersion(args []string) error {
 		ag.Found, ag.Program = true, path
 		steps = append(steps, func() { ag.Version = a.programVersion(path) }, func() {
 			setUp := a.codexSetUp
-			if ag.Agent == "claude" {
+			switch ag.Agent {
+			case "claude":
 				setUp = func() whatIsSetUp { return a.claudeSetUp(path) }
+			case "antigravity":
+				setUp = func() whatIsSetUp { return a.antigravitySetUp(path) }
 			}
 			w := setUp()
 			if w.is() && w.Version != "" {
@@ -619,7 +623,7 @@ func (a *app) cmdVersion(args []string) error {
 		advice = append(advice, todo)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(a.Stdout, "  Neither Claude Code nor Codex was found.")
+		fmt.Fprintln(a.Stdout, "  None of Claude Code, Codex and Antigravity was found.")
 	}
 	a.showVersions(rows)
 	a.showAdvice(append(advice, onPath)...)
@@ -636,8 +640,12 @@ func (a *app) setUpLine(ag *anAgent) (line, advice string) {
 	case !w.is():
 		return "AIPM is not set up: " + st.command(install), ""
 	case w.off():
+		on := "claude plugin enable " + integrations.PluginName + "@" + integrations.MarketplaceName
+		if ag.Agent == "antigravity" {
+			on = a.antigravityOn()
+		}
 		return what + " " + w.Version + ", " + st.warn("switched off"),
-			"AIPM is switched off in " + ag.name + ", so its sessions report nothing. Switch it on with: claude plugin enable " + integrations.PluginName + "@" + integrations.MarketplaceName
+			"AIPM is switched off in " + ag.name + ", so its sessions report nothing. Switch it on with: " + on
 	case w.Version == "" && w.byHand:
 		return what + ", " + unknownVersion, ""
 	case w.Version == "":

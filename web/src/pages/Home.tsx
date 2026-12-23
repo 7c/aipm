@@ -268,7 +268,7 @@ function ConnectFirst() {
             3
           </span>
           <p className="min-w-0 flex-1">
-            Start Claude Code or Codex there, in the directory of a project, and ask it to plan its work. The plan shows up here.
+            Start Claude Code, Codex or Antigravity there, in the directory of a project, and ask it to plan its work. The plan shows up here.
           </p>
         </li>
       </ol>
@@ -283,7 +283,7 @@ function GettingStarted() {
     <Empty title="No projects yet" doodle="empty">
       <p>
         A project appears when an agent registers the directory it works in. Install the agent integration once with{" "}
-        <Code>aipm install claude</Code> (or <Code>aipm install codex</Code>), then ask the agent to plan its work: it
+        <Code>aipm install claude</Code> (or <Code>aipm install codex</Code>, <Code>aipm install antigravity</Code>), then ask the agent to plan its work: it
         calls the <Code>project_open</Code> and <Code>plan_submit</Code> tools and the plan shows up here.
       </p>
       <p className="mt-2">

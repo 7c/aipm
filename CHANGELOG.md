@@ -4,7 +4,7 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.8.0
 
-Nothing yet.
+- Google's Antigravity reports to AIPM, in its IDE and with its `agy` command. `aipm install antigravity` puts the AIPM plugin into Antigravity's folder of plugins (hooks, MCP tools and the skill), where Antigravity finds it by itself; `aipm uninstall antigravity` takes it out again. Its conversations show on the board as Antigravity sessions, are told their project and plan when they start, and get your answers and notes at their next step, when they would stop, or with your next message to them. Only the names of events and ids go to AIPM, never what you type there. `aipm version` and `aipm connect` know Antigravity too, and say when the plugin is switched off. AIPM cannot wake an ended Antigravity conversation yet: open it in Antigravity and write in it. Tried with `agy` 1.6.3; the IDE reads the same plugin but has not been tried yet.
 
 ## 0.7.0
 

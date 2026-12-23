@@ -12,7 +12,7 @@ import (
 	"github.com/7c/aipm/internal/integrations"
 )
 
-const installUsage = "aipm install <claude|codex> [--print]    (--print writes the files and shows the commands without running them)"
+const installUsage = "aipm install <claude|codex|antigravity> [--print]    (--print shows what it would write; for Claude Code it writes the files and shows the commands without running them)"
 
 func (a *app) executable() (string, error) {
 	if a.Executable != "" {
@@ -36,8 +36,8 @@ func (a *app) runCommand(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// findAgent says where the program of an agent is, "claude" or "codex", and whether its name is
-// enough to start it.
+// findAgent says where the program of an agent is, "claude", "codex" or "antigravity" (agy), and
+// whether its name is enough to start it.
 func (a *app) findAgent(name string) (path string, onPath bool, err error) {
 	lookPath := a.LookPath
 	if lookPath == nil {
@@ -56,7 +56,7 @@ func (a *app) findAgent(name string) (path string, onPath bool, err error) {
 func (a *app) agentProgram(name string) (string, error) {
 	path, onPath, err := a.findAgent(name)
 	if onPath {
-		return name, nil
+		return integrations.AgentProgram(name), nil
 	}
 	return path, err
 }
@@ -93,19 +93,24 @@ func (a *app) cmdInstall(args []string) error {
 		return a.installClaude(flags)
 	case "codex":
 		return a.installCodex(flags)
+	case "antigravity":
+		return a.installAntigravity(flags)
 	}
 	return usageError(installUsage)
 }
 
 func (a *app) cmdUninstall(args []string) error {
 	_, pos := parse(args)
-	if len(pos) == 1 && pos[0] == "codex" {
+	switch {
+	case len(pos) != 1:
+	case pos[0] == "claude":
+		return a.uninstallClaude()
+	case pos[0] == "codex":
 		return a.uninstallCodex()
+	case pos[0] == "antigravity":
+		return a.uninstallAntigravity()
 	}
-	if len(pos) != 1 || pos[0] != "claude" {
-		return usageError("aipm uninstall <claude|codex>")
-	}
-	return a.uninstallClaude()
+	return usageError("aipm uninstall <claude|codex|antigravity>")
 }
 
 // uninstallClaude removes the plugin and its local marketplace from Claude Code. A part

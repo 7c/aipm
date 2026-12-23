@@ -58,7 +58,7 @@ export function isWaiting(s: ItemStatus): boolean {
   return s === "waiting_decision" || s === "blocked";
 }
 
-const AGENT_LABEL: Record<string, string> = { claude: "Claude", codex: "Codex" };
+const AGENT_LABEL: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 export function agentLabel(agent: string): string {
   return AGENT_LABEL[agent] ?? agent;

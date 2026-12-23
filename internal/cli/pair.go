@@ -759,7 +759,7 @@ func (l *linking) connected(how, who string, mayAsk bool) error {
 	}
 	if wins != "" {
 		fmt.Fprintf(l.Stdout, "Saved in %s.\n", remotePath(l.home))
-		fmt.Fprintln(l.Stdout, l.st.warn(wins+", then set up your agents with: aipm install claude, aipm install codex"))
+		fmt.Fprintln(l.Stdout, l.st.warn(wins+", then set up your agents with: aipm install claude, aipm install codex, aipm install antigravity"))
 		return nil
 	}
 	fmt.Fprintf(l.Stdout, "Saved in %s. Every aipm command, hook and tool on this machine now reports there.\n", remotePath(l.home))
@@ -780,7 +780,7 @@ func (l *linking) setUpAgents(mayAsk bool) {
 		program, name string
 		install       func(map[string][]string) error
 	}
-	all := []agent{{"claude", "Claude Code", l.installClaude}, {"codex", "Codex", l.installCodex}}
+	all := []agent{{"claude", "Claude Code", l.installClaude}, {"codex", "Codex", l.installCodex}, {"antigravity", "Antigravity", l.installAntigravity}}
 	var found []agent
 	for _, ag := range all {
 		if _, err := l.agentProgram(ag.program); err == nil {
@@ -790,7 +790,7 @@ func (l *linking) setUpAgents(mayAsk bool) {
 	fmt.Fprintln(l.Stdout)
 	l.st.section(l.Stdout, "SET UP YOUR AGENTS", new(bool))
 	if len(found) == 0 {
-		fmt.Fprintln(l.Stdout, "  Neither Claude Code nor Codex was found on this machine. Once one is installed:")
+		fmt.Fprintln(l.Stdout, "  None of Claude Code, Codex and Antigravity was found on this machine. Once one is installed:")
 		found = all
 	} else if mayAsk && l.isTerminal(l.Stdin) && l.isTerminal(l.Stdout) {
 		// A key pressed while waiting is no answer to a question nobody had seen.

@@ -2,7 +2,7 @@
 
 Project management between AI agent sessions and one human.
 
-When you run several projects with agents (Claude Code, Codex), each agent writes a multi-stage plan and then talks about it in its own shorthand: "P8-9 of M20 is done, M21 needs a decision". With a few plans alive at once you lose the thread. AIPM is a small local server with a live web UI that fixes that:
+When you run several projects with agents (Claude Code, Codex, Antigravity), each agent writes a multi-stage plan and then talks about it in its own shorthand: "P8-9 of M20 is done, M21 needs a decision". With a few plans alive at once you lose the thread. AIPM is a small local server with a live web UI that fixes that:
 
 - **Agents report.** They register the project, upload their plan, and keep each module and phase current.
 - **You follow.** One screen shows every project: what is in progress (by title, never by bare code), what is done, how long it took, and what is waiting on you.
@@ -13,7 +13,7 @@ Everything is one self-contained binary: server, web UI, command line, MCP serve
 ```bash
 go install github.com/7c/aipm/cmd/aipm@latest
 aipm serve                     # then open http://127.0.0.1:7717
-aipm install claude            # in another terminal: Claude Code reports to it from now on (or: codex)
+aipm install claude            # in another terminal: Claude Code reports to it from now on (or: codex, antigravity)
 ```
 
 More in [Quick start](#quick-start). Agents on several machines, or AIPM on your phone? See [Secure access from other machines](#secure-access-from-other-machines).
@@ -116,16 +116,19 @@ The server runs until you stop it. Open http://127.0.0.1:7717 in your browser.
 
 If your shell does not find `aipm`, add Go's directory for programs to your `PATH`: `export PATH="$PATH:$(go env GOPATH)/bin"`.
 
-Connect Claude Code (hooks, MCP tools and a skill, packaged as a plugin) or Codex:
+Connect Claude Code (hooks, MCP tools and a skill, packaged as a plugin), Codex or Antigravity:
 
 ```bash
 aipm install claude            # for every new Claude Code session
 aipm install codex             # same for Codex; trust the hooks once when Codex offers them at start (or /hooks, then t)
+aipm install antigravity       # same for Google's Antigravity, its IDE and its agy command
 aipm install claude --print    # only write the files and show the commands
 claude --plugin-dir ~/.aipm/integrations/claude/aipm    # or try it in one session
 ```
 
 From version 0.2.0 on, Claude Code and Codex are also found when they are only an extension in VS Code or Cursor and there is no `claude` or `codex` command.
+
+For Antigravity (from version 0.8.0 on) the plugin goes into its folder of plugins, `~/.gemini/config/plugins/aipm`, where the IDE and `agy` find it by themselves; `agy plugin disable aipm` switches it off. Antigravity holds the agent while a hook runs, so nothing waits in the background there: your answer reaches a conversation at its next step, when it would stop, or with your next message to it. AIPM cannot wake an ended Antigravity conversation yet: open it in Antigravity and write in it.
 
 From then on every new agent session keeps AIPM current on its own while it works in a project directory. You can also drive it by hand. Write a plan (`aipm plan` alone shows the format):
 
@@ -158,6 +161,7 @@ Take it out again (running sessions keep it until they restart; anything already
 ```bash
 aipm uninstall claude
 aipm uninstall codex           # your own Codex hooks and config stay
+aipm uninstall antigravity     # removes the plugin's folder; your other plugins stay
 ```
 
 Optionally, keep the server running across logins as a background service (a launch agent on macOS, a systemd user unit on Linux). Nothing installs this unless you ask for it:
@@ -170,7 +174,7 @@ aipm service uninstall
 
 The audit logs of the service go to `logs/` in the directory you installed it from (change with `--logs`). The service takes the same `--addr`, `--tls-cert`, `--tls-key`, `--auth`, `--plain-http` and `--public-url` as `aipm serve`, and refuses what the server would refuse. On Linux this has not been tried on a real machine yet; a user's services end with the last login of that user; `loginctl enable-linger` keeps them running.
 
-**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude` or `aipm install codex` again, which renews the instructions the agents get. [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
+**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again, which renews the instructions the agents get. [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
 
 **Another version**, also to go back to an earlier one: every version has [a tag of its own](https://github.com/7c/aipm/tags) and is installed by it, for example 0.1.0:
 
@@ -178,9 +182,9 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 go install github.com/7c/aipm/cmd/aipm@v0.1.0
 ```
 
-Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
+Then go on as after an update: restart the server, and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
 
-**Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code and Codex on this machine, and what each of the two got from AIPM. When something is out of step it says what to do:
+**Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code, Codex and Antigravity on this machine, and what each of them got from AIPM. When something is out of step it says what to do:
 
 ```
 aipm 0.2.0
@@ -276,7 +280,7 @@ APPROVE IT IN AIPM
 
 ![A request from a machine, with its code](assets/screenshots/pairing.png)
 
-The machine receives its token, saves it, and offers to set up Claude Code and Codex. From then on every agent session there reports to your server:
+The machine receives its token, saves it, and offers to set up Claude Code, Codex and Antigravity. From then on every agent session there reports to your server:
 
 ```
 ✔ Connected to https://aipm.example.com:7717 as agent token laptop
@@ -419,7 +423,7 @@ aipm connect http://127.0.0.1:7717
 aipm connect aipm.example.com                      # shows a code and waits up to ten minutes
 aipm connect aipm.example.com --name "build box"   # the name you see in AIPM; the host name otherwise
 aipm connect                                       # where is this machine connected, and does it work?
-aipm install claude                                # Claude Code on this machine reports there (or: codex)
+aipm install claude                                # Claude Code on this machine reports there (or: codex, antigravity)
 aipm disconnect                                    # forget the server and the token on this machine
 ```
 
@@ -589,6 +593,8 @@ Every answer is tried on the first rung that applies to the session, and the UI 
 | Wait | The agent calls `inbox_wait`, or runs `aipm wait` in the background | The agent chose to block on your answer |
 | Resume | The session is resumed headlessly, on your click (Wake on the Sessions tab, or from Cmd+K). It gets its messages at start, may use the AIPM tools, and ends on its own | The session has ended |
 | Copy | You paste a one-line prompt | Always |
+
+Antigravity has the turn-end gate and the checkpoints (the start of a conversation, each of your messages, each step of a turn), and none of the rest yet: its hooks hold the agent while they run, so there is no idle waiter, and AIPM does not resume its conversations.
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
@@ -864,7 +870,7 @@ What every change needs:
 
 ## Status
 
-Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. Both agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal).
+Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the Antigravity plugin, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. The agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal; Antigravity's `agy` 1.6.3 headless, where a session reported, its tools worked from the plugin's folder, an answer arrived with the next message and a note at the next step).
 
 Tests: Go suites for every package, 532 web unit tests, and 861 checks in real browsers on desktop and phone (`make check`), passing in Chrome. In Firefox the suite passed before pairing was added (569 checks) and has not been run since.
 
@@ -873,6 +879,7 @@ Not done yet:
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: not tried.
+- **Antigravity's IDE**: it reads the same plugin as `agy`, but only `agy` was tried. AIPM does not wake an ended Antigravity conversation yet.
 
 ## Licence
 

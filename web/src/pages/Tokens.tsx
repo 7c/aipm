@@ -48,7 +48,7 @@ function ConnectMachine() {
         <ConnectCommand />
         <p className="text-sm text-muted">
           It shows a code and waits, and the request appears here, on whichever page of AIPM is open. Approve it if the code is the same: the machine
-          gets a token of its own, and the command offers to set up Claude Code and Codex there.
+          gets a token of its own, and the command offers to set up Claude Code, Codex and Antigravity there.
         </p>
       </Panel>
     </section>

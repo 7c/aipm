@@ -218,6 +218,7 @@ describe("home", () => {
     expect((await screen.findByTestId("needs-you-empty")).textContent).toContain("All clear.");
     expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install claude");
+    expect(screen.getByTestId("empty-state").textContent).toContain("aipm install antigravity");
     expect(screen.queryByTestId("untracked-sessions")).toBeNull();
     await waitFor(() => expect(document.title).toBe("AIPM"));
     expect(screen.queryByTestId("needs-you-count")).toBeNull();

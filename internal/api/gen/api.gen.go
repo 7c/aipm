@@ -23,13 +23,16 @@ import (
 
 // Defines values for AgentKind.
 const (
-	Claude AgentKind = "claude"
-	Codex  AgentKind = "codex"
+	Antigravity AgentKind = "antigravity"
+	Claude      AgentKind = "claude"
+	Codex       AgentKind = "codex"
 )
 
 // Valid indicates whether the value is a known member of the AgentKind enum.
 func (e AgentKind) Valid() bool {
 	switch e {
+	case Antigravity:
+		return true
 	case Claude:
 		return true
 	case Codex:
@@ -539,7 +542,7 @@ type ActivityReport struct {
 	Text string `json:"text"`
 }
 
-// AgentKind defines model for AgentKind.
+// AgentKind The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
 type AgentKind string
 
 // AgentToken defines model for AgentToken.
@@ -833,8 +836,10 @@ type HookRequest struct {
 	Ctx HookContext `json:"ctx"`
 
 	// Native What AIPM uses of the agent's hook input: `hook_event_name`, `session_id`, `cwd`, `source`,
-	// `model`, `transcript_path`, `notification_type` and the `message` of a notification. The
-	// `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
+	// `model`, `transcript_path`, `notification_type` and the `message` of a notification; from
+	// Antigravity, which names them in camelCase, `hookEventName`, `conversationId`, `cwd`,
+	// `modelName`, `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
+	// The `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
 	// commands, are ignored, and the audit log keeps only their names.
 	Native map[string]interface{} `json:"native"`
 }
@@ -1559,8 +1564,10 @@ type SendoffResult struct {
 // Session defines model for Session.
 type Session struct {
 	// Activity What the agent last said it is doing
-	Activity *string   `json:"activity,omitempty"`
-	Agent    AgentKind `json:"agent"`
+	Activity *string `json:"activity,omitempty"`
+
+	// Agent The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
+	Agent AgentKind `json:"agent"`
 
 	// Attended False for a headless session
 	Attended        *bool      `json:"attended,omitempty"`

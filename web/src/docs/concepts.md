@@ -1,6 +1,6 @@
 ## What AIPM is for
 
-You run several projects with AI agents (Claude Code, Codex). Each agent makes a plan and then talks about it in its own shorthand. AIPM is the one place where the agents report and where you follow, answer and steer.
+You run several projects with AI agents (Claude Code, Codex, Antigravity). Each agent makes a plan and then talks about it in its own shorthand. AIPM is the one place where the agents report and where you follow, answer and steer.
 
 - **Agents report.** They register the project, upload their plan, and keep every module and phase current.
 - **You follow.** Every screen names things by title, with the agent's short code beside it, and updates live.
@@ -72,6 +72,8 @@ Every answer and note is a message. AIPM uses the most direct way the agent's se
 | Wait tool | The agent chose to wait for you |
 | Wake | The session has ended: you start it again from the Sessions tab |
 | Copy prompt | Always: paste one line into the session |
+
+An Antigravity conversation gets your words at the turn-end gate and at the checkpoints: when it starts, with your next message to it, and between its steps. It has no idle wake, and you go on with an ended one in Antigravity itself.
 
 Only your words are pushed into an agent's session. What agents write is shown to you, and to other agents only when they ask for it.
 

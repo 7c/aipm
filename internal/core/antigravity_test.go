@@ -1,0 +1,209 @@
+package core
+
+import (
+	"encoding/json"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/7c/aipm/internal/api/gen"
+)
+
+// agHook sends a hook event the way Antigravity names it: camelCase, with the conversation id.
+func agHook(t *testing.T, s *Service, event, conversation, cwd string, extra map[string]any) gen.HookResponse {
+	t.Helper()
+	native := map[string]any{"hookEventName": event, "conversationId": conversation, "cwd": cwd}
+	for k, v := range extra {
+		native[k] = v
+	}
+	sync := gen.Sync
+	res, err := s.HandleHook(ctx, "antigravity", gen.HookRequest{Native: native,
+		Ctx: gen.HookContext{Cwd: cwd, Root: ptr("/opt/shop"), Host: ptr("testhost"), User: ptr("root"), Mode: &sync}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// agOutput reads what an Antigravity hook prints. Antigravity parses it strictly: anything but
+// JSON with the keys of that event makes the whole output invalid, and nothing reaches the agent.
+func agOutput(t *testing.T, res gen.HookResponse, allowed ...string) map[string]any {
+	t.Helper()
+	out := map[string]any{}
+	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil {
+		t.Fatalf("an Antigravity hook must always print JSON, got %q", res.Stdout)
+	}
+	for k := range out {
+		ok := false
+		for _, a := range allowed {
+			ok = ok || k == a
+		}
+		if !ok {
+			t.Fatalf("Antigravity would reject the key %q: %s", k, res.Stdout)
+		}
+	}
+	return out
+}
+
+// injected is the text of the system messages an Antigravity hook injects.
+func injected(t *testing.T, res gen.HookResponse) string {
+	t.Helper()
+	out := agOutput(t, res, "injectSteps")
+	steps, _ := out["injectSteps"].([]any)
+	var texts []string
+	for _, step := range steps {
+		m, _ := step.(map[string]any)
+		if len(m) != 1 || m["systemMessage"] == nil {
+			t.Fatalf("each step must be one systemMessage: %s", res.Stdout)
+		}
+		inner, _ := m["systemMessage"].(map[string]any)
+		text, _ := inner["systemMessage"].(string)
+		texts = append(texts, text)
+	}
+	return strings.Join(texts, "\n")
+}
+
+func TestAntigravityHookLifecycle(t *testing.T) {
+	s, _ := newTestService(t)
+	const conv = "01f5c5de-f6f9-4d1d-91bf-8c10c3d4786c"
+	const sid = "antigravity:" + conv
+
+	// Outside a project the session is listed, and the hook says nothing, in valid JSON.
+	res := agHook(t, s, "SessionStart", conv, "/opt/shop", nil)
+	if text := injected(t, res); text != "" || res.ExitCode != 0 {
+		t.Fatalf("an untracked session gets nothing: %+v", res)
+	}
+	ov, _ := s.Overview(ctx)
+	if len(ov.UntrackedSessions) != 1 || ov.UntrackedSessions[0].Id != sid || ov.UntrackedSessions[0].Agent != gen.Antigravity {
+		t.Fatalf("the untracked Antigravity session: %+v", ov.UntrackedSessions)
+	}
+
+	p := mustProject(t, s, "root@/opt/shop")
+	if _, err := s.CreatePlan(ctx, p.Handle, samplePlan(), sid); err != nil {
+		t.Fatal(err)
+	}
+	const other = "9fa045f1-32cb-4d86-99c3-586bdc69d6d7"
+	text := injected(t, agHook(t, s, "SessionStart", other, "/opt/shop", nil))
+	for _, want := range []string{p.Handle, "Stripe migration", "personal data"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("a new conversation is told where the project stands (%q):\n%s", want, text)
+		}
+	}
+	if st := sessionState(t, s, "antigravity:"+other); st != gen.SessionIdle {
+		t.Fatalf("after its start the session is idle, not %s", st)
+	}
+
+	// The start of a turn is a prompt; later model calls of the same turn are mid-turn.
+	if text := injected(t, agHook(t, s, "PreInvocation", conv, "/opt/shop", map[string]any{"invocationNum": float64(0)})); text != "" {
+		t.Fatalf("nothing pending, nothing to inject: %q", text)
+	}
+	if st := sessionState(t, s, sid); st != gen.SessionWorking {
+		t.Fatalf("a turn started: working, not %s", st)
+	}
+	note, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Please also update the changelog", Item: ptr("M1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = injected(t, agHook(t, s, "PreInvocation", conv, "/opt/shop", map[string]any{"invocationNum": float64(2)}))
+	if !strings.Contains(text, "update the changelog") || !strings.Contains(text, note.Id) {
+		t.Fatalf("a note reaches the agent before its next model call:\n%s", text)
+	}
+	msgs, err := s.ListMessages(ctx, p.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if m.Id == note.Id && (m.DeliveredVia == nil || *m.DeliveredVia != "mid-turn") {
+			t.Fatalf("delivered mid-turn: %+v", m.DeliveredVia)
+		}
+	}
+
+	// An answer that arrives while the agent works keeps it going when it would stop.
+	d, err := s.AskDecision(ctx, p.Handle, gen.DecisionCreate{Question: "Keep v1 webhooks?", Item: ptr("M2")}, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerDecision(ctx, d.Id, gen.DecisionAnswer{Text: ptr("drop them")}); err != nil {
+		t.Fatal(err)
+	}
+	stop := map[string]any{"terminationReason": "NO_TOOL_CALL", "continuationActive": false, "fullyIdle": true}
+	out := agOutput(t, agHook(t, s, "Stop", conv, "/opt/shop", stop), "decision", "reason")
+	if out["decision"] != "continue" || !strings.HasPrefix(out["reason"].(string), StopGateLead) || !strings.Contains(out["reason"].(string), "drop them") {
+		t.Fatalf("the stop continues with the answer: %+v", out)
+	}
+	if st := sessionState(t, s, sid); st != gen.SessionWorking {
+		t.Fatalf("kept going: working, not %s", st)
+	}
+	if got, _ := s.GetDecision(ctx, d.Id); got.Delivery.Via == nil || *got.Delivery.Via != "stop-gate" {
+		t.Fatalf("delivered at the stop: %+v", got.Delivery)
+	}
+	stop["continuationActive"] = true
+	if out := agOutput(t, agHook(t, s, "Stop", conv, "/opt/shop", stop), "decision", "reason"); len(out) != 0 {
+		t.Fatalf("nothing more: the agent may stop: %+v", out)
+	}
+	if st := sessionState(t, s, sid); st != gen.SessionIdle {
+		t.Fatalf("stopped: idle, not %s", st)
+	}
+
+	// When the human cancelled the turn, the stop is theirs: a note waits for the next turn.
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Use the staging database"}); err != nil {
+		t.Fatal(err)
+	}
+	stop = map[string]any{"terminationReason": "USER_CANCELED", "continuationActive": false}
+	if out := agOutput(t, agHook(t, s, "Stop", conv, "/opt/shop", stop), "decision", "reason"); len(out) != 0 {
+		t.Fatalf("a cancelled turn is not continued: %+v", out)
+	}
+	if text := injected(t, agHook(t, s, "PreInvocation", conv, "/opt/shop", map[string]any{"invocationNum": float64(0)})); !strings.Contains(text, "staging database") {
+		t.Fatalf("the note comes with the next prompt:\n%s", text)
+	}
+
+	// Events AIPM does not use still get valid JSON, and change nothing.
+	for _, event := range []string{"PostInvocation", "PostToolUse", "PreToolUse"} {
+		if res := agHook(t, s, event, conv, "/opt/shop", nil); strings.TrimSpace(res.Stdout) != "{}" {
+			t.Fatalf("%s prints {}: %q", event, res.Stdout)
+		}
+	}
+}
+
+// What AIPM keeps of Antigravity's hook input: never the human's words or the tool's arguments.
+func TestAntigravityHookInputIsSlimmed(t *testing.T) {
+	slim, left := SlimHook(map[string]any{
+		"hookEventName": "Stop", "conversationId": "c1", "cwd": "/opt/shop", "modelName": "auto",
+		"transcriptPath": "/root/.gemini/antigravity/brain/c1/t.jsonl", "invocationNum": float64(3),
+		"terminationReason": "NO_TOOL_CALL", "continuationActive": true,
+		"lastUserInput": "the human's prompt", "toolCall": map[string]any{"name": "run_command"}, "workspacePaths": []any{"/opt/shop"},
+	})
+	keys := make([]string, 0, len(slim))
+	for k := range slim {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if got := strings.Join(keys, ","); got != "continuationActive,conversationId,cwd,hookEventName,invocationNum,modelName,terminationReason,transcriptPath" {
+		t.Fatalf("kept: %s", got)
+	}
+	if got := strings.Join(left, ","); got != "lastUserInput,toolCall,workspacePaths" {
+		t.Fatalf("left out: %s", got)
+	}
+	// A field of another type than expected is left out, not passed on.
+	if slim, _ := SlimHook(map[string]any{"invocationNum": "zero", "continuationActive": "yes"}); len(slim) != 0 {
+		t.Fatalf("wrong types pass: %+v", slim)
+	}
+}
+
+// AIPM cannot resume an Antigravity conversation yet: an ended one is not offered for it.
+func TestAnEndedAntigravitySessionIsNotOfferedForResuming(t *testing.T) {
+	s, clock := newTestService(t)
+	mustProject(t, s, "root@/opt/shop")
+	agHook(t, s, "SessionStart", "c1", "/opt/shop", nil)
+	clock.advance(48 * time.Hour)
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListSessions(ctx, "", true)
+	if err != nil || len(all) != 1 || all[0].State != gen.SessionEnded || all[0].Resumable {
+		t.Fatalf("ended, and not resumable: %+v %v", all, err)
+	}
+	_, err = s.WakeSession(ctx, "antigravity:c1")
+	refused(t, "waking it", err, 409, "Antigravity")
+}

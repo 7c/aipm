@@ -65,7 +65,9 @@ describe("session and mechanism names", () => {
   it("labels agents and keeps enough of the id to tell sessions apart", () => {
     expect(agentLabel("claude")).toBe("Claude");
     expect(agentLabel("codex")).toBe("Codex");
+    expect(agentLabel("antigravity")).toBe("Antigravity");
     expect(agentLabel("other")).toBe("other");
+    expect(sessionIdLabel("antigravity:57b2e819-97fc-4c35")).toBe("Antigravity 57b2e819");
     expect(sessionLabel({ agent: "claude", native_id: "3f9a1c2e-aaaa-bbbb" })).toBe("Claude 3f9a1c2e");
     expect(sessionIdLabel("codex:0199a213-81c0")).toBe("Codex 0199a213");
   });

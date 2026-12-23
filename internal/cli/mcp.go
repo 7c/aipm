@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +73,75 @@ type mcpTools struct {
 
 	mu      sync.Mutex
 	session string
+	cwds    map[string]string // where each Antigravity conversation works
+}
+
+// agConversation names the calling conversation in the _meta of Antigravity's tool calls.
+const agConversation = "antigravity.google/conversation_id"
+
+// antigravity works out, for one tool call, which conversation makes it and where that
+// conversation works. Antigravity starts one MCP process for all its conversations, in the
+// plugin's folder, and names the conversation in each call. Where it works is what its hooks
+// told the server; failing that the client's first root; never the plugin's folder.
+func (m *mcpTools) antigravity(ctx context.Context, req *mcp.CallToolRequest) (sid, cwd string) {
+	if req != nil && req.Params != nil {
+		if id, _ := req.Params.Meta[agConversation].(string); strings.TrimSpace(id) != "" {
+			sid = "antigravity:" + strings.TrimSpace(id)
+		}
+	}
+	m.mu.Lock()
+	cwd = m.cwds[sid]
+	m.mu.Unlock()
+	if cwd != "" {
+		return sid, cwd
+	}
+	if sid != "" {
+		var sessions []gen.Session
+		if newApp(m.env).c.Do(ctx, "GET", "/api/v1/sessions", nil, &sessions) == nil {
+			for _, s := range sessions {
+				if s.Id == sid {
+					cwd = s.Cwd
+				}
+			}
+		}
+	}
+	if cwd == "" && req != nil && req.Session != nil {
+		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if res, err := req.Session.ListRoots(rctx, nil); err == nil {
+			for _, r := range res.Roots {
+				if u, err := url.Parse(r.URI); err == nil && u.Scheme == "file" && filepath.IsAbs(u.Path) {
+					cwd = u.Path
+					break
+				}
+			}
+		}
+	}
+	if sid != "" && cwd != "" {
+		m.mu.Lock()
+		if m.cwds == nil {
+			m.cwds = map[string]string{}
+		}
+		m.cwds[sid] = cwd
+		m.mu.Unlock()
+	}
+	return sid, cwd
+}
+
+// waitSeconds is how long inbox_wait waits when asked for the given seconds (0: the default).
+// Antigravity cuts a tool call off after 3 minutes, so there a wait ends before that.
+func waitSeconds(agent string, asked int) int {
+	def, most := 240, 540
+	if agent == "antigravity" {
+		def, most = 150, 170
+	}
+	switch {
+	case asked <= 0:
+		return def
+	case asked > most:
+		return most
+	}
+	return asked
 }
 
 // findSession works out which agent session these tools belong to when the agent gave no
@@ -107,13 +178,17 @@ func (m *mcpTools) findSession() string {
 }
 
 // run executes one CLI operation in-process and turns its output into a tool result.
-func (m *mcpTools) run(fn func(a *app) error) (*mcp.CallToolResult, any, error) {
+func (m *mcpTools) run(ctx context.Context, req *mcp.CallToolRequest, fn func(a *app) error) (*mcp.CallToolResult, any, error) {
 	var out, errb bytes.Buffer
 	env := m.env
 	getenv, sid := env.Getenv, ""
-	if getenv == nil {
+	switch {
+	case getenv == nil:
 		getenv = os.Getenv
-	} else if SessionFromEnv(getenv) == "" {
+	case env.Agent == "antigravity":
+		sid, env.Cwd = m.antigravity(ctx, req)
+		env.NoCwd = env.Cwd == ""
+	case SessionFromEnv(getenv) == "":
 		sid = m.findSession()
 	}
 	env.Getenv = func(k string) string {
@@ -240,7 +315,7 @@ type closeIn struct {
 }
 
 type waitIn struct {
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait, 1 to 540 seconds; default 240"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait, 1 to 540 seconds; default 240. In Antigravity, which stops a tool after 3 minutes, at most 170; default 150"`
 	Project        string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
 }
 
@@ -336,8 +411,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "project_open",
 		Description: "Register the current directory (or a given location) as an AIPM project and get its handle, and tag it with its dominant stacks. It writes AIPM.conf at the project root, which keeps the project found after a move or a rename. Safe to call again: it returns the existing project, and stacks given again replace the old ones." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in openIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in openIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				args := []string{}
 				for flag, v := range map[string]string{"--name": in.Name, "--description": in.Description, "--location": in.Location,
 					"--project": in.Project} {
@@ -357,8 +432,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "project_rename",
 		Description: "Give a project another name, when the human asks for it or the name says the wrong thing. The human sees the change and who made it. Handle, plans and todos stay; AIPM.conf in the project's directory gets the new name: commit it." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in renameIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in renameIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				flags, _ := parse(flagArgs(in.Project), "project")
 				return a.renameProject(in.Name, flags)
 			})
@@ -366,14 +441,14 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "status",
 		Description: "Where the project stands: its plans, every module and phase with status and latest note, and the decisions waiting on the human. Call this first when you join or resume a project."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error { return a.cmdStatus(flagArgs(in.Project)) })
+		func(ctx context.Context, req *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.cmdStatus(flagArgs(in.Project)) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "plan_submit",
 		Description: "Upload a plan so the human can follow it: a title, a goal, the full plan as markdown, and its modules with phases. Registers the project if needed. Pass revise with a plan code to update an existing plan instead of creating another." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in planIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in planIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				items := make([]gen.ItemInput, 0, len(in.Modules))
 				for _, mod := range in.Modules {
 					item := gen.ItemInput{Ref: mod.Ref, Title: mod.Title, Summary: strOrNil(mod.Summary), Status: itemStatus(mod.Status)}
@@ -407,8 +482,8 @@ func NewMCPServer(env Env) *mcp.Server {
 		Description: "Report on one module or phase: set its status and leave a one-line note for the human. Call it when you start (in_progress) and when you finish (done) each module or phase, and when something is blocked. " +
 			"An item that waits on the human (waiting_decision) must say what they are to do, so they can do it on the board: name the code of their todo in the note " +
 			"(\"Waiting for your look at the site (T5)\"), or ask with decision_ask and item instead. They can reply about the item or tick the todo off there; you are told." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				args := []string{in.Item}
 				if strings.TrimSpace(in.Status) != "" {
 					args = append(args, in.Status)
@@ -428,8 +503,8 @@ func NewMCPServer(env Env) *mcp.Server {
 			"you decide, not the human. Archive it (action archive) when nothing refers to it any more and nobody needs it on the board; " +
 			"it leaves the board's current view and stays readable. Keep it (keep) when it still matters, and you are asked again in 14 days. " +
 			"restore brings an archived plan back."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in planArchiveIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in planArchiveIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				action := strings.ToLower(strings.TrimSpace(in.Action))
 				if action != "archive" && action != "keep" && action != "restore" {
 					return fmt.Errorf("action must be archive, keep or restore, not %q", in.Action)
@@ -441,8 +516,8 @@ func NewMCPServer(env Env) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "decision_ask",
 		Description: "Ask the human to decide something. It appears in their AIPM inbox with your options; the item you name is shown as waiting on them. Use this instead of stopping with an open question. " +
 			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				d := gen.DecisionCreate{Question: in.Question, Context: strOrNil(in.Context), Item: strOrNil(in.Item), Plan: strOrNil(in.Plan)}
 				if len(in.Options) > 0 {
 					opts := make([]gen.DecisionOption, 0, len(in.Options))
@@ -468,8 +543,8 @@ func NewMCPServer(env Env) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "decision_close",
 		Description: "Close a question that still waits on the board. Use it as soon as the human answers one of your open questions in the chat instead of in AIPM: give their answer, and only what they really said. " +
 			"It is shown as recorded by you. With not_needed the question is taken back without an answer." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in closeIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in closeIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				if given := strings.TrimSpace(in.Answer+in.Option) != ""; given == in.NotNeeded {
 					return errors.New("give either answer, what the human said in the chat, or not_needed")
 				}
@@ -483,41 +558,35 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "inbox_check",
 		Description: "Read answers and notes from the human that you have not acknowledged yet. Returns immediately."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error { return a.cmdInbox(flagArgs(in.Project)) })
+		func(ctx context.Context, req *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.cmdInbox(flagArgs(in.Project)) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "inbox_wait",
 		Description: "Wait until the human answers a decision or sends a note, then return it. Use after decision_ask when you cannot continue without the answer. Returns \"No message\" if the time runs out; call it again to keep waiting."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in waitIn) (*mcp.CallToolResult, any, error) {
-			timeout := in.TimeoutSeconds
-			if timeout <= 0 {
-				timeout = 240
-			}
-			if timeout > 540 {
-				timeout = 540
-			}
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in waitIn) (*mcp.CallToolResult, any, error) {
+			timeout := waitSeconds(m.env.Agent, in.TimeoutSeconds)
+			return m.run(ctx, req, func(a *app) error {
 				return a.cmdWait(append([]string{"--timeout", strconv.Itoa(timeout)}, flagArgs(in.Project)...))
 			})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "inbox_ack",
 		Description: "Acknowledge messages from the human once you have acted on them, so the human sees they were received and handled."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in ackIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error { return a.cmdAck(append(append([]string{}, in.IDs...), flagArgs(in.Project)...)) })
+		func(ctx context.Context, req *mcp.CallToolRequest, in ackIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.cmdAck(append(append([]string{}, in.IDs...), flagArgs(in.Project)...)) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "activity",
 		Description: "Tell the human in one line what you are doing right now. Shown next to your session in the UI." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in activityIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error { return a.cmdSay(append([]string{in.Text}, flagArgs(in.Project)...)) })
+		func(ctx context.Context, req *mcp.CallToolRequest, in activityIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.cmdSay(append([]string{in.Text}, flagArgs(in.Project)...)) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_list",
 		Description: "The project's todo list as the board has it, grouped by who each todo is for (human, ai, system, others). The main copy is the project's TODO.md: todo_sync brings the two together."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in todoListIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in todoListIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				args := optArgs("--for", in.Owner)
 				if in.All {
 					args = append(args, "--all")
@@ -528,8 +597,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
 		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				args := append([]string{"add", in.Title}, optArgs("--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note, "--item", in.Item, "--ref", in.Ref)...)
 				return a.cmdTodo(append(append(args, metaArgs(in.Metadata)...), flagArgs(in.Project)...))
 			})
@@ -537,8 +606,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_update",
 		Description: "Tick a todo off (action done), open it again (reopen), change it (edit) or remove it (remove). A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. A todo for the human may be ticked off too, when it is done (they said so, or you can see it is); what the human ticked off, only they reopen, and what they wrote for themselves cannot be changed or removed." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				switch in.Action {
 				case "done", "reopen":
 					return a.cmdTodo(append([]string{in.Action, in.Todo}, flagArgs(in.Project)...))
@@ -558,8 +627,8 @@ func NewMCPServer(env Env) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_sync",
 		Description: "Bring the project's TODO.md, the main copy of its todo list, and the board together. Call it without todos: it reads the file, changes the board to match, writes new codes and what was added or ticked off on the board into the file, and says what is left for you to change there. Without a TODO.md it writes one from the board. Every line with a box is sent as it is. " +
 			"Only where AIPM cannot read the file (it runs on another machine), give the whole list in todos: entries are matched by ref or code; what you changed since the last time counts, what was changed on the board stays; with prune, mirrored todos that are gone from the list are removed." + noPrivate},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in todoSyncIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error {
+		func(ctx context.Context, req *mcp.CallToolRequest, in todoSyncIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
 				if in.Todos == nil {
 					args := []string{"sync"}
 					if in.Prune {
@@ -582,8 +651,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "resolve",
 		Description: "Look up shorthand such as \"P8-9 of M20\", \"0x995/M20/P8\" or \"D4\", or a reference the human copied from the board (\"Retry logic (P8) of Billing webhooks (M20), AIPM 0x995/PL1/M20/P8\"), and get the human titles, statuses and addresses it refers to."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
-			return m.run(func(a *app) error { return a.cmdResolve(append([]string{in.Query}, flagArgs(in.Project)...)) })
+		func(ctx context.Context, req *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.cmdResolve(append([]string{in.Query}, flagArgs(in.Project)...)) })
 		})
 
 	return s

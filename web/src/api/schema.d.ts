@@ -1616,8 +1616,11 @@ export interface components {
              */
             ui_build?: string;
         };
-        /** @enum {string} */
-        AgentKind: "claude" | "codex";
+        /**
+         * @description The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
+         * @enum {string}
+         */
+        AgentKind: "claude" | "codex" | "antigravity";
         Brief: {
             text: string;
         };
@@ -2198,8 +2201,10 @@ export interface components {
         HookRequest: {
             /**
              * @description What AIPM uses of the agent's hook input: `hook_event_name`, `session_id`, `cwd`, `source`,
-             *     `model`, `transcript_path`, `notification_type` and the `message` of a notification. The
-             *     `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
+             *     `model`, `transcript_path`, `notification_type` and the `message` of a notification; from
+             *     Antigravity, which names them in camelCase, `hookEventName`, `conversationId`, `cwd`,
+             *     `modelName`, `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
+             *     The `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
              *     commands, are ignored, and the audit log keeps only their names.
              */
             native: {

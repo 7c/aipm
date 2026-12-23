@@ -94,6 +94,11 @@ function SessionRow({ session }: { session: Session }) {
           started {fmtDateTime(session.started_at)} · last seen <Ago iso={session.last_seen} />
           {session.ended_at && <> · ended {fmtDateTime(session.ended_at)}</>}
         </p>
+        {session.state === "ended" && !session.resumable && session.agent === "antigravity" && (
+          <p className="text-xs text-muted" data-testid="not-wakeable">
+            AIPM cannot wake an Antigravity conversation yet: open the conversation in Antigravity and write in it.
+          </p>
+        )}
         {wake.isSuccess && wake.data && (
           <p className="text-xs text-ok" data-testid="wake-result">
             Wake started: <Code>{wake.data.command}</Code>
@@ -193,8 +198,8 @@ export function Sessions() {
         <SectionTitle count={sessions.length}>Agent sessions</SectionTitle>
         {sessions.length === 0 ? (
           <Empty title="No agent session has reported here yet" doodle="sleep">
-            Sessions appear on their own once the agent integration is installed (<Code>aipm install claude</Code> or{" "}
-            <Code>aipm install codex</Code>) and an agent is started in this project's directory.
+            Sessions appear on their own once the agent integration is installed (<Code>aipm install claude</Code>,{" "}
+            <Code>aipm install codex</Code> or <Code>aipm install antigravity</Code>) and an agent is started in this project's directory.
           </Empty>
         ) : (
           <Panel className="divide-y-2 divide-dashed divide-line">

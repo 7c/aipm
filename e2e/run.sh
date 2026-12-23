@@ -191,8 +191,16 @@ JSON
   go "/p/$HANDLE/document"
   eventually "the plan document is rendered from markdown" "$(q doc-body)?.querySelector('strong')?.textContent === 'without downtime'"
   no_sideways_scroll "document"
+  # An Antigravity conversation, through the real hook pipe. Antigravity runs its hooks in the
+  # plugin's folder, so only the workspace in what it sends says which project this is.
+  local agy
+  agy=$(echo "{\"hookEventName\":\"SessionStart\",\"conversationId\":\"e2e-agy$n-0000\",\"workspacePaths\":[\"$WORK/shop\"],\"lastUserInput\":\"e2e-agy-words\"}" |
+    (cd "$WORK" && "$BIN" hook antigravity 2>&1))
+  contains "Antigravity is told the project at the start, as a step it injects" "$agy" '{"injectSteps":[{"systemMessage":{"systemMessage":"[AIPM] This directory is tracked as project'
   go "/p/$HANDLE/sessions"
   eventually "the sessions tab lists the agent session" "document.querySelectorAll('[data-testid=session-row]').length >= 1"
+  eventually "the Antigravity conversation is listed by its agent's name" \
+    "['Antigravity', 'e2e-agy$n'].every(w => document.querySelector('[data-testid=session-row][data-session=\"antigravity:e2e-agy$n-0000\"]')?.textContent.includes(w))"
   no_sideways_scroll "sessions"
   local details boards
   details=$(audit_count "$DETAIL_PATH"); boards=$(audit_count "$BOARD_PATH")
@@ -1802,6 +1810,7 @@ private='{"hook_event_name":"UserPromptSubmit","session_id":"e2e-private","cwd":
 echo "$private" | (cd "$WORK/shop" && "$BIN" hook claude) >/dev/null 2>&1
 check "a hook call of an older aipm is accepted" curl -fsS -H 'Content-Type: application/json' -d "{\"native\":$private,\"ctx\":{}}" "$URL/api/v1/hooks/claude"
 contains "hook calls are in the audit log" "$(grep 'hooks/claude' "$WORK"/logs/audit-*.jsonl | grep 'e2e-private' | tail -1)" '"left_out":["prompt","tool_response"]'
+if grep -q 'e2e-agy-words' "$WORK"/logs/audit-*.jsonl; then ko "what the human typed in Antigravity stays on their machine"; else ok "what the human typed in Antigravity stays on their machine"; fi
 no_secrets "no prompt and no command output is in the audit log" "$WORK/logs" "e2e-private-words"
 AUDIT=$(ls "$WORK"/logs/audit-*.jsonl 2>/dev/null | head -1)
 [ -n "$AUDIT" ] && ok "an audit file with the date in its name exists ($(basename "$AUDIT"))" || ko "an audit file exists in ./logs"

@@ -390,6 +390,17 @@ describe("telling the agent and waking it", () => {
     expect((await screen.findByTestId("wake-result")).textContent).toContain("claude -p --resume 9bbb0000-1111");
   });
 
+  it("says where an ended Antigravity conversation goes on, since AIPM does not wake it", async () => {
+    const agy = makeSession({ id: "antigravity:57b2e819-97fc", agent: "antigravity", native_id: "57b2e819-97fc", state: "ended", resumable: false });
+    open("/p/0x995/sessions", { "GET /api/v1/projects/0x995": { json: { ...detail, sessions: [session, agy] } } });
+    const rows = await screen.findAllByTestId("session-row");
+    const row = rows.find((r) => r.getAttribute("data-session") === agy.id)!;
+    expect(row.textContent).toContain("Antigravity");
+    expect(within(row).queryByTestId("wake-session")).toBeNull();
+    expect(within(row).getByTestId("not-wakeable").textContent).toContain("open the conversation in Antigravity");
+    expect(screen.queryAllByTestId("not-wakeable")).toHaveLength(1);
+  });
+
   it("shows the prompt to paste and the messages with their delivery", async () => {
     open("/p/0x995/sessions");
     await screen.findByTestId("sessions-page");

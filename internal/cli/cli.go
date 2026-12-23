@@ -45,7 +45,7 @@ type Env struct {
 	Executable string
 	RunCommand func(name string, args ...string) (string, error)
 
-	// Agent says which agent the MCP tools serve ("claude" or "codex"), for finding their session.
+	// Agent says which agent the MCP tools serve ("claude", "codex" or "antigravity"), for finding their session.
 	Agent string
 
 	// GOOS picks the kind of background service; HealthWait is how long to wait for a started
@@ -115,10 +115,10 @@ For agents (run inside the project directory)
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
 Integration
-  aipm hook <claude|codex> [--wait]                              hook pipe (reads the hook payload on stdin)
+  aipm hook <claude|codex|antigravity> [--wait]                  hook pipe (reads the hook payload on stdin)
   aipm mcp                                                       MCP server on stdio
-  aipm install <claude|codex> [--print]                          install hooks, MCP entry and skill for an agent
-  aipm uninstall <claude|codex>                                  remove them again
+  aipm install <claude|codex|antigravity> [--print]              install hooks, MCP entry and skill for an agent
+  aipm uninstall <claude|codex|antigravity>                      remove them again
   aipm version [--json]                                          what is installed here and what runs, and whether it fits together
   aipm --version                                                 this command's version only, for scripts
 
@@ -294,6 +294,8 @@ func SessionFromEnv(getenv func(string) string) string {
 		return "claude:" + getenv("CLAUDE_CODE_SESSION_ID")
 	case getenv("CODEX_THREAD_ID") != "":
 		return "codex:" + getenv("CODEX_THREAD_ID")
+	case getenv("ANTIGRAVITY_CONVERSATION_ID") != "":
+		return "antigravity:" + getenv("ANTIGRAVITY_CONVERSATION_ID")
 	}
 	return ""
 }
@@ -1017,9 +1019,17 @@ func (a *app) cmdOpen(args []string) error {
 
 // cmdHook is the pipe agent hooks call. It forwards the native payload to the server and
 // does what the server says. It must never disturb the agent: every failure exits 0 silently.
+// Antigravity reads what a hook prints as JSON, strictly: there it prints {} instead of nothing.
 func (a *app) cmdHook(args []string) int {
 	flags, pos := parse(args)
 	if len(pos) != 1 {
+		return 0
+	}
+	ag := pos[0] == "antigravity"
+	quiet := func() int {
+		if ag {
+			fmt.Fprint(a.Stdout, "{}")
+		}
 		return 0
 	}
 	if a.isTerminal(a.Stdin) {
@@ -1030,13 +1040,22 @@ func (a *app) cmdHook(args []string) int {
 	}
 	raw, err := io.ReadAll(io.LimitReader(a.Stdin, 8<<20))
 	if err != nil {
-		return 0
+		return quiet()
 	}
 	native := map[string]any{}
 	if json.Unmarshal(raw, &native) != nil {
-		return 0
+		return quiet()
 	}
 	cwd, _ := native["cwd"].(string)
+	if cwd == "" && ag {
+		// Antigravity runs its hooks in the plugin's folder: only the workspace says where the agent is.
+		if paths, _ := native["workspacePaths"].([]any); len(paths) > 0 {
+			cwd, _ = paths[0].(string)
+		}
+		if cwd == "" {
+			return quiet()
+		}
+	}
 	if cwd == "" {
 		cwd = a.Cwd
 	}
@@ -1068,7 +1087,10 @@ func (a *app) cmdHook(args []string) int {
 		c.HTTP = a.httpc(4 * time.Second)
 		var res gen.HookResponse
 		if c.Do(context.Background(), "POST", path, req, &res) != nil {
-			return 0
+			return quiet()
+		}
+		if ag && strings.TrimSpace(res.Stdout) == "" {
+			return quiet()
 		}
 		fmt.Fprint(a.Stdout, res.Stdout)
 		fmt.Fprint(a.Stderr, res.Stderr)

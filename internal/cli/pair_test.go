@@ -1120,7 +1120,7 @@ func TestSettingUpTheAgents(t *testing.T) {
 		{name: "nobody at the keyboard", found: both, typed: "\n\n", out: true, says: []string{"aipm install claude", "aipm install codex"}},
 		{name: "nobody at the screen", found: both, typed: "\n\n", in: true, says: []string{"aipm install claude", "aipm install codex"}},
 		{name: "nothing installed", typed: "\n\n", in: true, out: true,
-			says: []string{"Neither Claude Code nor Codex", "aipm install claude", "aipm install codex"}},
+			says: []string{"None of Claude Code, Codex and Antigravity", "aipm install claude", "aipm install codex", "aipm install antigravity"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -38,7 +38,7 @@ func TestHelpIsColouredForAPersonAndPlainWhenCaptured(t *testing.T) {
 			"Server", "On another machine than the server", "For agents", "Integration", "Item statuses:", "Environment:", // headings
 			"aipm serve", "aipm token add", "list", "aipm mcp", "aipm project rename", // commands
 			"--addr", "--json", "-m", // flags
-			"127.0.0.1:7717", "<address>", `"New name"`, "key=Label", "<claude|codex>", // what is filled in
+			"127.0.0.1:7717", "<address>", `"New name"`, "key=Label", "<claude|codex|antigravity>", // what is filled in
 			"in_progress", "blocked", "AIPM_TOKEN",
 		} {
 			if !painted(out, word) {

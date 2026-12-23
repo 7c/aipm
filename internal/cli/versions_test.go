@@ -304,7 +304,7 @@ func TestVersionShowsEverythingOnThisMachine(t *testing.T) {
 func TestVersionWithoutAgentsOrServer(t *testing.T) {
 	m := aMachine(t, "http://127.0.0.1:1", "version")
 	m.e.LookPath = func(string) (string, error) { return "", errors.New("not found") }
-	m.run().says("aipm 0.2.0\n", "SERVER\n", "not answering\n", "http://127.0.0.1:1", "Neither Claude Code nor Codex was found")
+	m.run().says("aipm 0.2.0\n", "SERVER\n", "not answering\n", "http://127.0.0.1:1", "None of Claude Code, Codex and Antigravity was found")
 
 	// Claude Code is there but says nothing of use: that is said, not guessed.
 	m = aMachine(t, aServer(t, "0.2.0"), "version")
@@ -343,7 +343,7 @@ func TestVersionForScripts(t *testing.T) {
 		t.Fatalf("%v: %s", err, m.out)
 	}
 	if got.Version != "0.2.0" || got.Executable != "/opt/aipm/bin/aipm" || got.Server.URL != m.env["AIPM_URL"] || !got.Server.Answers ||
-		got.Server.Version != "0.1.0" || got.Server.Compared != "older" || len(got.Agents) != 2 {
+		got.Server.Version != "0.1.0" || got.Server.Compared != "older" || len(got.Agents) != 3 {
 		t.Fatalf("aipm version --json: %s", m.out)
 	}
 	claude, codex := got.Agents[0], got.Agents[1]
@@ -353,6 +353,9 @@ func TestVersionForScripts(t *testing.T) {
 	}
 	if codex.Agent != "codex" || codex.Aipm == nil || codex.Aipm.SetUp == nil || *codex.Aipm.SetUp {
 		t.Errorf("codex: %s", m.out)
+	}
+	if ag := got.Agents[2]; ag.Agent != "antigravity" || ag.Program != "/usr/bin/agy" || ag.Aipm == nil || ag.Aipm.SetUp == nil || *ag.Aipm.SetUp {
+		t.Errorf("antigravity: %s", m.out)
 	}
 
 	if code := Run(aMachine(t, "http://127.0.0.1:1", "version", "extra").e); code != 2 {

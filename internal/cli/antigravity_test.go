@@ -1,0 +1,292 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/7c/aipm/internal/api/gen"
+)
+
+// Antigravity runs a hook in the plugin's own folder and names the agent's directory in the
+// payload; it reads what the hook prints strictly, so the pipe always prints JSON.
+func TestTheAntigravityHookPipe(t *testing.T) {
+	f := newFixture(t)
+	f.run("", "project", "--name", "Shop")
+	payload := func(event string, extra string) string {
+		return `{"hookEventName":"` + event + `","conversationId":"01f5c5de-f6f9-4d1d-91bf-8c10c3d4786c","workspacePaths":["` + f.dir + `"],` +
+			`"lastUserInput":"the human's words"` + extra + `}`
+	}
+	// The pipe runs elsewhere, as in the plugin's folder, with no cwd in the payload: the workspace decides.
+	code, out, errOut := f.runIn(t.TempDir(), payload("SessionStart", ""), "hook", "antigravity")
+	var got struct {
+		InjectSteps []struct {
+			SystemMessage struct{ SystemMessage string } `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if code != 0 || errOut != "" || json.Unmarshal([]byte(out), &got) != nil || len(got.InjectSteps) != 1 ||
+		!strings.Contains(got.InjectSteps[0].SystemMessage.SystemMessage, "Shop") {
+		t.Fatalf("session start: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ = f.runIn(t.TempDir(), payload("PostInvocation", `,"invocationNum":0`), "hook", "antigravity"); code != 0 || strings.TrimSpace(out) != "{}" {
+		t.Fatalf("nothing to say is {}: %d %q", code, out)
+	}
+	if code, out, _ = f.runIn(t.TempDir(), "not json", "hook", "antigravity"); code != 0 || strings.TrimSpace(out) != "{}" {
+		t.Fatalf("bad input is {}: %d %q", code, out)
+	}
+	sessions, err := f.svc.ListSessions(context.Background(), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s *gen.Session
+	for i := range sessions {
+		if sessions[i].Id == "antigravity:01f5c5de-f6f9-4d1d-91bf-8c10c3d4786c" {
+			s = &sessions[i]
+		}
+	}
+	if s == nil || s.Agent != gen.Antigravity || s.Cwd != f.dir || s.ProjectId == nil {
+		t.Fatalf("the session is the workspace's, in Shop: %+v", s)
+	}
+}
+
+func TestTheAntigravityHookPrintsJSONWhenTheServerIsDown(t *testing.T) {
+	var out, errb bytes.Buffer
+	env := map[string]string{"AIPM_URL": "http://127.0.0.1:1"}
+	code := Run(Env{Args: []string{"hook", "antigravity"}, Stdin: strings.NewReader(`{"hookEventName":"Stop","conversationId":"c1","cwd":"/tmp"}`),
+		Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Getenv: func(k string) string { return env[k] }})
+	if code != 0 || strings.TrimSpace(out.String()) != "{}" || errb.Len() != 0 {
+		t.Fatalf("no server: exit 0 with {}: %d %q %q", code, out.String(), errb.String())
+	}
+}
+
+// Antigravity starts one MCP process for all its conversations, in the plugin's folder, and
+// names the conversation in each tool call's _meta. A call counts for that conversation, in
+// the folder it works in; failing that in the client's first root; never in the plugin's folder.
+func TestTheAntigravityToolsServeTheConversationThatCalls(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	garden := filepath.Join(t.TempDir(), "garden")
+	os.MkdirAll(filepath.Join(garden, ".git"), 0o755)
+	f.run("", "project", "--name", "Shop")
+	f.runIn(garden, "", "project", "--name", "Garden")
+	start := func(id, cwd string) {
+		t.Helper()
+		if _, err := f.svc.HandleHook(ctx, "antigravity", gen.HookRequest{
+			Native: map[string]any{"hookEventName": "SessionStart", "conversationId": id, "cwd": cwd},
+			Ctx:    gen.HookContext{Cwd: cwd, Root: &cwd},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start("conv-shop", f.dir)
+	start("conv-garden", garden)
+
+	connect := func(roots ...string) *mcp.ClientSession {
+		t.Helper()
+		plugin := t.TempDir() // where Antigravity starts the server
+		env := map[string]string{"AIPM_URL": f.url, "USER": "tester"}
+		server := NewMCPServer(Env{Cwd: plugin, Getenv: func(k string) string { return env[k] }, Version: "test", Agent: "antigravity", LookPath: nowhere})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, st, nil); err != nil {
+			t.Fatal(err)
+		}
+		client := mcp.NewClient(&mcp.Implementation{Name: "antigravity-client", Version: "1"}, nil)
+		for _, r := range roots {
+			client.AddRoots(&mcp.Root{URI: "file://" + r})
+		}
+		cs, err := client.Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cs.Close() })
+		return cs
+	}
+	ask := func(cs *mcp.ClientSession, conversation, question string) (string, bool) {
+		t.Helper()
+		params := &mcp.CallToolParams{Name: "decision_ask", Arguments: map[string]any{"question": question}}
+		if conversation != "" {
+			params.Meta = mcp.Meta{"antigravity.google/conversation_id": conversation, "antigravity.google/root_conversation_id": conversation}
+		}
+		res, err := cs.CallTool(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := ""
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text += tc.Text
+			}
+		}
+		return text, res.IsError
+	}
+	askedBy := func(project, question string) string {
+		t.Helper()
+		projects, _ := f.svc.ListProjects(ctx, false)
+		for _, p := range projects {
+			if p.Name != project {
+				continue
+			}
+			decisions, _ := f.svc.ListDecisions(ctx, p.Handle, "open")
+			for _, d := range decisions {
+				if d.Question == question {
+					if d.AskedBy == nil {
+						return "nobody"
+					}
+					return *d.AskedBy
+				}
+			}
+		}
+		return "not asked in " + project
+	}
+
+	cs := connect(garden) // its root is Garden's, but the server knows where each conversation works
+	if text, isErr := ask(cs, "conv-shop", "Which ranking?"); isErr {
+		t.Fatalf("decision_ask: %s", text)
+	}
+	if got := askedBy("Shop", "Which ranking?"); got != "antigravity:conv-shop" {
+		t.Fatalf("asked in Shop by its conversation: %s", got)
+	}
+	if text, isErr := ask(cs, "conv-garden", "Which roses?"); isErr {
+		t.Fatalf("decision_ask: %s", text)
+	}
+	if got := askedBy("Garden", "Which roses?"); got != "antigravity:conv-garden" {
+		t.Fatalf("asked in Garden by its conversation: %s", got)
+	}
+	// A conversation the server has not heard of works in the first root.
+	if text, isErr := ask(cs, "conv-new", "Which soil?"); isErr {
+		t.Fatalf("decision_ask: %s", text)
+	}
+	if got := askedBy("Garden", "Which soil?"); got != "antigravity:conv-new" {
+		t.Fatalf("asked in the root's project: %s", got)
+	}
+	// Without roots and a known conversation there is no folder: the project must be named.
+	if text, isErr := ask(connect(), "", "Which fence?"); !isErr || !strings.Contains(text, "project") {
+		t.Fatalf("no folder, no project: %v %s", isErr, text)
+	}
+}
+
+// Antigravity cuts a tool call off after 3 minutes: a wait ends before that.
+func TestAnAntigravityWaitEndsBeforeItIsCutOff(t *testing.T) {
+	for _, c := range []struct {
+		agent      string
+		asked, got int
+	}{
+		{"claude", 0, 240}, {"claude", 900, 540}, {"codex", 60, 60},
+		{"antigravity", 0, 150}, {"antigravity", 100, 100}, {"antigravity", 900, 170},
+	} {
+		if got := waitSeconds(c.agent, c.asked); got != c.got {
+			t.Fatalf("%s asking for %d s waits %d s, want %d", c.agent, c.asked, got, c.got)
+		}
+	}
+}
+
+func runAntigravity(t *testing.T, home string, r *fakeRunner, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	env := map[string]string{"HOME": home, "AIPM_HOME": filepath.Join(home, ".aipm")}
+	code := Run(Env{Args: args, Stdout: &out, Stderr: &errb, Cwd: t.TempDir(), Version: "9.9.9",
+		Getenv: func(k string) string { return env[k] }, Executable: "/opt/aipm/bin/aipm", RunCommand: r.run,
+		LookPath: nowhere, Transport: noServer{}})
+	return code, out.String(), errb.String()
+}
+
+// Antigravity finds a plugin in its folder of plugins by itself: installing writes the folder,
+// uninstalling removes it, and nothing else of Antigravity's is touched.
+func TestInstallAntigravity(t *testing.T) {
+	home := t.TempDir()
+	agy := filepath.Join(home, ".gemini", "bin", "agy")
+	os.MkdirAll(filepath.Dir(agy), 0o755)
+	os.WriteFile(agy, []byte("#!/bin/sh\n"), 0o755)
+	plugins := filepath.Join(home, ".gemini", "config", "plugins")
+	other := filepath.Join(plugins, "someone-else", "plugin.json")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	os.WriteFile(other, []byte(`{"name":"someone-else"}`), 0o644)
+	dir := filepath.Join(plugins, "aipm")
+	r := &fakeRunner{}
+
+	// --print changes nothing.
+	code, out, errOut := runAntigravity(t, home, r, "install", "antigravity", "--print")
+	if _, err := os.Stat(dir); code != 0 || err == nil || !strings.Contains(out, "'/opt/aipm/bin/aipm' hook antigravity") ||
+		!strings.Contains(out, `"antigravity"`) || !strings.Contains(out, dir) {
+		t.Fatalf("install antigravity --print: %d %q %q", code, out, errOut)
+	}
+
+	code, out, errOut = runAntigravity(t, home, r, "install", "antigravity")
+	if code != 0 || !strings.Contains(out, "AIPM is installed in Antigravity") || !strings.Contains(out, "aipm uninstall antigravity") ||
+		!strings.Contains(out, "new here") {
+		t.Fatalf("install antigravity: %d %q %q", code, out, errOut)
+	}
+	for _, name := range []string{"plugin.json", "hooks.json", "mcp_config.json", "skills/aipm/SKILL.md", "assets/logo.svg"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s is not written: %v", name, err)
+		}
+	}
+	hooks, _ := os.ReadFile(filepath.Join(dir, "hooks.json"))
+	if !strings.Contains(string(hooks), "'/opt/aipm/bin/aipm' hook antigravity") {
+		t.Fatalf("hooks.json:\n%s", hooks)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("installing runs nothing that changes Antigravity: %v", r.calls)
+	}
+
+	// Again, while Antigravity says the plugin is switched off: the file of an older install goes,
+	// and the human is told how to switch it on.
+	os.WriteFile(filepath.Join(dir, "stale.json"), []byte("{}"), 0o644)
+	r.says = map[string]string{agy + " plugin list --json": `[{"name":"aipm","enabled":false,"version":"9.9.9","path":"` + dir + `"}]`}
+	code, out, errOut = runAntigravity(t, home, r, "install", "antigravity")
+	if _, err := os.Stat(filepath.Join(dir, "stale.json")); code != 0 || err == nil || !strings.Contains(out, "as before") ||
+		!strings.Contains(out, "agy plugin enable aipm") {
+		t.Fatalf("a second install: %d %q %q", code, out, errOut)
+	}
+
+	code, out, errOut = runAntigravity(t, home, r, "uninstall", "antigravity")
+	if _, err := os.Stat(dir); code != 0 || err == nil || !strings.Contains(out, "AIPM 9.9.9 removed from Antigravity") {
+		t.Fatalf("uninstall antigravity: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ = runAntigravity(t, home, r, "uninstall", "antigravity"); code != 0 || !strings.Contains(out, "nothing to remove") {
+		t.Fatalf("uninstalling twice: %d %q", code, out)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("another plugin is gone: %v", err)
+	}
+}
+
+func TestInstallAntigravityWhereThereIsNone(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".gemini"), 0o755) // the Gemini CLI's, which is not Antigravity
+	code, _, errOut := runAntigravity(t, home, &fakeRunner{}, "install", "antigravity")
+	if code != 1 || !strings.Contains(errOut, "Antigravity was not found") {
+		t.Fatalf("no Antigravity: %d %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "config")); err == nil {
+		t.Fatal("nothing is written where there is no Antigravity")
+	}
+	// The IDE without agy on this machine is Antigravity all the same.
+	os.MkdirAll(filepath.Join(home, ".gemini", "antigravity"), 0o755)
+	if code, out, errOut := runAntigravity(t, home, &fakeRunner{}, "install", "antigravity"); code != 0 || !strings.Contains(out, "AIPM is installed in Antigravity") {
+		t.Fatalf("Antigravity without agy: %d %q %q", code, out, errOut)
+	}
+}
+
+// aipm version shows Antigravity with what Antigravity says of the plugin.
+func TestVersionShowsAntigravity(t *testing.T) {
+	m := aMachine(t, aServer(t, "0.2.0"), "version")
+	m.runner.says["/usr/bin/agy --version"] = "1.6.3"
+	m.run().says("Antigravity  1.6.3\n", "AIPM is not set up: aipm install antigravity\n")
+	m.e.Args = []string{"install", "antigravity"}
+	m.run()
+	m.runner.says["/usr/bin/agy plugin list --json"] = `[{"name":"other","enabled":true},{"name":"aipm","enabled":true,"version":"0.2.0","path":"/x"}]`
+	m.e.Args = []string{"version"}
+	m.run().says("AIPM plugin 0.2.0, the same as this command\n")
+	m.runner.says["/usr/bin/agy plugin list --json"] = `[{"name":"aipm","enabled":false,"version":"0.2.0","path":"/x"}]`
+	m.run().says("AIPM plugin 0.2.0, switched off\n", "agy plugin enable aipm")
+	// When agy says nothing, the plugin's folder does.
+	delete(m.runner.says, "/usr/bin/agy plugin list --json")
+	m.run().says("AIPM plugin 0.2.0, the same as this command\n")
+}
