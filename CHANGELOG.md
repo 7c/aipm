@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.8.0
+
+Nothing yet.
+
 ## 0.7.0
 
 - The plan picker shows what is finished. Open it and every plan is under one heading, In progress, Completed, Abandoned or Archived; a completed plan has a green check and says when it was completed and how much is done ("completed 3d ago · 2/2 modules"). Beside the picker, the plan shown says how it ended, and you can archive or restore it. On a phone the picker and its entries are comfortable 44 px tap targets. See [Finished plans](README.md#finished-plans).
