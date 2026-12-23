@@ -582,6 +582,7 @@ func (a *app) planState(flags map[string][]string, pos []string) error {
 	if err != nil {
 		return err
 	}
+	wasArchived := plan.ArchivedAt != nil
 	if err := a.c.Do(ctx, "PATCH", "/api/v1/plans/"+plan.Id, patch, &plan); err != nil {
 		return err
 	}
@@ -590,14 +591,18 @@ func (a *app) planState(flags map[string][]string, pos []string) error {
 	}
 	st, tool := a.look(), strings.HasPrefix(a.Via, "mcp")
 	name := st.named(plan.Title, plan.Code)
-	switch pos[0] {
-	case "archive":
+	switch {
+	case pos[0] == "archive" && wasArchived:
+		a.done("Plan %s was archived already.\n", name)
+	case pos[0] == "restore" && !wasArchived:
+		a.done("Plan %s is not archived: there is nothing to restore.\n", name)
+	case pos[0] == "archive":
 		undo := st.command("aipm plan restore " + plan.Code)
 		if tool {
 			undo = "plan_archive with action restore"
 		}
 		a.done("Plan %s is archived. It is no longer the current plan, and %s brings it back.\n", name, undo)
-	case "restore":
+	case pos[0] == "restore":
 		a.done("Plan %s is restored.\n", name)
 	default:
 		a.done("Plan %s is kept: agents are asked again in 14 days whether it is still relevant.\n", name)

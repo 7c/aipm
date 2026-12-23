@@ -95,7 +95,7 @@ Open the **Plan** menu above the roadmap: every plan is under one heading, In pr
 
 An archived plan keeps everything in it and is still in the menu under Archived, but no page opens it by itself and the agents no longer work on it. Only a finished plan (done or abandoned) can be archived.
 
-**The agents decide.** Fourteen days after a plan was finished, its agent is asked whether it is still relevant. If not, the agent archives it; if it is, the agent keeps it and is asked again 14 days later. Beside the menu you see who archived the plan shown and when, and you can **Archive** or **Restore** it yourself.
+**The agents decide.** Fourteen days after a plan was finished, its agent is asked whether it is still relevant. If not, the agent archives it; if it is, the agent keeps it and is asked again 14 days later. Beside the menu you see who archived the plan shown and when, and you can **Archive** or **Restore** it yourself. A plan you restore counts as kept: the agents are asked about it again 14 days later.
 
 ## When AIPM is updated
 

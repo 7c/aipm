@@ -69,12 +69,18 @@ func TestAgentsArchiveKeepAndRestorePlans(t *testing.T) {
 	if code, out, errOut = f.run("", "plan", "archive", "PL1"); code != 0 || !strings.Contains(out, "Stripe migration (PL1) is archived") {
 		t.Fatalf("archive: %d %q %q", code, out, errOut)
 	}
+	if code, out, errOut = f.run("", "plan", "archive", "PL1"); code != 0 || !strings.Contains(out, "Stripe migration (PL1) was archived already") {
+		t.Fatalf("archived twice: %d %q %q", code, out, errOut)
+	}
 	_, out, _ = f.run("", "status")
 	if strings.Contains(out, "Schema changes") || !strings.Contains(out, "ARCHIVED PLANS") || !strings.Contains(out, "Stripe migration (PL1)") {
 		t.Fatalf("status with an archived plan:\n%s", out)
 	}
 	if code, out, errOut = f.run("", "plan", "restore", "PL1"); code != 0 || !strings.Contains(out, "Stripe migration (PL1) is restored") {
 		t.Fatalf("restore: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut = f.run("", "plan", "restore", "PL1"); code != 0 || !strings.Contains(out, "Stripe migration (PL1) is not archived") {
+		t.Fatalf("restored twice: %d %q %q", code, out, errOut)
 	}
 	if _, out, _ = f.run("", "status"); !strings.Contains(out, "Schema changes") || strings.Contains(out, "ARCHIVED PLANS") {
 		t.Fatalf("status after the restore:\n%s", out)

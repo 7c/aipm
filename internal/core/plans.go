@@ -146,7 +146,7 @@ func (s *Service) planByRef(ctx context.Context, db q, projectID, ref string) (*
 			return p, nil
 		}
 		if len(plans) > 0 {
-			return nil, errNotFound("every plan of this project is archived: name one by its code, or submit a new one")
+			return nil, errNotFound("every plan of this project is %s: name one by its code, or submit a new one", whyNoPlan(plans))
 		}
 		return nil, errNotFound("this project has no plan yet; submit one first")
 	}
@@ -156,6 +156,19 @@ func (s *Service) planByRef(ctx context.Context, db q, projectID, ref string) (*
 		}
 	}
 	return nil, errNotFound("plan %q not found in this project", ref)
+}
+
+// whyNoPlan says what the plans of a project are when none of them is the current plan, which
+// happens when each is archived or abandoned.
+func whyNoPlan(plans []planRow) string {
+	switch archived := archivedPlans(plans); archived {
+	case len(plans):
+		return "archived"
+	case 0:
+		return "abandoned"
+	default:
+		return "abandoned or archived"
+	}
 }
 
 // activePlan picks the plan the human most likely cares about right now.
@@ -660,21 +673,30 @@ func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch
 		}
 		now := s.now()
 		var said []string
+		// What the plan says and its status. Only these make it the plan changed last, which is
+		// what picks the current plan among plans of the same status; archiving, restoring and
+		// keeping an old plan must not make it the current one.
+		changed := false
 		if in.Title != nil {
-			if strings.TrimSpace(*in.Title) == "" {
+			title := strings.TrimSpace(*in.Title)
+			if title == "" {
 				return errBad("plan title must not be empty")
 			}
-			plan.Title = strings.TrimSpace(*in.Title)
+			if title != plan.Title {
+				plan.Title, changed = title, true
+			}
 		}
 		if in.Goal != nil {
-			plan.Goal = strings.TrimSpace(*in.Goal)
+			if goal := strings.TrimSpace(*in.Goal); goal != plan.Goal {
+				plan.Goal, changed = goal, true
+			}
 		}
 		if in.Status != nil && string(*in.Status) != plan.Status {
 			if !planStatuses[string(*in.Status)] {
 				return errBad("unknown plan status %q", *in.Status)
 			}
 			plan.moveStatus(string(*in.Status), now)
-			said = append(said, "is now "+plan.Status)
+			said, changed = append(said, "is now "+plan.Status), true
 		}
 		finishedOnly := func(what string) error {
 			if planFinished(plan.Status) {
@@ -690,7 +712,8 @@ func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch
 				plan.ArchivedAt, plan.ArchivedBy = &now, who.Name()
 				said = append(said, "archived")
 			} else {
-				plan.ArchivedAt, plan.ArchivedBy = nil, ""
+				// Brought back, it is relevant: the 14 days count again from now.
+				plan.ArchivedAt, plan.ArchivedBy, plan.KeptAt = nil, "", &now
 				said = append(said, "restored")
 			}
 		}
@@ -701,10 +724,16 @@ func (s *Service) PatchPlan(ctx context.Context, planID string, in gen.PlanPatch
 			plan.KeptAt = &now
 			said = append(said, "kept: still relevant")
 		}
+		if !changed && len(said) == 0 {
+			out, err = s.buildPlan(ctx, t, plan, proj) // nothing to change, nothing to tell
+			return err
+		}
 		if len(said) == 0 {
 			said = append(said, "updated")
 		}
-		plan.UpdatedAt = now
+		if changed {
+			plan.UpdatedAt = now
+		}
 		if _, err := t.ExecContext(ctx, `UPDATE plans SET title = ?, goal = ? WHERE id = ?`, plan.Title, plan.Goal, plan.ID); err != nil {
 			return err
 		}

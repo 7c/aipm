@@ -286,3 +286,223 @@ func TestPlansAnOlderVersionChangedAreRepairedAtTheStart(t *testing.T) {
 		t.Fatalf("an archived plan an older version opened again: %+v", got)
 	}
 }
+
+// What the review before 0.7.0 found.
+
+// A plan the human brings back is relevant: the 14 days count again from then, instead of the
+// agents being asked at once to archive it again.
+func TestARestoredPlanIsNotDueAtOnce(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	plan, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, p.Handle, plan.Code)
+	clock.advance(20 * 24 * time.Hour)
+	if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(false)}, asHuman)
+	if err != nil || got.ReviewDue {
+		t.Fatalf("restored, it is not due at once: %+v %v", got, err)
+	}
+	clock.advance(13 * 24 * time.Hour)
+	if planOf(t, s, plan.Id).ReviewDue {
+		t.Fatal("due 13 days after it was restored")
+	}
+	clock.advance(25 * time.Hour)
+	if !planOf(t, s, plan.Id).ReviewDue {
+		t.Fatal("not due 14 days after it was restored")
+	}
+}
+
+// Keeping, archiving or restoring an old plan does not make it the current plan, where progress
+// without a plan code would go.
+func TestDecidingAboutAnOldPlanLeavesTheCurrentOne(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	old, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, p.Handle, old.Code)
+	clock.advance(time.Hour)
+	newer, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, p.Handle, newer.Code)
+	current := func(when string) {
+		t.Helper()
+		detail, err := s.GetProject(ctx, p.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Project.ActivePlan == nil || detail.Project.ActivePlan.Id != newer.Id {
+			t.Fatalf("%s, the current plan is still the newer one: %+v", when, detail.Project.ActivePlan)
+		}
+	}
+	current("both done")
+	clock.advance(15 * 24 * time.Hour)
+	for _, step := range []struct {
+		what  string
+		patch gen.PlanPatch
+	}{{"kept", gen.PlanPatch{Kept: ptr(true)}}, {"archived", gen.PlanPatch{Archived: ptr(true)}}, {"restored", gen.PlanPatch{Archived: ptr(false)}}} {
+		if _, err := s.PatchPlan(ctx, old.Id, step.patch, asAgentA); err != nil {
+			t.Fatal(err)
+		}
+		current("the old one " + step.what)
+	}
+}
+
+// Archiving what is archived, or restoring what is not, changes nothing and is not in the history.
+func TestArchivingTwiceChangesNothing(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	plan, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, p.Handle, plan.Code)
+	updates := func() int {
+		t.Helper()
+		events, err := s.ListEvents(ctx, p.Handle, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range events {
+			if e.Type == "plan.updated" {
+				n++
+			}
+		}
+		return n
+	}
+	before := updates()
+	if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(false)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if n := updates() - before; n != 0 {
+		t.Fatalf("restoring a plan that is not archived is in the history: %d", n)
+	}
+	first, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(true)}, asAgentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Hour)
+	again, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(true)}, asHuman)
+	if err != nil || deref(again.ArchivedBy, "") != agentA || !again.ArchivedAt.Equal(*first.ArchivedAt) {
+		t.Fatalf("archived again: who and when stay as they were: %+v %v", again, err)
+	}
+	if n := updates() - before; n != 1 {
+		t.Fatalf("archiving twice is in the history %d times", n)
+	}
+}
+
+// With no plan in progress or done, the words say what the plans are: archived, abandoned, or both.
+func TestNoCurrentPlanSaysWhatThePlansAre(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	done, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, p.Handle, done.Code)
+	if _, err := s.PatchPlan(ctx, done.Id, gen.PlanPatch{Archived: ptr(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePlan(ctx, p.Handle, gen.PlanCreate{Title: "Old idea", Status: ptr(gen.Abandoned),
+		Items: &[]gen.ItemInput{{Ref: "M1", Title: "Something"}}}, agentA); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.ReportProgress(ctx, p.Handle, gen.ProgressReport{Item: "M1", Status: status("done")}, agentA)
+	refused(t, "progress without a plan code", err, 404, "every plan of this project is abandoned or archived")
+	_, err = s.AskDecision(ctx, p.Handle, gen.DecisionCreate{Question: "Drop the old table?", Item: ptr("M1")}, agentA)
+	refused(t, "a question about an item without a plan code", err, 400, "every plan of this project is abandoned or archived")
+	proj, err := s.projectByRef(ctx, s.db, p.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.digest(ctx, s.db, proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(start, "Every plan of this project is abandoned or archived (2).") {
+		t.Fatalf("the session start:\n%s", start)
+	}
+}
+
+// Work in review in a plan that is archived leaves the rounds.
+func TestAnArchivedPlanLeavesTheRounds(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	plan, err := s.CreatePlan(ctx, p.Handle, samplePlan(), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReportProgress(ctx, p.Handle, gen.ProgressReport{Item: "M2", Status: status("review")}, agentA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Status: ptr(gen.Abandoned)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	reviews := func() int {
+		t.Helper()
+		r, err := s.GetRounds(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, st := range r.Stops {
+			if st.Kind == gen.Review {
+				n++
+			}
+		}
+		return n
+	}
+	if n := reviews(); n != 1 {
+		t.Fatalf("before it is archived, the work in review is in the rounds: %d", n)
+	}
+	if _, err := s.PatchPlan(ctx, plan.Id, gen.PlanPatch{Archived: ptr(true)}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if n := reviews(); n != 0 {
+		t.Fatalf("archived, it is still in the rounds: %d", n)
+	}
+}
+
+// A project with many old plans asks about three at the start of a session, and says how many more
+// there are; status lists them all.
+func TestTheSessionStartAsksAboutThreePlansAtATime(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	for i := 1; i <= 5; i++ {
+		plan, err := s.CreatePlan(ctx, p.Handle, gen.PlanCreate{Title: "Plan " + string(rune('A'-1+i)), Items: &[]gen.ItemInput{{Ref: "M1", Title: "Work"}}}, agentA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReportProgress(ctx, p.Handle, gen.ProgressReport{Item: "M1", Plan: ptr(plan.Code), Status: status("done")}, agentA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.advance(15 * 24 * time.Hour)
+	proj, err := s.projectByRef(ctx, s.db, p.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.digest(ctx, s.db, proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(start, "was finished"); n != 3 || !strings.Contains(start, "2 more finished plans") {
+		t.Fatalf("the session start asks about %d plans:\n%s", n, start)
+	}
+	status, err := s.StatusText(ctx, p.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(status, "was finished"); n != 5 {
+		t.Fatalf("status asks about %d plans:\n%s", n, status)
+	}
+}

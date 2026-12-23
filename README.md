@@ -178,7 +178,7 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 go install github.com/7c/aipm/cmd/aipm@v0.1.0
 ```
 
-Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
+Then go on as after an update: restart the server, and run `aipm install claude` or `aipm install codex` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
 
 **Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code and Codex on this machine, and what each of the two got from AIPM. When something is out of step it says what to do:
 
@@ -634,7 +634,7 @@ A project collects plans over time. What is finished should not stand in the way
 
 **An archived plan** keeps everything in it. It is still under Archived in the picker and found by its address (`0x995/PL1/M2`), but no page opens it by itself, it is never the agents' current plan, and `aipm status` names it without its modules. Only a done or abandoned plan can be archived; one opened again is no longer archived.
 
-**The agents decide.** Fourteen days after a plan was finished, `aipm status` and the start of each session ask the agent whether it is still relevant. If it is not, the agent archives it (the `plan_archive` tool with action `archive`, or `aipm plan archive PL1`). If it is, the agent keeps it (action `keep`) and is asked again 14 days later. The activity and the note beside the picker say who did it, and you can archive or restore any finished plan yourself.
+**The agents decide.** Fourteen days after a plan was finished, `aipm status` and the start of each session ask the agent whether it is still relevant. If it is not, the agent archives it (the `plan_archive` tool with action `archive`, or `aipm plan archive PL1`). If it is, the agent keeps it (action `keep`) and is asked again 14 days later. The start of a session asks about three plans at most and says how many more there are; `status` lists them all. The activity and the note beside the picker say who did it, and you can archive or restore any finished plan yourself. A plan that is restored counts as kept: the 14 days start again.
 
 ```sh
 aipm plan archive PL1     # a finished plan out of the way

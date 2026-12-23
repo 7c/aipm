@@ -158,15 +158,25 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 		if others := len(plans) - archivedPlans(plans) - 1; others > 0 {
 			fmt.Fprintf(&b, "The project has %d other plan(s); use the aipm status tool to see them.\n", others)
 		}
-	} else if n := archivedPlans(plans); n > 0 {
-		fmt.Fprintf(&b, "Every plan of this project is archived (%d). When you have a new multi-step plan, upload it with the aipm plan_submit tool.\n", n)
+	} else if len(plans) > 0 {
+		fmt.Fprintf(&b, "Every plan of this project is %s (%d). When you have a new multi-step plan, upload it with the aipm plan_submit tool.\n", whyNoPlan(plans), len(plans))
 	} else {
 		b.WriteString("No plan has been submitted yet. When you have a multi-step plan, upload it with the aipm plan_submit tool.\n")
 	}
+	// A few at a time: a project with many old plans would otherwise fill the start of every session.
+	due := 0
 	for i := range plans {
 		if plans[i].reviewDue(s.now()) {
-			b.WriteString(reviewLine(&plans[i], s.now()) + "\n")
+			if due < reviewsAtStart {
+				b.WriteString(reviewLine(&plans[i], s.now()) + "\n")
+			}
+			due++
 		}
+	}
+	if more := due - reviewsAtStart; more == 1 {
+		b.WriteString("1 more finished plan waits for the same decision: the aipm status tool lists it.\n")
+	} else if more > 1 {
+		fmt.Fprintf(&b, "%d more finished plans wait for the same decision: the aipm status tool lists them.\n", more)
 	}
 	open, err := s.decisionsWhere(ctx, db, `d.project_id = ? AND d.status = 'open' ORDER BY d.created_at`, proj.ID)
 	if err != nil {
@@ -189,6 +199,9 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 	b.WriteString(Protocol)
 	return b.String(), nil
 }
+
+// reviewsAtStart is how many finished plans the start of a session asks about at most.
+const reviewsAtStart = 3
 
 func archivedPlans(plans []planRow) int {
 	n := 0

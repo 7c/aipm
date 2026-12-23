@@ -58,6 +58,20 @@ function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = 
 }
 
 describe("home", () => {
+  it("says on the card of a project whose plans are all archived or abandoned that it has no current plan", async () => {
+    open({
+      ...overview,
+      projects: [
+        makeProject({ id: "p6", handle: "0x6a1", name: "old-site", attention: "done", now: null, active_plan: null, plan_count: 2, sessions: [] }),
+        makeProject({ id: "p5", handle: "0xb41", name: "mobile-app", attention: "empty", now: null, active_plan: null, plan_count: 0, sessions: [] }),
+      ],
+    });
+    const old = await screen.findByTestId("project-0x6a1");
+    expect(old.textContent).toContain("No current plan: its 2 plans are archived or abandoned.");
+    expect(old.textContent).not.toContain("No plan uploaded yet");
+    expect(screen.getByTestId("project-0xb41").textContent).toContain("No plan uploaded yet.");
+  });
+
   it("lists open decisions in the server's order, each naming its project", async () => {
     open();
     const strip = await screen.findByTestId("needs-you");

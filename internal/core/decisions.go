@@ -162,14 +162,17 @@ func (s *Service) AskDecision(ctx context.Context, projectRef string, in gen.Dec
 		allowText := deref(in.AllowText, true) || len(options) == 0
 		var plan *planRow
 		var item *itemRow
+		var noPlan error
 		if p, err := s.planByRef(ctx, t, proj.ID, deref(in.Plan, "")); err == nil {
 			plan = p
 		} else if in.Plan != nil && *in.Plan != "" {
 			return err
+		} else {
+			noPlan = err
 		}
 		if in.Item != nil && strings.TrimSpace(*in.Item) != "" {
 			if plan == nil {
-				return errBad("cannot attach the decision to item %q: the project has no plan", *in.Item)
+				return errBad("cannot attach the decision to item %q: %s", *in.Item, noPlan.Error())
 			}
 			if item, err = s.findItem(ctx, t, plan, *in.Item); err != nil {
 				return err

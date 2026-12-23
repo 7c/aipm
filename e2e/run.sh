@@ -1131,6 +1131,21 @@ JSON
   ab press Escape >/dev/null 2>&1
   go "/p/$handle"
   eventually "the roadmap does not open an archived plan by itself" "$(q plan-header)?.dataset.plan === 'PL2'"
+
+  shop item M1 done --plan PL2 >/dev/null
+  shop item M2 done --plan PL2 >/dev/null
+  shop plan archive PL2 >/dev/null
+  shop plan archive PL3 >/dev/null
+  contains "the agent's status says that every plan is archived" "$(shop status)" "Every plan of this project is archived"
+  eventually "with every plan archived, the roadmap says so and offers the picker" "$(q plans-archived)?.textContent.includes('Every plan of this project is archived') === true && $(q plans-archived)?.querySelector('[data-testid=plan-select]') !== null"
+  no_sideways_scroll "a project whose plans are all archived"
+  ab screenshot "$ART/plans-all-archived-$label.png" >/dev/null 2>&1
+  tap plan-select
+  eventually "all three are under Archived" "$(q plan-select-group-archived)?.querySelectorAll('[data-testid^=plan-select-option-]').length === 3"
+  tap plan-select-option-PL2
+  eventually "an archived plan still opens when it is chosen" "$(q plan-header)?.dataset.plan === 'PL2' && $(q plan-state)?.textContent.includes('Archived') === true"
+  go "/"
+  eventually "its card on Home says it has no current plan, and why" "$(q "project-$handle")?.textContent.includes('No current plan: its 3 plans are archived or abandoned.') === true"
 }
 
 plans_flow desktop 1280 900 1

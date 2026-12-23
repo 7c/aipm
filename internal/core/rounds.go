@@ -478,7 +478,7 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 
 	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.path, i.ref, i.title, i.status_since, i.note, pl.project_id, pl.code
 		FROM items i JOIN plans pl ON pl.id = i.plan_id JOIN projects p ON p.id = pl.project_id
-		WHERE i.status = 'review' AND p.archived = 0 ORDER BY i.status_since, i.id`)
+		WHERE i.status = 'review' AND p.archived = 0 AND pl.archived_at IS NULL ORDER BY i.status_since, i.id`)
 	if err != nil {
 		return out, err
 	}

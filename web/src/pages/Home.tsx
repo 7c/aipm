@@ -109,6 +109,11 @@ function ProjectCard({ project }: { project: Project }) {
             </span>
           </div>
         </div>
+      ) : (project.plan_count ?? 0) > 0 ? (
+        <p className="text-sm text-muted">
+          No current plan: {project.plan_count === 1 ? "its plan is" : `its ${project.plan_count} plans are`} archived or
+          abandoned.
+        </p>
       ) : (
         <p className="text-sm text-muted">No plan uploaded yet.</p>
       )}
