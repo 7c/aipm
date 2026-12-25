@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Decision, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { Picker } from "../components/kit";
-import { makeDecision, makeSession } from "../test/fixtures";
+import { makeDecision, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, renderApp, type Call } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
 import { RoundsPage } from "./Rounds";
@@ -81,7 +81,7 @@ interface World {
   client: QueryClient;
 }
 
-function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockApi>[0] = {}, beside?: ReactNode): World {
+function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockApi>[0] = {}, beside?: ReactNode, route = "/rounds"): World {
   const world = { stops: [...stops] } as World;
   const drop = (id: string) => {
     world.stops = world.stops.filter((s) => s.id !== id);
@@ -92,7 +92,7 @@ function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockA
     return { json: { ...d, status: "answered", answer_option: body.option ?? null, answer_text: body.text ?? null } };
   };
   world.calls = mockApi({
-    "GET /api/v1/rounds": () => ({ json: { stops: world.stops, snoozed: 0 } }),
+    "GET /api/v1/rounds": () => ({ json: { stops: world.stops, snoozed: 0, todos: 0 } }),
     ...Object.fromEntries([webhooks, database, freeText, friday, tag].map((d) => [`POST /api/v1/decisions/${d.id}/answer`, answered(d)])),
     "POST /api/v1/decisions/d4/snooze": () => {
       drop("decision:d4");
@@ -112,9 +112,9 @@ function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockA
     ...replies,
   });
   // Only /rounds shows the page, so leaving it unmounts the page as in the app.
-  world.client = renderApp(<RoundsPage undoMs={undoMs} />, {
-    route: "/rounds",
-    path: "/rounds",
+  world.client = renderApp(<RoundsPage undoMs={undoMs} todos={route !== "/rounds"} />, {
+    route,
+    path: route.split("?")[0],
     wrap: (page) => (
       <>
         {beside}
@@ -358,6 +358,40 @@ describe("rounds", () => {
     expect(screen.getByTestId("round-summary").textContent).toContain("2 sent");
   });
 
+  it("goes through todos an agent answered: reply with N, tick off with D, not needed with X", async () => {
+    const answered = (n: number, title: string): RoundStop => ({
+      id: `todo:t${n}`, kind: "todo_answered", project_handle: "0x995", project_name: "payments-api", title, detail: "The 64 GB one",
+      waiting_seconds: 600, url: "/p/0x995/todos", agent: "claude",
+      todos: [makeTodo({ id: `t${n}`, code: `T${n}`, title, owner: "human", replies: [
+        { id: "r1", by: "human", human: true, kind: "reply", text: "Which size do you mean?", created_at: "2026-11-19T09:05:00Z", message_id: "msg_1" },
+        { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one", created_at: "2026-11-19T09:10:00Z" },
+      ] })],
+    });
+    const ok = { json: makeTodo() };
+    const w = start([answered(7, "Order a larger machine"), answered(8, "Renew the domain"), answered(9, "Pick a colour")], 30, {
+      "PATCH /api/v1/todos/t7": ok, "PATCH /api/v1/todos/t8": ok, "PATCH /api/v1/todos/t9": ok,
+    });
+    const patched = (id: string) => w.calls.find((c) => c.method === "PATCH" && c.path === `/api/v1/todos/${id}`)?.body;
+    await waitFor(() => expect(stop().textContent).toContain("Order a larger machine"));
+    for (const words of ["T7", "answered you", "Which size do you mean?", "The 64 GB one"]) expect(stop().textContent).toContain(words);
+    expect(screen.getByTestId("round-add-note").textContent).toContain("Reply");
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "Order it{Enter}");
+    await waitFor(() => expect(patched("t7")).toEqual({ reply: "Order it" }));
+    expect(sent(w, "/api/v1/projects/0x995/notes")).toHaveLength(0);
+
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await w.user.keyboard("d");
+    await waitFor(() => expect(patched("t8")).toEqual({ done: true }));
+    await waitFor(() => expect(stop().textContent).toContain("Pick a colour"));
+    await w.user.click(screen.getByTestId("round-todo-not-needed"));
+    await waitFor(() => expect(patched("t9")).toEqual({ not_needed: true }));
+
+    expect((await screen.findByTestId("round-summary-noted")).textContent).toContain("You wrote: Order it");
+    expect(screen.getByTestId("round-summary-ticked").textContent).toContain("Renew the domain (T8)");
+    expect(screen.getByTestId("round-summary-dismissed").textContent).toContain("Not needed");
+  });
+
   it("takes a tick back with Z before it is sent", async () => {
     const look = makeTodo({ id: "t5", code: "T5", title: "Look through the site", owner: "human" });
     const w = start(
@@ -582,5 +616,154 @@ describe("rounds", () => {
     const summary = await screen.findByTestId("round-summary");
     const link = within(summary).getByRole("link", { name: "Keep Stripe v1 webhooks?" });
     expect(link.className.split(" ")).toEqual(expect.arrayContaining(["max-md:min-h-11", "max-md:inline-flex", "max-md:items-center"]));
+  });
+});
+
+describe("the round of open todos", () => {
+  const names: Record<string, string> = { "0x995": "payments-api", "0x7aa": "search", "0x0d2": "docs-site" };
+  const todo = (n: number, title: string, over: Parameters<typeof makeTodo>[0] = {}) =>
+    makeTodo({ id: `t${n}`, code: `T${n}`, title, owner: "human", notes: "", project_handle: "0x995", ...over });
+  const about = (...todos: ReturnType<typeof makeTodo>[]): RoundStop => ({
+    id: `open:${todos[0]!.id}`,
+    kind: "todo",
+    project_handle: todos[0]!.project_handle,
+    project_name: names[todos[0]!.project_handle]!,
+    title: todos[0]!.title,
+    waiting_seconds: 86400,
+    url: `/p/${todos[0]!.project_handle}/todos`,
+    agent: "claude",
+    todos,
+  });
+  /** Starts the round on a server that keeps the list, and says what each todo was sent. */
+  function round(stops: RoundStop[], route = "/rounds/todos", over: Parameters<typeof mockApi>[0] = {}) {
+    let left = [...stops];
+    const ids = stops.flatMap((s) => s.todos!.map((t) => t.id));
+    const w = start([], 30, {
+      "GET /api/v1/rounds/todos": () => ({ json: { stops: left, snoozed: 0, todos: left.length } }),
+      "GET /api/v1/overview": {
+        json: { projects: Object.entries(names).map(([handle, name]) => makeProject({ id: handle, handle, name })), decisions: [], waiting: [], untracked_sessions: [], last_seq: 1 },
+      },
+      ...Object.fromEntries(
+        ids.map((id) => [
+          `PATCH /api/v1/todos/${id}`,
+          () => {
+            left = left.filter((s) => s.todos![0]!.id !== id);
+            return { json: makeTodo({ id }) };
+          },
+        ]),
+      ),
+      ...over,
+    }, undefined, route);
+    return { ...w, patched: (id: string) => w.calls.filter((c) => c.method === "PATCH" && c.path === `/api/v1/todos/${id}`).map((c) => c.body) };
+  }
+
+  it("answers each with one key: go ahead, don't, done, later, not needed, or a reply", async () => {
+    const w = round([
+      about(todo(1, "Drop the v1 API?", { notes: "**Nobody** used it for 30 days.", item_path: "M2", item_title: "Clean up" })),
+      about(todo(2, "Delete the old logs?")),
+      about(todo(3, "Renew the domain")),
+      about(todo(4, "Choose a colour")),
+      about(todo(5, "Look at the old site")),
+      about(todo(6, "Give the size of the machine")),
+    ]);
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    expect(stop().getAttribute("data-kind")).toBe("todo");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Your todos");
+    for (const words of ["payments-api", "T1", "Nobody used it for 30 days.", "about Clean up", "M2", "Go ahead", "Don't"]) expect(stop().textContent).toContain(words);
+    await w.user.keyboard("1");
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ done: true, reply: "Go ahead." }]));
+    await waitFor(() => expect(stop().textContent).toContain("Delete the old logs?"));
+    await w.user.keyboard("2");
+    await waitFor(() => expect(w.patched("t2")).toEqual([{ done: true, reply: "Don't do it." }]));
+    await w.user.keyboard("d");
+    await waitFor(() => expect(w.patched("t3")).toEqual([{ done: true }]));
+    await w.user.keyboard("s");
+    await waitFor(() => expect(w.patched("t4")).toEqual([{ later_days: 7 }]));
+    await w.user.keyboard("x");
+    await waitFor(() => expect(w.patched("t5")).toEqual([{ not_needed: true }]));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "64 GB{Enter}");
+    await waitFor(() => expect(w.patched("t6")).toEqual([{ reply: "64 GB" }]));
+
+    expect((await screen.findByTestId("round-summary-answered")).textContent).toContain("You answered: Go ahead");
+    expect(screen.getByTestId("round-summary-answered").textContent).not.toContain("on its way");
+    expect(screen.getByTestId("round-summary-snoozed").textContent).toContain("Comes back in 1 week");
+    expect(screen.getByTestId("round-summary-dismissed").textContent).toContain("Look at the old site");
+    expect(screen.getByTestId("round-summary").textContent).toContain("4 sent, 1 not needed, 1 put off, 0 skipped");
+    expect(screen.getByTestId("round-summary-noted").textContent).toContain("You wrote: 64 GB");
+  });
+
+  it("sends words along with the button that is pressed", async () => {
+    const w = round([about(todo(1, "Drop the v1 API?")), about(todo(2, "Renew the domain"))]);
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    await w.user.click(screen.getByTestId("round-add-note"));
+    await w.user.type(await screen.findByTestId("round-note"), "But not before Friday");
+    await w.user.click(screen.getByTestId("round-todo-go"));
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ done: true, reply: "Go ahead. But not before Friday" }]));
+    await w.user.click(screen.getByTestId("round-add-note"));
+    await w.user.type(await screen.findByTestId("round-note"), "Until 2028");
+    await w.user.click(screen.getByTestId("round-todo-done"));
+    await waitFor(() => expect(w.patched("t2")).toEqual([{ done: true, reply: "Until 2028" }]));
+  });
+
+  it("answers what several projects ask for at once, but for a project that is taken out", async () => {
+    const w = round([
+      about(
+        todo(1, "Give the address for error reports"),
+        todo(2, "Provide the error reports address", { project_handle: "0x7aa", notes: "For the crawler." }),
+        todo(3, "Error reports address for the site", { project_handle: "0x0d2" }),
+      ),
+    ]);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    expect(stop().textContent).toMatch(/^3 projects/);
+    expect(document.body.textContent).not.toContain("Swipe right");
+    for (const words of ["payments-api", "search", "docs-site", "T2", "Provide the error reports address"]) expect(stop().textContent).toContain(words);
+    await w.user.click(within(stop()).getByTestId("round-for-T3"));
+    expect(within(stop()).getByTestId("round-for-T3").getAttribute("aria-checked")).toBe("false");
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "It is in the secret store{Enter}");
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ reply: "It is in the secret store" }]));
+    expect(w.patched("t2")).toEqual([{ reply: "It is in the secret store" }]);
+    expect(w.patched("t3")).toEqual([]);
+    expect((await screen.findByTestId("round-summary-noted")).textContent).toContain("for 2 projects");
+  });
+
+  it("takes an answer back with Z, and opens the todo again when it could not be sent", async () => {
+    const w = round([about(todo(1, "Drop the v1 API?")), about(todo(2, "Renew the domain"))], "/rounds/todos", {
+      "PATCH /api/v1/todos/t2": { status: 500, json: { error: { code: "internal", message: "the disk is full" } } },
+    });
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    await w.user.keyboard("1z");
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    expect(w.patched("t1")).toEqual([]);
+    await w.user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await w.user.keyboard("d");
+    await waitFor(() => expect(document.body.textContent).toContain("the disk is full"));
+    expect(screen.queryByTestId("round-summary-ticked")).toBeNull();
+  });
+
+  it("goes through one project only, and back to its todos", async () => {
+    const w = round([about(todo(1, "Drop the v1 API?"))], "/rounds/todos?project=0x995");
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    expect(w.calls.find((c) => c.path === "/api/v1/rounds/todos")!.search.get("project")).toBe("0x995");
+    await w.user.keyboard("{Escape}");
+    await waitFor(() => expect(where()).toBe("/p/0x995/todos"));
+  });
+
+  it("shows a bar instead of a hundred dots, and says when there is nothing to do", async () => {
+    round(Array.from({ length: 60 }, (_, i) => about(todo(i + 1, `Look at page ${i + 1}`))));
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("1 of 60"));
+    expect(screen.getByTestId("progress-bar").getAttribute("data-total")).toBe("60");
+    document.body.innerHTML = "";
+    round([]);
+    expect((await screen.findByTestId("round-empty")).textContent).toContain("No open todos");
+  });
+
+  it("is offered at the end of the rounds", async () => {
+    start([], 30, { "GET /api/v1/rounds": { json: { stops: [], snoozed: 0, todos: 12 } } });
+    const link = await screen.findByTestId("round-todos");
+    expect(link.textContent).toContain("12");
+    expect(link.getAttribute("href")).toBe("/rounds/todos");
   });
 });

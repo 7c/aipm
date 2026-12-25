@@ -43,8 +43,8 @@ const news: Catchup = {
 };
 
 const nothing: Catchup = { since: "2026-11-19T08:00:00Z", since_seq: 57, seq: 57, quiet: 4, projects: [] };
-const noStops: Rounds = { stops: [], snoozed: 0 };
-const threeStops = { stops: [{}, {}, {}], snoozed: 1 } as unknown as Rounds;
+const noStops: Rounds = { stops: [], snoozed: 0, todos: 0 };
+const threeStops = { stops: [{}, {}, {}], snoozed: 1, todos: 0 } as unknown as Rounds;
 
 function open(catchup: Catchup | undefined, rounds: Rounds | undefined) {
   const calls = mockApi({
@@ -85,6 +85,14 @@ describe("the catch-up card", () => {
     expect(start.textContent).toContain("3");
     expect(start.getAttribute("href")).toBe("/rounds");
     expect(screen.getByTestId("catchup").textContent).toContain("1 snoozed");
+  });
+
+  it("offers to go through the open todos, also when nothing else needs the human", async () => {
+    open(nothing, { ...noStops, todos: 261 });
+    const link = await screen.findByTestId("todo-rounds-start");
+    expect(link.textContent).toContain("261");
+    expect(link.getAttribute("href")).toBe("/rounds/todos");
+    expect(screen.queryByTestId("rounds-start")).toBeNull();
   });
 
   it("stays out of the way when nothing is new and nothing needs the human", async () => {

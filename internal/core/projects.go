@@ -652,6 +652,11 @@ func (s *Service) Overview(ctx context.Context) (gen.Overview, error) {
 	if out.Waiting, err = s.waitingStops(ctx, byID); err != nil {
 		return out, err
 	}
+	answered, err := s.answeredStops(ctx, byID, out.Waiting)
+	if err != nil {
+		return out, err
+	}
+	out.Waiting = append(out.Waiting, answered...)
 	cutoff := ts(s.now().Add(-24 * time.Hour))
 	untracked, err := s.sessionsWhere(ctx, s.db,
 		`project_id IS NULL AND state != 'ended' AND last_seen > ? ORDER BY last_seen DESC LIMIT 50`, cutoff)

@@ -20,6 +20,8 @@ export const keys = {
   browsers: ["browsers"] as const,
   catchup: ["catchup"] as const,
   rounds: ["rounds"] as const,
+  // Below "rounds", so whatever refreshes the rounds refreshes this too.
+  todoRounds: (project: string) => ["rounds", "todos", project] as const,
   sendoff: ["sendoff"] as const,
   saidBeforeAll: ["said-before"] as const,
   saidBefore: (handle: string) => ["said-before", handle] as const,
@@ -381,12 +383,24 @@ export function useMarkCaughtUp() {
 }
 
 /** Everything that needs the human, in the order to go through it. */
-export function useRounds() {
+export function useRounds(enabled = true) {
   return useQuery({
     queryKey: keys.rounds,
     queryFn: () => unwrap(api.GET("/api/v1/rounds")),
     refetchInterval: FALLBACK_POLL,
     retry: false,
+    enabled,
+  });
+}
+
+/** Every open todo for the human, of one project or of all, in the order to go through them. */
+export function useTodoRounds(project: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.todoRounds(project),
+    queryFn: () => unwrap(api.GET("/api/v1/rounds/todos", { params: { query: { project: project || undefined } } })),
+    refetchInterval: FALLBACK_POLL,
+    retry: false,
+    enabled,
   });
 }
 

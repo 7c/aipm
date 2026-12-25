@@ -20,14 +20,15 @@ export function CatchupCard() {
   if (!data) return null;
   const stops = rounds.data?.stops.length ?? 0;
   const snoozed = rounds.data?.snoozed ?? 0;
+  const todos = rounds.data?.todos ?? 0;
   const hasNews = data.projects.length > 0;
-  if (!hasNews && stops === 0) return null;
+  if (!hasNews && stops === 0 && todos === 0) return null;
 
   return (
     <section aria-label="Catch up" data-testid="catchup" data-news={data.projects.length}>
       <Panel className="space-y-2.5 px-3.5 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="min-w-0 flex-1 text-base leading-tight font-semibold">
+          <h2 className="min-w-0 flex-1 text-base leading-tight font-semibold max-sm:basis-full">
             {!hasNews ? (
               <>Nothing new since you last looked</>
             ) : data.since ? (
@@ -58,6 +59,17 @@ export function CatchupCard() {
             >
               Start rounds
               <span className="rounded-full bg-black/15 px-1.5 text-[11px] tabular-nums">{stops}</span>
+            </Link>
+          )}
+          {todos > 0 && (
+            <Link
+              to="/rounds/todos"
+              data-testid="todo-rounds-start"
+              className={buttonClass("default", true, "max-md:min-h-11 max-md:px-3.5")}
+              title="Go through every open todo of yours, in all projects, one at a time (T)"
+            >
+              Your todos
+              <span className="rounded-full bg-black/10 px-1.5 text-[11px] tabular-nums">{todos}</span>
             </Link>
           )}
         </div>

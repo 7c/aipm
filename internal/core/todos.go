@@ -145,8 +145,10 @@ func addMonths(t time.Time, n int) time.Time {
 
 // todoStateOf is the state a todo is in at now: a recurring todo that was done rests until
 // it is due again; a one-time todo that was done is done.
-func todoStateOf(recurring, done bool, due *time.Time, now time.Time) gen.TodoState {
+func todoStateOf(recurring, done, notNeeded bool, due *time.Time, now time.Time) gen.TodoState {
 	switch {
+	case done && notNeeded:
+		return gen.TodoStateDone // closed as not needed: finished for good, a recurring todo too
 	case recurring && done && due != nil && due.After(now):
 		return gen.TodoStateResting
 	case !recurring && done:
@@ -167,19 +169,21 @@ func RecurrenceWords(r *gen.TodoRecurrence) string {
 }
 
 const todoSelect = `SELECT t.id, t.project_id, p.handle, t.code, t.ref, t.title, t.notes, t.owner, t.recur_every, t.recur_unit,
-	t.due_at, t.done_at, t.done_by, t.done_count, t.metadata, i.path, i.title, t.created_by, t.created_at, t.updated_at, t.listed IS NOT NULL
+	t.due_at, t.done_at, t.done_by, t.done_count, t.metadata, i.path, i.title, t.created_by, t.created_at, t.updated_at, t.listed IS NOT NULL,
+	t.not_needed, t.later_until
 	FROM todos t JOIN projects p ON p.id = t.project_id LEFT JOIN items i ON i.id = t.item_id`
 
 func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 	var (
 		t                                    gen.Todo
 		ref, due, doneAt, doneBy, path, item sql.NullString
-		unit                                 sql.NullString
+		unit, later                          sql.NullString
 		every                                sql.NullInt64
 		meta, created, updated               string
+		notNeeded                            bool
 	)
 	if err := sc.Scan(&t.Id, &t.ProjectId, &t.ProjectHandle, &t.Code, &ref, &t.Title, &t.Notes, &t.Owner, &every, &unit,
-		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated, &t.Listed); err != nil {
+		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated, &t.Listed, &notNeeded, &later); err != nil {
 		return t, err
 	}
 	t.Ref, t.DueAt, t.DoneAt, t.DoneBy = strPtr(ref), parseTSPtr(due), parseTSPtr(doneAt), strPtr(doneBy)
@@ -190,7 +194,17 @@ func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 	if every.Valid && unit.Valid {
 		t.Recurrence = &gen.TodoRecurrence{Every: int(every.Int64), Unit: gen.TodoRecurrenceUnit(unit.String)}
 	}
-	t.State = todoStateOf(t.Recurrence != nil, t.DoneAt != nil, t.DueAt, now)
+	t.State = todoStateOf(t.Recurrence != nil, t.DoneAt != nil, notNeeded, t.DueAt, now)
+	if t.State != gen.TodoStateOpen {
+		r := gen.TodoResolutionDone
+		if notNeeded {
+			r = gen.TodoResolutionNotNeeded
+		}
+		t.Resolution = &r
+	} else if until := parseTSPtr(later); until != nil && until.After(now) {
+		t.LaterUntil = until
+	}
+	t.Replies = []gen.TodoReply{}
 	return t, nil
 }
 
@@ -210,6 +224,10 @@ func (s *Service) todosWhere(ctx context.Context, db q, where string, args ...an
 		out = append(out, t)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := s.withReplies(ctx, db, out); err != nil {
 		return nil, err
 	}
 	// To be done first (what is due soonest on top), then resting, then finished.
@@ -240,7 +258,12 @@ func (s *Service) todoByID(ctx context.Context, db q, id string) (gen.Todo, erro
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, errNotFound("todo %q not found", id)
 	}
-	return t, err
+	if err != nil {
+		return t, err
+	}
+	one := []gen.Todo{t}
+	err = s.withReplies(ctx, db, one)
+	return one[0], err
 }
 
 // ListTodos lists a project's todos, optionally only for one owner or in one state.
@@ -455,9 +478,26 @@ func mayChange(td gen.Todo, who Caller, change todoChange) error {
 	return nil
 }
 
-// setTodoDone ticks a todo off or reopens it and reports whether anything changed.
-func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done bool, who Caller) (bool, error) {
+// setTodoDone ticks a todo off, closes it as not needed (notNeeded) or reopens it, and reports
+// whether anything changed.
+func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, notNeeded bool, who Caller) (bool, error) {
 	now := s.now()
+	closed := deref(td.Resolution, "") == gen.TodoResolutionNotNeeded
+	if done && notNeeded {
+		switch {
+		case closed:
+			return false, nil
+		case td.State == gen.TodoStateDone:
+			return false, errConflict("todo %s was ticked off already: reopen it first to close it as not needed", td.Code)
+		case td.State == gen.TodoStateResting:
+			// Done for now: it stops coming back. Whoever closed it is who may reopen it.
+			_, err := t.ExecContext(ctx, `UPDATE todos SET not_needed = 1, done_by = ?, later_until = NULL, updated_at = ? WHERE id = ?`, who.Name(), ts(now), td.Id)
+			return true, err
+		}
+		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, not_needed = 1, later_until = NULL, updated_at = ? WHERE id = ?`,
+			ts(now), who.Name(), ts(now), td.Id)
+		return true, err
+	}
 	if done {
 		if td.State != gen.TodoStateOpen {
 			return false, nil
@@ -469,7 +509,7 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done boo
 		if td.Recurrence != nil {
 			due = ts(nextDue(now, td.Recurrence.Every, string(td.Recurrence.Unit)))
 		}
-		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, due_at = ?, updated_at = ? WHERE id = ?`,
+		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, due_at = ?, later_until = NULL, updated_at = ? WHERE id = ?`,
 			ts(now), who.Name(), due, ts(now), td.Id)
 		return true, err
 	}
@@ -477,11 +517,11 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done boo
 		return false, nil
 	}
 	if td.Recurrence != nil {
-		// Resting: due again now. That it was done before stays on record.
-		_, err := t.ExecContext(ctx, `UPDATE todos SET due_at = ?, updated_at = ? WHERE id = ?`, ts(now), ts(now), td.Id)
+		// Resting or closed: due again now. That it was done before stays on record.
+		_, err := t.ExecContext(ctx, `UPDATE todos SET due_at = ?, not_needed = 0, later_until = NULL, updated_at = ? WHERE id = ?`, ts(now), ts(now), td.Id)
 		return true, err
 	}
-	_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = NULL, done_by = NULL, updated_at = ? WHERE id = ?`, ts(now), td.Id)
+	_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = NULL, done_by = NULL, not_needed = 0, later_until = NULL, updated_at = ? WHERE id = ?`, ts(now), td.Id)
 	return true, err
 }
 
@@ -533,7 +573,8 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	}
 	// What the todo is after the change, to tell whether the change ticks it off or reopens it.
 	now := s.now()
-	before := todoStateOf(td.Recurrence != nil, td.DoneAt != nil, td.DueAt, now)
+	notNeeded := deref(td.Resolution, "") == gen.TodoResolutionNotNeeded
+	before := todoStateOf(td.Recurrence != nil, td.DoneAt != nil, notNeeded, td.DueAt, now)
 	recurring, done, due, dueChanged := td.Recurrence != nil, td.DoneAt != nil, td.DueAt, false
 	switch {
 	case deref(in.ClearRecurrence, false):
@@ -581,7 +622,7 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	if err := mayChange(td, who, changeContent); err != nil {
 		return false, err
 	}
-	if after := todoStateOf(recurring, done, due, now); after != before {
+	if after := todoStateOf(recurring, done, notNeeded, due, now); after != before {
 		if err := mayChange(td, who, stateChange(after)); err != nil {
 			return false, Forbidden(err.Error() + ", also not by changing when it is due or how often it comes back")
 		}
@@ -597,10 +638,19 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	return true, err
 }
 
-// UpdateTodo changes a todo, ticks it off or reopens it.
+// UpdateTodo changes a todo, ticks it off, closes it as not needed, reopens it, and adds the
+// caller's words about it to its exchange.
 func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, who Caller) (gen.Todo, error) {
+	closing := deref(in.NotNeeded, false)
+	if closing && in.Done != nil && !*in.Done {
+		return gen.Todo{}, errBad("a todo cannot be closed as not needed and reopened at once")
+	}
+	words, err := replyWords(in.Reply)
+	if err != nil {
+		return gen.Todo{}, err
+	}
 	var out gen.Todo
-	err := s.write(ctx, func(t *txn) error {
+	err = s.write(ctx, func(t *txn) error {
 		td, err := s.todoByID(ctx, t, id)
 		if err != nil {
 			return err
@@ -621,15 +671,17 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 				return err
 			}
 		}
-		if in.Done != nil {
+		kind := gen.TodoReplyKindReply
+		if in.Done != nil || closing {
+			done := closing || *in.Done
 			change := changeTick
-			if !*in.Done {
+			if !done {
 				change = changeReopen
 			}
 			if err := mayChange(td, who, change); err != nil {
 				return err
 			}
-			ticked, err := s.setTodoDone(ctx, t, td, *in.Done, who)
+			ticked, err := s.setTodoDone(ctx, t, td, done, closing, who)
 			if err != nil {
 				return err
 			}
@@ -638,19 +690,34 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 					return err
 				}
 				typ, what := "todo.done", "done"
-				if !*in.Done {
+				switch {
+				case !done:
 					typ, what = "todo.reopened", "reopened"
-				} else if td.Recurrence != nil {
-					what = "done; it comes back " + RecurrenceWords(td.Recurrence)
+				case closing:
+					what, kind = "closed as not needed any more", gen.TodoReplyKindNotNeeded
+				case td.Recurrence != nil:
+					what, kind = "done; it comes back "+RecurrenceWords(td.Recurrence), gen.TodoReplyKindDone
+				default:
+					kind = gen.TodoReplyKindDone
 				}
 				if err := s.emitTodo(ctx, t, proj, typ, td, who, what); err != nil {
 					return err
 				}
-				if *in.Done && who.Human {
+				if kind == gen.TodoReplyKindDone && words == "" && who.Human {
 					if err := s.tellWhatWasTicked(ctx, t, proj, td); err != nil {
 						return err
 					}
 				}
+			}
+		}
+		if in.LaterDays != nil {
+			if err := s.putOff(ctx, t, proj, td, *in.LaterDays, who); err != nil {
+				return err
+			}
+		}
+		if words != "" || kind == gen.TodoReplyKindNotNeeded {
+			if err := s.answerTodo(ctx, t, proj, td, kind, words, who); err != nil {
+				return err
 			}
 		}
 		out, err = s.todoByID(ctx, t, id)
@@ -797,8 +864,8 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		if err := s.emitTodo(ctx, t, proj, "todo.created", td, who, "added"); err != nil {
 			return err
 		}
-		if deref(e.Done, false) {
-			if err := s.syncDone(ctx, t, proj, &td, true, who); err != nil {
+		if deref(e.Done, false) || deref(e.NotNeeded, false) {
+			if err := s.syncDone(ctx, t, proj, &td, true, deref(e.NotNeeded, false), who); err != nil {
 				return err
 			}
 		}
@@ -841,6 +908,14 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 			}
 		}
 	}
+	// Crossed out as not needed in the list, and not before: closed, a recurring todo too. A
+	// todo that was ticked off stays done, and an entry without it changes nothing.
+	if deref(e.NotNeeded, false) && (before == nil || !deref(before.NotNeeded, false)) {
+		if td.State == gen.TodoStateDone || mayChange(td, who, changeTick) != nil {
+			return nil
+		}
+		return s.syncDone(ctx, t, proj, &td, true, true, who)
+	}
 	// A list cannot tell one round of a recurring todo from the next: ticking off a round is
 	// todo_update's job, never a repeated mirror's.
 	if e.Done == nil || td.Recurrence != nil {
@@ -859,19 +934,23 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 	if *e.Done == saidBefore {
 		return nil // the list says what it said before: the board may know better
 	}
-	return s.syncDone(ctx, t, proj, &td, *e.Done, who)
+	return s.syncDone(ctx, t, proj, &td, *e.Done, false, who)
 }
 
-// syncDone ticks a todo off or reopens it because the mirrored list says so.
-func (s *Service) syncDone(ctx context.Context, t *txn, proj *projectRow, td *gen.Todo, done bool, who Caller) error {
-	ticked, err := s.setTodoDone(ctx, t, *td, done, who)
+// syncDone ticks a todo off, closes it as not needed or reopens it because the mirrored list
+// says so.
+func (s *Service) syncDone(ctx context.Context, t *txn, proj *projectRow, td *gen.Todo, done, notNeeded bool, who Caller) error {
+	ticked, err := s.setTodoDone(ctx, t, *td, done, notNeeded, who)
 	if err != nil || !ticked {
 		return err
 	}
 	if *td, err = s.todoByID(ctx, t, td.Id); err != nil {
 		return err
 	}
-	if done {
+	switch {
+	case done && notNeeded:
+		return s.emitTodo(ctx, t, proj, "todo.done", *td, who, "closed as not needed any more")
+	case done:
 		return s.emitTodo(ctx, t, proj, "todo.done", *td, who, "done")
 	}
 	return s.emitTodo(ctx, t, proj, "todo.reopened", *td, who, "reopened")

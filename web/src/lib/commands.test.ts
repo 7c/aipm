@@ -20,6 +20,7 @@ describe("what the palette offers", () => {
       "page:Agent tokens for other machines",
       "page:Docs: API reference",
       "page:Rounds: what needs you, one at a time",
+      "page:Your open todos in all projects, one at a time",
       "page:Heading out? Send-off: what each agent does while you are away",
       "action:Switch to light mode",
       "action:Switch to dark mode",

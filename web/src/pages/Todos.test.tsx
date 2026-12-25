@@ -241,6 +241,79 @@ describe("the todos tab", () => {
     expect(row("T5").textContent).not.toContain("done by");
   });
 
+  it("replies about a todo, and ticks it off or closes it as not needed with words", async () => {
+    const { user, calls } = open({ "PATCH /api/v1/todos/t1": { json: todos[0] } });
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T1")).getByTestId("todo-reply"));
+    const box = within(row("T1")).getByTestId("todo-answer-text");
+    expect(within(row("T1")).getByTestId("todo-answer-send")).toHaveProperty("disabled", true);
+    await user.type(box, "Which key, the staging one?");
+    await user.click(within(row("T1")).getByTestId("todo-answer-send"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t1", body: { reply: "Which key, the staging one?" } }));
+    await waitFor(() => expect(within(row("T1")).queryByTestId("todo-answer-text")).toBeNull());
+
+    await user.click(within(row("T1")).getByTestId("todo-reply"));
+    await user.type(within(row("T1")).getByTestId("todo-answer-text"), "Rotated it this morning");
+    await user.click(within(row("T1")).getByTestId("todo-answer-done"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ body: { reply: "Rotated it this morning", done: true } }));
+
+    await user.click(within(row("T1")).getByTestId("todo-not-needed"));
+    await user.click(within(row("T1")).getByTestId("todo-answer-close"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ body: { not_needed: true } }));
+    expect(sent(calls, "PATCH")?.body).not.toHaveProperty("reply");
+
+    await user.click(within(row("T1")).getByTestId("todo-not-needed"));
+    await user.type(within(row("T1")).getByTestId("todo-answer-text"), "We dropped that key");
+    await user.click(within(row("T1")).getByTestId("todo-answer-close"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ body: { not_needed: true, reply: "We dropped that key" } }));
+  });
+
+  it("shows the exchange as speech bubbles, and says when the agent has answered", async () => {
+    const asked = makeTodo({
+      id: "t7", code: "T7", title: "Order a larger machine", owner: "human",
+      replies: [
+        { id: "r1", by: "human", human: true, kind: "reply", text: "Which size do you mean?", created_at: "2026-11-19T09:05:00Z", message_id: "msg_1" },
+        { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one <b>now</b>", created_at: "2026-11-19T09:10:00Z" },
+      ],
+    });
+    const closed = makeTodo({
+      id: "t8", code: "T8", title: "Renew the old domain", owner: "human", state: "done", resolution: "not_needed",
+      done_at: "2026-11-19T09:00:00Z", done_by: "human", done_count: 0,
+      replies: [{ id: "r3", by: "human", human: true, kind: "not_needed", text: "", created_at: "2026-11-19T09:00:00Z" }],
+    });
+    const { user } = open({}, makeDetail({ project, todos: [...todos, asked, closed] }));
+    await screen.findByTestId("todos-page");
+    const bubbles = within(row("T7")).getAllByTestId("todo-reply-bubble");
+    expect(bubbles.map((b) => b.getAttribute("data-human"))).toEqual(["true", "false"]);
+    expect(bubbles[0]!.textContent).toContain("You");
+    expect(bubbles[0]!.textContent).toContain("Which size do you mean?");
+    expect(bubbles[1]!.textContent).toContain("Claude");
+    // An agent's words are shown as text, never as markup.
+    expect(bubbles[1]!.textContent).toContain("The 64 GB one <b>now</b>");
+    expect(bubbles[1]!.querySelector("b")).toBeNull();
+    expect(within(row("T7")).getByTestId("todo-answered").textContent).toContain("Claude answered");
+    expect(within(row("T1")).queryByTestId("todo-answered")).toBeNull();
+
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(within(row("T8")).getByTestId("todo-resolution").textContent).toContain("Not needed");
+    expect(within(row("T8")).getByTestId("todo-reply-bubble").textContent).toContain("closed it as not needed");
+    expect(within(row("T8")).queryByTestId("todo-not-needed")).toBeNull();
+  });
+
+  it("goes through the human's todos one at a time, and says which were put off", async () => {
+    const later = new Date(Date.now() + 5 * 86400_000 + 60_000).toISOString();
+    open({}, {
+      ...detail,
+      todos: [
+        makeTodo({ id: "t1", code: "T1", title: "Renew the domain", owner: "human", later_until: later }),
+        makeTodo({ id: "t2", code: "T2", title: "Choose a colour", owner: "human" }),
+      ],
+    });
+    expect((await screen.findByTestId("todos-go-through")).getAttribute("href")).toBe("/rounds/todos?project=0x995");
+    expect(within(screen.getByTestId("todo-T1")).getByTestId("todo-later").textContent).toContain("back in 5d");
+    expect(within(screen.getByTestId("todo-T2")).queryByTestId("todo-later")).toBeNull();
+  });
+
   it("explains itself when the list is empty", async () => {
     open({}, makeDetail({ project: makeProject({ todos_open: 0 }), todos: [] }));
     expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");

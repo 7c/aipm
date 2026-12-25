@@ -26,7 +26,9 @@ import (
 const todoUsage = `aipm todo [--for OWNER] [--all] [--json]                 what is to be done, grouped by who it is for
 aipm todo add "title" [--for human|ai|system|NAME] [--every daily|weekly|monthly|3d|2w|6m]
               [--due YYYY-MM-DD] [--note TEXT] [--meta key=value]... [--item PATH] [--ref KEY]
-aipm todo done <code>...        tick off (a recurring todo rests and comes back)
+aipm todo done <code>... [-m WORDS] [--not-needed]   tick off (a recurring todo rests and comes back),
+                                or close as not needed any more; -m says why or what was done
+aipm todo reply <code> WORDS    answer the human on the todo: your words are shown to them
 aipm todo reopen <code>...      open again
 aipm todo edit <code> [--title T] [--for OWNER] [--every RHYTHM | --once] [--due DATE | --no-due] [--note TEXT] [--meta key=value]...
 aipm todo rm <code>...          remove
@@ -171,10 +173,57 @@ func todoLine(st style, t gen.Todo) string {
 	for _, k := range keys {
 		add(k + "=" + t.Metadata[k])
 	}
+	if notNeeded(t) {
+		add("not needed")
+	}
+	if t.LaterUntil != nil {
+		add("the human put it off, back " + until(*t.LaterUntil))
+	}
 	if len(extra) > 0 {
 		line += "  " + strings.Join(extra, st.dim(" · "))
 	}
-	return line
+	return line + exchangeLines(st, t)
+}
+
+func notNeeded(t gen.Todo) bool {
+	return t.Resolution != nil && *t.Resolution == gen.TodoResolutionNotNeeded
+}
+
+// exchangeLines shows the last words between the human and agents about a todo, below it.
+func exchangeLines(st style, t gen.Todo) string {
+	const shown = 3
+	replies := t.Replies
+	var b strings.Builder
+	if len(replies) > shown {
+		fmt.Fprintf(&b, "\n      %s", st.dim(fmt.Sprintf("… %d earlier", len(replies)-shown)))
+		replies = replies[len(replies)-shown:]
+	}
+	for _, r := range replies {
+		who := "agent"
+		if r.Human {
+			who = "human"
+		}
+		words := strings.Join(strings.Fields(r.Text), " ")
+		switch {
+		case r.Kind == gen.TodoReplyKindNotNeeded && words == "":
+			words = "closed it as not needed"
+		case r.Kind == gen.TodoReplyKindNotNeeded:
+			words = "not needed: " + words
+		case r.Kind == gen.TodoReplyKindDone:
+			words = "done: " + words
+		}
+		fmt.Fprintf(&b, "\n      %s %s", st.dim("↳ "+who+", "+ago(r.CreatedAt)+":"), clipWords(words, 160))
+	}
+	return b.String()
+}
+
+// clipWords shortens text to n characters at most, ending in "…".
+func clipWords(text string, n int) string {
+	r := []rune(text)
+	if len(r) <= n {
+		return text
+	}
+	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
 // printTodos writes the list in sections: per owner what is to be done, then what rests,
@@ -268,7 +317,7 @@ func (a *app) todoFilePath(ctx context.Context, p *gen.Project, file string) (st
 }
 
 func (a *app) cmdTodo(args []string) error {
-	flags, pos := parse(args, "for", "every", "due", "note", "meta", "item", "ref", "title", "f", "file", "project")
+	flags, pos := parse(args, "for", "every", "due", "note", "meta", "item", "ref", "title", "f", "file", "project", "m", "message")
 	ctx := context.Background()
 	st := a.look()
 	verb := ""
@@ -357,13 +406,24 @@ func (a *app) cmdTodo(args []string) error {
 			}
 			switch verb {
 			case "done", "reopen":
+				patch := gen.TodoPatch{Done: ptr(verb == "done")}
+				if verb == "done" {
+					if words := strings.TrimSpace(first(flags, "m") + first(flags, "message")); words != "" {
+						patch.Reply = &words
+					}
+					if first(flags, "not-needed") != "" {
+						patch.Done, patch.NotNeeded = nil, ptr(true)
+					}
+				}
 				var out gen.Todo
-				if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, gen.TodoPatch{Done: ptr(verb == "done")}, &out); err != nil {
+				if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, patch, &out); err != nil {
 					return err
 				}
 				switch {
 				case verb == "reopen":
 					a.done("Todo %s is open again.\n", todoWords(st, out))
+				case notNeeded(out):
+					a.done("Todo %s is closed as not needed any more.\n", todoWords(st, out))
 				case out.State == gen.TodoStateResting && out.DueAt != nil:
 					a.done("Todo %s is done for now; it comes back %s (%s).\n", todoWords(st, out), until(*out.DueAt), core.RecurrenceWords(out.Recurrence))
 				default:
@@ -376,6 +436,22 @@ func (a *app) cmdTodo(args []string) error {
 				a.done("Todo %s removed.\n", todoWords(st, t))
 			}
 		}
+		return nil
+
+	case "reply":
+		if len(pos) < 2 {
+			return usageError("aipm todo reply <code> WORDS    answer the human on the todo: your words are shown to them")
+		}
+		t, err := a.todoByCode(ctx, p.Handle, pos[0])
+		if err != nil {
+			return err
+		}
+		words := strings.Join(pos[1:], " ")
+		var out gen.Todo
+		if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, gen.TodoPatch{Reply: &words}, &out); err != nil {
+			return err
+		}
+		a.done("Your reply about todo %s is on the board, shown to the human.\n", todoWords(st, out))
 		return nil
 
 	case "edit":

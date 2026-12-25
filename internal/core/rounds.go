@@ -29,7 +29,7 @@ const (
 var newsTypes = map[string]bool{
 	"project.created": true, "project.moved": true, "project.renamed": true, "plan.created": true, "plan.updated": true, "plan.document": true, "items.synced": true,
 	"item.status": true, "item.updated": true, "decision.asked": true, "decision.withdrawn": true,
-	"todo.created": true, "todo.done": true,
+	"todo.created": true, "todo.done": true, "todo.replied": true,
 }
 
 func (s *Service) caughtUp(ctx context.Context, db q) (int64, *time.Time, error) {
@@ -379,8 +379,9 @@ func secondsSince(now, then time.Time) int64 {
 }
 
 // GetRounds lists everything that needs the human, in the order to go through it:
-// questions that block an agent (oldest first), questions that do not, agents waiting in
-// a terminal, agents that stopped with an unfinished plan, and work marked for review.
+// questions that block an agent (oldest first), questions that do not, work that waits
+// without a question, todos on which an agent answered, agents waiting in a terminal,
+// agents that stopped with an unfinished plan, and work marked for review.
 func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 	out := gen.Rounds{Stops: []gen.RoundStop{}}
 	projects, err := s.ListProjects(ctx, false)
@@ -429,6 +430,17 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 	for _, st := range waiting {
 		waits[st.ProjectHandle] = true
 	}
+	answered, err := s.answeredStops(ctx, byID, waiting)
+	if err != nil {
+		return out, err
+	}
+	out.Stops = append(out.Stops, answered...)
+
+	todos, _, err := s.todosToGoThrough(ctx, "")
+	if err != nil {
+		return out, err
+	}
+	out.Todos = len(todos)
 
 	var terminal, idle []gen.RoundStop
 	for i := range projects {

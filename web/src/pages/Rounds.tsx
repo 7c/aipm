@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, unwrap, type Decision, type RoundStop, type Todo } from "../api/client";
-import { keys, useDecisionsById, useRounds } from "../api/queries";
+import { keys, useDecisionsById, useOverview, useRounds, useTodoRounds } from "../api/queries";
 import { AgentFace, Doodle } from "../components/Bot";
 import { Markdown } from "../components/Markdown";
+import { Exchange } from "../components/TodoAnswer";
 import { TodoTicks } from "../components/WaitsOnYou";
 import { toast } from "../components/kit";
-import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, Ref, Titled } from "../components/ui";
+import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { DISMISS } from "../lib/dismiss";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
-import { keyAction, recommendedOption, swipeAction, type RoundAction } from "../lib/rounds";
+import { keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
 import { agentLabel, mechanismLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
-import { fmtDuration } from "../lib/time";
+import { fmtDuration, useNow } from "../lib/time";
+import { dueWords, recurrenceWords } from "../lib/todos";
 
 type Result = "answered" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipped";
 
@@ -37,10 +39,28 @@ interface Draft {
 const KIND_WORDS: Record<RoundStop["kind"], string> = {
   question: "question",
   waiting: "waiting on you",
+  todo_answered: "answered you",
   terminal: "waiting in the terminal",
   idle: "stopped",
   review: "for review",
+  todo: "todo for you",
 };
+
+/** Beyond this many stops a row of dots says less than a bar. */
+const MAX_DOTS = 30;
+
+const TODO_LABEL: Record<TodoAnswer, string> = {
+  go: "Go ahead",
+  dont: "Don't",
+  done: "Done",
+  not_needed: "Not needed any more",
+  later: `for ${LATER_DAYS === 7 ? "1 week" : `${LATER_DAYS} days`}`,
+};
+function doneLabel(stop: RoundStop): string {
+  const about = todosOf(stop);
+  return about.length === 1 ? `${stop.title} (${about[0]!.code})` : stop.title;
+}
+const TODO_RESULT: Record<TodoAnswer, Result> = { go: "answered", dont: "answered", done: "ticked", not_needed: "dismissed", later: "snoozed" };
 
 function Key({ children }: { children: string }) {
   return (
@@ -69,11 +89,19 @@ function deliveryWords(decision: Decision | undefined): string {
  * during which Z takes it back, because what is sent goes straight into an agent's session.
  * Going on to the next answer, finishing or leaving (also hiding or closing the tab) sends it
  * at once.
+ *
+ * With `todos` it goes through every open todo of the human instead, in all projects or in the
+ * one of `?project=`: the same page, keys and way to take an answer back.
  */
-export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
+export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs?: number; todos?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const rounds = useRounds();
+  const [params] = useSearchParams();
+  const only = overTodos ? (params.get("project") ?? "") : "";
+  const back = only ? `/p/${only}/todos` : "/";
+  const needsYou = useRounds(!overTodos);
+  const openTodos = useTodoRounds(only, overTodos);
+  const rounds = overTodos ? openTodos : needsYou;
   const live = rounds.data?.stops;
 
   // The order is fixed when the round starts; what turns up later joins the end.
@@ -99,6 +127,8 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
   const [kept, setKept] = useState<Draft | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [drag, setDrag] = useState(0);
+  // Todos of a request made by several projects that the human takes out of their answer.
+  const [without, setWithout] = useState<ReadonlySet<string>>(new Set());
 
   const handled = useMemo(() => new Set(outcomes.filter((o) => o.result !== "skipped").map((o) => o.id)), [outcomes]);
   const isOpen = useCallback((id: string) => !handled.has(id) && liveIds.has(id), [handled, liveIds]);
@@ -202,6 +232,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
     setIndex(at + 1);
     setFailure(null);
     setDrag(0);
+    setWithout(new Set());
     forgetDrafts();
   }, [at, forgetDrafts]);
 
@@ -226,6 +257,28 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
     [advance, record, sendLater],
   );
 
+  // A todo is answered with a change to it, with or without words; a request of several projects
+  // with the same change to each of theirs.
+  const changeTodos = useCallback(
+    (s: RoundStop, result: Result, label: string, change: ReturnType<typeof todoAnswer>) => {
+      const chosen = todosOf(s).filter((t) => !without.has(t.id));
+      if (chosen.length === 0) return;
+      record(s, result, chosen.length > 1 ? `${label} · for ${chosen.length} projects` : label);
+      sendLater(s.id, `${label} (${s.title})`, async () => {
+        const sent = await Promise.allSettled(
+          chosen.map((t) => unwrap(api.PATCH("/api/v1/todos/{todo}", { params: { path: { todo: t.id } }, body: change, keepalive: true }))),
+        );
+        const failed = sent.find((r) => r.status === "rejected");
+        if (failed) {
+          refresh();
+          throw failed.reason;
+        }
+      });
+      advance();
+    },
+    [advance, record, refresh, sendLater, without],
+  );
+
   const act = useCallback(
     (action: RoundAction) => {
       if (action.type === "undo") {
@@ -242,7 +295,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
       }
       if (action.type === "leave") {
         flush();
-        if (outcomes.length === 0 || finished) navigate("/");
+        if (outcomes.length === 0 || finished) navigate(back);
         else setLeaving(true);
         return;
       }
@@ -284,6 +337,12 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           advance();
           break;
         }
+        case "todo": {
+          const words = noteText.trim();
+          const label = [action.how === "done" ? doneLabel(stop) : TODO_LABEL[action.how], words].filter(Boolean).join(" — ");
+          changeTodos(stop, TODO_RESULT[action.how], label, todoAnswer(action.how, words));
+          break;
+        }
         case "skip":
           if (!outcomes.some((o) => o.id === stop.id)) record(stop, "skipped", "");
           advance();
@@ -299,7 +358,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           break;
       }
     },
-    [advance, answer, at, attached, finished, flush, forgetDrafts, isOpen, navigate, order, outcomes, record, refresh, sendLater, stop],
+    [advance, answer, at, attached, back, changeTodos, finished, flush, forgetDrafts, isOpen, navigate, noteText, order, outcomes, record, refresh, sendLater, stop],
   );
 
   const submitNote = useCallback(() => {
@@ -316,6 +375,10 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
       answer(stop, undefined, text);
       return;
     }
+    if (todosOf(stop).length > 0) {
+      changeTodos(stop, "noted", text, { reply: text });
+      return;
+    }
     record(stop, "noted", text);
     sendLater(stop.id, text, () =>
       unwrap(
@@ -327,7 +390,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
       ),
     );
     advance();
-  }, [advance, answer, closeNote, noteText, record, sendLater, stop]);
+  }, [advance, answer, changeTodos, closeNote, noteText, record, sendLater, stop]);
 
   // A todo the item waits on, ticked off: like an answer, it goes out a moment later and Z takes it back.
   const tick = useCallback(
@@ -354,7 +417,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
       if (finished) {
         if (e.key === "Enter" || e.key === "Escape") {
           e.preventDefault();
-          navigate("/");
+          navigate(back);
         }
         return;
       }
@@ -365,7 +428,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [act, finished, navigate, stop]);
+  }, [act, back, finished, navigate, stop]);
 
   /* ---- swipes (touch only; every swipe also has a button) ---- */
 
@@ -391,6 +454,9 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
     [outcomes],
   );
   const decisions = useDecisionsById(finished ? answeredIds : []);
+  const now = useNow();
+  const overview = useOverview();
+  const projectOf = (handle: string) => overview.data?.projects.find((p) => p.handle === handle);
 
   /* ---- screens ---- */
 
@@ -412,16 +478,30 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
     </div>
   );
 
+  const todosLeft = overTodos ? 0 : (rounds.data?.todos ?? 0);
+  const goThroughTodos = todosLeft > 0 && (
+    <Link to="/rounds/todos" data-testid="round-todos" className={buttonClass("default", false, "max-md:min-h-11")}>
+      Go through your {todosLeft} open {todosLeft === 1 ? "todo" : "todos"}
+    </Link>
+  );
+
   if (finished && outcomes.length === 0) {
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-testid="round-empty">
         <Panel className="flex flex-col items-center gap-3 px-4 py-8 text-center">
           <Doodle kind="clear" className="h-24 w-auto" />
           <h1 className="text-xl font-semibold">All clear</h1>
-          <p className="text-sm text-muted">Nothing needs you right now. Questions from your agents will show up here.</p>
-          <Link to="/" className={buttonClass("primary", false, "max-md:min-h-11")}>
-            Back to home
-          </Link>
+          <p className="text-sm text-muted">
+            {overTodos
+              ? `No open todos for you${only ? " in this project" : ""}${(rounds.data?.snoozed ?? 0) > 0 ? ` but ${rounds.data?.snoozed} put off for later` : ""}.`
+              : "Nothing needs you right now. Questions from your agents will show up here."}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to={back} className={buttonClass("primary", false, "max-md:min-h-11")}>
+              {only ? "Back to the project" : "Back to home"}
+            </Link>
+            {goThroughTodos}
+          </div>
         </Panel>
       </div>
     );
@@ -463,26 +543,26 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           <div className="flex items-center gap-3">
             <Doodle kind="clear" className="!mx-0 h-16 w-auto shrink-0" />
             <div>
-              <h1 className="text-xl leading-tight font-semibold">Rounds done</h1>
+              <h1 className="text-xl leading-tight font-semibold">{overTodos ? "Round done" : "Rounds done"}</h1>
               <p className="text-sm text-muted">
                 {by("answered").length + by("noted").length + by("ticked").length} sent,{" "}
-                {by("dismissed").length > 0 && `${by("dismissed").length} dismissed, `}
-                {by("snoozed").length} snoozed, {by("skipped").length} skipped.
+                {by("dismissed").length > 0 && `${by("dismissed").length} ${overTodos ? "not needed" : "dismissed"}, `}
+                {by("snoozed").length} {overTodos ? "put off" : "snoozed"}, {by("skipped").length} skipped.
               </p>
             </div>
           </div>
           {failure && <ErrorNote>{failure}</ErrorNote>}
           {group("Answered", by("answered"), "round-summary-answered", (o) => {
             const d = o.stop.decision ? decisions.get(o.stop.decision.id) : undefined;
-            return `You answered: ${o.label} · ${deliveryWords(d)}`;
+            return o.stop.decision ? `You answered: ${o.label} · ${deliveryWords(d)}` : `You answered: ${o.label}`;
           })}
           {group("Notes sent", by("noted"), "round-summary-noted", (o) => `You wrote: ${o.label}`)}
           {group("Ticked off", by("ticked"), "round-summary-ticked", (o) => `You ticked off: ${o.label}`)}
-          {group("Closed without an answer here", by("dismissed"), "round-summary-dismissed", (o) => o.label)}
-          {group("Snoozed", by("snoozed"), "round-summary-snoozed", (o) => `Comes back ${o.label.replace("for", "in")}`)}
+          {group(overTodos ? "Not needed" : "Closed without an answer here", by("dismissed"), "round-summary-dismissed", (o) => o.label)}
+          {group(overTodos ? "Put off" : "Snoozed", by("snoozed"), "round-summary-snoozed", (o) => `Comes back ${o.label.replace("for", "in")}`)}
           {group("Skipped, still waiting", by("skipped"), "round-summary-skipped", () => "")}
           <div className="flex flex-wrap gap-2">
-            <Link to="/" data-testid="round-done" className={buttonClass("primary", false, "max-md:min-h-11")}>
+            <Link to={back} data-testid="round-done" className={buttonClass("primary", false, "max-md:min-h-11")}>
               Done <Key>Enter</Key>
             </Link>
             {remaining > 0 && (
@@ -497,6 +577,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
                 Go through the {remaining} still waiting
               </Button>
             )}
+            {goThroughTodos}
           </div>
         </Panel>
       </div>
@@ -511,32 +592,44 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
   const canNote = !d || d.allow_text;
   // A module or phase that waits on the human without a question: they answer it with a reply.
   const waits = stop.kind === "waiting";
+  // An open todo of theirs, or the same request of several projects.
+  const todos = todosOf(stop);
+  const todo = todos[0];
+  const shared = todos.length > 1;
+  const chosen = todos.filter((t) => !without.has(t.id)).length;
+  const due = todo ? dueWords(todo, now) : null;
   const notePlaceholder = d
     ? d.options.length > 0
       ? "A note to go with your answer; Enter, then choose an option"
       : "Your answer; Enter sends it"
-    : waits
+    : todo
+      ? "A question back, or what they need to know; Enter sends it, or a button sends it along"
+      : waits
       ? `Reply about this: what you decided, did or need; Enter sends it to ${who}`
       : `Tell ${who} what to do next; Enter sends it`;
 
   return (
     <div className="mx-auto max-w-2xl space-y-3">
       <div className="flex items-center gap-3">
-        <h1 className="text-lg leading-none font-semibold">Rounds</h1>
+        <h1 className="text-lg leading-none font-semibold">{overTodos ? "Your todos" : "Rounds"}</h1>
         <span data-testid="round-progress" className="font-display text-sm font-semibold text-muted tabular-nums">
           {at + 1} of {order.length}
         </span>
-        <div aria-hidden className="flex min-w-0 flex-1 flex-wrap gap-1">
-          {order.map((id, i) => (
-            <span
-              key={id}
-              className={cx(
-                "h-2 w-5 rounded-full border-[1.5px] border-ink",
-                i === at ? "bg-warn-fill" : handled.has(id) || !liveIds.has(id) ? "bg-ok-fill" : "bg-panel",
-              )}
-            />
-          ))}
-        </div>
+        {order.length > MAX_DOTS ? (
+          <ProgressBar done={order.filter((id) => handled.has(id) || !liveIds.has(id)).length} total={order.length} className="min-w-0 flex-1" />
+        ) : (
+          <div aria-hidden className="flex min-w-0 flex-1 flex-wrap gap-1">
+            {order.map((id, i) => (
+              <span
+                key={id}
+                className={cx(
+                  "h-2 w-5 rounded-full border-[1.5px] border-ink",
+                  i === at ? "bg-warn-fill" : handled.has(id) || !liveIds.has(id) ? "bg-ok-fill" : "bg-panel",
+                )}
+              />
+            ))}
+          </div>
+        )}
         <Button small kind="ghost" data-testid="round-leave" className="max-md:min-h-11" onClick={() => act({ type: "leave" })}>
           Leave <Key>Esc</Key>
         </Button>
@@ -552,8 +645,8 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
         data-testid="round-stop"
         data-kind={stop.kind}
         data-stop={stop.id}
-        data-theme-name={stop.theme ?? undefined}
-        style={{ ...(themeScope(stop.theme) as CSSProperties), transform: drag ? `translateX(${drag}px) rotate(${drag / 40}deg)` : undefined, touchAction: "pan-y" }}
+        data-theme-name={shared ? undefined : (stop.theme ?? undefined)}
+        style={{ ...(themeScope(shared ? undefined : stop.theme) as CSSProperties), transform: drag ? `translateX(${drag}px) rotate(${drag / 40}deg)` : undefined, touchAction: "pan-y" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -561,14 +654,18 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           swipeFrom.current = null;
           setDrag(0);
         }}
-        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5", d || waits ? "sticker-warn" : "sticker")}
+        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5", d || waits || todo ? "sticker-warn" : "sticker")}
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-          <Link to={stop.url} className="inline-flex items-baseline gap-1.5 font-display text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
-            {stop.project_name}
-            <Ref>{stop.project_handle}</Ref>
-          </Link>
-          <Pill tone={d || waits ? "warn" : stop.kind === "review" ? "rev" : "neutral"}>{KIND_WORDS[stop.kind]}</Pill>
+          {shared ? (
+            <span className="font-display text-sm font-semibold text-fg">{todos.length} projects</span>
+          ) : (
+            <Link to={stop.url} className="inline-flex items-baseline gap-1.5 font-display text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
+              {stop.project_name}
+              <Ref>{stop.project_handle}</Ref>
+            </Link>
+          )}
+          <Pill tone={d || waits || todo ? "warn" : stop.kind === "review" ? "rev" : "neutral"}>{KIND_WORDS[stop.kind]}</Pill>
           {d && !d.blocking && <span>not blocking</span>}
           <span className="ml-auto">waiting {fmtDuration(stop.waiting_seconds)}</span>
         </div>
@@ -580,11 +677,22 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
         )}
 
         <div className="mt-3 flex items-start gap-3">
-          <AgentFace mood={d || waits ? "asking" : stop.kind === "review" ? "happy" : "idle"} size={44} title={who} />
+          <AgentFace mood={d || waits || todo ? "asking" : stop.kind === "review" ? "happy" : "idle"} size={44} title={who} />
           <div className="min-w-0 flex-1 space-y-2">
             <h2 className="text-xl leading-snug font-semibold break-words">
-              {stop.title} {d && <Ref className="align-middle">{d.code}</Ref>}
+              {stop.title} {!shared && (d ?? todo) && <Ref className="align-middle">{(d ?? todo)?.code}</Ref>}
             </h2>
+            {todo && !shared && (todo.item_path || due || todo.recurrence) && (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+                {todo.item_path && (
+                  <span>
+                    about <Titled title={todo.item_title ?? todo.item_path} code={todo.item_path} className="text-fg" />
+                  </span>
+                )}
+                {todo.recurrence && <Pill tone="info">{recurrenceWords(todo.recurrence)}</Pill>}
+                {due && <Pill tone={due.late ? "warn" : "neutral"}>{due.text}</Pill>}
+              </p>
+            )}
             {d?.item_path && d.item_title && (
               <p className="text-sm text-muted">
                 {d.blocking ? "blocks" : "about"} <Titled title={d.item_title} code={d.item_path} className="text-fg" />
@@ -612,10 +720,83 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
                 {autoAnswerLine(d)}
               </p>
             )}
-            {!d && stop.detail && <p className="text-sm text-muted">{stop.detail}</p>}
+            {todo && !shared && todo.notes && <Markdown className="text-sm text-muted">{todo.notes}</Markdown>}
+            {todo && todo.replies.length > 0 && <Exchange replies={todo.replies.slice(-4)} />}
+            {!d && !todo && stop.detail && <p className="text-sm text-muted">{stop.detail}</p>}
             {waits && stop.todos && <TodoTicks handle={stop.project_handle} todos={stop.todos} onTick={tick} />}
           </div>
         </div>
+
+        {shared && (
+          <div className="mt-3 space-y-2" role="group" aria-label="Projects your answer goes to">
+            <p className="text-sm font-medium">They ask for the same. Your answer goes to each one that is ticked:</p>
+            <ul className="space-y-1.5">
+              {todos.map((t) => {
+                const on = !without.has(t.id);
+                const project = projectOf(t.project_handle);
+                return (
+                  <li key={t.id} style={themeScope(project?.theme) as CSSProperties} data-theme-name={project?.theme ?? undefined}>
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={on}
+                      data-testid={`round-for-${t.code}`}
+                      data-project={t.project_handle}
+                      onClick={() =>
+                        setWithout((prev) => {
+                          const next = new Set(prev);
+                          if (!next.delete(t.id)) next.add(t.id);
+                          return next;
+                        })
+                      }
+                      className="flex min-h-11 w-full items-start gap-2.5 rounded-xl border-2 border-ink bg-panel px-2.5 py-2 text-left text-sm"
+                    >
+                      <span
+                        aria-hidden
+                        className={cx(
+                          "mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border-2 border-ink font-bold",
+                          on ? "bg-ok-fill text-onfill" : "bg-panel text-transparent",
+                        )}
+                      >
+                        ✓
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="font-display font-semibold">{project?.name ?? t.project_handle}</span> <Ref>{t.project_handle}</Ref>
+                        <span className="block break-words">
+                          <Titled title={t.title} code={t.code} />
+                        </span>
+                      </span>
+                    </button>
+                    {t.notes && <Markdown className="mt-1 px-2.5 text-xs text-muted">{t.notes}</Markdown>}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {todo && (
+          <div className="mt-4 grid gap-2 sm:grid-cols-2" role="group" aria-label="Options">
+            {TODO_ANSWERS.map((o, i) => (
+              <button
+                key={o.how}
+                type="button"
+                data-testid={`round-todo-${o.how}`}
+                disabled={chosen === 0}
+                onClick={() => act({ type: "todo", how: o.how })}
+                className="sticker-sm pressable flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left disabled:opacity-50"
+              >
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border-2 border-ink bg-warn-fill font-mono text-xs font-bold text-onfill">
+                  {i + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-display font-semibold">{o.label}</span>
+                  <span className="mt-0.5 block text-xs text-muted">{o.hint}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {d && d.options.length > 0 && (
           <div className="mt-4 flex flex-col gap-2" role="group" aria-label="Options">
@@ -682,14 +863,27 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
           )}
           {canNote &&
             (noteOpen ? (
-              <Button kind="primary" data-testid="round-send-note" className="max-md:min-h-11" disabled={!noteText.trim()} onClick={submitNote}>
+              <Button kind="primary" data-testid="round-send-note" className="max-md:min-h-11" disabled={!noteText.trim() || (todo !== undefined && chosen === 0)} onClick={submitNote}>
                 {d && d.options.length > 0 ? "Keep this note" : "Send"} <Key>Enter</Key>
               </Button>
             ) : (
               <Button data-testid="round-add-note" className="max-md:min-h-11" onClick={() => act({ type: "note" })}>
-                {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : waits ? "Reply" : `Tell ${who}`} <Key>N</Key>
+                {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : waits || todo ? "Reply" : `Tell ${who}`} <Key>N</Key>
               </Button>
             ))}
+          {todo && (
+            <>
+              <Button data-testid="round-todo-done" className="max-md:min-h-11" disabled={chosen === 0} onClick={() => act({ type: "todo", how: "done" })}>
+                Done <Key>D</Key>
+              </Button>
+              <Button data-testid="round-todo-later" className="max-md:min-h-11" disabled={chosen === 0} onClick={() => act({ type: "todo", how: "later" })}>
+                Later, in 1 week <Key>S</Key>
+              </Button>
+              <Button data-testid="round-todo-not-needed" className="max-md:min-h-11" disabled={chosen === 0} onClick={() => act({ type: "todo", how: "not_needed" })}>
+                Not needed <Key>X</Key>
+              </Button>
+            </>
+          )}
           {d && (
             <>
               <Button
@@ -728,7 +922,7 @@ export function RoundsPage({ undoMs = 4000 }: { undoMs?: number }) {
 
       {undoBar}
 
-      <p className="text-xs text-muted md:hidden">Swipe right to take the recommendation, left to skip.</p>
+      <p className="text-xs text-muted md:hidden">{recommended ? "Swipe right to take the recommendation, left to skip." : "Swipe left to skip."}</p>
     </div>
   );
 }

@@ -353,11 +353,13 @@ func (e ResolveMatchKind) Valid() bool {
 
 // Defines values for RoundStopKind.
 const (
-	Idle     RoundStopKind = "idle"
-	Question RoundStopKind = "question"
-	Review   RoundStopKind = "review"
-	Terminal RoundStopKind = "terminal"
-	Waiting  RoundStopKind = "waiting"
+	Idle         RoundStopKind = "idle"
+	OpenTodo     RoundStopKind = "todo"
+	Question     RoundStopKind = "question"
+	Review       RoundStopKind = "review"
+	Terminal     RoundStopKind = "terminal"
+	TodoAnswered RoundStopKind = "todo_answered"
+	Waiting      RoundStopKind = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the RoundStopKind enum.
@@ -365,11 +367,15 @@ func (e RoundStopKind) Valid() bool {
 	switch e {
 	case Idle:
 		return true
+	case OpenTodo:
+		return true
 	case Question:
 		return true
 	case Review:
 		return true
 	case Terminal:
+		return true
+	case TodoAnswered:
 		return true
 	case Waiting:
 		return true
@@ -510,6 +516,45 @@ func (e TodoRecurrenceUnit) Valid() bool {
 	case Month:
 		return true
 	case Week:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TodoReplyKind.
+const (
+	TodoReplyKindDone      TodoReplyKind = "done"
+	TodoReplyKindNotNeeded TodoReplyKind = "not_needed"
+	TodoReplyKindReply     TodoReplyKind = "reply"
+)
+
+// Valid indicates whether the value is a known member of the TodoReplyKind enum.
+func (e TodoReplyKind) Valid() bool {
+	switch e {
+	case TodoReplyKindDone:
+		return true
+	case TodoReplyKindNotNeeded:
+		return true
+	case TodoReplyKindReply:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TodoResolution.
+const (
+	TodoResolutionDone      TodoResolution = "done"
+	TodoResolutionNotNeeded TodoResolution = "not_needed"
+)
+
+// Valid indicates whether the value is a known member of the TodoResolution enum.
+func (e TodoResolution) Valid() bool {
+	switch e {
+	case TodoResolutionDone:
+		return true
+	case TodoResolutionNotNeeded:
 		return true
 	default:
 		return false
@@ -992,7 +1037,7 @@ type Message struct {
 	ItemPath     *string    `json:"item_path,omitempty"`
 	ItemTitle    *string    `json:"item_title,omitempty"`
 
-	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
+	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
 	Kind          MessageKind    `json:"kind"`
 	ProjectHandle string         `json:"project_handle"`
 	ProjectId     string         `json:"project_id"`
@@ -1003,7 +1048,7 @@ type Message struct {
 	Text string `json:"text"`
 }
 
-// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
+// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
 type MessageKind string
 
 // NoteCreate defines model for NoteCreate.
@@ -1028,7 +1073,7 @@ type Overview struct {
 	// UntrackedSessions Live sessions in directories that are not registered as projects
 	UntrackedSessions []Session `json:"untracked_sessions"`
 
-	// Waiting Modules and phases that wait on the human with no question to answer, longest waiting first; the same as the rounds' stops of kind `waiting`. One the human replied to after the agent last updated it is left out until the agent writes to it again.
+	// Waiting What waits on the human with no question to answer; the same as the rounds' stops of these kinds. First the modules and phases that wait (`waiting`), longest first: one the human replied to after the agent last updated it is left out until the agent writes to it again. Then the open todos for the human on which an agent answered them (`todo_answered`), until they write again or finish it; one that a listed module or phase waits on is only listed there.
 	Waiting []RoundStop `json:"waiting"`
 }
 
@@ -1432,7 +1477,7 @@ type RoundStop struct {
 	// ItemRef The item's own short ref
 	ItemRef *string `json:"item_ref,omitempty"`
 
-	// Kind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+	// Kind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `todo_answered` an agent answered what the human wrote about an open todo of theirs; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review; `todo` an open todo for the human (only in the round of todos)
 	Kind RoundStopKind `json:"kind"`
 
 	// PlanCode The plan of the item
@@ -1446,7 +1491,7 @@ type RoundStop struct {
 	Theme         *string  `json:"theme,omitempty"`
 	Title         string   `json:"title"`
 
-	// Todos `waiting`: the open todos for the human that the item waits on
+	// Todos `waiting`: the open todos for the human that the item waits on; `todo_answered`: the todo, with its exchange; `todo`: the todo, or the todos of several projects that ask for the same
 	Todos *[]Todo `json:"todos,omitempty"`
 
 	// Url Where in the web UI this can be looked at in full
@@ -1454,14 +1499,17 @@ type RoundStop struct {
 	WaitingSeconds int64  `json:"waiting_seconds"`
 }
 
-// RoundStopKind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+// RoundStopKind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `todo_answered` an agent answered what the human wrote about an open todo of theirs; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review; `todo` an open todo for the human (only in the round of todos)
 type RoundStopKind string
 
 // Rounds defines model for Rounds.
 type Rounds struct {
-	// Snoozed Open questions left out because they are snoozed
+	// Snoozed Left out for now: snoozed questions, and in the round of todos those put off
 	Snoozed int         `json:"snoozed"`
 	Stops   []RoundStop `json:"stops"`
+
+	// Todos How many open todos the round of todos goes through
+	Todos int `json:"todos"`
 }
 
 // SaidBefore defines model for SaidBefore.
@@ -1668,6 +1716,9 @@ type Todo struct {
 	ItemPath  *string    `json:"item_path,omitempty"`
 	ItemTitle *string    `json:"item_title,omitempty"`
 
+	// LaterUntil The human put it off until then: it stays open, but the rounds leave it out
+	LaterUntil *time.Time `json:"later_until,omitempty"`
+
 	// Listed Whether a mirrored list (the project's TODO.md) ever had it
 	Listed bool `json:"listed"`
 
@@ -1687,6 +1738,12 @@ type Todo struct {
 
 	// Ref The key an agent gave it when mirroring its own list
 	Ref *string `json:"ref,omitempty"`
+
+	// Replies The exchange about the todo between the human and agents, oldest first
+	Replies []TodoReply `json:"replies"`
+
+	// Resolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
+	Resolution *TodoResolution `json:"resolution,omitempty"`
 
 	// State `open` to be done; `resting` a recurring todo that was done and is not due again yet; `done` finished for good
 	State     TodoState `json:"state"`
@@ -1725,14 +1782,23 @@ type TodoPatch struct {
 	Done  *bool      `json:"done,omitempty"`
 	DueAt *time.Time `json:"due_at,omitempty"`
 
+	// LaterDays Only the human: the rounds leave the open todo out for this many days; 0 takes that back. An agent's answer on the todo brings it back at once
+	LaterDays *int `json:"later_days,omitempty"`
+
 	// Metadata Replaces all metadata
 	Metadata *map[string]string `json:"metadata,omitempty"`
-	Notes    *string            `json:"notes,omitempty"`
-	Owner    *string            `json:"owner,omitempty"`
+
+	// NotNeeded True closes it as not needed any more: finished for good, a recurring todo too. Reopen it with `done` false
+	NotNeeded *bool   `json:"not_needed,omitempty"`
+	Notes     *string `json:"notes,omitempty"`
+	Owner     *string `json:"owner,omitempty"`
 
 	// Recurrence How often a recurring todo comes back, counted from when it was last done
 	Recurrence *TodoRecurrence `json:"recurrence,omitempty"`
-	Title      *string         `json:"title,omitempty"`
+
+	// Reply Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human
+	Reply *string `json:"reply,omitempty"`
+	Title *string `json:"title,omitempty"`
 }
 
 // TodoRecurrence How often a recurring todo comes back, counted from when it was last done
@@ -1743,6 +1809,32 @@ type TodoRecurrence struct {
 
 // TodoRecurrenceUnit defines model for TodoRecurrence.Unit.
 type TodoRecurrenceUnit string
+
+// TodoReply defines model for TodoReply.
+type TodoReply struct {
+	// By `human` or the agent session that wrote it
+	By        string    `json:"by"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Human Whether the human wrote it
+	Human bool   `json:"human"`
+	Id    string `json:"id"`
+
+	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+	Kind TodoReplyKind `json:"kind"`
+
+	// MessageId The message that took the human's words to the agents
+	MessageId *string `json:"message_id,omitempty"`
+
+	// Text The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized
+	Text string `json:"text"`
+}
+
+// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+type TodoReplyKind string
+
+// TodoResolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
+type TodoResolution string
 
 // TodoState `open` to be done; `resting` a recurring todo that was done and is not due again yet; `done` finished for good
 type TodoState string
@@ -1772,8 +1864,11 @@ type TodoSyncEntry struct {
 	DueAt    *time.Time         `json:"due_at,omitempty"`
 	Item     *string            `json:"item,omitempty"`
 	Metadata *map[string]string `json:"metadata,omitempty"`
-	Notes    *string            `json:"notes,omitempty"`
-	Owner    *string            `json:"owner,omitempty"`
+
+	// NotNeeded The list says it is not needed any more: closes it as not needed (with done true or left out). An entry without it never changes how a finished todo was finished
+	NotNeeded *bool   `json:"not_needed,omitempty"`
+	Notes     *string `json:"notes,omitempty"`
+	Owner     *string `json:"owner,omitempty"`
 
 	// Recurrence How often a recurring todo comes back, counted from when it was last done
 	Recurrence *TodoRecurrence `json:"recurrence,omitempty"`
@@ -2000,6 +2095,12 @@ type ResolveParams struct {
 	Q string `form:"q" json:"q"`
 
 	// Project Limit to one project (id or handle)
+	Project *string `form:"project,omitempty" json:"project,omitempty"`
+}
+
+// GetTodoRoundsParams defines parameters for GetTodoRounds.
+type GetTodoRoundsParams struct {
+	// Project Only the todos of this project (handle, id or location)
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 }
 
@@ -2434,6 +2535,9 @@ type ClientInterface interface {
 
 	// GetRounds request
 	GetRounds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTodoRounds request
+	GetTodoRounds(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSaidBefore request
 	GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3514,6 +3618,18 @@ func (c *Client) Resolve(ctx context.Context, params *ResolveParams, reqEditors 
 
 func (c *Client) GetRounds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetRoundsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetTodoRounds(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTodoRoundsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -6431,6 +6547,55 @@ func NewGetRoundsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetTodoRoundsRequest generates requests for GetTodoRounds
+func NewGetTodoRoundsRequest(server string, params *GetTodoRoundsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rounds/todos")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Project != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", *params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSaidBeforeRequest generates requests for GetSaidBefore
 func NewGetSaidBeforeRequest(server string, params *GetSaidBeforeParams) (*http.Request, error) {
 	var err error
@@ -7200,6 +7365,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetRoundsWithResponse request
 	GetRoundsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRoundsResponse, error)
+
+	// GetTodoRoundsWithResponse request
+	GetTodoRoundsWithResponse(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*GetTodoRoundsResponse, error)
 
 	// GetSaidBeforeWithResponse request
 	GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error)
@@ -8632,6 +8800,29 @@ func (r GetRoundsResponse) StatusCode() int {
 	return 0
 }
 
+type GetTodoRoundsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Rounds
+	JSONDefault  *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTodoRoundsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTodoRoundsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetSaidBeforeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9667,6 +9858,15 @@ func (c *ClientWithResponses) GetRoundsWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetRoundsResponse(rsp)
+}
+
+// GetTodoRoundsWithResponse request returning *GetTodoRoundsResponse
+func (c *ClientWithResponses) GetTodoRoundsWithResponse(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*GetTodoRoundsResponse, error) {
+	rsp, err := c.GetTodoRounds(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTodoRoundsResponse(rsp)
 }
 
 // GetSaidBeforeWithResponse request returning *GetSaidBeforeResponse
@@ -11956,6 +12156,39 @@ func ParseGetRoundsResponse(rsp *http.Response) (*GetRoundsResponse, error) {
 	return response, nil
 }
 
+// ParseGetTodoRoundsResponse parses an HTTP response from a GetTodoRoundsWithResponse call
+func ParseGetTodoRoundsResponse(rsp *http.Response) (*GetTodoRoundsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTodoRoundsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Rounds
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSaidBeforeResponse parses an HTTP response from a GetSaidBeforeWithResponse call
 func ParseGetSaidBeforeResponse(rsp *http.Response) (*GetSaidBeforeResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12573,6 +12806,9 @@ type ServerInterface interface {
 	// Everything that needs the human, in the order to go through it
 	// (GET /api/v1/rounds)
 	GetRounds(w http.ResponseWriter, r *http.Request)
+	// Every open todo for the human, in the order to go through them
+	// (GET /api/v1/rounds/todos)
+	GetTodoRounds(w http.ResponseWriter, r *http.Request, params GetTodoRoundsParams)
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams)
@@ -12597,7 +12833,7 @@ type ServerInterface interface {
 	// Remove a todo
 	// (DELETE /api/v1/todos/{todo})
 	DeleteTodo(w http.ResponseWriter, r *http.Request, todo string, params DeleteTodoParams)
-	// Change a todo, tick it off (`done` true) or reopen it (`done` false)
+	// Change a todo, tick it off (`done` true), close it as not needed, reopen it (`done` false) or reply about it
 	// (PATCH /api/v1/todos/{todo})
 	UpdateTodo(w http.ResponseWriter, r *http.Request, todo string, params UpdateTodoParams)
 	// Agent tokens (never the token values)
@@ -14390,6 +14626,33 @@ func (siw *ServerInterfaceWrapper) GetRounds(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetTodoRounds operation middleware
+func (siw *ServerInterfaceWrapper) GetTodoRounds(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTodoRoundsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTodoRounds(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSaidBefore operation middleware
 func (siw *ServerInterfaceWrapper) GetSaidBefore(w http.ResponseWriter, r *http.Request) {
 
@@ -14863,6 +15126,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/queue/{entry}", wrapper.PatchQueueEntry)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/resolve", wrapper.Resolve)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rounds", wrapper.GetRounds)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rounds/todos", wrapper.GetTodoRounds)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sendoff", wrapper.GetSendoff)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sendoff", wrapper.SendOff)
@@ -16784,6 +17048,35 @@ func (response GetRounds200JSONResponse) VisitGetRoundsResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetTodoRoundsRequestObject struct {
+	Params GetTodoRoundsParams
+}
+
+type GetTodoRoundsResponseObject interface {
+	VisitGetTodoRoundsResponse(w http.ResponseWriter) error
+}
+
+type GetTodoRounds200JSONResponse Rounds
+
+func (response GetTodoRounds200JSONResponse) VisitGetTodoRoundsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetTodoRoundsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetTodoRoundsdefaultJSONResponse) VisitGetTodoRoundsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type GetSaidBeforeRequestObject struct {
 	Params GetSaidBeforeParams
 }
@@ -17345,6 +17638,9 @@ type StrictServerInterface interface {
 	// Everything that needs the human, in the order to go through it
 	// (GET /api/v1/rounds)
 	GetRounds(ctx context.Context, request GetRoundsRequestObject) (GetRoundsResponseObject, error)
+	// Every open todo for the human, in the order to go through them
+	// (GET /api/v1/rounds/todos)
+	GetTodoRounds(ctx context.Context, request GetTodoRoundsRequestObject) (GetTodoRoundsResponseObject, error)
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(ctx context.Context, request GetSaidBeforeRequestObject) (GetSaidBeforeResponseObject, error)
@@ -17369,7 +17665,7 @@ type StrictServerInterface interface {
 	// Remove a todo
 	// (DELETE /api/v1/todos/{todo})
 	DeleteTodo(ctx context.Context, request DeleteTodoRequestObject) (DeleteTodoResponseObject, error)
-	// Change a todo, tick it off (`done` true) or reopen it (`done` false)
+	// Change a todo, tick it off (`done` true), close it as not needed, reopen it (`done` false) or reply about it
 	// (PATCH /api/v1/todos/{todo})
 	UpdateTodo(ctx context.Context, request UpdateTodoRequestObject) (UpdateTodoResponseObject, error)
 	// Agent tokens (never the token values)
@@ -19127,6 +19423,32 @@ func (sh *strictHandler) GetRounds(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetRoundsResponseObject); ok {
 		if err := validResponse.VisitGetRoundsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTodoRounds operation middleware
+func (sh *strictHandler) GetTodoRounds(w http.ResponseWriter, r *http.Request, params GetTodoRoundsParams) {
+	var request GetTodoRoundsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTodoRounds(ctx, request.(GetTodoRoundsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTodoRounds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTodoRoundsResponseObject); ok {
+		if err := validResponse.VisitGetTodoRoundsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

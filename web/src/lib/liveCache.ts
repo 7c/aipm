@@ -46,7 +46,15 @@ export function pushToFeeds(qc: QueryClient, ev: AipmEvent): void {
 
 /** A new decision is worth a notification only when it is fresh, not replayed history. */
 export function isFreshDecision(ev: AipmEvent, now: number, maxAgeMs = 60_000): boolean {
-  if (ev.type !== "decision.asked") return false;
+  return ev.type === "decision.asked" && isFresh(ev, now, maxAgeMs);
+}
+
+/** So is an agent's answer to what the human wrote about one of their todos. */
+export function isFreshTodoAnswer(ev: AipmEvent, now: number, maxAgeMs = 60_000): boolean {
+  return ev.type === "todo.replied" && ev.data?.answers_human === true && isFresh(ev, now, maxAgeMs);
+}
+
+function isFresh(ev: AipmEvent, now: number, maxAgeMs: number): boolean {
   const ts = Date.parse(ev.ts);
   return !Number.isNaN(ts) && now - ts <= maxAgeMs;
 }

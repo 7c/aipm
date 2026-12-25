@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Project, type RoundStop, type Session } from "../api/client";
-import { useArchivedProjects, useMe, useOverview } from "../api/queries";
+import { useArchivedProjects, useMe, useOverview, useTodoActions } from "../api/queries";
 import { AgentFace, Doodle, moodOfAttention } from "../components/Bot";
 import { CatchupCard } from "../components/CatchupCard";
 import { ConnectCommand } from "../components/ConnectCommand";
 import { DecisionCard } from "../components/DecisionCard";
 import { Fold } from "../components/kit";
 import { SessionChip } from "../components/SessionChip";
+import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
 import { WaitsOnYou } from "../components/WaitsOnYou";
-import { buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, SectionTitle, StackChips, Titled } from "../components/ui";
+import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, SectionTitle, StackChips, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { sortProjects, stackCounts } from "../lib/projects";
@@ -208,6 +209,58 @@ function WaitingItems({ stops }: { stops: RoundStop[] }) {
   );
 }
 
+/** A todo of the human on which an agent answered them: they read it and go on, right here. */
+function AnsweredTodo({ stop }: { stop: RoundStop }) {
+  const actions = useTodoActions(stop.project_handle);
+  const [answering, setAnswering] = useState<AnswerMode | null>(null);
+  const todo = stop.todos?.[0];
+  if (!todo) return null;
+  const small = "max-md:min-h-11 max-md:px-3.5";
+  return (
+    <li
+      data-testid="answered-todo"
+      data-todo={todo.code}
+      data-project={stop.project_handle}
+      data-theme-name={stop.theme ?? undefined}
+      style={themeScope(stop.theme) as CSSProperties}
+      className="sticker-warn space-y-2 rounded-2xl bg-panel px-3.5 py-3 text-sm"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <AgentFace mood="asking" size={26} />
+        <Link
+          to={stop.url}
+          data-testid="answered-todo-link"
+          className="inline-flex min-w-0 items-baseline font-display font-semibold hover:underline max-md:min-h-11 max-md:items-center"
+        >
+          <Titled title={todo.title} code={todo.code} codeTitle={`Todo ${todo.code}`} />
+        </Link>
+        <Pill tone="warn">{lastWord(todo) || "answered"}</Pill>
+        <Link to={`/p/${stop.project_handle}`} className="inline-flex items-baseline gap-1.5 hover:underline max-md:min-h-11 max-md:items-center">
+          <span className="text-muted">in</span> {stop.project_name} <Ref>{stop.project_handle}</Ref>
+        </Link>
+        <span className="ml-auto font-display text-xs font-semibold text-warn">for {fmtDuration(stop.waiting_seconds)}</span>
+      </div>
+      <Exchange replies={todo.replies.slice(-3)} />
+      {actions.change.isError && <ErrorNote>{errorMessage(actions.change.error)}</ErrorNote>}
+      {answering ? (
+        <AnswerBox key={answering} todo={todo} mode={answering} actions={actions} onClose={() => setAnswering(null)} />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button small kind="answer" data-testid="todo-reply" className={small} onClick={() => setAnswering("reply")}>
+            Reply
+          </Button>
+          <Button small data-testid="todo-done" className={small} disabled={actions.change.isPending} onClick={() => actions.change.mutate({ id: todo.id, done: true })}>
+            Tick off
+          </Button>
+          <Button small data-testid="todo-not-needed" className={small} onClick={() => setAnswering("not_needed")}>
+            Not needed
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** An agent stuck at a terminal prompt (permission request and the like) also needs the human. */
 function TerminalWaits({ waits }: { waits: Array<{ session: Session; project?: Project }> }) {
   if (waits.length === 0) return null;
@@ -323,7 +376,7 @@ function Archived() {
 }
 
 /** Single keys on the home screen and where they go. */
-const HOME_KEYS: Record<string, string> = { r: "/rounds", l: "/sendoff" };
+const HOME_KEYS: Record<string, string> = { r: "/rounds", t: "/rounds/todos", l: "/sendoff" };
 
 function HeadingOut() {
   return (
@@ -357,7 +410,8 @@ export function Home() {
     [projects, stack],
   );
 
-  // From home, R starts rounds and L opens the send-off, as long as nobody is typing.
+  // From home, R starts rounds, T goes through the open todos and L opens the send-off, as long
+  // as nobody is typing.
   const navigate = useNavigate();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -393,6 +447,7 @@ export function Home() {
 
   const decisions = data.decisions;
   const waiting = data.waiting ?? [];
+  const answered = waiting.filter((w) => w.kind === "todo_answered");
   const needs = decisions.length + waiting.length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
@@ -409,7 +464,7 @@ export function Home() {
             <Doodle kind="clear" className="!mx-0 h-14 w-auto shrink-0" />
             <p className="text-sm text-muted">
               <span className="font-display font-semibold text-fg">All clear. </span>
-              Nothing is waiting on you. Questions that agents raise, and work that waits on you, appear here and can be answered in place.
+              Nothing is waiting on you. Questions that agents raise, work that waits on you, and todos on which an agent answered you appear here and can be answered in place.
             </p>
           </Panel>
         ) : (
@@ -423,7 +478,14 @@ export function Home() {
                 theme={projects.find((p) => p.handle === d.project_handle)?.theme}
               />
             ))}
-            <WaitingItems stops={waiting} />
+            <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
+            {answered.length > 0 && (
+              <ul className="space-y-2.5">
+                {answered.map((w) => (
+                  <AnsweredTodo key={w.id} stop={w} />
+                ))}
+              </ul>
+            )}
             <TerminalWaits waits={terminalWaits} />
           </div>
         )}

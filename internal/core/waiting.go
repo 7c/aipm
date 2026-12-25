@@ -237,40 +237,46 @@ func (s *Service) waitingStops(ctx context.Context, projects map[string]*gen.Pro
 // tellWhatWasTicked tells the agent when the human ticks off a todo that a module or phase waits
 // on. The item keeps the status the agent gave it: the agent moves it on.
 func (s *Service) tellWhatWasTicked(ctx context.Context, t *txn, proj *projectRow, td gen.Todo) error {
-	if td.Owner != ownerHuman {
-		return nil
-	}
-	var itemID sql.NullString
-	if err := t.QueryRowContext(ctx, `SELECT item_id FROM todos WHERE id = ?`, td.Id).Scan(&itemID); err != nil {
-		return err
-	}
-	rows, err := t.QueryContext(ctx, `SELECT `+itemColumns("i.")+` FROM items i JOIN plans pl ON pl.id = i.plan_id
-		WHERE pl.project_id = ? AND i.status IN (?, ?) AND `+livePlans+` ORDER BY i.status_since, i.id`, proj.ID, stWaiting, stBlocked)
+	waiting, err := s.itemsWaitingOn(ctx, t, proj, td)
 	if err != nil {
 		return err
 	}
-	var waiting []itemRow
-	for rows.Next() {
-		it, err := scanItem(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		waiting = append(waiting, *it)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	link := todoLink{todo: td, itemID: itemID.String}
 	for i := range waiting {
 		it := &waiting[i]
-		if !waitsFor(it, link) {
-			continue
-		}
 		if _, err := s.createMessage(ctx, t, proj, kindTodo, "", it.ID, "Ticked off: "+todoLabel(td), renderTicked(proj, it, td), ""); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// itemsWaitingOn lists the modules and phases of the project's live plans that wait on a todo of
+// the human: it was added for them, or their summary or latest note names it.
+func (s *Service) itemsWaitingOn(ctx context.Context, t *txn, proj *projectRow, td gen.Todo) ([]itemRow, error) {
+	if td.Owner != ownerHuman {
+		return nil, nil
+	}
+	var itemID sql.NullString
+	if err := t.QueryRowContext(ctx, `SELECT item_id FROM todos WHERE id = ?`, td.Id).Scan(&itemID); err != nil {
+		return nil, err
+	}
+	rows, err := t.QueryContext(ctx, `SELECT `+itemColumns("i.")+` FROM items i JOIN plans pl ON pl.id = i.plan_id
+		WHERE pl.project_id = ? AND i.status IN (?, ?) AND `+livePlans+` ORDER BY i.status_since, i.id`, proj.ID, stWaiting, stBlocked)
+	if err != nil {
+		return nil, err
+	}
+	var waiting []itemRow
+	link := todoLink{todo: td, itemID: itemID.String}
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if waitsFor(it, link) {
+			waiting = append(waiting, *it)
+		}
+	}
+	rows.Close()
+	return waiting, rows.Err()
 }

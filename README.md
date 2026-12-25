@@ -598,6 +598,20 @@ Antigravity has the turn-end gate and the checkpoints (the start of a conversati
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
+### When an agent forgets the board
+
+Agents forget to report in the middle of long work. With the hooks installed, a session that has put nothing on the board for a while gets one line with the facts:
+
+> [AIPM] No board update from this session for 8 turns. In progress on the board: Billing webhooks (M2). If that moved, call item_update; if you are on something else, just go on.
+
+| The session | Gets the line |
+|---|---|
+| 8 turns without an update | With your next message |
+| 30 minutes of work in one turn without an update | In the middle of that turn |
+| 5 turns in a folder that is not a project | With your next message: how to register it, if it is one. Never in a temporary folder |
+
+It is said once, and again only after the session has reported something and gone quiet once more. A plan, a module or phase, a question, a todo or an acknowledged message counts as an update. The line is AIPM's own words with the titles of your plan, and like every hook reply it is in the [audit log](#audit-log).
+
 ## Questions you answered in the chat
 
 You are often talking to the agent anyway, and answer its question right there. The question must not go on waiting on the board then, so both sides can close it.
@@ -652,8 +666,9 @@ The agents on each machine get the tool and the instructions with `aipm install 
 
 ## The web UI
 
-- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision and all [work that waits on you](#work-that-waits-on-you), answerable in place; a live card per project.
+- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; a live card per project.
 - **Rounds** (`/rounds`, or R on home): everything that needs you in one keyboard-driven run. See [Rounds](#rounds).
+- **Your todos** (`/rounds/todos`, or T on home): every open todo for you, in all projects, one at a time. See [Your open todos, one at a time](#your-open-todos-one-at-a-time).
 - **Todos** (a tab of every project): the todo list, grouped by who each todo is for, with recurring todos and metadata. See [Todos](#todos).
 - **Up next** (on a project's Sessions tab): instructions you line up; the agent gets the next one when it finishes. See [Up next](#up-next).
 - **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
@@ -673,13 +688,15 @@ Rounds is for coming back to several projects after a break. It has two parts.
 
 **Catch-up.** The card on top of the home screen lists, per project that changed, the modules and phases finished, how long the agent worked and how long it waited on you, and the questions it asked. Projects where nothing happened are only counted. "I'm caught up" moves the marker; it is kept on the server, so your phone and your desktop agree.
 
-**The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, [work that waits on you](#work-that-waits-on-you) without a question, agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
+**The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, [work that waits on you](#work-that-waits-on-you) without a question, [todos on which an agent answered you](#todos), agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
+
+A todo an agent answered takes the keys of [the round of todos](#your-open-todos-one-at-a-time) below.
 
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
-| N | Add a note to the answer, write the answer when there are no options, reply about work that waits on you, or tell a stopped agent what to do |
+| N | Add a note to the answer, write the answer when there are no options, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour; it comes back by itself |
@@ -692,6 +709,23 @@ On a phone, swipe right to take the recommendation and left to skip; every key a
 An answer goes straight into an agent's session, so it is not sent the instant you press the key: it waits four seconds, during which Z takes it back. Going on to the next answer, finishing or leaving sends it at once.
 
 **Standing answers.** For a project whose routine questions you would answer with the agent's recommendation anyway, set a standing answer in the project menu (⋯): at once, or after 10 or 30 minutes, 1 or 4 hours. A question that does not block work and has exactly one recommended option then gets that option if you have not answered in time. Questions that block work, questions you snoozed and questions without a recommendation always wait for you. An open question says when the rule will take it; every such answer is marked "answered by your standing answer" on the question, in the catch-up and in the audit log, and the agent is told you did not type it. Only you can set or change the rule.
+
+### Your open todos, one at a time
+
+Agents leave todos for you in many projects, and most of them are small questions. **Your todos** beside "Start rounds" (or T on home) goes through every open todo for you, in all projects, as one more round. "Go through them" on a project's Todos tab does it for that project alone.
+
+First come the todos on which an agent answered you, then what several projects ask for, then what is due within two weeks, then the rest, project by project, oldest first. When several projects ask for the same thing, it is one card that names them all: your answer goes to each project that is ticked. AIPM compares the titles for that; untick a project that means something else.
+
+| Key | Does |
+|---|---|
+| 1 | **Go ahead**: closes the todo, and its agent gets "Go ahead." |
+| 2 | **Don't**: closes the todo, and its agent gets "Don't do it." |
+| D | Done: ticks it off |
+| S | Later: leaves it out of the rounds for a week. It stays open in the list, which says when it is back; an agent's answer brings it back at once |
+| X | Not needed any more |
+| N | Reply. It stays open, and is out of this round until an agent answers or a week has passed |
+
+Words you wrote go along with the button you press. Skip, back, Z and Esc work as in every round.
 
 ## Todos
 
@@ -707,6 +741,16 @@ Agents keep the file, so they tick off your todos too once they are done: you sa
 - What you ticked off, only you open again. An agent can reopen only what an agent ticked off.
 - A todo for you stays yours: an agent cannot give it to someone else.
 - A todo you wrote for yourself keeps your words: an agent can tick it off, but cannot reword or remove it. What an agent asked of you, it can reword or withdraw.
+
+**Answers beyond the tick.** Every todo has **Reply** and **Not needed** beside Edit:
+
+| You | The agent gets |
+|---|---|
+| Reply | Your words, naming the todo: 'The human replied about their todo "Order a larger machine" (T5) … Which size do you mean?'. The todo stays open |
+| Reply, then "Send and tick off" | Your words with the tick |
+| Not needed, with or without why | That the todo is closed as not needed any more: it does not do it and stops waiting for it. A recurring todo stops coming back |
+
+When a module or phase waits on the todo, the message names it, as for a tick. The agent answers on the todo (`aipm todo reply T5 "the 64 GB one"`, or the `todo_update` tool with action `reply`). The exchange shows under the todo as speech bubbles, yours on the right, and the card says "Claude answered" until you write again or the todo is done. Until then the todo is also under "Needs you" on Home and in the rounds, with the same answers, and a browser that may send you notifications tells you. An agent's words are shown as text, never as markup, and are pushed into no other session. Agents close a todo as not needed with `aipm todo done T5 --not-needed -m "why"`; what you closed, only you open again.
 
 ### TODO.md and the board
 
@@ -726,7 +770,7 @@ Agents keep the file, so they tick off your todos too once they are done: you sa
 - [x] Write the guide (T6)
 ```
 
-A line with a box is a todo; all other text in the file is left alone and stays in the file. The headings say who the todos below them are for. The brackets at the end hold the todo's code, which AIPM writes there, and whatever else applies: `every week`, `every 3 days`, `due 2026-12-20`, `for qa`. Indented lines are notes, and bullets such as `file=ci.yml` are metadata.
+A line with a box is a todo; all other text in the file is left alone and stays in the file. The headings say who the todos below them are for. The brackets at the end hold the todo's code, which AIPM writes there, and whatever else applies: `every week`, `every 3 days`, `due 2026-12-20`, `for qa`, and `not needed` on a crossed box for a todo closed as not needed any more. Indented lines are notes, and bullets such as `file=ci.yml` are metadata.
 
 `aipm todo sync`, run in the project (agents: the `todo_sync` tool), brings the two together:
 
@@ -735,6 +779,7 @@ A line with a box is a todo; all other text in the file is left alone and stays 
 | A line is new, reworded, crossed or opened again in the file | The board follows. A new todo's code is written behind its line |
 | You added a todo on the board | It is added to the file |
 | You ticked a todo off on the board | Its box is crossed in the file |
+| You closed a todo as not needed on the board | Its box is crossed and `not needed` added to its brackets: `- [x] Title (T5, not needed)`. A line crossed out like that closes the todo on the board |
 | You reworded or removed a todo on the board | The board keeps your version, and the agent is told which line to change. AIPM never rewrites or deletes words in the file |
 | A line was taken out of the file | The todo stays on the board until it is removed there, and the agent is told so |
 | AIPM lost its data, or you start with a new server | The board is filled from the file again, with the same codes |
@@ -751,6 +796,8 @@ aipm todo                                         # what is to be done, grouped 
 aipm todo sync                                    # mirror TODO.md, and get what happened on the board
 aipm todo add "Put the staging key in .env" --for human    # on the board; the next sync writes it into TODO.md
 aipm todo done T5                                 # a recurring one rests and comes back
+aipm todo done T6 --not-needed -m "covered by the changelog"   # closed as not needed, with why
+aipm todo reply T7 "the 64 GB one"                # answer the human on a todo
 aipm todo sync -f todos.json --prune              # for scripts: {"todos":[{"ref":"key","title":"..."}]}
 ```
 

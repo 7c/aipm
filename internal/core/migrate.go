@@ -63,6 +63,27 @@ var migrations = []string{
 	 ALTER TABLE plans ADD COLUMN archived_at TEXT;
 	 ALTER TABLE plans ADD COLUMN archived_by TEXT;
 	 ALTER TABLE plans ADD COLUMN kept_at TEXT;`,
+	// A todo closed as not needed any more, and the exchange about a todo between the human
+	// and agents.
+	`ALTER TABLE todos ADD COLUMN not_needed INTEGER NOT NULL DEFAULT 0;
+	 CREATE TABLE IF NOT EXISTS todo_replies (
+	   id TEXT PRIMARY KEY,
+	   todo_id TEXT NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+	   author TEXT NOT NULL,
+	   human INTEGER NOT NULL,
+	   kind TEXT NOT NULL,
+	   body TEXT NOT NULL,
+	   message_id TEXT,
+	   created_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_todo_replies ON todo_replies (todo_id, created_at);`,
+	// The human put a todo off until then.
+	`ALTER TABLE todos ADD COLUMN later_until TEXT;`,
+	// Turns of a session since it last reported to the board, when that was, whether it was
+	// reminded since, and when the human last gave it something to do.
+	`ALTER TABLE sessions ADD COLUMN quiet_turns INTEGER NOT NULL DEFAULT 0;
+	 ALTER TABLE sessions ADD COLUMN reported_at TEXT;
+	 ALTER TABLE sessions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;
+	 ALTER TABLE sessions ADD COLUMN turn_at TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

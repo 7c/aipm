@@ -47,6 +47,7 @@ type todoEntry struct {
 	line, last, end int // its first line, the line its title ends on, and the line after its notes; from 0
 	section         int // the line of the heading above it, or -1
 	done            bool
+	notNeeded       bool // "not needed" in its brackets: closed as not needed any more
 	title, code     string
 	owner           string // empty: the file does not say
 	heading         string // who the headings above it are for
@@ -292,10 +293,12 @@ func (e *todoEntry) takeBrackets(text string) (bool, error) {
 				return false, err
 			}
 			got.due = due[1]
+		case lower == "not needed":
+			got.notNeeded = true
 		case coded && strings.HasPrefix(lower, "for "):
 			got.owner = strings.TrimPrefix(lower, "for ")
 		case coded:
-			return false, fmt.Errorf("%q in (%s) is not understood; write it like (%s, every week), (%s, due 2026-12-20) or (%s, for bob)", part, m[2], got.code, got.code, got.code)
+			return false, fmt.Errorf("%q in (%s) is not understood; write it like (%s, every week), (%s, due 2026-12-20), (%s, for bob) or (%s, not needed)", part, m[2], got.code, got.code, got.code, got.code)
 		default:
 			return false, nil // brackets that are part of the title
 		}
@@ -385,6 +388,9 @@ func todoFileLines(t gen.Todo) []string {
 	if !ownSection(t.Owner) {
 		fields = append(fields, "for "+t.Owner)
 	}
+	if notNeeded(t) {
+		fields = append(fields, "not needed")
+	}
 	box := "[ ]"
 	if t.State == gen.TodoStateDone {
 		box = "[x]"
@@ -453,6 +459,20 @@ func (ed *todoFileEdit) addCode(e todoEntry, code string) {
 
 func (ed *todoFileEdit) tick(e todoEntry) {
 	ed.lines[e.line], ed.changed = strings.Replace(ed.line(e.line), "[ ]", "[x]", 1), true
+}
+
+// notNeeded writes "not needed" into the brackets at the end of a todo, or in new ones when its
+// code stands in front.
+func (ed *todoFileEdit) notNeeded(e todoEntry) {
+	ed.changed = true
+	raw := ed.line(e.last)
+	text := strings.TrimRight(raw, " \t\r")
+	var probe todoEntry
+	if found, err := probe.takeBrackets(text); err == nil && found {
+		ed.lines[e.last] = text[:len(text)-1] + ", not needed)" + raw[len(text):]
+		return
+	}
+	ed.lines[e.last] = text + " (not needed)" + raw[len(text):]
 }
 
 // add puts todos from the board where the file has others for the same owner, else in a

@@ -584,6 +584,164 @@ todos_flow() {
 todos_flow desktop 1280 900 1
 todos_flow phone 390 844 2
 
+# The human answers a todo with more than a tick: a reply that asks back, or not needed any more.
+todo_answers_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Answers to a todo, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/answers$n" name="Answers $n"
+  mkdir -p "$dir/.git"
+  asked() { (cd "$dir" && AIPM_SESSION="claude:e2e-answers$n" "$BIN" "$@"); }
+  trow() { echo "$(q "todo-$1")"; }
+  asked project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  asked todo add "Order a larger machine ($n)" --for human >/dev/null
+  asked todo add "Renew the old domain ($n)" --for human >/dev/null
+  go "/p/$handle/todos"
+  eventually "a todo offers Reply and Not needed beside Edit" "$(trow T1)?.querySelector('[data-testid=todo-reply]') !== null && $(trow T1)?.querySelector('[data-testid=todo-not-needed]') !== null"
+  [ "$width" -lt 600 ] && eventually "Reply and Not needed are comfortable tap targets" "[...document.querySelectorAll('[data-testid=todo-reply], [data-testid=todo-not-needed]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  js "$(trow T1).querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
+  eventually "Reply opens a box for words" "$(trow T1)?.querySelector('[data-testid=todo-answer-text]') !== null"
+  ab fill "[data-testid=\"todo-T1\"] [data-testid=\"todo-answer-text\"]" "Which size do you mean? ($n)" >/dev/null 2>&1 || ko "type a reply"
+  eventually "Send wakes up" "$(trow T1)?.querySelector('[data-testid=todo-answer-send]')?.disabled === false" 5
+  js "$(trow T1).querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
+  eventually "the reply shows as the human's speech bubble, and the todo stays open" "$(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]')?.textContent.includes('Which size do you mean? ($n)') === true && $(trow T1)?.dataset.state === 'open'"
+  no_sideways_scroll "a todo with a reply"
+  contains "the agent gets the human's words" "$(asked inbox)" "Which size do you mean? ($n)"
+  contains "the agent answers on the todo" "$(asked todo reply T1 "The 64 GB one <b>($n)</b>")" "shown to the human"
+  eventually "the agent's answer shows without reload, as text and not markup" "$(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=false]')?.textContent.includes('The 64 GB one <b>($n)</b>') === true && $(trow T1)?.querySelector('[data-testid=todo-reply-bubble] b') === null"
+  eventually "the card says the agent answered" "$(trow T1)?.querySelector('[data-testid=todo-answered]')?.textContent.includes('Claude answered') === true"
+  # The answer needs the human, so it is under "Needs you" on Home and in the rounds.
+  local card="document.querySelector('[data-testid=answered-todo][data-project=\"$handle\"]')"
+  go "/"
+  eventually "the answered todo is under Needs you, with the exchange" "$(q needs-you)?.contains($card) === true && $card.textContent.includes('Order a larger machine ($n)') && $card.textContent.includes('Claude answered') && $card.textContent.includes('Which size do you mean? ($n)') && $card.textContent.includes('The 64 GB one <b>($n)</b>')"
+  eventually "a todo nobody wrote about is not" "$(q needs-you)?.textContent.includes('Renew the old domain ($n)') === false"
+  no_sideways_scroll "Needs you with an answered todo"
+  [ "$width" -lt 600 ] && eventually "its buttons are comfortable tap targets" "[...$card.querySelectorAll('button, a')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  js "$card.querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
+  eventually "Reply opens the box on Home" "$card?.querySelector('[data-testid=todo-answer-text]') !== null"
+  ab fill "[data-testid=\"answered-todo\"][data-project=\"$handle\"] [data-testid=\"todo-answer-text\"]" "By Friday? ($n)" >/dev/null 2>&1 || ko "type a reply on Home"
+  eventually "Send wakes up on Home" "$card?.querySelector('[data-testid=todo-answer-send]')?.disabled === false" 5
+  js "$card.querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
+  eventually "once replied to, it leaves Needs you" "$card === null"
+  contains "the agent gets the reply from Home" "$(asked inbox)" "By Friday? ($n)"
+  asked todo reply T1 "Yes, by Friday ($n)" >/dev/null
+  eventually "the agent's next answer brings it back without reload" "$card?.textContent.includes('Yes, by Friday ($n)') === true"
+  go "/rounds"
+  eventually "a round starts with an answered todo in it" "$(q round-stop) !== null"
+  for _ in $(seq 1 25); do
+    [ "$(js "$(q round-stop)?.textContent.includes('Order a larger machine ($n)') === true")" = "true" ] && break
+    tap "round-skip"; sleep 0.3
+  done
+  eventually "the rounds show the agent's answer" "$(q round-stop)?.dataset.kind === 'todo_answered' && $(q round-stop).textContent.includes('Yes, by Friday ($n)')"
+  no_sideways_scroll "rounds with an answered todo"
+  if [ "$width" -ge 600 ]; then
+    ab press d >/dev/null 2>&1
+  else
+    eventually "its buttons in the rounds are comfortable tap targets" "['round-add-note', 'round-todo-done', 'round-todo-not-needed'].every(id => document.querySelector('[data-testid=' + id + ']')?.getBoundingClientRect().height >= 44)" 3
+    tap "round-todo-done"
+  fi
+  eventually "ticked off, the round goes on or ends" "$(q round-stop)?.textContent.includes('Order a larger machine ($n)') !== true"
+  local list=""
+  for _ in $(seq 1 60); do list=$(asked todo --all --json 2>/dev/null); [[ "$list" == *'"done"'* ]] && break; sleep 0.2; done
+  contains "the tick from the rounds reaches the board" "$list" '"done"'
+  go "/p/$handle/todos"
+  eventually "the other todo is still open" "$(trow T2)?.dataset.state === 'open'"
+  js "$(trow T2).querySelector('[data-testid=todo-not-needed]').click(); true" >/dev/null
+  eventually "Not needed asks why, without making it a must" "$(trow T2)?.querySelector('[data-testid=todo-answer-close]')?.disabled === false"
+  js "$(trow T2).querySelector('[data-testid=todo-answer-close]').click(); true" >/dev/null
+  eventually "closed as not needed, it leaves the list" "$(trow T2) === null"
+  tap "todo-filter-all"
+  eventually "under All it says it was not needed" "$(trow T2)?.querySelector('[data-testid=todo-resolution]')?.textContent.includes('Not needed') === true"
+  contains "the agent is told it is not needed" "$(asked inbox)" "not needed any more"
+  contains "and its list says so" "$(asked todo --all)" "not needed"
+  tap "todo-filter-todo"
+}
+
+todo_answers_flow desktop 1280 900 1
+todo_answers_flow phone 390 844 2
+
+# Every open todo of the human, in all projects or in one, one at a time.
+todo_rounds_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "The round of open todos, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local one="$WORK/pass$n-a" two="$WORK/pass$n-b"
+  mkdir -p "$one/.git" "$two/.git"
+  first() { (cd "$one" && AIPM_SESSION="claude:e2e-pass$n-a" "$BIN" "$@"); }
+  second() { (cd "$two" && AIPM_SESSION="claude:e2e-pass$n-b" "$BIN" "$@"); }
+  shows() { echo "$(q round-stop)?.textContent.includes('$1') === true"; }
+  press_or_tap() { if [ "$width" -ge 600 ]; then ab press "$1" >/dev/null 2>&1; else tap "$2"; fi; }
+  first project --name "Pass $n one" >/dev/null
+  second project --name "Pass $n two" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$one/AIPM.conf")
+  first todo add "Give the crash report address number$n" --for human >/dev/null
+  second todo add "Provide a crash report address number$n, please" --for human >/dev/null
+  first todo add "Drop the old API ($n)?" --for human >/dev/null
+  first todo add "Choose a colour ($n)" --for human >/dev/null
+  first todo add "Look at the old site ($n)" --for human >/dev/null
+
+  go "/"
+  eventually "home offers to go through the open todos" "Number($(q todo-rounds-start)?.querySelector('span')?.textContent) >= 5"
+  no_sideways_scroll "home with the way to the open todos"
+  if [ "$width" -ge 600 ]; then
+    ab press t >/dev/null 2>&1
+  else
+    eventually "that is a comfortable tap target" "$(q todo-rounds-start).getBoundingClientRect().height >= 44" 3
+    tap "todo-rounds-start"
+  fi
+  eventually "it opens the round of open todos" "location.pathname === '/rounds/todos' && $(q round-stop)?.dataset.kind === 'todo'"
+  for _ in $(seq 1 40); do
+    [ "$(js "$(shows "number$n")")" = "true" ] && break
+    tap "round-skip"; sleep 0.3
+  done
+  eventually "what two projects ask for is one stop that names both" "$(shows 'They ask for the same.') && $(shows '2 projects') && $(shows "Pass $n one") && $(shows "Pass $n two")"
+  no_sideways_scroll "a request of two projects"
+  [ "$width" -lt 600 ] && eventually "every answer is a comfortable tap target" "[...$(q round-stop).querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  tap "round-add-note"
+  ab fill '[data-testid="round-note"]' "It is in the secret store ($n)" >/dev/null 2>&1 || ko "type a reply in the round of todos"
+  eventually "the reply can be sent" "$(q round-send-note)?.disabled === false" 5
+  tap "round-send-note"
+  eventually "the reply waits a moment, then the round goes on" "$(shows "number$n") === false"
+  local got=""
+  for _ in $(seq 1 60); do got=$(second inbox 2>/dev/null); [[ "$got" == *"secret store ($n)"* ]] && break; sleep 0.2; done
+  contains "the second project's agent gets the words" "$got" "It is in the secret store ($n)"
+  contains "and so does the first's" "$(first inbox)" "It is in the secret store ($n)"
+
+  go "/p/$handle/todos"
+  eventually "the project's list offers to go through its todos" "$(q todos-go-through) !== null"
+  tap "todos-go-through"
+  eventually "that round is about this project only" "location.search === '?project=$handle' && $(shows "Drop the old API ($n)?") && $(q round-progress)?.textContent.includes('1 of 3')"
+  press_or_tap 1 round-todo-go
+  eventually "Go ahead answers it and moves on" "$(shows "Choose a colour ($n)")"
+  press_or_tap s round-todo-later
+  eventually "Later puts it off and moves on" "$(shows "Look at the old site ($n)")"
+  press_or_tap x round-todo-not-needed
+  eventually "the round ends with a summary" "$(q round-summary-answered)?.textContent.includes('Go ahead') === true && $(q round-summary-snoozed)?.textContent.includes('Comes back in 1 week') === true && $(q round-summary-dismissed)?.textContent.includes('Look at the old site') === true"
+  no_sideways_scroll "the summary of the round of todos"
+  for _ in $(seq 1 60); do got=$(first inbox 2>/dev/null); [[ "$got" == *"Go ahead."* && "$got" == *"not needed any more"* ]] && break; sleep 0.2; done
+  contains "the agent is told to go ahead" "$got" "Go ahead."
+  contains "and what is not needed any more" "$got" "not needed any more"
+  tap "round-done"
+  eventually "Done goes back to the project's todos, where the one put off says so" "location.pathname === '/p/$handle/todos' && $(q todo-later)?.textContent.includes('back in') === true"
+  contains "the agent's list says the human put it off" "$(first todo)" "the human put it off"
+}
+todo_rounds_flow desktop 1280 900 1
+todo_rounds_flow phone 390 844 2
+
+section "An agent that forgets the board"
+QUIET="$WORK/quiet"
+mkdir -p "$QUIET/.git"
+quiet_turn() { echo '{"hook_event_name":"UserPromptSubmit","session_id":"e2e-quiet","cwd":"'"$QUIET"'"}' | (cd "$QUIET" && "$BIN" hook claude 2>&1); }
+(cd "$QUIET" && AIPM_SESSION=claude:e2e-quiet "$BIN" project --name "Quiet" >/dev/null &&
+  AIPM_SESSION=claude:e2e-quiet "$BIN" plan -f - >/dev/null <<<'{"title":"Quiet work","items":[{"ref":"M1","title":"Billing webhooks"}]}' &&
+  AIPM_SESSION=claude:e2e-quiet "$BIN" item M1 in_progress >/dev/null)
+said=""
+for _ in 1 2 3 4 5 6 7 8; do said+=$(quiet_turn); done
+[ -z "$said" ] && ok "eight turns pass without a word" || ko "eight turns pass without a word" "$said"
+contains "then the agent gets one line with the facts" "$(quiet_turn)" "No board update from this session for 8 turns. In progress on the board: Billing webhooks (M1)."
+[ -z "$(quiet_turn)" ] && ok "and only once" || ko "and only once"
+
 # TODO.md is the main copy of that list: what the agent writes there shows on the board, what
 # the human does on the board arrives in the file, and the file fills a board that lost it.
 todo_file_flow() {

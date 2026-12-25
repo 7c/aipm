@@ -146,6 +146,71 @@ describe("home", () => {
     );
   });
 
+  it("lists a todo on which an agent answered, with the exchange, answered in place", async () => {
+    const machine = makeTodo({
+      id: "t7", code: "T7", title: "Order a larger machine", owner: "human", project_handle: "0x995",
+      replies: [
+      { id: "r1", by: "human", human: true, kind: "reply", text: "Which size do you mean?", created_at: "2026-11-19T09:05:00Z", message_id: "msg_1" },
+      { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one", created_at: "2026-11-19T09:10:00Z" },
+    ],
+    });
+    const { user, calls } = open(
+      {
+        ...overview,
+        waiting: [
+          {
+            id: "todo:t7", kind: "todo_answered", project_handle: "0x995", project_name: "payments-api", title: machine.title,
+            detail: "The 64 GB one", waiting_seconds: 1500, url: "/p/0x995/todos", agent: "claude", todos: [machine],
+          },
+        ],
+      },
+      { "PATCH /api/v1/todos/t7": { json: machine } },
+    );
+    const strip = await screen.findByTestId("needs-you");
+    expect(strip.getAttribute("data-count")).toBe("4");
+    const card = within(strip).getByTestId("answered-todo");
+    for (const words of ["Order a larger machine", "T7", "Claude answered", "payments-api", "for 25m", "Which size do you mean?", "The 64 GB one"]) {
+      expect(card.textContent).toContain(words);
+    }
+    expect(within(card).getByTestId("answered-todo-link").getAttribute("href")).toBe("/p/0x995/todos");
+    expect(within(strip).queryByTestId("waiting-item")).toBeNull();
+    expect(screen.getByTestId("needs-you-count").getAttribute("title")).toBe("2 open decisions and 1 answered todo waiting for you");
+
+    await user.click(within(card).getByTestId("todo-reply"));
+    await user.type(within(card).getByTestId("todo-answer-text"), "Order it");
+    await user.click(within(card).getByTestId("todo-answer-send"));
+    const last = () => calls.filter((c) => c.method === "PATCH").at(-1);
+    await waitFor(() => expect(last()).toMatchObject({ path: "/api/v1/todos/t7", body: { reply: "Order it" } }));
+    await user.click(within(card).getByTestId("todo-done"));
+    await waitFor(() => expect(last()?.body).toEqual({ done: true }));
+    await user.click(within(card).getByTestId("todo-not-needed"));
+    await user.click(within(card).getByTestId("todo-answer-close"));
+    await waitFor(() => expect(last()?.body).toEqual({ not_needed: true }));
+  });
+
+  it("shows what an agent answered on a todo that a module waits on", async () => {
+    const machine = makeTodo({
+      id: "t7", code: "T7", title: "Order a larger machine", owner: "human", project_handle: "0x995",
+      replies: [
+      { id: "r1", by: "human", human: true, kind: "reply", text: "Which size do you mean?", created_at: "2026-11-19T09:05:00Z", message_id: "msg_1" },
+      { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one", created_at: "2026-11-19T09:10:00Z" },
+    ],
+    });
+    open({
+      ...overview,
+      waiting: [
+        {
+          id: "waiting:item-M4", kind: "waiting", project_handle: "0x995", project_name: "payments-api", title: "Move the database",
+          waiting_seconds: 60, url: "/p/0x995?plan=PL2&item=M4", item_path: "M4", item_ref: "M4", plan_code: "PL2",
+          todos: [machine, makeTodo({ id: "t8", code: "T8", title: "Choose the day", owner: "human" })],
+        },
+      ],
+    });
+    const card = await screen.findByTestId("waiting-item");
+    expect(within(within(card).getByTestId("waits-todo-T7")).getByTestId("todo-exchange").textContent).toContain("The 64 GB one");
+    expect(within(within(card).getByTestId("waits-todo-T8")).queryByTestId("todo-exchange")).toBeNull();
+  });
+
   it("orders project cards by who needs you, and shows each one's state", async () => {
     open();
     const projects = await screen.findByTestId("projects");

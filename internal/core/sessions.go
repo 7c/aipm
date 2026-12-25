@@ -363,7 +363,12 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err := s.setSessionState(ctx, t, sess, proj, sessWorking, ""); err != nil {
 				return err
 			}
+			reminder, err := s.remindQuiet(ctx, t, sess, proj, event == "UserPromptSubmit")
+			if err != nil {
+				return err
+			}
 			if proj == nil {
+				inject(nil, "", reminder)
 				return nil
 			}
 			via := "prompt"
@@ -380,7 +385,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 					return err
 				}
 			}
-			inject(msgs, "", trail)
+			inject(msgs, "", strings.TrimSpace(trail+"\n\n"+reminder))
 		case "Stop":
 			if proj != nil && req.Native["cancelled"] != true {
 				msgs, err := s.takeTx(ctx, t, proj, sid, "stop-gate", false)

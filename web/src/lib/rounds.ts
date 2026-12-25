@@ -1,6 +1,42 @@
-import type { CatchupProject, Decision, DecisionOption, RoundStop } from "../api/client";
+import type { CatchupProject, Decision, DecisionOption, RoundStop, Schemas } from "../api/client";
 import type { DismissReason } from "./dismiss";
 import { fmtDuration } from "./time";
+
+/** The human's one-key answers to a todo. */
+export type TodoAnswer = "go" | "dont" | "done" | "not_needed" | "later";
+
+/** How long a todo is put off for. */
+export const LATER_DAYS = 7;
+
+export const TODO_ANSWERS: { how: "go" | "dont"; label: string; hint: string }[] = [
+  { how: "go", label: "Go ahead", hint: "The agent may do it. Closes the todo." },
+  { how: "dont", label: "Don't", hint: "The agent is not to do it. Closes the todo." },
+];
+
+/** What an answer changes on the todo, with the words the human wrote for it. */
+export function todoAnswer(how: TodoAnswer, words: string): Schemas["TodoPatch"] {
+  const say = (lead: string) => {
+    const reply = [lead, words].filter(Boolean).join(" ");
+    return reply ? { reply } : {};
+  };
+  switch (how) {
+    case "go":
+      return { done: true, ...say("Go ahead.") };
+    case "dont":
+      return { done: true, ...say("Don't do it.") };
+    case "done":
+      return { done: true, ...say("") };
+    case "not_needed":
+      return { not_needed: true, ...say("") };
+    case "later":
+      return { later_days: LATER_DAYS, ...say("") };
+  }
+}
+
+/** The todo or todos a stop is about, when it is one the human answers as a todo. */
+export function todosOf(stop: RoundStop | undefined): Schemas["Todo"][] {
+  return stop?.kind === "todo" || stop?.kind === "todo_answered" ? (stop.todos ?? []) : [];
+}
 
 /** What a key press or a swipe asks for at one stop of the rounds. */
 export type RoundAction =
@@ -8,6 +44,7 @@ export type RoundAction =
   | { type: "note" }
   | { type: "dismiss"; reason: DismissReason }
   | { type: "snooze" }
+  | { type: "todo"; how: TodoAnswer }
   | { type: "skip" }
   | { type: "back" }
   | { type: "undo" }
@@ -23,7 +60,12 @@ export function recommendedOption(decision: Decision | undefined): DecisionOptio
  */
 export function keyAction(key: string, stop: RoundStop): RoundAction | null {
   const decision = stop.kind === "question" ? stop.decision : undefined;
+  const todo = todosOf(stop).length > 0;
   if (/^[1-9]$/.test(key)) {
+    if (todo) {
+      const how = TODO_ANSWERS[Number(key) - 1]?.how;
+      return how ? { type: "todo", how } : null;
+    }
     const option = decision?.options[Number(key) - 1];
     return option ? { type: "choose", option: option.key } : null;
   }
@@ -37,8 +79,12 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
     case "c":
       return decision ? { type: "dismiss", reason: "in_chat" } : null;
     case "x":
+      if (todo) return { type: "todo", how: "not_needed" };
       return decision ? { type: "dismiss", reason: "not_needed" } : null;
+    case "d":
+      return todo ? { type: "todo", how: "done" } : null;
     case "s":
+      if (todo) return { type: "todo", how: "later" };
       return decision ? { type: "snooze" } : null;
     case "ArrowRight":
       return { type: "skip" };

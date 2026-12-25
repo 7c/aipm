@@ -320,6 +320,15 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     });
   }
   out.push({
+    key: "page:todo-rounds",
+    group: "go",
+    kind: "page",
+    title: "Your open todos in all projects, one at a time",
+    keywords: "rounds todo backlog go through later not needed answer",
+    quiet: true,
+    run: { type: "go", url: "/rounds/todos" },
+  });
+  out.push({
     key: "page:sendoff",
     group: "go",
     kind: "page",

@@ -24,7 +24,8 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Home /> },
       { path: "board", element: <GlobalBoard /> },
-      { path: "rounds", element: <RoundsPage /> },
+      { path: "rounds", element: <RoundsPage key="rounds" /> },
+      { path: "rounds/todos", element: <RoundsPage key="todos" todos /> },
       { path: "sendoff", element: <SendoffPage /> },
       { path: "tokens", element: <Tokens /> },
       {

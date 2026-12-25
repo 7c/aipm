@@ -858,3 +858,46 @@ func TestTodoFileTwoSessionsAtOnce(t *testing.T) {
 		t.Fatalf("doubled: %+v", b)
 	}
 }
+
+// A todo closed as not needed is crossed out with "not needed" in its brackets, both ways.
+func TestTodoFileSaysNotNeeded(t *testing.T) {
+	f := newTodoFile(t, "# TODO", "", "- [ ] Make CI faster", "- [ ] Write the guide", "- [ ] Update the dependencies (every week)",
+		"- [ ] T4: Rename the tables", "", "## For the human", "", "- [ ] Order a larger machine", "- [ ] Give me the staging key")
+	f.sync()
+	// The line that says T4 keeps it; the others get the codes after it.
+	f.human("T8", gen.TodoPatch{NotNeeded: ptr(true), Reply: ptr("We stay on the one we have")})
+	f.human("T9", gen.TodoPatch{Done: ptr(true)})
+	f.human("T4", gen.TodoPatch{NotNeeded: ptr(true)})
+	out := f.sync()
+	want(t, "what was written", out, "Order a larger machine (T8)  closed as not needed on the board by the human")
+	wantText := strings.Join([]string{"# TODO", "", "- [ ] Make CI faster (T5)", "- [ ] Write the guide (T6)", "- [ ] Update the dependencies (T7, every week)",
+		"- [x] T4: Rename the tables (not needed)", "", "## For the human", "", "- [x] Order a larger machine (T8, not needed)", "- [x] Give me the staging key (T9)", ""}, "\n")
+	if got := f.text(); got != wantText {
+		t.Fatalf("the file after the sync:\n%s\nwant:\n%s", got, wantText)
+	}
+	if out = f.sync(); strings.Contains(out, "WRITTEN") || strings.Contains(out, "LEFT") {
+		t.Fatalf("both say the same now: %s", out)
+	}
+
+	// An agent crosses out a line as not needed, a recurring one too: the board follows.
+	f.write(strings.Split(strings.NewReplacer("- [ ] Write the guide (T6)", "- [x] Write the guide (T6, not needed)",
+		"- [ ] Update the dependencies (T7, every week)", "- [x] Update the dependencies (T7, every week, not needed)").Replace(wantText), "\n")...)
+	before := f.text()
+	out = f.sync()
+	b := f.board()
+	for _, code := range []string{"T6", "T7"} {
+		if td := b[code]; td.State != gen.TodoStateDone || td.Resolution == nil || *td.Resolution != gen.TodoResolutionNotNeeded {
+			t.Errorf("%s crossed out as not needed in the file: %+v", code, td)
+		}
+	}
+	if f.text() != before || strings.Contains(out, "LEFT") {
+		t.Fatalf("nothing to write back: %s\n%s", out, f.text())
+	}
+	doc, err := parseTodoFile([]byte("- [x] Write the guide (not needed)\n- [ ] Open box (T9, not needed)\n"))
+	if err != nil || !doc.entries[0].notNeeded || doc.entries[0].title != "Write the guide" || doc.entries[0].forBoard(nil).NotNeeded == nil {
+		t.Fatalf("not needed without a code: %+v %v", doc.entries, err)
+	}
+	if doc.entries[1].forBoard(nil).NotNeeded != nil {
+		t.Errorf("an open box is not closed by the words beside it: %+v", doc.entries[1])
+	}
+}

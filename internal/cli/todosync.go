@@ -226,6 +226,9 @@ func (d *todoDoc) match(board []gen.Todo, newRef string) ([]*gen.Todo, map[strin
 // forBoard is what a line of the file says to the server. t is the todo it means, or nil.
 func (e todoEntry) forBoard(t *gen.Todo) gen.TodoSyncEntry {
 	out := gen.TodoSyncEntry{Title: e.title, Recurrence: e.every, Done: ptr(e.done)}
+	if e.done && e.notNeeded {
+		out.NotNeeded = ptr(true)
+	}
 	switch {
 	case t != nil:
 		out.Ref, out.Code = t.Code, &t.Code
@@ -346,12 +349,21 @@ func (d *todoDoc) compare(st style, refs []string, taken map[string]bool, added,
 				write(t, "its code; it is new on the board")
 			}
 		}
-		done := t.State == gen.TodoStateDone
+		done, closed := t.State == gen.TodoStateDone, notNeeded(t) && !e.notNeeded
 		switch {
 		case done && e.done:
+			if closed {
+				r.edit.notNeeded(e)
+				write(t, "closed as not needed on the board"+by(t.DoneBy))
+			}
 			continue // finished on both sides: how it was worded does not matter any more
 		case done:
 			r.edit.tick(e)
+			if closed {
+				r.edit.notNeeded(e)
+				write(t, "closed as not needed on the board"+by(t.DoneBy))
+				break
+			}
 			write(t, "ticked off on the board"+by(t.DoneBy))
 		case e.done && t.Recurrence != nil:
 			say(e.line, t, "comes back "+core.RecurrenceWords(t.Recurrence)+": leave its box empty, and tick off a round with `aipm todo done <code>`")

@@ -233,6 +233,7 @@ export function makeTodo(over: Partial<Todo> = {}): Todo {
     metadata: {},
     done_count: 0,
     listed: false,
+    replies: [],
     created_by: "claude:3f9a1c2e-0000",
     created_at: "2026-11-19T09:00:00Z",
     updated_at: "2026-11-19T09:00:00Z",

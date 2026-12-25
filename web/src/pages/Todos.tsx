@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Todo } from "../api/client";
 import { useTodoActions } from "../api/queries";
 import { Fold, Picker, type PickerOption } from "../components/kit";
 import { Markdown } from "../components/Markdown";
-import { Button, Code, Empty, ErrorNote, Panel, Pill, Ref, Titled } from "../components/ui";
+import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
+import { Button, buttonClass, Code, Empty, ErrorNote, Panel, Pill, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { sessionIdLabel } from "../lib/status";
-import { useNow } from "../lib/time";
+import { fmtDuration, useNow } from "../lib/time";
 import { dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue, REPEATS } from "../lib/todos";
 import { useProjectContext } from "./ProjectLayout";
 
@@ -136,6 +138,9 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
 function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; showOwner?: boolean }) {
   const now = useNow();
   const [editing, setEditing] = useState(false);
+  const [answering, setAnswering] = useState<AnswerMode | null>(null);
+  const notNeeded = todo.resolution === "not_needed";
+  const answered = lastWord(todo);
   const open = todo.state === "open";
   const due = dueWords(todo, now);
   const metaKeys = Object.keys(todo.metadata).sort();
@@ -174,10 +179,35 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
               <Titled title={todo.title} code={todo.code} className={cx("text-sm font-medium", !open && "text-muted", todo.state === "done" && "line-through")} />
               {todo.recurrence && <Pill tone="info">{recurrenceWords(todo.recurrence)}</Pill>}
               {due && <Pill tone={due.late ? "warn" : "neutral"}>{due.text}</Pill>}
+              {todo.later_until && (
+                <span data-testid="todo-later" title="Put off: the rounds leave it out until then">
+                  <Pill tone="neutral">later, back in {fmtDuration(Math.max(0, (Date.parse(todo.later_until) - now) / 1000))}</Pill>
+                </span>
+              )}
+              {notNeeded && (
+                <span data-testid="todo-resolution">
+                  <Pill tone="neutral">Not needed</Pill>
+                </span>
+              )}
+              {answered && (
+                <span data-testid="todo-answered">
+                  <Pill tone="warn">{answered}</Pill>
+                </span>
+              )}
               {showOwner && <span className="text-xs text-muted">{ownerLabel(todo.owner).replace(/^For /, "for ")}</span>}
-              <Button small kind="ghost" data-testid="todo-edit" className="ml-auto max-md:min-h-11 max-md:px-3.5" onClick={() => setEditing(true)}>
-                Edit
-              </Button>
+              <span className="ml-auto flex flex-wrap gap-1">
+                <Button small kind="ghost" data-testid="todo-reply" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("reply")}>
+                  Reply
+                </Button>
+                {todo.state !== "done" && (
+                  <Button small kind="ghost" data-testid="todo-not-needed" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("not_needed")}>
+                    Not needed
+                  </Button>
+                )}
+                <Button small kind="ghost" data-testid="todo-edit" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
+              </span>
             </div>
             {(todo.item_path || metaKeys.length > 0 || author || todo.done_count > 0) && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
@@ -198,7 +228,11 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
                     done {todo.done_count} {todo.done_count === 1 ? "time" : "times"}
                   </span>
                 )}
-                {todo.state !== "open" && todo.done_by && <span>done by {sessionIdLabel(todo.done_by)}</span>}
+                {todo.state !== "open" && todo.done_by && (
+                  <span>
+                    {notNeeded ? "closed" : "done"} by {sessionIdLabel(todo.done_by)}
+                  </span>
+                )}
               </div>
             )}
             {todo.notes && (
@@ -206,6 +240,8 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
                 <Markdown className="mt-1 text-sm">{todo.notes}</Markdown>
               </Fold>
             )}
+            {todo.replies.length > 0 && <Exchange replies={todo.replies} />}
+            {answering && <AnswerBox todo={todo} mode={answering} actions={actions} onClose={() => setAnswering(null)} />}
           </>
         )}
       </div>
@@ -326,6 +362,15 @@ export function Todos() {
               <h2 className="mb-2 flex items-center gap-2 text-base font-semibold">
                 {s.label}
                 <span className="rounded-full border-2 border-ink bg-panel px-1.5 font-display text-xs leading-4 tabular-nums">{s.todos.length}</span>
+                {s.owner === "human" && s.todos.length > 1 && (
+                  <Link
+                    to={`/rounds/todos?project=${handle}`}
+                    data-testid="todos-go-through"
+                    className={buttonClass("default", true, "ml-auto max-md:min-h-11 max-md:px-3.5")}
+                  >
+                    Go through them
+                  </Link>
+                )}
               </h2>
               <Panel>
                 <ul className={list}>

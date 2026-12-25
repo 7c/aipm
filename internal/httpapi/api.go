@@ -449,6 +449,18 @@ func (a *api) GetRounds(ctx context.Context, _ gen.GetRoundsRequestObject) (gen.
 	return gen.GetRounds200JSONResponse(out), nil
 }
 
+func (a *api) GetTodoRounds(ctx context.Context, r gen.GetTodoRoundsRequestObject) (gen.GetTodoRoundsResponseObject, error) {
+	project := ""
+	if r.Params.Project != nil {
+		project = *r.Params.Project
+	}
+	out, err := a.s.svc.GetTodoRounds(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetTodoRounds200JSONResponse(out), nil
+}
+
 func (a *api) GetSendoff(ctx context.Context, _ gen.GetSendoffRequestObject) (gen.GetSendoffResponseObject, error) {
 	out, err := a.s.svc.GetSendoff(ctx)
 	if err != nil {

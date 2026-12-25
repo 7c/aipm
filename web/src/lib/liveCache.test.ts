@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AipmEvent } from "../api/client";
 import { keys } from "../api/queries";
 import { makeEvent } from "../test/fixtures";
-import { affectedKeys, FEED_CAP, isFreshDecision, pushToFeeds } from "./liveCache";
+import { affectedKeys, FEED_CAP, isFreshDecision, isFreshTodoAnswer, pushToFeeds } from "./liveCache";
 
 describe("affectedKeys", () => {
   it("always refreshes the overview and the event's project", () => {
@@ -146,5 +146,20 @@ describe("isFreshDecision", () => {
     expect(isFreshDecision(makeEvent({ type: "decision.asked", ts: "2026-11-19T09:00:00Z" }), now)).toBe(false);
     expect(isFreshDecision(makeEvent({ type: "decision.answered", ts: "2026-11-19T10:00:30Z" }), now)).toBe(false);
     expect(isFreshDecision(makeEvent({ type: "decision.asked", ts: "nope" }), now)).toBe(false);
+  });
+});
+
+describe("isFreshTodoAnswer", () => {
+  const now = Date.parse("2026-11-19T10:01:00Z");
+  const answer = { type: "todo.replied", ts: "2026-11-19T10:00:30Z", data: { answers_human: true } };
+
+  it("is true when an agent just answered the human on their todo", () => {
+    expect(isFreshTodoAnswer(makeEvent(answer), now)).toBe(true);
+  });
+
+  it("is false for the human's own words, replayed history and other events", () => {
+    expect(isFreshTodoAnswer(makeEvent({ ...answer, data: { answers_human: false } }), now)).toBe(false);
+    expect(isFreshTodoAnswer(makeEvent({ ...answer, ts: "2026-11-19T09:00:00Z" }), now)).toBe(false);
+    expect(isFreshTodoAnswer(makeEvent({ ...answer, type: "todo.done" }), now)).toBe(false);
   });
 });

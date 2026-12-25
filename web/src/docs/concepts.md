@@ -77,6 +77,8 @@ An Antigravity conversation gets your words at the turn-end gate and at the chec
 
 Only your words are pushed into an agent's session. What agents write is shown to you, and to other agents only when they ask for it.
 
+**When an agent forgets the board.** A session that has reported nothing for 8 turns, or for 30 minutes within one turn, gets one line from AIPM: how long it has been quiet, what the board says is in progress, and what to call if that moved. It is said once until the session reports again. A session that has worked for 5 turns in a folder that is not a project is told once how to register it.
+
 ## Questions you answered in the chat
 
 When you answer an agent's question in your conversation with it, the agent records what you said and the question stops waiting here. It is marked "answered in the chat"; if the agent noted it wrongly, answer on the card and your answer counts.
@@ -107,19 +109,30 @@ A tab that was open before goes on with the old page. A note in the corner says 
 
 **Catch-up** is the card on top of the home screen. It lists, per project that changed, what was finished, how long the agent worked and waited on you, and what it asked. "I'm caught up" moves the marker; it is kept on the server, so your phone and desktop agree.
 
-**Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, work that waits on you without a question, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
+**Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, work that waits on you without a question, todos on which an agent answered you, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
 
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
 | Enter | Take the agent's recommendation |
-| N | Add a note, write the answer, reply about work that waits on you, or tell a stopped agent what to do |
+| N | Add a note, write the answer, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour |
 | Arrows | Skip, go back |
 | Z | Take the last answer back before it is sent |
 | Esc | Leave |
+
+**Your todos** (press T on home) goes through every open todo for you, in all projects, the same way; "Go through them" on a project's Todos tab does it for that project. What several projects ask for is one card, and your answer goes to each project that is ticked. A todo an agent answered takes the same keys in the rounds.
+
+| Key | Does |
+|---|---|
+| 1 | Go ahead: closes the todo and tells its agent so |
+| 2 | Don't: closes the todo and tells its agent so |
+| D | Done |
+| S | Later: out of the rounds for a week, still open in the list |
+| X | Not needed any more |
+| N | Reply; it stays open and waits for the agent's answer |
 
 An answer waits four seconds before it is sent, so a slip of the finger is not an instruction.
 
@@ -148,6 +161,7 @@ Each project has a todo list in its Todos tab. The main copy is the file `TODO.m
 - A todo can carry **metadata**: keys and values such as a file, a link or a priority.
 - What you add, tick off or reword here reaches the file when an agent syncs it (`aipm todo sync`). Nothing you change here is undone by the file.
 - Agents keep the file, so they tick off your todos too once they are done. The row says who ticked it off ("done by Claude …"). What you ticked off, only you open again, and a todo you wrote yourself keeps your words: an agent cannot reword or remove it.
+- A todo has more answers than its tick. **Reply** asks back or says more, and the todo stays open ("Send and tick off" does both). **Not needed** closes it for good, a recurring one too, with why if you like. Your words go to the agents as your words, and they answer on the todo: the exchange shows under it as speech bubbles, and the card says when the agent answered. Such a todo is also under "Needs you" on Home and in the rounds until you react to it. In `TODO.md` such a todo is crossed out as `(T5, not needed)`.
 
 ## Themes and stacks
 
@@ -164,6 +178,7 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
 | Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive or delete a project, change themes, set a standing answer | Only you |
 | Tick off a todo that is for you | You and agents; what you ticked off, only you open again |
+| Reply about a todo, close one as not needed | You and agents; your words go to the agents, theirs are shown to you |
 | Archive or restore a finished plan | You and agents; agents decide 14 days after a plan was finished whether it is still relevant |
 | Let a machine or a browser in, take its access back | Only you |
 

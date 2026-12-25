@@ -86,6 +86,9 @@ func (t *txn) emit(ctx context.Context, e evt) error {
 	if err != nil {
 		return err
 	}
+	if err := t.sessionReported(ctx, e, now); err != nil {
+		return err
+	}
 	seq, _ := res.LastInsertId()
 	ev := gen.Event{
 		Seq: seq, Ts: now, Type: e.Type, Actor: e.Actor, Summary: e.Summary, Data: e.Data,

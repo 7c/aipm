@@ -565,6 +565,38 @@ func TestThemesAndStacksOverREST(t *testing.T) {
 	}
 }
 
+func TestTheRoundOfTodosOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens, td, r obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Renew the domain", "owner": "human"}, &td, session("claude:s1"))
+	id := td["id"].(string)
+
+	for _, path := range []string{"/api/v1/rounds/todos", "/api/v1/rounds/todos?project=" + handle} {
+		if code := e.do("GET", path, nil, &r); code != 200 || len(r["stops"].([]any)) != 1 || r["todos"] != float64(1) {
+			t.Fatalf("%s: %d %v", path, code, r)
+		}
+	}
+	stop := r["stops"].([]any)[0].(obj)
+	if stop["kind"] != "todo" || stop["title"] != "Renew the domain" || stop["todos"].([]any)[0].(obj)["id"] != id {
+		t.Fatalf("stop: %v", stop)
+	}
+	if code := e.do("GET", "/api/v1/rounds/todos?project=0xfff", nil, nil); code != 404 {
+		t.Fatalf("a project that is not there: %d", code)
+	}
+	// Putting a todo off is the human's call.
+	if code := e.do("PATCH", "/api/v1/todos/"+id, obj{"later_days": 7}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent putting a todo off: %d", code)
+	}
+	if code := e.do("PATCH", "/api/v1/todos/"+id, obj{"later_days": 7}, &td, asHuman); code != 200 || td["later_until"] == nil || td["state"] != "open" {
+		t.Fatalf("put off: %d %v", code, td)
+	}
+	if code := e.do("GET", "/api/v1/rounds/todos", nil, &r); code != 200 || len(r["stops"].([]any)) != 0 || r["snoozed"] != float64(1) {
+		t.Fatalf("after putting it off: %d %v", code, r)
+	}
+}
+
 func TestCatchupAndRoundsOverREST(t *testing.T) {
 	e := newEnv(t)
 	var ens, dec, c, r obj
@@ -751,6 +783,50 @@ func TestTodosOverREST(t *testing.T) {
 	e.do("GET", "/api/v1/projects/"+handle, nil, &detail)
 	if len(detail["todos"].([]any)) != 4 || detail["project"].(obj)["todos_open"] != float64(1) || detail["project"].(obj)["todos_human"] != float64(0) {
 		t.Fatalf("project detail: %d todos, open %v, human %v", len(detail["todos"].([]any)), detail["project"].(obj)["todos_open"], detail["project"].(obj)["todos_human"])
+	}
+}
+
+// The human answers a todo with more than a tick over REST, and the agent answers back on it.
+// Whether words are the human's is what was authenticated, never a name the caller gives.
+func TestTodoAnswersOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens, td, out obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human"}, &td, agent)
+	if replies, ok := td["replies"].([]any); !ok || len(replies) != 0 || td["resolution"] != nil {
+		t.Fatalf("a new todo has an empty exchange and no resolution: %v", td)
+	}
+	url := "/api/v1/todos/" + td["id"].(string)
+	if code := e.do("PATCH", url, obj{"reply": "Which size?"}, &out, asHuman); code != 200 || out["state"] != "open" {
+		t.Fatalf("the human's reply: %d %v", code, out)
+	}
+	if code := e.do("PATCH", url, obj{"reply": "The 64 GB one"}, nil, session("human")); code != 400 {
+		t.Fatalf("an agent that names itself human is refused: %d", code)
+	}
+	if code := e.do("PATCH", url, obj{"reply": "The 64 GB one"}, &out, agent); code != 200 {
+		t.Fatalf("an agent's reply: %d %v", code, out)
+	}
+	replies := out["replies"].([]any)
+	first, second := replies[0].(obj), replies[1].(obj)
+	if len(replies) != 2 || first["human"] != true || first["message_id"] == nil || second["human"] != false || second["by"] != "claude:s1" {
+		t.Fatalf("the exchange: %v", replies)
+	}
+	var msgs []obj
+	e.do("GET", "/api/v1/projects/"+handle+"/messages", nil, &msgs)
+	if len(msgs) != 1 || msgs[0]["kind"] != "todo" || msgs[0]["body"] != "Which size?" {
+		t.Fatalf("only the human's words go to the agents: %v", msgs)
+	}
+	if code := e.do("PATCH", url, obj{"not_needed": true, "reply": "We stay on the one we have"}, &out, asHuman); code != 200 ||
+		out["state"] != "done" || out["resolution"] != "not_needed" {
+		t.Fatalf("closed as not needed: %d %v", code, out)
+	}
+	if code := e.do("PATCH", url, obj{"reply": "   "}, nil, asHuman); code != 400 {
+		t.Fatalf("a reply without words: %d", code)
+	}
+	if code := e.do("PATCH", url, obj{"done": false}, nil, agent); code != 403 {
+		t.Fatalf("an agent reopening what the human closed: %d", code)
 	}
 }
 

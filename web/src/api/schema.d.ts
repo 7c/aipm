@@ -352,9 +352,29 @@ export interface paths {
         };
         /**
          * Everything that needs the human, in the order to go through it
-         * @description Questions that block an agent come first (oldest first), then questions that do not block, agents waiting in a terminal, agents that went idle with an unfinished plan, and work marked for review. Snoozed questions are left out until their time has passed.
+         * @description Questions that block an agent come first (oldest first), then questions that do not block, work that waits without a question, todos on which an agent answered, agents waiting in a terminal, agents that went idle with an unfinished plan, and work marked for review. Snoozed questions and todos put off are left out until their time has passed.
          */
         get: operations["getRounds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rounds/todos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every open todo for the human, in the order to go through them
+         * @description One stop of kind `todo` for each open todo for the human. A request that several projects make is one stop with all their todos, to be answered for all at once. First the todos on which an agent answered, then what several projects ask for, then what is due within two weeks, then the rest, project by project, oldest first. Left out: todos put off (`later_until`), and those the human replied to in the last seven days without an answer yet.
+         */
+        get: operations["getTodoRounds"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1020,8 +1040,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change a todo, tick it off (`done` true) or reopen it (`done` false)
-         * @description A recurring todo that is ticked off rests until it is due again. Agents may tick off a todo that belongs to the human, and reopen it when an agent ticked it off; what the human ticked off only the human reopens. Agents cannot give the human's todo to someone else, and cannot change or remove one the human wrote for themselves.
+         * Change a todo, tick it off (`done` true), close it as not needed, reopen it (`done` false) or reply about it
+         * @description A recurring todo that is ticked off rests until it is due again; one closed as not needed (`not_needed` true) is finished for good. Agents may tick off or close a todo that belongs to the human, and reopen it when an agent did that; what the human ticked off or closed only the human reopens. Agents cannot give the human's todo to someone else, and cannot change or remove one the human wrote for themselves.
+         *     `reply` adds words to the todo's exchange. The human's words, and the tick or close of the same request, go to the project's agents as one message; an agent's words are shown to the human, never sent into another session.
          */
         patch: operations["updateTodo"];
         trace?: never;
@@ -1322,14 +1343,16 @@ export interface components {
         };
         Rounds: {
             stops: components["schemas"]["RoundStop"][];
-            /** @description Open questions left out because they are snoozed */
+            /** @description Left out for now: snoozed questions, and in the round of todos those put off */
             snoozed: number;
+            /** @description How many open todos the round of todos goes through */
+            todos: number;
         };
         /**
-         * @description `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review
+         * @description `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `todo_answered` an agent answered what the human wrote about an open todo of theirs; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review; `todo` an open todo for the human (only in the round of todos)
          * @enum {string}
          */
-        RoundStopKind: "question" | "waiting" | "terminal" | "idle" | "review";
+        RoundStopKind: "question" | "waiting" | "todo_answered" | "terminal" | "idle" | "review" | "todo";
         RoundStop: {
             id: string;
             kind: components["schemas"]["RoundStopKind"];
@@ -1351,7 +1374,7 @@ export interface components {
             plan_code?: string | null;
             /** @description The title of that plan */
             plan_title?: string | null;
-            /** @description `waiting`: the open todos for the human that the item waits on */
+            /** @description `waiting`: the open todos for the human that the item waits on; `todo_answered`: the todo, with its exchange; `todo`: the todo, or the todos of several projects that ask for the same */
             todos?: components["schemas"]["Todo"][];
             /** @description Which agent this is about (claude */
             agent?: string | null;
@@ -1498,6 +1521,11 @@ export interface components {
             due_at?: string | null;
             /**
              * Format: date-time
+             * @description The human put it off until then: it stays open, but the rounds leave it out
+             */
+            later_until?: string | null;
+            /**
+             * Format: date-time
              * @description When it was (last) ticked off
              */
             done_at?: string | null;
@@ -1511,6 +1539,9 @@ export interface components {
             metadata: {
                 [key: string]: string;
             };
+            resolution?: components["schemas"]["TodoResolution"];
+            /** @description The exchange about the todo between the human and agents, oldest first */
+            replies: components["schemas"]["TodoReply"][];
             item_path?: string | null;
             item_title?: string | null;
             /** @description `human` or the agent session that added it */
@@ -1552,6 +1583,35 @@ export interface components {
             };
             /** @description True ticks it off */
             done?: boolean;
+            /** @description True closes it as not needed any more: finished for good, a recurring todo too. Reopen it with `done` false */
+            not_needed?: boolean;
+            /** @description Only the human: the rounds leave the open todo out for this many days; 0 takes that back. An agent's answer on the todo brings it back at once */
+            later_days?: number;
+            /** @description Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human */
+            reply?: string;
+        };
+        /**
+         * @description How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
+         * @enum {string|null}
+         */
+        TodoResolution: "done" | "not_needed" | null;
+        TodoReply: {
+            id: string;
+            /** @description `human` or the agent session that wrote it */
+            by: string;
+            /** @description Whether the human wrote it */
+            human: boolean;
+            /**
+             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+             * @enum {string}
+             */
+            kind: "reply" | "done" | "not_needed";
+            /** @description The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized */
+            text: string;
+            /** @description The message that took the human's words to the agents */
+            message_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         TodoSyncEntry: {
             /** @description Your own stable key for the entry, or the code of a todo (T5). A key of your own that looks like a code counts as your key first */
@@ -1575,6 +1635,8 @@ export interface components {
                 [key: string]: string;
             };
             item?: string;
+            /** @description The list says it is not needed any more: closes it as not needed (with done true or left out). An entry without it never changes how a finished todo was finished */
+            not_needed?: boolean;
             /** @description True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Use todo_update (PATCH /todos/{todo}) for that */
             done?: boolean;
         };
@@ -2022,7 +2084,7 @@ export interface components {
             text?: string;
         };
         /**
-         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human ticked off a todo that a module or phase waits on
+         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
          * @enum {string}
          */
         MessageKind: "answer" | "note" | "closed" | "todo";
@@ -2136,7 +2198,7 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** @description Open decisions, oldest first */
             decisions: components["schemas"]["Decision"][];
-            /** @description Modules and phases that wait on the human with no question to answer, longest waiting first; the same as the rounds' stops of kind `waiting`. One the human replied to after the agent last updated it is left out until the agent writes to it again. */
+            /** @description What waits on the human with no question to answer; the same as the rounds' stops of these kinds. First the modules and phases that wait (`waiting`), longest first: one the human replied to after the agent last updated it is left out until the agent writes to it again. Then the open todos for the human on which an agent answered them (`todo_answered`), until they write again or finish it; one that a listed module or phase waits on is only listed there. */
             waiting: components["schemas"]["RoundStop"][];
             /** @description Live sessions in directories that are not registered as projects */
             untracked_sessions: components["schemas"]["Session"][];
@@ -2724,6 +2786,30 @@ export interface operations {
                     "application/json": components["schemas"]["Rounds"];
                 };
             };
+        };
+    };
+    getTodoRounds: {
+        parameters: {
+            query?: {
+                /** @description Only the todos of this project (handle, id or location) */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rounds"];
+                };
+            };
+            default: components["responses"]["Error"];
         };
     };
     getSendoff: {

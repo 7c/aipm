@@ -29,6 +29,7 @@ AIPM is a local board where one human follows several projects and agent session
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
+| The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
 
 ## Waiting on the human
 
@@ -78,6 +79,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 - If AIPM cannot be reached, keep the file all the same and sync later.
 - Cross the box of a todo for the human too when it is done: they said so in the chat, or you can see it is (the key is in `.env`). The board shows them who ticked it off. What the human ticked off, only they reopen; what they wrote for themselves keeps their words, and you cannot remove it.
 - A chore that comes back keeps its empty box. Tick off a round with `todo_update` (action `done`); it rests and returns by itself.
+- The human can close a todo as not needed any more. `todo_sync` crosses it out as `- [x] Title (T5, not needed)`; write it like that yourself when a todo turns out not to be needed, or use `todo_update` with action `not_needed` and why in `text`.
 - Every line with a box goes to the board as it is. Keep personal data and credentials out of those lines.
 
 ## Names the human can read
@@ -122,6 +124,8 @@ aipm todo                          # the todo list; add --all for finished ones
 aipm todo add "Update the dependencies" --every weekly
 aipm todo add "Put the staging key in .env" --for human
 aipm todo done T3
+aipm todo done T4 --not-needed -m "the changelog covers it"
+aipm todo reply T5 "the 64 GB machine; it halves the import"   # answer the human on a todo
 ```
 
 `plan.json`:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatchupProject, RoundStop } from "../api/client";
-import { makeDecision } from "../test/fixtures";
-import { catchupParts, keyAction, recommendedOption, swipeAction, SWIPE_DISTANCE } from "./rounds";
+import { makeDecision, makeTodo } from "../test/fixtures";
+import { catchupParts, keyAction, recommendedOption, swipeAction, SWIPE_DISTANCE, todoAnswer } from "./rounds";
 
 function question(over: Partial<RoundStop> = {}): RoundStop {
   const decision = makeDecision();
@@ -28,6 +28,16 @@ const idle: RoundStop = {
   url: "/p/0x7aa",
 };
 
+describe("what an answer to a todo sends", () => {
+  it("says it in words where an agent has to act on it", () => {
+    expect(todoAnswer("go", "")).toEqual({ done: true, reply: "Go ahead." });
+    expect(todoAnswer("dont", "It is in use")).toEqual({ done: true, reply: "Don't do it. It is in use" });
+    expect(todoAnswer("done", "")).toEqual({ done: true });
+    expect(todoAnswer("not_needed", "Covered by T4")).toEqual({ not_needed: true, reply: "Covered by T4" });
+    expect(todoAnswer("later", "")).toEqual({ later_days: 7 });
+  });
+});
+
 describe("keys in rounds", () => {
   it("chooses an option by its number", () => {
     expect(keyAction("1", question())).toEqual({ type: "choose", option: "drop" });
@@ -45,6 +55,21 @@ describe("keys in rounds", () => {
     const none = makeDecision({ options: [{ key: "a", label: "A" }, { key: "b", label: "B" }] });
     expect(keyAction("Enter", question({ decision: none }))).toBeNull();
     expect(keyAction("Enter", idle)).toBeNull();
+  });
+
+  it("answers a todo with one key", () => {
+    for (const kind of ["todo", "todo_answered"] as const) {
+      const about: RoundStop = { ...idle, id: "todo:t7", kind, todos: [makeTodo({ id: "t7", code: "T7" })] };
+      expect(keyAction("1", about)).toEqual({ type: "todo", how: "go" });
+      expect(keyAction("2", about)).toEqual({ type: "todo", how: "dont" });
+      expect(keyAction("d", about)).toEqual({ type: "todo", how: "done" });
+      expect(keyAction("s", about)).toEqual({ type: "todo", how: "later" });
+      expect(keyAction("X", about)).toEqual({ type: "todo", how: "not_needed" });
+      expect(keyAction("n", about)).toEqual({ type: "note" });
+      for (const key of ["3", "c", "Enter"]) expect(keyAction(key, about)).toBeNull();
+    }
+    expect(keyAction("d", question())).toBeNull();
+    for (const key of ["1", "x", "s", "d"]) expect(keyAction(key, idle)).toBeNull();
   });
 
   it("maps the other keys, in either case", () => {

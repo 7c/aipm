@@ -4,6 +4,7 @@ import { useTodoActions } from "../api/queries";
 import { Ago } from "../lib/time";
 import { toast } from "./kit";
 import { NoteBox } from "./NoteBox";
+import { Exchange, lastWord } from "./TodoAnswer";
 import { Button, Titled } from "./ui";
 
 /**
@@ -19,7 +20,7 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
       <p className="font-display text-xs font-semibold text-warn">Yours to do</p>
       <ul className="space-y-1">
         {todos.map((todo) => (
-          <li key={todo.id} data-testid={`waits-todo-${todo.code}`} className="flex items-center gap-2">
+          <li key={todo.id} data-testid={`waits-todo-${todo.code}`} className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               role="checkbox"
@@ -43,7 +44,12 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
             >
               ✓
             </button>
-            <Titled title={todo.title} code={todo.code} className="min-w-0 text-sm font-medium" />
+            <Titled title={todo.title} code={todo.code} className="min-w-0 flex-1 text-sm font-medium" />
+            {lastWord(todo) && (
+              <div className="w-full">
+                <Exchange replies={todo.replies.slice(-2)} />
+              </div>
+            )}
           </li>
         ))}
       </ul>

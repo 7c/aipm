@@ -349,7 +349,8 @@ type todoAddIn struct {
 
 type todoUpdateIn struct {
 	Todo     string            `json:"todo" jsonschema:"The code of the todo, for example T4"`
-	Action   string            `json:"action" jsonschema:"done, reopen, edit or remove"`
+	Action   string            `json:"action" jsonschema:"done, not_needed, reply, reopen, edit or remove"`
+	Text     string            `json:"text,omitempty" jsonschema:"With reply: your answer to the human, shown to them on the todo. With done or not_needed: what was done, or why it is not needed"`
 	Title    string            `json:"title,omitempty" jsonschema:"With edit: the new title"`
 	Owner    string            `json:"owner,omitempty" jsonschema:"With edit: who it is for now"`
 	Every    string            `json:"every,omitempty" jsonschema:"With edit: the new rhythm, such as weekly or 3d"`
@@ -605,12 +606,19 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_update",
-		Description: "Tick a todo off (action done), open it again (reopen), change it (edit) or remove it (remove). A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. A todo for the human may be ticked off too, when it is done (they said so, or you can see it is); what the human ticked off, only they reopen, and what they wrote for themselves cannot be changed or removed." + noPrivate},
+		Description: "Tick a todo off (action done), close it as not needed any more (not_needed), answer the human on it (reply, with text), open it again (reopen), change it (edit) or remove it (remove). When the human replied about a todo with a question, answer with reply: your words are shown to them on the todo. A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. A todo for the human may be ticked off too, when it is done (they said so, or you can see it is); what the human ticked off, only they reopen, and what they wrote for themselves cannot be changed or removed." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				switch in.Action {
 				case "done", "reopen":
-					return a.cmdTodo(append([]string{in.Action, in.Todo}, flagArgs(in.Project)...))
+					return a.cmdTodo(append(append([]string{in.Action, in.Todo}, optArgs("-m", in.Text)...), flagArgs(in.Project)...))
+				case "not_needed", "not-needed":
+					return a.cmdTodo(append(append([]string{"done", in.Todo, "--not-needed"}, optArgs("-m", in.Text)...), flagArgs(in.Project)...))
+				case "reply":
+					if strings.TrimSpace(in.Text) == "" {
+						return errors.New("a reply needs your words in text")
+					}
+					return a.cmdTodo(append([]string{"reply", in.Todo, in.Text}, flagArgs(in.Project)...))
 				case "remove", "rm", "delete":
 					return a.cmdTodo(append([]string{"rm", in.Todo}, flagArgs(in.Project)...))
 				case "edit":
@@ -620,7 +628,7 @@ func NewMCPServer(env Env) *mcp.Server {
 					}
 					return a.cmdTodo(append(append(args, metaArgs(in.Metadata)...), flagArgs(in.Project)...))
 				}
-				return fmt.Errorf("unknown action %q: use done, reopen, edit or remove", in.Action)
+				return fmt.Errorf("unknown action %q: use done, not_needed, reply, reopen, edit or remove", in.Action)
 			})
 		})
 
