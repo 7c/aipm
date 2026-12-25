@@ -345,3 +345,310 @@ func TestAReplyAboutAFinishedTodoDoesNotSayItIsOpen(t *testing.T) {
 	}
 	mustSay(t, told[0].Text, "It was finished before and stays so.", "It looks great")
 }
+
+func stopsWaiting(t *testing.T, s *Service) string {
+	t.Helper()
+	r, err := s.GetRounds(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, stop := range r.Stops {
+		if stop.Kind == gen.Waiting {
+			out = append(out, deref(stop.ItemPath, ""))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func TestAnAnswerHandsBackEveryModuleThatWaitsOnTheTodo(t *testing.T) {
+	for _, in := range []gen.TodoPatch{
+		{Done: ptr(true)},
+		{Done: ptr(true), Reply: ptr("Go ahead.")},
+		{NotNeeded: ptr(true)},
+		{NotNeeded: ptr(true), Reply: ptr("We keep the old one")},
+	} {
+		s, clock, p, _, todos := waitingShop(t)
+		noteAs(t, s, p.Handle, "M1", "waiting_decision", "Waits for the certificate (T5)", agentA)
+		noteAs(t, s, p.Handle, "M2", "waiting_decision", "Waits for the certificate (T5) only", agentA)
+		tickOff(t, s, todos["T1"].Id, true, asHuman)
+		clock.advance(time.Minute)
+		if got := stopsWaiting(t, s); got != "M1 M2" && got != "M2 M1" {
+			t.Fatalf("both wait on T5: %q", got)
+		}
+		answerTodo(t, s, todos["T5"].Id, in, asHuman)
+		if got := stopsWaiting(t, s); got != "" {
+			t.Errorf("%+v leaves %s waiting on the human, who answered", in, got)
+		}
+		// The agent sets one to wait again: that is new.
+		clock.advance(time.Minute)
+		noteAs(t, s, p.Handle, "M1", "waiting_decision", "Waits for your look at the site", agentA)
+		if got := stopsWaiting(t, s); got != "M1" {
+			t.Errorf("waits again: %q", got)
+		}
+	}
+}
+
+func TestATodoClosedAsNotNeededIsNotCountedAsOpen(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	weekly := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr("human"),
+		Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	clock.advance(time.Hour)
+	answerTodo(t, s, weekly.Id, gen.TodoPatch{NotNeeded: ptr(true)}, asHuman)
+	count := func() [2]int {
+		t.Helper()
+		got, err := s.GetProject(ctx, p.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [2]int{*got.Project.TodosOpen, *got.Project.TodosHuman}
+	}
+	if got := count(); got != [2]int{0, 0} {
+		t.Errorf("a chore closed for good is counted as open: %v", got)
+	}
+	answerTodo(t, s, weekly.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+	clock.advance(time.Second)
+	if got := count(); got != [2]int{1, 1} {
+		t.Errorf("opened again: %v", got)
+	}
+}
+
+func TestAClosedTodoThatBecomesAChoreComesBack(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups"}, asAgentA)
+	answerTodo(t, s, td.Id, gen.TodoPatch{NotNeeded: ptr(true)}, asAgentA)
+	td = answerTodo(t, s, td.Id, gen.TodoPatch{Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	if td.State != gen.TodoStateOpen || td.Resolution != nil {
+		t.Fatalf("a chore starts a round now: %+v", td)
+	}
+	if td = answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(true)}, asAgentA); td.State != gen.TodoStateResting || *td.Resolution != gen.TodoResolutionDone {
+		t.Errorf("its first round is done and it rests: %+v", td)
+	}
+	clock.advance(8 * 24 * time.Hour)
+	if got, _ := s.ListTodos(ctx, p.Handle, "", ""); got[0].State != gen.TodoStateOpen {
+		t.Errorf("a week later it is due again: %+v", got[0])
+	}
+}
+
+func TestAnAgentCannotUndoTheHumansTickByClosingTheChore(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	weekly := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr("human"),
+		Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	tickOff(t, s, weekly.Id, true, asHuman)
+	_, err := s.UpdateTodo(ctx, weekly.Id, gen.TodoPatch{NotNeeded: ptr(true)}, asAgentA)
+	if e, ok := err.(*Error); !ok || e.Status != 403 {
+		t.Errorf("an agent closed the round the human ticked off: %v", err)
+	}
+	// A list that says so does not fail as a whole, it only changes nothing here.
+	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{{Ref: weekly.Code, Title: weekly.Title, NotNeeded: ptr(true)}}}, asAgentA); err != nil {
+		t.Errorf("the sync: %v", err)
+	}
+	if got, _ := s.ListTodos(ctx, p.Handle, "", ""); got[0].State != gen.TodoStateResting || *got[0].DoneBy != "human" {
+		t.Errorf("the human's round: %+v", got[0])
+	}
+	if td := answerTodo(t, s, weekly.Id, gen.TodoPatch{NotNeeded: ptr(true)}, asHuman); td.State != gen.TodoStateDone {
+		t.Errorf("the human closes it at any time: %+v", td)
+	}
+}
+
+func TestAReplyIsMeasuredInCharacters(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups"}, asAgentA)
+	answerTodo(t, s, td.Id, gen.TodoPatch{Reply: ptr(strings.Repeat("ж", 4000))}, asHuman)
+	if _, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Reply: ptr(strings.Repeat("ж", 4001))}, asHuman); err == nil {
+		t.Error("4001 characters are too many")
+	}
+}
+
+func TestTheHistorySaysWhatTheHumanDidWithATodo(t *testing.T) {
+	s, _, p, _, todos := waitingShop(t)
+	answerTodo(t, s, todos["T5"].Id, gen.TodoPatch{Reply: ptr("Which one?")}, asHuman)
+	answerTodo(t, s, todos["T2"].Id, gen.TodoPatch{NotNeeded: ptr(true)}, asHuman)
+	hook(t, s, "claude", "UserPromptSubmit", "s1", "/opt/shop", nil, gen.Sync)
+	events, err := s.ListEvents(ctx, p.Handle, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, e := range events {
+		if e.Type == "message.queued" || e.Type == "message.delivered" {
+			seen++
+			if strings.Contains(e.Summary, "ticked off") || strings.Contains(e.Summary, "ticked-off") {
+				t.Errorf("nothing was ticked off: %s", e.Summary)
+			}
+		}
+	}
+	if seen != 4 {
+		t.Errorf("%d events about two messages", seen)
+	}
+}
+
+// oneEntry mirrors a list with one entry, as an agent's sync does, and says how the todo is then.
+func oneEntry(t *testing.T, s *Service, handle string, e gen.TodoSyncEntry) gen.Todo {
+	t.Helper()
+	all, err := s.SyncTodos(ctx, handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{e}}, asAgentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all[0]
+}
+
+// A round that was ticked off is none of the list's business, also when the list had closed the
+// chore for good some time before.
+func TestAListDoesNotUndoTheRoundOfAChoreItOnceClosed(t *testing.T) {
+	weekly := &gen.TodoRecurrence{Every: 1, Unit: gen.Week}
+	for _, owner := range []string{"ai", "human"} {
+		for name, who := range map[string]Caller{"the human": asHuman, "an agent": asAgentA} {
+			s, clock := newTestService(t)
+			p := mustProject(t, s, "/opt/shop")
+			line := gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Owner: &owner, Recurrence: weekly}
+			closed, emptied := line, line
+			closed.Done, closed.NotNeeded = ptr(true), ptr(true)
+			emptied.Done = ptr(false)
+			oneEntry(t, s, p.Handle, emptied)
+			td := oneEntry(t, s, p.Handle, closed)
+			answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+			clock.advance(time.Second)
+			tickOff(t, s, td.Id, true, who)
+			if td = oneEntry(t, s, p.Handle, emptied); td.State != gen.TodoStateResting {
+				t.Errorf("for %s: %s ticked the round off, and the list opened it again: %s", owner, name, td.State)
+			}
+		}
+	}
+	// One that is still closed is opened again by the list, as before.
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	oneEntry(t, s, p.Handle, gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Recurrence: weekly, Done: ptr(true), NotNeeded: ptr(true)})
+	if td := oneEntry(t, s, p.Handle, gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Recurrence: weekly, Done: ptr(false)}); td.State != gen.TodoStateOpen {
+		t.Errorf("the list takes back that it is not needed: %s", td.State)
+	}
+}
+
+// The same list gives the same result every time, also one that is behind the board.
+func TestAListThatIsBehindDoesNotTickOffOnItsSecondTry(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	line := func(done bool, notNeeded *bool) gen.TodoSyncEntry {
+		return gen.TodoSyncEntry{Ref: "machine", Title: "Order a machine", Done: &done, NotNeeded: notNeeded}
+	}
+	td := oneEntry(t, s, p.Handle, line(true, ptr(true)))
+	answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+	for i := 1; i <= 3; i++ {
+		if td = oneEntry(t, s, p.Handle, line(true, nil)); td.State != gen.TodoStateOpen {
+			t.Fatalf("sync %d of the same list ticked off what the human opened again: %+v", i, td)
+		}
+	}
+	// Its box is emptied and crossed again: that is new.
+	oneEntry(t, s, p.Handle, line(false, nil))
+	if td = oneEntry(t, s, p.Handle, line(true, nil)); td.State != gen.TodoStateDone || *td.Resolution != gen.TodoResolutionDone {
+		t.Errorf("done now: %+v", td)
+	}
+}
+
+// "Not needed" is refused while the round rests that the human ticked off. Once the chore is due
+// again it counts: the list still says so.
+func TestNotNeededOfAListCountsWhenTheHumansRoundIsOver(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	weekly := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr("human"),
+		Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	tickOff(t, s, weekly.Id, true, asHuman)
+	line := gen.TodoSyncEntry{Ref: weekly.Code, Title: weekly.Title, NotNeeded: ptr(true)}
+	for range 2 {
+		if td := oneEntry(t, s, p.Handle, line); td.State != gen.TodoStateResting {
+			t.Fatalf("the human's round: %+v", td)
+		}
+	}
+	clock.advance(8 * 24 * time.Hour)
+	if td := oneEntry(t, s, p.Handle, line); td.State != gen.TodoStateDone || *td.Resolution != gen.TodoResolutionNotNeeded {
+		t.Errorf("due again, and the list says that nobody needs it: %+v", td)
+	}
+	// The human wants it after all: the list says nothing new.
+	answerTodo(t, s, weekly.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+	if td := oneEntry(t, s, p.Handle, line); td.State != gen.TodoStateOpen {
+		t.Errorf("opened again on the board: %+v", td)
+	}
+}
+
+// The human opens the round again themselves: what the list had said before is older than that.
+func TestNotNeededOfAListDoesNotCountAfterTheHumanOpensTheRoundAgain(t *testing.T) {
+	weekly := &gen.TodoRecurrence{Every: 1, Unit: gen.Week}
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr("human"), Recurrence: weekly}, asAgentA)
+	tickOff(t, s, td.Id, true, asHuman)
+	open := gen.TodoSyncEntry{Ref: td.Code, Title: td.Title, Recurrence: weekly, Done: ptr(false)}
+	crossed := open
+	crossed.Done, crossed.NotNeeded = ptr(true), ptr(true)
+	if td = oneEntry(t, s, p.Handle, crossed); td.State != gen.TodoStateResting {
+		t.Fatalf("the human's round: %+v", td)
+	}
+	clock.advance(time.Hour)
+	answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+	for i := 1; i <= 3; i++ {
+		clock.advance(3 * 24 * time.Hour)
+		if td = oneEntry(t, s, p.Handle, crossed); td.State != gen.TodoStateOpen {
+			t.Fatalf("sync %d of the same list closed what the human opened again: %+v", i, td)
+		}
+	}
+	// Its box is emptied and crossed again: that is new.
+	oneEntry(t, s, p.Handle, open)
+	if td = oneEntry(t, s, p.Handle, crossed); td.State != gen.TodoStateDone || *td.Resolution != gen.TodoResolutionNotNeeded {
+		t.Errorf("not needed now: %+v", td)
+	}
+}
+
+// A chore that the human once opened again is closed by a list that says so for the first time.
+func TestNotNeededOfAListCountsForAChoreOpenedAgainLongAgo(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr("human"),
+		Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	oneEntry(t, s, p.Handle, gen.TodoSyncEntry{Ref: td.Code, Title: td.Title, Done: ptr(false)})
+	tickOff(t, s, td.Id, true, asHuman)
+	answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(false)}, asHuman)
+	clock.advance(24 * time.Hour)
+	td = oneEntry(t, s, p.Handle, gen.TodoSyncEntry{Ref: td.Code, Title: td.Title, Done: ptr(true), NotNeeded: ptr(true)})
+	if td.State != gen.TodoStateDone || *td.Resolution != gen.TodoResolutionNotNeeded {
+		t.Errorf("the list says it for the first time: %+v", td)
+	}
+}
+
+// A list may close a todo with not_needed alone, and take that back with done false.
+func TestAListTakesBackNotNeededThatItSaidWithoutDone(t *testing.T) {
+	for name, every := range map[string]*gen.TodoRecurrence{"once": nil, "every week": {Every: 1, Unit: gen.Week}} {
+		s, _ := newTestService(t)
+		p := mustProject(t, s, "/opt/shop")
+		line := gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Recurrence: every, NotNeeded: ptr(true)}
+		if td := oneEntry(t, s, p.Handle, line); td.State != gen.TodoStateDone {
+			t.Fatalf("%s: closed: %+v", name, td)
+		}
+		line.NotNeeded, line.Done = nil, ptr(false)
+		if td := oneEntry(t, s, p.Handle, line); td.State != gen.TodoStateOpen {
+			t.Errorf("%s: the list takes it back: %+v", name, td)
+		}
+	}
+}
+
+// What is written on the todo after the human answered it does not take the answer back.
+func TestWordsAfterTheAnswerDoNotBringTheModulesBack(t *testing.T) {
+	for _, in := range []gen.TodoPatch{{Done: ptr(true), Reply: ptr("Go ahead.")}, {NotNeeded: ptr(true)}} {
+		for name, who := range map[string]Caller{"the agent": asAgentA, "the human": asHuman} {
+			s, clock, p, _, todos := waitingShop(t)
+			noteAs(t, s, p.Handle, "M1", "waiting_decision", "Waits for the certificate (T5)", agentA)
+			noteAs(t, s, p.Handle, "M2", "waiting_decision", "Waits for the certificate (T5) only", agentA)
+			tickOff(t, s, todos["T1"].Id, true, asHuman)
+			clock.advance(time.Minute)
+			answerTodo(t, s, todos["T5"].Id, in, asHuman)
+			clock.advance(time.Minute)
+			answerTodo(t, s, todos["T5"].Id, gen.TodoPatch{Reply: ptr("Thanks, going on")}, who)
+			if got := stopsWaiting(t, s); got != "" {
+				t.Errorf("%s wrote after the answer, and %s waits on the human again", name, got)
+			}
+		}
+	}
+}

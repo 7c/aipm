@@ -1,4 +1,4 @@
-import type { RouteObject } from "react-router-dom";
+import { useSearchParams, type RouteObject } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Activity } from "./pages/Activity";
 import { Decisions } from "./pages/Decisions";
@@ -16,6 +16,12 @@ import { Sessions } from "./pages/Sessions";
 import { Todos } from "./pages/Todos";
 import { Tokens } from "./pages/Tokens";
 
+/** A round is over one project or over all: going from one to the other starts a new round. */
+function TodoRounds() {
+  const [params] = useSearchParams();
+  return <RoundsPage key={params.get("project") ?? ""} todos />;
+}
+
 /* These paths are what the server's resolver returns as `url`; keep them exact. */
 export const routes: RouteObject[] = [
   {
@@ -24,8 +30,8 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Home /> },
       { path: "board", element: <GlobalBoard /> },
-      { path: "rounds", element: <RoundsPage key="rounds" /> },
-      { path: "rounds/todos", element: <RoundsPage key="todos" todos /> },
+      { path: "rounds", element: <RoundsPage /> },
+      { path: "rounds/todos", element: <TodoRounds /> },
       { path: "sendoff", element: <SendoffPage /> },
       { path: "tokens", element: <Tokens /> },
       {

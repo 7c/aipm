@@ -82,10 +82,10 @@ flows() {
 
   go "/"
   if [ "$n" = 1 ]; then
-    eventually "home explains what to do when there are no projects" "$(q empty-state) !== null"
+    eventually "home explains what to do when there are no projects" "$(q empty-state) != null"
     aipm project --name "Shop" --description "Web shop" >/dev/null
     HANDLE=$(curl -fsS "$URL/api/v1/projects" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/')
-    eventually "a newly registered project appears without reload" "$(q "project-$HANDLE") !== null"
+    eventually "a newly registered project appears without reload" "$(q "project-$HANDLE") != null"
     aipm project rename "Web shop" >/dev/null
     eventually "an agent renames it and the card follows without reload" "$(q "project-$HANDLE")?.textContent.includes('Web shop') === true"
     contains "AIPM.conf has the new name" "$(cat "$WORK/shop/AIPM.conf")" "name = Web shop"
@@ -104,7 +104,7 @@ JSON
     aipm item M1/P1 done >/dev/null; aipm item M1/P2 done -m "all customers copied" >/dev/null
     eventually "finishing all phases completes the module on the progress bar" "$(q "project-$HANDLE")?.querySelector('[data-testid=progress-bar]')?.dataset.done === '1'"
   else
-    eventually "the project card is shown" "$(q "project-$HANDLE") !== null"
+    eventually "the project card is shown" "$(q "project-$HANDLE") != null"
   fi
   no_sideways_scroll "home"
 
@@ -112,7 +112,7 @@ JSON
   local code="D$((2 * n - 1))" item="M$((n + 1))"   # two decisions per viewport: one answered on its card, one from the palette
   aipm ask "Keep v1 webhooks for round $n?" --item "$item" --context "v1 has **three** users left." \
     --option "keep=Keep v1" --option "drop=Drop v1" --recommend drop >/dev/null
-  eventually "the agent's question appears under Needs you without reload" "$(q "decision-$code") !== null"
+  eventually "the agent's question appears under Needs you without reload" "$(q "decision-$code") != null"
   eventually "the project now says it needs you" "$(q "project-$HANDLE")?.dataset.attention === 'needs_you'"
   eventually "the tab title counts open decisions" "document.title.startsWith('(1)')"
   (aipm wait --timeout 40 >"$WORK/wait-$n.out" 2>&1; echo $? >"$WORK/wait-$n.code") &
@@ -154,29 +154,29 @@ JSON
   go "/p/$HANDLE"
   eventually "the roadmap offers status filters with counts" "$(q filter-open)?.textContent.startsWith('Not done') === true"
   tap "filter-open"
-  eventually "Not done hides the finished module" "$(q item-M1) === null && $(q item-M2) !== null"
+  eventually "Not done hides the finished module" "$(q item-M1) === null && $(q item-M2) != null"
   eventually "the filter is kept in the link" "location.search.includes('status=open')"
   [ "$width" -lt 600 ] && eventually "filter buttons are comfortable tap targets" "$(q filter-open).getBoundingClientRect().height >= 44" 3
   no_sideways_scroll "filtered roadmap"
   tap "filter-done"
-  eventually "Done shows only what is finished" "$(q item-M1) !== null && $(q item-M2) === null"
+  eventually "Done shows only what is finished" "$(q item-M1) != null && $(q item-M2) === null"
   go "/p/$HANDLE?status=attention"
   eventually "a link can open the roadmap already filtered" "$(q status-filter)?.dataset.value === 'attention'"
   go "/p/$HANDLE?status=open"
-  eventually "the filtered roadmap loads from its link" "$(q item-M1) === null && $(q item-M2) !== null"
+  eventually "the filtered roadmap loads from its link" "$(q item-M1) === null && $(q item-M2) != null"
   tap "filter-all"
-  eventually "All brings everything back" "$(q item-M1) !== null && !location.search.includes('status')"
+  eventually "All brings everything back" "$(q item-M1) != null && !location.search.includes('status')"
 
   # --- a note from the human to the agent (on a page that is not scrolling to a highlight)
   go "/p/$HANDLE"
-  eventually "the project page is ready for a note" "$(q note-toggle) !== null || $(q note-text) !== null" 5
+  eventually "the project page is ready for a note" "$(q note-toggle) != null || $(q note-text) != null" 5
   # offsetParent is null inside a fixed sheet, so visibility is judged by layout boxes.
   [ "$(js "($(q note-text)?.getClientRects().length ?? 0) > 0")" = "true" ] || tap "note-toggle"
   eventually "the note box is open" "($(q note-text)?.getClientRects().length ?? 0) > 0" 5
   ab fill '[data-testid="note-text"]' "Please update the changelog (round $n)" >/dev/null 2>&1 || ko "type a note for the agent"
   eventually "the send button becomes active once there is text" "$(q note-send)?.disabled === false" 5
   tap "note-send"
-  eventually "the note is confirmed in the UI" "$(q note-sent) !== null || document.body.textContent.includes('queued') || document.body.textContent.includes('Sent')" 5
+  eventually "the note is confirmed in the UI" "$(q note-sent) != null || document.body.textContent.includes('queued') || document.body.textContent.includes('Sent')" 5
   local inbox=""; for _ in $(seq 1 20); do inbox=$(aipm inbox 2>&1); case "$inbox" in *"round $n"*) break ;; esac; sleep 0.2; done
   contains "the agent finds the human's note in its inbox" "$inbox" "Please update the changelog (round $n)"
   aipm ack "$(echo "$inbox" | grep -o 'msg_[a-z0-9]*' | head -1)" >/dev/null
@@ -215,9 +215,9 @@ JSON
 
   # --- resolver palette: agent shorthand to a human title
   go "/"
-  eventually "home is back" "$(q projects) !== null"
-  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent !== null)?.click(); true" >/dev/null
-  eventually "the palette opens" "$(q palette-input) !== null" 5
+  eventually "home is back" "$(q projects) != null"
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent != null)?.click(); true" >/dev/null
+  eventually "the palette opens" "$(q palette-input) != null" 5
   ab fill '[data-testid="palette-input"]' "P2 of M1" >/dev/null 2>&1 || ko "type into the palette"
   eventually "shorthand resolves to the phase by its title" "[...document.querySelectorAll('[data-testid=palette-result]')].some(e => e.textContent.includes('Backfill customers'))"
   ab press Enter >/dev/null 2>&1
@@ -225,7 +225,7 @@ JSON
 
   # --- quick actions: switch and act from the same palette
   go "/p/$HANDLE/board"
-  eventually "the project board is ready" "$(q board) !== null"
+  eventually "the project board is ready" "$(q board) != null"
   open_palette "the palette opens on a project page"
   eventually "the palette lists this project's tabs and actions first" "[...document.querySelectorAll('[data-testid=palette-result] [data-title]')].some(e => e.textContent === 'Tell the agent…')"
   pick "decisions" "Decisions"
@@ -247,7 +247,7 @@ JSON
   aipm ask "Ship round $n on Friday?" --option "yes=Ship it" --option "no=Hold it" --recommend yes >/dev/null
   (aipm wait --timeout 40 >"$WORK/wait-p$n.out" 2>&1; echo $? >"$WORK/wait-p$n.code") &
   go "/"
-  eventually "the new question shows on home" "$(q "decision-$code2") !== null"
+  eventually "the new question shows on home" "$(q "decision-$code2") != null"
   open_palette "the palette opens for an answer"
   eventually "open decisions are the first thing in the palette" "document.querySelector('[data-testid=palette-result]')?.dataset.kind === 'decision'" 6
   ab press Enter >/dev/null 2>&1
@@ -276,9 +276,9 @@ JSON
   eventually "the theme is there right after a reload" "document.documentElement.dataset.palette === '$theme'" 6
   local own="berry"; [ "$n" = 2 ] && own="grape"
   go "/p/$HANDLE"
-  eventually "the project page is ready" "$(q proj-menu) !== null"
+  eventually "the project page is ready" "$(q proj-menu) != null"
   tap "proj-menu"
-  eventually "the project menu offers themes" "$(q "proj-theme-$own") !== null" 5
+  eventually "the project menu offers themes" "$(q "proj-theme-$own") != null" 5
   tap "proj-theme-$own"
   eventually "the project page takes the project's own theme" "document.documentElement.dataset.palette === '$own' && document.documentElement.dataset.paletteOf === '$HANDLE'" 6
   no_sideways_scroll "themed project page"
@@ -298,7 +298,7 @@ JSON
   go "/"
   eventually "home offers a filter for the stacks in use" "$(q stack-filter-react)?.textContent.startsWith('react') === true" 6
   tap "stack-filter-react"
-  eventually "filtering by a stack keeps the projects built with it, and the link remembers" "$(q "project-$HANDLE") !== null && location.search.includes('stack=react') && $(q stack-filter-react).dataset.active === 'true'" 6
+  eventually "filtering by a stack keeps the projects built with it, and the link remembers" "$(q "project-$HANDLE") != null && location.search.includes('stack=react') && $(q stack-filter-react).dataset.active === 'true'" 6
   [ "$width" -lt 600 ] && eventually "stack filter buttons are comfortable tap targets" "$(q stack-filter-react).getBoundingClientRect().height >= 44" 3
   no_sideways_scroll "home with a stack filter"
   tap "stack-filter-all"
@@ -360,7 +360,7 @@ JSON
   eventually "the time on a card under Needs you stays in one piece" "/^[0-9]+[sm]\$/.test(document.querySelector('[data-testid=board-column-needs] [data-testid=card-time]')?.textContent) && $(whole_words '[data-testid=card-time]')"
   no_sideways_scroll "the board with questions"
   go "/"
-  eventually "home is back for the rounds" "$(q rounds-start) !== null"
+  eventually "home is back for the rounds" "$(q rounds-start) != null"
 
   (desk wait --timeout 60 >"$WORK/rounds-wait-$n.out" 2>&1) &
   if [ "$width" -ge 600 ]; then
@@ -395,7 +395,7 @@ JSON
   # Whatever else waits (older review work from the other viewport) is skipped until our review shows.
   for _ in 1 2 3 4 5 6; do
     [ "$(js "$(stop_text 'Cable tray') && $(stop_text "$name")")" = "true" ] && break
-    [ "$(js "$(q round-summary) !== null")" = "true" ] && break
+    [ "$(js "$(q round-summary) != null")" = "true" ] && break
     if [ "$width" -ge 600 ]; then ab press ArrowRight >/dev/null 2>&1; else tap "round-skip"; fi
     sleep 0.4
   done
@@ -411,11 +411,11 @@ JSON
     tap "round-send-note"
   fi
   for _ in 1 2 3 4 5 6; do
-    [ "$(js "$(q round-summary) !== null")" = "true" ] && break
+    [ "$(js "$(q round-summary) != null")" = "true" ] && break
     if [ "$width" -ge 600 ]; then ab press ArrowRight >/dev/null 2>&1; else tap "round-skip"; fi
     sleep 0.4
   done
-  eventually "rounds end with a summary" "$(q round-summary) !== null"
+  eventually "rounds end with a summary" "$(q round-summary) != null"
   eventually "the summary lists the answer in the human's words" "$(q round-summary-answered)?.textContent.includes('Spaces') === true"
   eventually "the summary lists the note" "$(q round-summary-noted)?.textContent.includes('Tray looks good ($n)') === true"
   for _ in $(seq 1 60); do grep -q "Spaces" "$WORK/rounds-wait-$n.out" 2>/dev/null && break; sleep 0.2; done
@@ -510,7 +510,7 @@ upnext_flow() {
   js "document.querySelector('[data-testid=up-next-remove]').click(); true" >/dev/null
   eventually "an instruction can be taken off the list" "$(entries) === 0"
   go "/"
-  eventually "the project card shows no leftover count" "$(q "project-$handle") !== null && $(q "project-$handle").querySelector('[data-testid=card-up-next]') === null"
+  eventually "the project card shows no leftover count" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-up-next]') === null"
 }
 
 upnext_flow desktop 1280 900 1
@@ -567,18 +567,18 @@ todos_flow() {
   eventually "and can be made due again" "$(trow T1)?.dataset.state === 'open'"
 
   js "$(trow T3).querySelector('[data-testid=todo-edit]').click(); true" >/dev/null
-  eventually "a todo can be edited in place" "$(trow T3)?.querySelector('[data-testid=todo-edit-title]') !== null"
+  eventually "a todo can be edited in place" "$(trow T3)?.querySelector('[data-testid=todo-edit-title]') != null"
   ab fill "[data-testid=\"todo-T3\"] [data-testid=\"todo-edit-title\"]" "Call the bank about the card ($n)" >/dev/null 2>&1 || ko "retitle a todo"
   ab fill "[data-testid=\"todo-T3\"] [data-testid=\"todo-edit-meta\"]" "phone=555-0100" >/dev/null 2>&1 || ko "type metadata"
   js "$(trow T3).querySelector('[data-testid=todo-save]').click(); true" >/dev/null
   eventually "the new title and metadata show" "$(trow T3)?.textContent.includes('Call the bank about the card ($n)') === true && $(trow T3)?.textContent.includes('555-0100') === true"
   contains "the agent's status lists the todos" "$(chores status)" "TODOS"
   js "$(trow T3).querySelector('[data-testid=todo-edit]').click(); true" >/dev/null
-  eventually "the edit form opens again" "$(trow T3)?.querySelector('[data-testid=todo-remove]') !== null"
+  eventually "the edit form opens again" "$(trow T3)?.querySelector('[data-testid=todo-remove]') != null"
   js "$(trow T3).querySelector('[data-testid=todo-remove]').click(); true" >/dev/null
   eventually "a todo can be removed" "$(trow T3) === null"
   go "/"
-  eventually "the project card does not claim todos for the human any more" "$(q "project-$handle") !== null && $(q "project-$handle").querySelector('[data-testid=card-todos]') === null"
+  eventually "the project card does not claim todos for the human any more" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-todos]') === null"
 }
 
 todos_flow desktop 1280 900 1
@@ -598,10 +598,10 @@ todo_answers_flow() {
   asked todo add "Order a larger machine ($n)" --for human >/dev/null
   asked todo add "Renew the old domain ($n)" --for human >/dev/null
   go "/p/$handle/todos"
-  eventually "a todo offers Reply and Not needed beside Edit" "$(trow T1)?.querySelector('[data-testid=todo-reply]') !== null && $(trow T1)?.querySelector('[data-testid=todo-not-needed]') !== null"
+  eventually "a todo offers Reply and Not needed beside Edit" "$(trow T1)?.querySelector('[data-testid=todo-reply]') != null && $(trow T1)?.querySelector('[data-testid=todo-not-needed]') != null"
   [ "$width" -lt 600 ] && eventually "Reply and Not needed are comfortable tap targets" "[...document.querySelectorAll('[data-testid=todo-reply], [data-testid=todo-not-needed]')].every(b => b.getBoundingClientRect().height >= 44)" 3
   js "$(trow T1).querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
-  eventually "Reply opens a box for words" "$(trow T1)?.querySelector('[data-testid=todo-answer-text]') !== null"
+  eventually "Reply opens a box for words" "$(trow T1)?.querySelector('[data-testid=todo-answer-text]') != null"
   ab fill "[data-testid=\"todo-T1\"] [data-testid=\"todo-answer-text\"]" "Which size do you mean? ($n)" >/dev/null 2>&1 || ko "type a reply"
   eventually "Send wakes up" "$(trow T1)?.querySelector('[data-testid=todo-answer-send]')?.disabled === false" 5
   js "$(trow T1).querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
@@ -619,7 +619,7 @@ todo_answers_flow() {
   no_sideways_scroll "Needs you with an answered todo"
   [ "$width" -lt 600 ] && eventually "its buttons are comfortable tap targets" "[...$card.querySelectorAll('button, a')].every(b => b.getBoundingClientRect().height >= 44)" 3
   js "$card.querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
-  eventually "Reply opens the box on Home" "$card?.querySelector('[data-testid=todo-answer-text]') !== null"
+  eventually "Reply opens the box on Home" "$card?.querySelector('[data-testid=todo-answer-text]') != null"
   ab fill "[data-testid=\"answered-todo\"][data-project=\"$handle\"] [data-testid=\"todo-answer-text\"]" "By Friday? ($n)" >/dev/null 2>&1 || ko "type a reply on Home"
   eventually "Send wakes up on Home" "$card?.querySelector('[data-testid=todo-answer-send]')?.disabled === false" 5
   js "$card.querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
@@ -628,7 +628,7 @@ todo_answers_flow() {
   asked todo reply T1 "Yes, by Friday ($n)" >/dev/null
   eventually "the agent's next answer brings it back without reload" "$card?.textContent.includes('Yes, by Friday ($n)') === true"
   go "/rounds"
-  eventually "a round starts with an answered todo in it" "$(q round-stop) !== null"
+  eventually "a round starts with an answered todo in it" "$(q round-stop) != null"
   for _ in $(seq 1 25); do
     [ "$(js "$(q round-stop)?.textContent.includes('Order a larger machine ($n)') === true")" = "true" ] && break
     tap "round-skip"; sleep 0.3
@@ -656,6 +656,23 @@ todo_answers_flow() {
   contains "the agent is told it is not needed" "$(asked inbox)" "not needed any more"
   contains "and its list says so" "$(asked todo --all)" "not needed"
   tap "todo-filter-todo"
+
+  # The todo is done while the human still writes about it on Home: their words stay.
+  asked todo add "Choose the new colour ($n)" --for human >/dev/null
+  local id; id=$(curl -fsS "$URL/api/v1/projects/$handle/todos" | tr -d ' \n' | grep -o '"code":"T3"[^{]*"id":"tod_[a-z0-9]*"' | grep -o 'tod_[a-z0-9]*')
+  js "fetch('/api/v1/todos/$id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply: 'Which ones are there? ($n)' }) }); true" >/dev/null
+  eventually "the human asks about a todo" "$(trow T3)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]') != null"
+  asked todo reply T3 "The blue one? ($n)" >/dev/null
+  go "/"
+  eventually "a question of the agent about a todo is under Needs you" "$card?.textContent.includes('The blue one? ($n)') === true"
+  js "$card.querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
+  eventually "and takes a reply" "$card?.querySelector('[data-testid=todo-answer-text]') != null"
+  ab fill "[data-testid=\"answered-todo\"][data-project=\"$handle\"] [data-testid=\"todo-answer-text\"]" "Rather green ($n)" >/dev/null 2>&1 || ko "type a reply that is overtaken"
+  asked todo done T3 >/dev/null
+  eventually "done meanwhile, the card says so and keeps the words" "$card?.querySelector('[data-testid=answered-moved-on]') != null && $card.querySelector('[data-testid=todo-answer-text]').value === 'Rather green ($n)'"
+  no_sideways_scroll "a reply that was overtaken"
+  js "[...$card.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel').click(); true" >/dev/null
+  eventually "cancelled, it leaves Needs you" "$card === null"
 }
 
 todo_answers_flow desktop 1280 900 1
@@ -709,7 +726,7 @@ todo_rounds_flow() {
   contains "and so does the first's" "$(first inbox)" "It is in the secret store ($n)"
 
   go "/p/$handle/todos"
-  eventually "the project's list offers to go through its todos" "$(q todos-go-through) !== null"
+  eventually "the project's list offers to go through its todos" "$(q todos-go-through) != null"
   tap "todos-go-through"
   eventually "that round is about this project only" "location.search === '?project=$handle' && $(shows "Drop the old API ($n)?") && $(q round-progress)?.textContent.includes('1 of 3')"
   press_or_tap 1 round-todo-go
@@ -725,6 +742,40 @@ todo_rounds_flow() {
   tap "round-done"
   eventually "Done goes back to the project's todos, where the one put off says so" "location.pathname === '/p/$handle/todos' && $(q todo-later)?.textContent.includes('back in') === true"
   contains "the agent's list says the human put it off" "$(first todo)" "the human put it off"
+
+  # One of two projects taken out of the answer, and an agent that answers while the round runs.
+  first todo add "Send the old logo number$n" --for human >/dev/null
+  second todo add "Send the old logo number$n, please" --for human >/dev/null
+  local code; code=$(first todo | grep "old logo number$n" | grep -o '(T[0-9]*)' | head -1 | tr -d '()')
+  go "/rounds/todos"
+  # Skips to the card with these words. At the end of the round it goes through what still waits.
+  find_stop() {
+    for _ in $(seq 1 60); do
+      [ "$(js "$(shows "$1")")" = "true" ] && break
+      js "($(q round-skip) ?? $(q round-again))?.click(); true" >/dev/null
+      sleep 0.3
+    done
+  }
+  find_stop "old logo number$n"
+  eventually "the logo is asked for by two projects" "$(shows 'They ask for the same.') && $(shows "old logo number$n")"
+  js "$(q round-stop).querySelector('[role=checkbox][data-project=\"$handle\"]').click(); true" >/dev/null
+  eventually "one of them is taken out of the answer" "$(q round-stop)?.querySelector('[role=checkbox][data-project=\"$handle\"]')?.getAttribute('aria-checked') === 'false'"
+  press_or_tap d round-todo-done
+  for _ in $(seq 1 60); do got=$(second todo --all 2>/dev/null); [[ "$got" == *"DONE"*"old logo number$n"* ]] && break; sleep 0.2; done
+  contains "the other project's todo is done" "$got" "old logo number$n"
+  contains "the one taken out is not" "$(first todo)" "old logo number$n"
+  find_stop "old logo number$n"
+  eventually "it comes up as a card of its own" "$(shows "old logo number$n") && $(shows "Pass $n one") && !$(shows 'They ask for the same.')"
+  tap "round-add-note"
+  ab fill '[data-testid="round-note"]' "Which size ($n)?" >/dev/null 2>&1 || ko "type a question in the round"
+  eventually "the question can be sent" "$(q round-send-note)?.disabled === false" 5
+  tap "round-send-note"
+  for _ in $(seq 1 60); do got=$(first inbox 2>/dev/null); [[ "$got" == *"Which size ($n)?"* ]] && break; sleep 0.2; done
+  contains "its agent gets the question" "$got" "Which size ($n)?"
+  contains "and answers while the round runs" "$(first todo reply "$code" "The large one ($n)")" "shown to the human"
+  find_stop "The large one ($n)"
+  eventually "the answer comes back into the same round" "$(shows "The large one ($n)") && $(shows "Which size ($n)?")"
+  no_sideways_scroll "an answer that came back"
 }
 todo_rounds_flow desktop 1280 900 1
 todo_rounds_flow phone 390 844 2
@@ -769,7 +820,7 @@ todo_file_flow() {
   tap "todo-add"
   eventually "and adds one" "$(trow T4)?.textContent.includes('Call the bank') === true"
   js "$(trow T3).querySelector('[data-testid=todo-edit]').click(); true" >/dev/null
-  eventually "and opens one to reword it" "$(trow T3)?.querySelector('[data-testid=todo-edit-title]') !== null"
+  eventually "and opens one to reword it" "$(trow T3)?.querySelector('[data-testid=todo-edit-title]') != null"
   ab fill "[data-testid=\"todo-T3\"] [data-testid=\"todo-edit-title\"]" "Write the guide for admins" >/dev/null 2>&1 || ko "retitle a todo"
   js "$(trow T3).querySelector('[data-testid=todo-save]').click(); true" >/dev/null
   eventually "the new words show" "$(trow T3)?.textContent.includes('Write the guide for admins') === true"
@@ -786,7 +837,7 @@ todo_file_flow() {
   handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
   contains "a sync fills an empty board from the file" "$(filed todo sync)" "3 to be done"
   go "/p/$handle/todos"
-  eventually "with the same codes" "$(trow T1)?.textContent.includes('Approve the budget') === true && $(trow T4)?.textContent.includes('Call the bank') === true && $(trow T3) !== null"
+  eventually "with the same codes" "$(trow T1)?.textContent.includes('Approve the budget') === true && $(trow T4)?.textContent.includes('Call the bank') === true && $(trow T3) != null"
   no_sideways_scroll "a board filled from the file"
 }
 
@@ -862,9 +913,9 @@ standing_flow() {
     -H 'content-type: application/json' -H "X-AIPM-Session: claude:e2e-standing$n" -d '{"standing_answer":{"enabled":true,"after_minutes":0}}')" "403"
 
   go "/p/$handle"
-  eventually "the project page is ready" "$(q proj-menu) !== null"
+  eventually "the project page is ready" "$(q proj-menu) != null"
   tap "proj-menu"
-  eventually "the project menu offers the standing answer" "$(q proj-standing-10) !== null" 5
+  eventually "the project menu offers the standing answer" "$(q proj-standing-10) != null" 5
   [ "$width" -lt 600 ] && eventually "its choices are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=proj-standing-]')].every(e => e.getBoundingClientRect().height >= 44)" 3
   tap "proj-standing-10"
   eventually "the header says the project has a standing answer" "$(q proj-standing)?.textContent.includes('after 10 minutes') === true"
@@ -875,11 +926,11 @@ standing_flow() {
   eventually "the open question says when the rule will take it" "$(q dc-auto-at)?.textContent.includes('unless you answer first') === true"
   no_sideways_scroll "questions with a standing answer"
 
-  eventually "the project menu is there on the questions tab too" "$(q proj-menu) !== null"
+  eventually "the project menu is there on the questions tab too" "$(q proj-menu) != null"
   tap "proj-menu"
   eventually "the menu shows the rule chosen" "$(q proj-standing-10)?.dataset.active === 'true'" 5
   tap "proj-standing-0"   # at once: the open question is due now
-  eventually "the rule answers it without reload, and says so" "$(q dc-auto-answered) !== null && $(q dc-answer)?.textContent === 'Your standing answer took: Keep'" 30
+  eventually "the rule answers it without reload, and says so" "$(q dc-auto-answered) != null && $(q dc-answer)?.textContent === 'Your standing answer took: Keep'" 30
   contains "an agent asking now gets the answer at once" \
     "$(sa ask "Keep the old name ($n)?" --non-blocking --option keep=Keep --option rename=Rename --recommend keep)" "answered at once by the human's standing answer: Keep"
   contains "a question that blocks work still waits for the human" \
@@ -888,11 +939,11 @@ standing_flow() {
   go "/"
   eventually "the catch-up names what the standing answer took" "$(q "catchup-line-$handle")?.textContent.includes('your standing answer took Keep') === true" 10
   go "/p/$handle"
-  eventually "the project page is ready again" "$(q proj-menu) !== null"
+  eventually "the project page is ready again" "$(q proj-menu) != null"
   tap "proj-menu"
-  eventually "the menu offers to switch it off" "$(q proj-standing-off) !== null" 5
+  eventually "the menu offers to switch it off" "$(q proj-standing-off) != null" 5
   tap "proj-standing-off"
-  eventually "switched off, the pill goes" "$(q proj-header) !== null && $(q proj-standing) === null"
+  eventually "switched off, the pill goes" "$(q proj-header) != null && $(q proj-standing) === null"
 }
 
 standing_flow desktop 1280 900 1
@@ -930,14 +981,14 @@ JSON
   desk ask "Which size?" >/dev/null
 
   go "/"
-  eventually "the questions wait on home" "$(card D1) !== null && $(card D5) !== null"
+  eventually "the questions wait on home" "$(card D1) != null && $(card D5) != null"
   press D1 dismiss-menu "a question has a Dismiss menu"
   eventually "it offers the chat, no need, and all of them" "['dismiss-in_chat', 'dismiss-not_needed', 'dismiss-all'].every(id => document.querySelector('[data-testid=' + id + ']')?.getClientRects().length > 0)" 5
   eventually "the menu fits on the screen" "(r => r.left >= 0 && r.right <= innerWidth)(document.querySelector('[data-testid=dismiss-all]').closest('[role=menu]').getBoundingClientRect())" 5
   [ "$width" -lt 600 ] && eventually "its entries are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=dismiss-]')].filter(e => e.getClientRects().length > 0 && e.closest('[role=menu]')).every(e => e.getBoundingClientRect().height >= 44)" 3
   ab screenshot "$ART/dismiss-menu-$label.png" >/dev/null 2>&1
   tap "dismiss-in_chat"
-  eventually "a question answered in the chat leaves Needs you" "$(card D1) === null && $(card D2) !== null"
+  eventually "a question answered in the chat leaves Needs you" "$(card D1) === null && $(card D2) != null"
   no_sideways_scroll "home with questions to close"
   contains "the work it held up goes on" "$(desk status)" "working] Safe ground (M1)"
   out=$(agent_hook UserPromptSubmit)
@@ -947,12 +998,12 @@ JSON
 
   # The agent closes one by itself: the card goes without a reload.
   desk close D2 --answer "per day, at most 300 a week" >/dev/null
-  eventually "a question the agent closes leaves the screen by itself" "$(card D2) === null && $(card D3) !== null"
+  eventually "a question the agent closes leaves the screen by itself" "$(card D2) === null && $(card D3) != null"
   desk close D3 --not-needed >/dev/null
-  eventually "so does one it takes back" "$(card D3) === null && $(card D4) !== null"
+  eventually "so does one it takes back" "$(card D3) === null && $(card D4) != null"
 
   go "/p/$handle/decisions"
-  eventually "the history says where the answer came from" "$(card D1)?.querySelector('[data-testid=dc-chat-answered]') !== null && $(card D1)?.querySelector('[data-testid=dc-answer]')?.textContent.includes('Magpie') === true"
+  eventually "the history says where the answer came from" "$(card D1)?.querySelector('[data-testid=dc-chat-answered]') != null && $(card D1)?.querySelector('[data-testid=dc-answer]')?.textContent.includes('Magpie') === true"
   eventually "and keeps the human's own words" "$(card D2)?.querySelector('[data-testid=dc-answer]')?.textContent.includes('per day, at most 300 a week') === true"
   press D4 dismiss-menu "the same menu is on the project's page"
   tap "dismiss-all"
@@ -973,7 +1024,7 @@ JSON
   # In rounds it is one key.
   desk ask "One more thing ($n)?" >/dev/null
   go "/rounds"
-  eventually "a round starts" "$(q round-stop) !== null"
+  eventually "a round starts" "$(q round-stop) != null"
   for _ in 1 2 3 4 5 6 7 8; do # older questions of other projects come first
     [ "$(js "$(q round-stop)?.textContent.includes('One more thing ($n)?') === true")" = "true" ] && break
     tap "round-skip"; sleep 0.3
@@ -1026,7 +1077,7 @@ JSON
     -H 'content-type: application/json' -H "X-AIPM-Session: claude:e2e-so-a$n" -d "{\"body\":\"x\",\"projects\":[\"$A\"]}")" "403"
 
   go "/"
-  eventually "home offers the send-off" "$(q heading-out) !== null"
+  eventually "home offers the send-off" "$(q heading-out) != null"
   if [ "$width" -ge 600 ]; then
     ab press l >/dev/null 2>&1
     eventually "the key L opens it" "location.pathname === '/sendoff'"
@@ -1045,7 +1096,7 @@ JSON
 
   # Fix in place: answer the question that blocks C right in its row.
   tap_row "$C" '[data-testid="sendoff-answer"]'
-  eventually "the question opens in its row" "$(row "$C").querySelector('[data-testid=answer-form]') !== null" 5
+  eventually "the question opens in its row" "$(row "$C").querySelector('[data-testid=answer-form]') != null" 5
   tap_row "$C" '[data-testid="option-go"]'
   tap_row "$C" '[data-testid="answer-submit"]'
   eventually "answered, C is no longer stuck, without reload" "$(row "$C")?.dataset.outlook !== 'stuck'" 10
@@ -1054,7 +1105,7 @@ JSON
 
   # Waking asks first; cancelled, nothing is started.
   tap_row "$E" '[data-testid="sendoff-wake"]'
-  eventually "waking asks first" "$(q confirm-dialog) !== null" 5
+  eventually "waking asks first" "$(q confirm-dialog) != null" 5
   tap "confirm-cancel"
   eventually "cancelled, the question goes away" "$(q confirm-dialog) === null" 5
   contains "and nothing was woken" "$(curl -fsS "$URL/api/v1/events?project=$E")" '"type":"session.ended"'
@@ -1065,7 +1116,7 @@ JSON
   tap_row "$B" '[data-testid="sendoff-tick-fix"]'
   eventually "each ticked row says what it would do" "$(row "$A").querySelector('[data-testid=sendoff-preview]')?.textContent === 'Gets it when this turn ends' && \
     $(row "$B").querySelector('[data-testid=sendoff-preview]')?.textContent === 'Gets it now'"
-  if [ "$(js "$(q sendoff-chip) !== null")" = "true" ]; then
+  if [ "$(js "$(q sendoff-chip) != null")" = "true" ]; then
     tap "sendoff-chip"
     eventually "an earlier instruction is copied into the box on a tap" "$(q sendoff-text)?.value === $(q sendoff-chip)?.title" 5
   fi
@@ -1074,7 +1125,7 @@ JSON
   tap "sendoff-catchup"
   not_covered "sendoff-send"
   tap "sendoff-send"
-  eventually "the result says what happened in each project" "$(q sendoff-result) !== null && \
+  eventually "the result says what happened in each project" "$(q sendoff-result) != null && \
     document.querySelector('[data-testid=sendoff-result-line][data-project=\"$B\"]')?.dataset.delivery === 'now' && \
     document.querySelector('[data-testid=sendoff-result-line][data-project=\"$A\"]')?.dataset.delivery === 'turn_end'" 10
   eventually "and that the catch-up starts from now" "$(q sendoff-result)?.textContent.includes('The catch-up starts from now') === true"
@@ -1115,12 +1166,12 @@ JSON
 
   go "/p/$handle"
   eventually "the roadmap lists the todo under the item that waits on it" "$(q item-M1)?.querySelector('[data-testid=waits-todo-T1]')?.textContent.includes('Look through the site on your phone ($n)') === true"
-  eventually "and offers a reply on both" "$(q item-M1)?.querySelector('[data-testid=waits-reply]') !== null && $(q item-M2)?.querySelector('[data-testid=waits-reply]') !== null"
+  eventually "and offers a reply on both" "$(q item-M1)?.querySelector('[data-testid=waits-reply]') != null && $(q item-M2)?.querySelector('[data-testid=waits-reply]') != null"
   no_sideways_scroll "a roadmap with work that waits on you"
   [ "$width" -lt 600 ] && eventually "its tick and reply are comfortable tap targets" "[...document.querySelectorAll('[data-testid=waits-todo-tick], [data-testid=waits-reply]')].every(b => b.getBoundingClientRect().height >= 44)" 3
 
   js "$(q item-M2).querySelector('[data-testid=waits-reply]').click(); true" >/dev/null
-  eventually "the reply opens under the item, without asking what it is about" "$(q item-M2)?.querySelector('[data-testid=waits-reply-box] [data-testid=note-text]') !== null && $(q item-M2).querySelector('[data-testid=note-item]') === null"
+  eventually "the reply opens under the item, without asking what it is about" "$(q item-M2)?.querySelector('[data-testid=waits-reply-box] [data-testid=note-text]') != null && $(q item-M2).querySelector('[data-testid=note-item]') === null"
   ab fill '[data-testid="item-M2"] [data-testid="note-text"]' "Thursday the 7th ($n)" >/dev/null 2>&1 || ko "type a reply"
   eventually "it can be sent" "$(q item-M2)?.querySelector('[data-testid=note-send]')?.disabled === false" 5
   js "$(q item-M2).querySelector('[data-testid=note-send]').click(); true" >/dev/null
@@ -1147,7 +1198,7 @@ JSON
   eventually "the rounds come to the item the agent wrote to again" "(() => { const s = $(q round-stop); if (!s) return false; if (s.dataset.kind === 'waiting' && s.textContent.includes('Launch day ($n)')) return true; $(q round-skip)?.click(); return false; })()" 30
   eventually "with what the agent wrote" "$(q round-stop)?.textContent.includes('would Friday do? ($n)') === true"
   js "$(q round-add-note).click(); true" >/dev/null
-  eventually "a reply can be written there" "$(q round-note) !== null"
+  eventually "a reply can be written there" "$(q round-note) != null"
   ab fill '[data-testid="round-note"]' "Friday works ($n)" >/dev/null 2>&1 || ko "type a reply in the rounds"
   js "$(q round-send-note).click(); true" >/dev/null
   # The rounds send it after the moment in which it can be taken back.
@@ -1208,13 +1259,13 @@ JSON
 
   tap_copy M1
   eventually "the module's reference is copied" "$(q item-M1)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && window.__aipmCopied === 'Payments ($n) (M1), AIPM $handle/PL1/M1'"
-  eventually "and the module stays open" "$(q item-M1)?.querySelector('[data-testid=row-toggle]')?.getAttribute('aria-expanded') === 'true' && $(q item-M1/P2) !== null"
+  eventually "and the module stays open" "$(q item-M1)?.querySelector('[data-testid=row-toggle]')?.getAttribute('aria-expanded') === 'true' && $(q item-M1/P2) != null"
   tap_copy M1/P2
   eventually "the phase's reference is copied: titles first, then the address" "$(q item-M1/P2)?.querySelector('[data-testid=copy-ref]')?.dataset.copied === 'true' && window.__aipmCopied === '$reference'"
   eventually "and the toast shows it" "[...document.querySelectorAll('[data-testid=toast]')].some(t => t.textContent.includes('Reference copied') && t.textContent.includes('$reference'))"
 
   js "$(q note-toggle).click(); true" >/dev/null
-  eventually "a box to write in opens" "$(q note-text) !== null"
+  eventually "a box to write in opens" "$(q note-text) != null"
   if [ "$(uname)" = Darwin ]; then
     # On a Mac a key press sent by a test does not paste (Cmd+V goes through the browser's menu),
     # so the reference is typed in.
@@ -1285,7 +1336,7 @@ JSON
   no_sideways_scroll "an archived plan"
   ab screenshot "$ART/plans-archived-$label.png" >/dev/null 2>&1
   tap plan-restore
-  eventually "the human restores it" "$(q plan-state)?.textContent.includes('Completed') === true && $(q plan-archive) !== null"
+  eventually "the human restores it" "$(q plan-state)?.textContent.includes('Completed') === true && $(q plan-archive) != null"
   contains "the agent sees it among the plans again" "$(shop status)" "Launch ($n) (PL1) · done"
   tap plan-archive
   eventually "the human archives it again" "$(q plan-state)?.textContent.includes('Archived') === true && $(q plan-state)?.textContent.includes('by you') === true"
@@ -1293,7 +1344,7 @@ JSON
   contains "the agent's status names it among the archived plans" "$out" "ARCHIVED PLANS"
   case "$out" in *"Payments"*) ko "the agent's status does not list the modules of an archived plan" ;; *) ok "the agent's status does not list the modules of an archived plan" ;; esac
   tap plan-select
-  eventually "in the picker it is under Archived" "$(q plan-select-group-archived)?.querySelector('[data-testid=plan-select-option-PL1]') !== null"
+  eventually "in the picker it is under Archived" "$(q plan-select-group-archived)?.querySelector('[data-testid=plan-select-option-PL1]') != null"
   ab press Escape >/dev/null 2>&1
   go "/p/$handle"
   eventually "the roadmap does not open an archived plan by itself" "$(q plan-header)?.dataset.plan === 'PL2'"
@@ -1303,7 +1354,7 @@ JSON
   shop plan archive PL2 >/dev/null
   shop plan archive PL3 >/dev/null
   contains "the agent's status says that every plan is archived" "$(shop status)" "Every plan of this project is archived"
-  eventually "with every plan archived, the roadmap says so and offers the picker" "$(q plans-archived)?.textContent.includes('Every plan of this project is archived') === true && $(q plans-archived)?.querySelector('[data-testid=plan-select]') !== null"
+  eventually "with every plan archived, the roadmap says so and offers the picker" "$(q plans-archived)?.textContent.includes('Every plan of this project is archived') === true && $(q plans-archived)?.querySelector('[data-testid=plan-select]') != null"
   no_sideways_scroll "a project whose plans are all archived"
   ab screenshot "$ART/plans-all-archived-$label.png" >/dev/null 2>&1
   tap plan-select
@@ -1366,7 +1417,7 @@ JSON
 
   local audited; audited=$(audit_count 'said-before')
   go "/"
-  eventually "Home is ready" "$(q palette-open) !== null || document.querySelector('[data-testid=palette-open]') !== null" 6
+  eventually "Home is ready" "$(q palette-open) != null || document.querySelector('[data-testid=palette-open]') != null" 6
   open_palette "the palette opens on Home"
   [ "$width" -ge 600 ] && eventually "the hint in the empty search field can be read whole" "(i => { const s = getComputedStyle(i), c = document.createElement('canvas').getContext('2d');
     c.font = [s.fontStyle, s.fontWeight, s.fontSize, s.fontFamily].join(' ');
@@ -1500,8 +1551,8 @@ docs_flow() {
   eventually "an endpoint opens to show its body and answers" "$(q op-createTodo)?.open === true && $(q op-createTodo).querySelector('[data-testid=op-detail]').textContent.includes('TodoCreate')"
   no_sideways_scroll "docs API"
   ab fill '[data-testid="docs-filter"]' "snooze" >/dev/null 2>&1 || ko "type into the endpoint filter"
-  eventually "the filter narrows the endpoints" "document.querySelectorAll('[data-testid=op-summary]').length === 1 && $(q op-snoozeDecision) !== null"
-  eventually "type links keep their target while narrowed" "$(q schema-Decision) !== null && $(q schema-Todo) === null && [...document.querySelectorAll('[data-testid=docs-api] a')].filter(a => a.hash.startsWith('#schema-')).every(a => document.getElementById(a.hash.slice(1)) !== null)"
+  eventually "the filter narrows the endpoints" "document.querySelectorAll('[data-testid=op-summary]').length === 1 && $(q op-snoozeDecision) != null"
+  eventually "type links keep their target while narrowed" "$(q schema-Decision) != null && $(q schema-Todo) === null && [...document.querySelectorAll('[data-testid=docs-api] a')].filter(a => a.hash.startsWith('#schema-')).every(a => document.getElementById(a.hash.slice(1)) != null)"
   not_covered "docs-filter-clear"
   tap "docs-filter-clear"
   eventually "the data shapes are listed" "$(q schema-Todo)?.textContent.includes('owner') === true"
@@ -1540,7 +1591,7 @@ JSON
     no_sideways_scroll "$width px: a plan with a long address, word and table"
     [ "$width" -lt 600 ] && eventually "$width px: the table scrolls in its own box" "(t => t.scrollWidth > t.clientWidth && t.getBoundingClientRect().right <= innerWidth)(document.querySelector('[data-testid=doc-body] table'))" 5
     go "/p/$handle/decisions"
-    eventually "$width px: the question is there" "$(q dc-context-toggle) !== null"
+    eventually "$width px: the question is there" "$(q dc-context-toggle) != null"
     tap "dc-context-toggle"
     eventually "$width px: the table in a question keeps them whole too" "$(whole_words '[data-testid=decision-D1] tr > :first-child')"
     no_sideways_scroll "$width px: a question with such a table"
@@ -1581,7 +1632,7 @@ remote_flow() {
   rgo() { ab open "$RURL$1" >/dev/null 2>&1; }
 
   rgo "/"
-  eventually "the browser gets the sign-in page, not the app" "$(q sign-in) !== null && $(q nav-home) === null"
+  eventually "the browser gets the sign-in page, not the app" "$(q sign-in) != null && $(q nav-home) === null"
   no_sideways_scroll "sign-in page"
   [ "$width" -lt 600 ] && eventually "the sign-in button is a comfortable tap target" "$(q sign-in-submit).getBoundingClientRect().height >= 44" 3
   ab fill '[data-testid="sign-in-token"]' "not-the-token" >/dev/null 2>&1 || ko "type a token"
@@ -1614,16 +1665,16 @@ remote_flow() {
   rgo "/tokens"
   eventually "the token shows that it was used" "[...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('e2e laptop $n') && r.textContent.includes('last used'))"
   js "[...document.querySelectorAll('[data-testid=token-row]')].find(r => r.textContent.includes('e2e laptop $n')).querySelector('[data-testid=token-revoke]').click(); true" >/dev/null
-  eventually "revoking asks first" "$(q confirm-ok) !== null"
+  eventually "revoking asks first" "$(q confirm-ok) != null"
   tap "confirm-ok"
   eventually "the revoked token leaves the list" "![...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('e2e laptop $n'))"
   local out; out=$(cd "$away" && env -u AIPM_URL AIPM_HOME="$home" "$BIN" status 2>&1; echo "exit=$?.")
   contains "the agent with the revoked token is refused" "$out" "exit=1."
 
   rgo "/"
-  eventually "the header offers to sign out" "$(q sign-out) !== null"
+  eventually "the header offers to sign out" "$(q sign-out) != null"
   tap "sign-out"
-  eventually "signing out brings the sign-in page back" "$(q sign-in) !== null && $(q nav-home) === null"
+  eventually "signing out brings the sign-in page back" "$(q sign-in) != null && $(q nav-home) === null"
   no_secrets "the token never reached the audit log" "$WORK/remote-logs" "$value" "$ADMIN"
 }
 
@@ -1652,10 +1703,10 @@ pair_flow() {
   eventually "the link signs the browser in" "$(in_the_app)" 15
   eventually "the secret is gone from the address" "!location.href.includes('aipm_ask_')"
   js "document.querySelector('[data-testid=sign-out]').click(); true" >/dev/null
-  eventually "signed out again" "$(q sign-in) !== null"
+  eventually "signed out again" "$(q sign-in) != null"
   ab open "about:blank" >/dev/null 2>&1; ab open "$link" >/dev/null 2>&1
-  eventually "the link works only once, and the page says so" "$(q login-link-error) !== null" 15
-  eventually "nobody was signed in by it" "$(q sign-in) !== null"
+  eventually "the link works only once, and the page says so" "$(q login-link-error) != null" 15
+  eventually "nobody was signed in by it" "$(q sign-in) != null"
 
   # A link that is clicked opens in a new tab. The tab that was still asking comes along, and the
   # app does not open with a card about this very browser.
@@ -1676,11 +1727,11 @@ pair_flow() {
   ab tab close >/dev/null 2>&1
   eventually "the first tab is in the app too" "$(in_the_app)"
   js "document.querySelector('[data-testid=sign-out]').click(); true" >/dev/null
-  eventually "and signed out again" "$(q sign-in) !== null"
+  eventually "and signed out again" "$(q sign-in) != null"
 
   # This browser asks to be let in; the human approves elsewhere.
   rgo "/"
-  eventually "the sign-in page offers to ask a signed-in browser" "$(q pair-start) !== null"
+  eventually "the sign-in page offers to ask a signed-in browser" "$(q pair-start) != null"
   [ "$width" -lt 600 ] && eventually "that button is a comfortable tap target" "$(q pair-start).getBoundingClientRect().height >= 44" 3
   tap "pair-start"
   eventually "this browser shows a code and waits" "$SHOWS_A_CODE"
@@ -1774,12 +1825,12 @@ pair_flow() {
   eventually "it is marked as full access and says which browser" "$(q pairing-card).dataset.kind === 'browser' && $(q pairing-card).textContent.includes('Safari on iPhone') && $(q pairing-card).textContent.includes('Full access')"
   ab screenshot "$ART/pairing-browser-$n.png" >/dev/null 2>&1
   tap "pairing-approve"
-  eventually "approving a browser asks once more, with the code" "$(q confirm-ok) !== null && $(q confirm-dialog).textContent.includes('$code')"
+  eventually "approving a browser asks once more, with the code" "$(q confirm-ok) != null && $(q confirm-dialog).textContent.includes('$code')"
   contains "it is not let in before the second answer" "$(curl -s -H 'Content-Type: application/json' -d "{\"secret\":\"$secret\"}" "$RURL/api/v1/pairings/collect")" '"state":"waiting"'
   no_sideways_scroll "the second question"
   sleep 0.7 # a yes faster than anybody can read does not count
   tap "confirm-ok"
-  eventually "the card says that the browser may come in" "$(q pairing-result) !== null"
+  eventually "the card says that the browser may come in" "$(q pairing-result) != null"
   curl -s -c "$WORK/iphone$n.jar" -A "$IPHONE" -H 'Content-Type: application/json' -d "{\"secret\":\"$secret\",\"wait\":10}" "$RURL/api/v1/pairings/collect" >"$WORK/iphone$n.json"
   contains "then the other browser is let in" "$(cat "$WORK/iphone$n.json")" '"state":"approved"'
   contains "and is the human" "$(curl -s -b "$WORK/iphone$n.jar" "$RURL/api/v1/me")" '"role":"human"'
@@ -1793,12 +1844,12 @@ pair_flow() {
   no_sideways_scroll "the list of machines and browsers"
   ab screenshot "$ART/pairing-tokens-$n.png" >/dev/null 2>&1
   js "[...document.querySelectorAll('[data-testid=browser-row]')].find(r => r.textContent.includes('Safari on iPhone')).querySelector('[data-testid=browser-sign-out]').click(); true" >/dev/null
-  eventually "signing a browser out asks first" "$(q confirm-ok) !== null"
+  eventually "signing a browser out asks first" "$(q confirm-ok) != null"
   tap "confirm-ok"
   eventually "it leaves the list" "![...document.querySelectorAll('[data-testid=browser-row]')].some(r => r.textContent.includes('Safari on iPhone'))"
   contains "and has no access any more" "$(status_of -b "$WORK/iphone$n.jar" "$RURL/api/v1/projects")" "401"
   js "[...document.querySelectorAll('[data-testid=token-row]')].find(r => r.textContent.includes('e2e mac $n')).querySelector('[data-testid=token-revoke]').click(); true" >/dev/null
-  eventually "revoking a machine asks first" "$(q confirm-ok) !== null"
+  eventually "revoking a machine asks first" "$(q confirm-ok) != null"
   tap "confirm-ok"
   eventually "the machine leaves the list" "![...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('e2e mac $n'))"
   contains "its commands are refused" "$(machine "$mac" status 2>&1; echo "exit=$?.")" "exit=1."
@@ -1806,7 +1857,7 @@ pair_flow() {
   js "document.querySelector('[data-testid=sign-out]')?.click(); true" >/dev/null
   rgo "/"
   js "document.querySelector('[data-testid=sign-out]')?.click(); true" >/dev/null
-  eventually "this browser signs out" "$(q sign-in) !== null"
+  eventually "this browser signs out" "$(q sign-in) != null"
   no_secrets "no secret, link or token of a pairing is in the audit log" "$WORK/remote-logs" 'aipm_ask_[0-9a-f]' "$token" "$ADMIN"
 }
 
@@ -1898,7 +1949,7 @@ update_flow() {
   eventually "a page of the older build is open again" "$PAGE_BUILD === '$older' && $(q live-indicator)?.dataset.state === 'live'" 15
   js "window.__stayed = true; true" >/dev/null
   stop_update; start_update "$BIN"
-  eventually "it hears of the update too" "$(q update-reload) !== null && $(q update-reload).getAttribute('aria-disabled') !== 'true'" 30
+  eventually "it hears of the update too" "$(q update-reload) != null && $(q update-reload).getAttribute('aria-disabled') !== 'true'" 30
   [ "$(js "($(q note-text)?.getClientRects().length ?? 0) > 0")" = "true" ] || tap "note-toggle"
   eventually "a note can still be written" "($(q note-text)?.getClientRects().length ?? 0) > 0" 5
   ab fill '[data-testid="note-text"]' "Written while the update waits ($label)" >/dev/null 2>&1 || ko "type a note"
@@ -1907,7 +1958,7 @@ update_flow() {
   ab screenshot "$ART/update-toast-$label.png" >/dev/null 2>&1
   toasts_gone "the confirmation"
   tap "update-reload"
-  eventually "Reload brings the new build, at the same address" "window.__stayed === undefined && $PAGE_BUILD === '$newer' && location.pathname === '$at' && $(q proj-header) !== null" 15
+  eventually "Reload brings the new build, at the same address" "window.__stayed === undefined && $PAGE_BUILD === '$newer' && location.pathname === '$at' && $(q proj-header) != null" 15
   eventually "and the notice is gone" "$(q live-indicator)?.dataset.state === 'live' && $(q update-notice) === null" 15
   stop_update
 }
@@ -1951,12 +2002,12 @@ section "Many tabs and reloads"
 # share a single stream, and pages that were navigated away from must let theirs go.
 ab set viewport 1280 900 >/dev/null 2>&1
 for _ in 1 2 3 4 5 6 7 8; do ab tab new "$URL/" >/dev/null 2>&1; done
-eventually "the ninth tab still loads its data" "$(q "project-$HANDLE") !== null" 15
+eventually "the ninth tab still loads its data" "$(q "project-$HANDLE") != null" 15
 eventually "the ninth tab is live" "$(q live-indicator)?.dataset.state === 'live'" 10
 aipm item M4 in_progress -m "tidying up" >/dev/null
 eventually "a change reaches the ninth tab without reload" "$(q "project-$HANDLE")?.querySelector('[data-testid=now-line]')?.textContent.includes('Cleanup') === true" 10
 for _ in 1 2 3 4 5 6 7 8; do go "/p/$HANDLE"; go "/"; done
-eventually "after sixteen page loads in one tab the app still loads" "$(q "project-$HANDLE") !== null" 15
+eventually "after sixteen page loads in one tab the app still loads" "$(q "project-$HANDLE") != null" 15
 AUDIT_NOW=$(ls "$WORK"/logs/audit-*.jsonl | head -1)
 open_streams=$(( $(grep -c '"stream":"open"' "$AUDIT_NOW") - $(grep -c '"stream":"close"' "$AUDIT_NOW") ))
 [ "$open_streams" -le 2 ] && ok "all those tabs and loads share the stream ($open_streams open)" || ko "all those tabs and loads share the stream" "$open_streams streams are open"

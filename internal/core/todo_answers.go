@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -25,7 +26,7 @@ func replyWords(in *string) (string, error) {
 	switch {
 	case words == "":
 		return "", errBad("a reply needs words")
-	case len(words) > maxTodoReply:
+	case utf8.RuneCountInString(words) > maxTodoReply:
 		return "", errBad("a reply is too long (at most %d characters)", maxTodoReply)
 	}
 	return words, nil

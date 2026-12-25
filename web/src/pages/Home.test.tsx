@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it } from "vitest";
-import type { Overview } from "../api/client";
+import type { Overview, RoundStop } from "../api/client";
+import { keys } from "../api/queries";
 import { askConfirm } from "../components/kit";
 import { routes } from "../router";
 import { makeDecision, makeMessage, makeProject, makeSession } from "../test/fixtures";
@@ -49,12 +50,13 @@ const overview: Overview = {
 function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = {}) {
   const calls = mockApi({ "GET /api/v1/overview": { json: data }, ...extra });
   const router = createMemoryRouter(routes, { initialEntries: ["/"] });
+  const client = newQueryClient();
   render(
-    <QueryClientProvider client={newQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { calls, router, user: userEvent.setup() };
+  return { calls, router, client, user: userEvent.setup() };
 }
 
 describe("home", () => {
@@ -186,6 +188,88 @@ describe("home", () => {
     await user.click(within(card).getByTestId("todo-not-needed"));
     await user.click(within(card).getByTestId("todo-answer-close"));
     await waitFor(() => expect(last()?.body).toEqual({ not_needed: true }));
+  });
+
+  describe("a reply being written when its todo leaves the list", () => {
+    const answered = (n: number, title: string): RoundStop => ({
+      id: `todo:t${n}`, kind: "todo_answered", project_handle: "0x995", project_name: "payments-api", title,
+      detail: "The 64 GB one", waiting_seconds: 1500 - n, url: "/p/0x995/todos", agent: "claude",
+      todos: [
+        makeTodo({
+          id: `t${n}`, code: `T${n}`, title, owner: "human", project_handle: "0x995",
+          replies: [
+            { id: `r${n}`, by: "human", human: true, kind: "reply", text: "Which size do you mean?", created_at: "2026-11-19T09:05:00Z" },
+            { id: `s${n}`, by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one", created_at: `2026-11-19T09:1${n}:00Z` },
+          ],
+        }),
+      ],
+    });
+    const quiet = { ...overview, decisions: [], untracked_sessions: [] };
+    /** Three answered todos, and words on the second one when the server's list becomes `then`. */
+    async function writing(then: RoundStop[]) {
+      let waiting = [answered(1, "Pay the invoice"), answered(2, "Order a larger machine"), answered(3, "Renew the domain")];
+      const w = open(quiet, {
+        "GET /api/v1/overview": () => ({ json: { ...quiet, waiting } }),
+        "PATCH /api/v1/todos/t2": { json: makeTodo({ id: "t2" }) },
+      });
+      const cards = () => screen.queryAllByTestId("answered-todo").map((c) => c.getAttribute("data-todo"));
+      await waitFor(() => expect(cards()).toEqual(["T1", "T2", "T3"]));
+      await w.user.click(within(screen.getAllByTestId("answered-todo")[1]!).getByTestId("todo-reply"));
+      await w.user.type(screen.getByTestId("todo-answer-text"), "A long answer");
+      expect(screen.queryByTestId("answered-moved-on")).toBeNull();
+      waiting = then;
+      await act(() => w.client.refetchQueries({ queryKey: keys.overview }));
+      return { ...w, cards };
+    }
+
+    it("keeps the card and the words until they are sent", async () => {
+      const w = await writing([]);
+      await waitFor(() => expect(w.cards()).toEqual(["T2"]));
+      const words = screen.getByTestId("todo-answer-text") as HTMLTextAreaElement;
+      expect(words.value).toBe("A long answer");
+      expect(document.activeElement).toBe(words);
+      expect(screen.getByTestId("answered-moved-on").textContent).toContain("This moved on while you were writing. Your words are kept here");
+      expect(screen.queryByTestId("needs-you-empty")).toBeNull();
+      // It does not count as waiting any more.
+      expect(screen.getByTestId("needs-you").getAttribute("data-count")).toBe("0");
+      await w.user.click(screen.getByTestId("todo-answer-send"));
+      await waitFor(() => expect(w.calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/api/v1/todos/t2", body: { reply: "A long answer" } }));
+      await screen.findByTestId("needs-you-empty");
+      expect(w.cards()).toEqual([]);
+    });
+
+    it("leaves the card where it was, and lets it go when the reply is cancelled", async () => {
+      const w = await writing([answered(1, "Pay the invoice"), answered(3, "Renew the domain")]);
+      await screen.findByTestId("answered-moved-on");
+      expect(w.cards()).toEqual(["T1", "T2", "T3"]);
+      await w.user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(w.cards()).toEqual(["T1", "T3"]));
+      expect(w.calls.some((c) => c.method === "PATCH")).toBe(false);
+    });
+  });
+
+  it("keeps the page, and words being written, while the server cannot be reached", async () => {
+    let up = true;
+    const todo = makeTodo({
+      id: "t1", code: "T1", title: "Order a larger machine", owner: "human", project_handle: "0x995",
+      replies: [{ id: "s1", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "The 64 GB one", created_at: "2026-11-19T09:10:00Z" }],
+    });
+    const stop: RoundStop = {
+      id: "todo:t1", kind: "todo_answered", project_handle: "0x995", project_name: "payments-api", title: todo.title,
+      detail: "The 64 GB one", waiting_seconds: 60, url: "/p/0x995/todos", agent: "claude", todos: [todo],
+    };
+    const { user, client } = open(overview, {
+      "GET /api/v1/overview": () => (up ? { json: { ...overview, waiting: [stop] } } : { status: 502, json: { error: { code: "bad_gateway", message: "restarting" } } }),
+    });
+    await user.click(within(await screen.findByTestId("answered-todo")).getByTestId("todo-reply"));
+    await user.type(screen.getByTestId("todo-answer-text"), "A long answer");
+    up = false;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: keys.overview });
+      await new Promise((r) => setTimeout(r, 30)); // the page hears of it a moment later
+    });
+    expect(client.getQueryState(keys.overview)?.status).toBe("error");
+    expect((screen.getByTestId("todo-answer-text") as HTMLTextAreaElement).value).toBe("A long answer");
   });
 
   it("shows what an agent answered on a todo that a module waits on", async () => {

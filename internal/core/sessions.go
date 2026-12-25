@@ -223,9 +223,11 @@ func str(v any) string {
 var hookFields = map[string]string{
 	"hook_event_name": "string", "session_id": "string", "cwd": "string", "source": "string", "model": "string",
 	"transcript_path": "string", "notification_type": "string",
+	// Set when a helper of the agent (a subagent) calls the hook, under the session of the agent.
+	"agent_id": "string",
 	// Antigravity names them in camelCase, and says where a turn stands.
 	"hookEventName": "string", "conversationId": "string", "modelName": "string", "transcriptPath": "string",
-	"terminationReason": "string", "invocationNum": "number", "continuationActive": "bool",
+	"terminationReason": "string", "invocationNum": "number", "continuationActive": "bool", "rootConversationId": "string",
 }
 
 // SlimHook is the part of an agent's hook input that AIPM uses, and the names of what it left out.
@@ -274,8 +276,9 @@ func antigravityHook(native map[string]any) map[string]any {
 	}
 	out := map[string]any{"hook_event_name": event, "session_id": str(native["conversationId"]), "cwd": str(native["cwd"]),
 		"model": str(native["modelName"]), "transcript_path": str(native["transcriptPath"])}
-	// The human stopped the turn: that stop is theirs, and nothing is to keep the agent going.
-	if event == "Stop" && str(native["terminationReason"]) == "USER_CANCELED" {
+	// Only a turn that came to its own end goes on with what the human lined up. One that the human
+	// stopped is theirs, and one that failed or ran out of steps would use up the list in vain.
+	if why := str(native["terminationReason"]); event == "Stop" && why != "" && why != "NO_TOOL_CALL" {
 		out["cancelled"] = true
 	}
 	return out
@@ -288,6 +291,15 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 	}
 	if agent != "antigravity" {
 		return s.handleHook(ctx, agent, req, false)
+	}
+	if root := str(req.Native["rootConversationId"]); root != "" && root != str(req.Native["conversationId"]) {
+		// A helper that a conversation started is a conversation of its own to Antigravity. To the
+		// human it is not: what they say is for the one they opened.
+		err := s.write(ctx, func(t *txn) error {
+			_, err := t.ExecContext(ctx, `UPDATE sessions SET last_seen = ? WHERE id = ? AND state != 'ended'`, ts(s.now()), "antigravity:"+root)
+			return err
+		})
+		return gen.HookResponse{Stdout: "{}"}, err
 	}
 	// Antigravity reads what a hook prints strictly: it must always be JSON with only the keys of
 	// that event, or nothing reaches the agent.
@@ -360,8 +372,19 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			_, err = s.releaseNext(ctx, t, proj, "")
 			return err
 		case "UserPromptSubmit", "PostToolBatch", "PostToolUse":
+			if sess.State == sessAttention {
+				// It waited for the human in the terminal, which is no work.
+				if err := t.workStarts(ctx, sid, s.now()); err != nil {
+					return err
+				}
+			}
 			if err := s.setSessionState(ctx, t, sess, proj, sessWorking, ""); err != nil {
 				return err
+			}
+			if str(req.Native["agent_id"]) != "" {
+				// A helper of the agent: the human's words and the board are for the agent itself, which
+				// hears of them at its own next step.
+				return nil
 			}
 			reminder, err := s.remindQuiet(ctx, t, sess, proj, event == "UserPromptSubmit")
 			if err != nil {
@@ -414,6 +437,9 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 					resp.Stdout = string(out)
 					return s.setSessionState(ctx, t, sess, proj, sessWorking, "")
 				}
+			}
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET turn_at = NULL WHERE id = ?`, sid); err != nil {
+				return err // the turn is over: what its helpers still do counts for nobody
 			}
 			return s.setSessionState(ctx, t, sess, proj, sessIdle, "")
 		case "Notification":

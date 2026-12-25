@@ -64,8 +64,9 @@ func (s *Service) remindQuiet(ctx context.Context, t *txn, sess *sessionRow, pro
 			line = fmt.Sprintf("[AIPM] No board update from this session for %d turns.", turns)
 		}
 	default:
-		// The turn began with a prompt, not when the session went to work: a turn that the human
-		// stopped has no end. An update in the turn starts the time anew.
+		// The turn began with a prompt or a message, not when the session went to work: a turn that the human
+		// stopped has no end. An update in the turn starts the time anew, and so does a wait for
+		// the human. Between two turns there is no time to count.
 		since := parseTSPtr(began)
 		if since == nil {
 			break
@@ -89,6 +90,18 @@ func (s *Service) remindQuiet(ctx context.Context, t *txn, sess *sessionRow, pro
 	}
 	_, err := t.ExecContext(ctx, `UPDATE sessions SET reminded = 1 WHERE id = ?`, sess.ID)
 	return line, err
+}
+
+// turnStarts notes that a turn of the session began without a prompt: a message of the human woke it.
+func (t *txn) turnStarts(ctx context.Context, session string, now time.Time) error {
+	_, err := t.ExecContext(ctx, `UPDATE sessions SET turn_at = ? WHERE id = ?`, ts(now), session)
+	return err
+}
+
+// workStarts counts the time a session works in this turn from now. Between turns it does nothing.
+func (t *txn) workStarts(ctx context.Context, session string, now time.Time) error {
+	_, err := t.ExecContext(ctx, `UPDATE sessions SET turn_at = ? WHERE id = ? AND turn_at IS NOT NULL`, ts(now), session)
+	return err
 }
 
 // whatToReport says what the board has at the moment, and what to call when that is not so.

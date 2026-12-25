@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -490,7 +491,11 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 		case td.State == gen.TodoStateDone:
 			return false, errConflict("todo %s was ticked off already: reopen it first to close it as not needed", td.Code)
 		case td.State == gen.TodoStateResting:
-			// Done for now: it stops coming back. Whoever closed it is who may reopen it.
+			// Done for now: it stops coming back. Whoever closed it is who may reopen it, so nobody
+			// closes a round that they may not reopen.
+			if mayChange(td, who, changeReopen) != nil {
+				return false, Forbidden("the human ticked this round off: only they can close it before it is due again")
+			}
 			_, err := t.ExecContext(ctx, `UPDATE todos SET not_needed = 1, done_by = ?, later_until = NULL, updated_at = ? WHERE id = ?`, who.Name(), ts(now), td.Id)
 			return true, err
 		}
@@ -509,7 +514,7 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 		if td.Recurrence != nil {
 			due = ts(nextDue(now, td.Recurrence.Every, string(td.Recurrence.Unit)))
 		}
-		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, due_at = ?, later_until = NULL, updated_at = ? WHERE id = ?`,
+		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, not_needed = 0, due_at = ?, later_until = NULL, updated_at = ? WHERE id = ?`,
 			ts(now), who.Name(), due, ts(now), td.Id)
 		return true, err
 	}
@@ -600,6 +605,7 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 			// A one-time todo that becomes recurring starts a new round now.
 			add("done_at", nil)
 			add("done_by", nil)
+			add("not_needed", 0)
 			done, due, dueChanged = false, &now, true
 		}
 	}
@@ -914,11 +920,21 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		if td.State == gen.TodoStateDone || mayChange(td, who, changeTick) != nil {
 			return nil
 		}
+		if td.State == gen.TodoStateResting && mayChange(td, who, changeReopen) != nil {
+			now.NotNeeded, now.NotBefore = nil, td.DueAt // said again once this round is over, it counts
+			return s.rememberListed(ctx, t, td.Id, now)
+		}
+		if before != nil && before.NotBefore != nil && !sameTime(before.NotBefore, td.DueAt) {
+			return nil // the round is not over by itself: the human opened it again after the list said so
+		}
 		return s.syncDone(ctx, t, proj, &td, true, true, who)
 	}
+	closedBefore := before != nil && deref(before.NotNeeded, false)
 	// A list cannot tell one round of a recurring todo from the next: ticking off a round is
-	// todo_update's job, never a repeated mirror's.
-	if e.Done == nil || td.Recurrence != nil {
+	// todo_update's job, never a repeated mirror's. One that the list had closed for good and has
+	// open now is no round: while it is closed on the board, it is to be done again.
+	stillClosed := deref(td.Resolution, "") == gen.TodoResolutionNotNeeded
+	if e.Done == nil || td.Recurrence != nil && (*e.Done || !closedBefore || !stillClosed) {
 		return nil
 	}
 	change := changeTick
@@ -929,12 +945,18 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		return nil
 	}
 	// An earlier [x] that never ticked the todo off does not count: up to 0.5.0 a mirror
-	// remembered the list's tick of the human's todo and refused it.
-	saidBefore := before != nil && deref(before.Done, false) && td.DoneCount > 0
+	// remembered the list's tick of the human's todo and refused it. One that was closed as not
+	// needed, by the list or on the board, was never ticked off either, and its [x] does count.
+	saidBefore := closedBefore || before != nil && deref(before.Done, false) && (td.DoneCount > 0 || before.NotNeeded != nil || wasClosed(td))
 	if *e.Done == saidBefore {
 		return nil // the list says what it said before: the board may know better
 	}
 	return s.syncDone(ctx, t, proj, &td, *e.Done, false, who)
+}
+
+// wasClosed says whether a todo was closed as not needed at some time, open again or not.
+func wasClosed(td gen.Todo) bool {
+	return slices.ContainsFunc(td.Replies, func(r gen.TodoReply) bool { return r.Kind == gen.TodoReplyKindNotNeeded })
 }
 
 // syncDone ticks a todo off, closes it as not needed or reopens it because the mirrored list
@@ -983,9 +1005,17 @@ func (s *Service) removedOnBoard(ctx context.Context, t *txn, proj *projectRow, 
 	return err == nil && !strings.HasSuffix(summary, "("+leftTheList+")"), err
 }
 
+// listedEntry is what a list last said about a todo, as it is remembered with the todo.
+type listedEntry struct {
+	gen.TodoSyncEntry
+	// NotBefore is set while the list says "not needed" and the round rests that the human ticked
+	// off: when that round is over. Only then does the list's word count.
+	NotBefore *time.Time `json:"not_before,omitempty"`
+}
+
 // listedAs is what a list has said about a todo once this entry is read: an entry that leaves
 // something out says nothing about it, so what was said before still counts.
-func listedAs(e gen.TodoSyncEntry, before *gen.TodoSyncEntry) gen.TodoSyncEntry {
+func listedAs(e gen.TodoSyncEntry, before *listedEntry) listedEntry {
 	e.Title = strings.Join(strings.Fields(e.Title), " ")
 	if before != nil {
 		e.Notes = cmp.Or(e.Notes, before.Notes)
@@ -998,24 +1028,27 @@ func listedAs(e gen.TodoSyncEntry, before *gen.TodoSyncEntry) gen.TodoSyncEntry 
 		}
 		e.Metadata = cmp.Or(e.Metadata, before.Metadata)
 		e.Done = cmp.Or(e.Done, before.Done)
+		if e.NotNeeded == nil && before.NotNeeded != nil {
+			e.NotNeeded = new(bool) // it does not say so any more, but it did
+		}
 	}
 	e.ClearRecurrence, e.ClearDue = nil, nil // what is missing here the list does not have
-	return e
+	return listedEntry{TodoSyncEntry: e}
 }
 
-func (s *Service) lastListed(ctx context.Context, t *txn, id string) (*gen.TodoSyncEntry, error) {
+func (s *Service) lastListed(ctx context.Context, t *txn, id string) (*listedEntry, error) {
 	var raw sql.NullString
 	if err := t.QueryRowContext(ctx, `SELECT listed FROM todos WHERE id = ?`, id).Scan(&raw); err != nil || !raw.Valid {
 		return nil, err
 	}
-	var e gen.TodoSyncEntry
+	var e listedEntry
 	if err := json.Unmarshal([]byte(raw.String), &e); err != nil {
 		return nil, fmt.Errorf("what the list said about todo %s: %w", id, err)
 	}
 	return &e, nil
 }
 
-func (s *Service) rememberListed(ctx context.Context, t *txn, id string, e gen.TodoSyncEntry) error {
+func (s *Service) rememberListed(ctx context.Context, t *txn, id string, e listedEntry) error {
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -1036,7 +1069,7 @@ func sameTime(a, b *time.Time) bool {
 // time, unless the board changed the same thing meanwhile. What the human mirrors counts as it
 // is. So does a todo that is in the list for the first time, but a todo that was made on the
 // board keeps what it has there: notes, details, a date, a rhythm.
-func newInList(td gen.Todo, e gen.TodoSyncEntry, before *gen.TodoSyncEntry, who Caller) (gen.TodoPatch, error) {
+func newInList(td gen.Todo, e gen.TodoSyncEntry, before *listedEntry, who Caller) (gen.TodoPatch, error) {
 	var out gen.TodoPatch
 	// takes decides for one part: whether the entry says it as before, and the board still has that.
 	takes := func(sameAsBefore, boardAsBefore bool) bool {
@@ -1078,7 +1111,7 @@ func newInList(td gen.Todo, e gen.TodoSyncEntry, before *gen.TodoSyncEntry, who 
 			out.Metadata = e.Metadata
 		}
 	}
-	var was gen.TodoSyncEntry
+	var was listedEntry
 	if before != nil {
 		was = *before
 	}

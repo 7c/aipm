@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Project, type RoundStop, type Session } from "../api/client";
@@ -209,10 +209,49 @@ function WaitingItems({ stops }: { stops: RoundStop[] }) {
   );
 }
 
+/** When the agent wrote what the human has not reacted to: the order these todos are listed in. */
+function answeredAt(stop: RoundStop): number {
+  return Date.parse(stop.todos?.[0]?.replies.at(-1)?.created_at ?? "") || 0;
+}
+
+/**
+ * The todos on which an agent answered, and in its old place one that left the list while the
+ * human is writing about it, until they send or cancel: their words are not lost.
+ */
+function useAnsweredTodos(waiting: RoundStop[] | undefined) {
+  const [writing, setWriting] = useState<ReadonlySet<string>>(new Set());
+  const known = useRef(new Map<string, RoundStop>());
+  useEffect(() => {
+    for (const w of waiting ?? []) known.current.set(w.id, w);
+  }, [waiting]);
+  const onWriting = useCallback((id: string, on: boolean) => {
+    setWriting((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const live = (waiting ?? []).filter((w) => w.kind === "todo_answered");
+  const kept = [...writing].flatMap((id) => (live.some((w) => w.id === id) ? [] : (known.current.get(id) ?? [])));
+  return {
+    shown: kept.length === 0 ? live : [...live, ...kept].sort((a, b) => answeredAt(a) - answeredAt(b)),
+    kept,
+    onWriting,
+  };
+}
+
 /** A todo of the human on which an agent answered them: they read it and go on, right here. */
-function AnsweredTodo({ stop }: { stop: RoundStop }) {
+function AnsweredTodo({ stop, movedOn, onWriting }: { stop: RoundStop; movedOn: boolean; onWriting: (id: string, on: boolean) => void }) {
   const actions = useTodoActions(stop.project_handle);
   const [answering, setAnswering] = useState<AnswerMode | null>(null);
+  const writing = answering !== null;
+  useEffect(() => {
+    if (!writing) return;
+    onWriting(stop.id, true);
+    // Also when the card is taken down with the page: there are no words left to keep it for.
+    return () => onWriting(stop.id, false);
+  }, [onWriting, stop.id, writing]);
   const todo = stop.todos?.[0];
   if (!todo) return null;
   const small = "max-md:min-h-11 max-md:px-3.5";
@@ -241,6 +280,11 @@ function AnsweredTodo({ stop }: { stop: RoundStop }) {
         <span className="ml-auto font-display text-xs font-semibold text-warn">for {fmtDuration(stop.waiting_seconds)}</span>
       </div>
       <Exchange replies={todo.replies.slice(-3)} />
+      {movedOn && (
+        <p data-testid="answered-moved-on" role="status" className="rounded-xl border-2 border-dashed border-line px-3 py-1.5">
+          This moved on while you were writing. Your words are kept here: send them anyway, or cancel.
+        </p>
+      )}
       {actions.change.isError && <ErrorNote>{errorMessage(actions.change.error)}</ErrorNote>}
       {answering ? (
         <AnswerBox key={answering} todo={todo} mode={answering} actions={actions} onClose={() => setAnswering(null)} />
@@ -424,6 +468,8 @@ export function Home() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
 
+  const answered = useAnsweredTodos(data?.waiting);
+
   const terminalWaits = useMemo(() => {
     if (!data) return [];
     const tracked = data.projects.flatMap((p) =>
@@ -434,7 +480,9 @@ export function Home() {
   }, [data]);
 
   if (isPending) return <Loading />;
-  if (isError) {
+  // Later, while the server restarts, the page stays with what is known and what is being written;
+  // the header says that the connection is gone.
+  if (isError && !data) {
     return (
       <div className="space-y-3">
         <ErrorNote>{errorMessage(error)}</ErrorNote>
@@ -447,7 +495,6 @@ export function Home() {
 
   const decisions = data.decisions;
   const waiting = data.waiting ?? [];
-  const answered = waiting.filter((w) => w.kind === "todo_answered");
   const needs = decisions.length + waiting.length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
@@ -459,7 +506,7 @@ export function Home() {
         <SectionTitle tone={needs > 0 ? "warn" : undefined} count={needs}>
           Needs you
         </SectionTitle>
-        {needs === 0 ? (
+        {needs === 0 && answered.kept.length === 0 ? (
           <Panel className="flex items-center gap-3 px-3.5 py-2.5" data-testid="needs-you-empty">
             <Doodle kind="clear" className="!mx-0 h-14 w-auto shrink-0" />
             <p className="text-sm text-muted">
@@ -479,10 +526,10 @@ export function Home() {
               />
             ))}
             <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
-            {answered.length > 0 && (
+            {answered.shown.length > 0 && (
               <ul className="space-y-2.5">
-                {answered.map((w) => (
-                  <AnsweredTodo key={w.id} stop={w} />
+                {answered.shown.map((w) => (
+                  <AnsweredTodo key={w.id} stop={w} movedOn={answered.kept.includes(w)} onWriting={answered.onWriting} />
                 ))}
               </ul>
             )}

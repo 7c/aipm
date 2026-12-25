@@ -12,7 +12,7 @@ import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref,
 import { cx } from "../lib/cx";
 import { DISMISS } from "../lib/dismiss";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
-import { keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
+import { isBack, keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
 import { agentLabel, mechanismLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
@@ -24,10 +24,22 @@ type Result = "answered" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipp
 /** What the human did at one stop. */
 interface Outcome {
   id: string;
+  /** The stop as they answered it: of a request of several projects, only the todos it went to. */
   stop: RoundStop;
   result: Result;
   /** The answer or note in the human's words, for the summary. */
   label: string;
+}
+
+/** Whether a stop they answered is theirs again. */
+function backAfter(o: Outcome, now: RoundStop): boolean {
+  return o.result !== "skipped" && isBack(o.stop, now, o.result === "noted" || o.result === "snoozed" ? o.result : null);
+}
+
+/** Whether a todo is left out of the answer to this stop. */
+function isOut(without: ReadonlyMap<string, string>, stop: RoundStop | undefined, t: Todo): boolean {
+  const from = without.get(t.id);
+  return from !== undefined && (todosOf(stop).length > 1 || from === stop?.id);
 }
 
 /** Words the human is writing at one stop. */
@@ -102,11 +114,32 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const needsYou = useRounds(!overTodos);
   const openTodos = useTodoRounds(only, overTodos);
   const rounds = overTodos ? openTodos : needsYou;
-  const live = rounds.data?.stops;
+  const overview = useOverview();
+  const projects = overview.data?.projects;
+  const projectOf = (handle: string) => projects?.find((p) => p.handle === handle);
+
+  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  const stops = rounds.data?.stops;
+  const known = useRef(new Map<string, RoundStop>());
+  // A stop that is the human's again after they answered it is a new one here, with an id of its
+  // own: it joins the end of the round, and the summary keeps what they answered before. That id
+  // stays, whatever else comes back to the same request.
+  const live = useMemo(
+    () =>
+      stops?.map((s) => {
+        let id = s.id;
+        for (let n = 2; ; n++) {
+          const next = `${s.id}#${n}`;
+          if (!outcomes.some((o) => o.id === id && (known.current.has(next) || backAfter(o, s)))) break;
+          id = next;
+        }
+        return id === s.id ? s : { ...s, id };
+      }),
+    [stops, outcomes],
+  );
 
   // The order is fixed when the round starts; what turns up later joins the end.
   const [order, setOrder] = useState<string[] | null>(null);
-  const known = useRef(new Map<string, RoundStop>());
   useEffect(() => {
     if (!live) return;
     for (const s of live) known.current.set(s.id, s);
@@ -119,7 +152,6 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const liveIds = useMemo(() => new Set((live ?? []).map((s) => s.id)), [live]);
 
   const [index, setIndex] = useState(0);
-  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [leaving, setLeaving] = useState(false);
   // The note being written, and one kept to go with the option chosen next, each belong to
   // the stop they were written at: the human's words never go to another stop.
@@ -127,8 +159,10 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const [kept, setKept] = useState<Draft | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [drag, setDrag] = useState(0);
-  // Todos of a request made by several projects that the human takes out of their answer.
-  const [without, setWithout] = useState<ReadonlySet<string>>(new Set());
+  // Todos of a request made by several projects that the human takes out of their answer. They stay
+  // out until it is sent: taken back, skipped or failed, the card returns as the human left it.
+  // Each with the stop it was taken out of: once it has a card of its own, that is one to answer.
+  const [without, setWithout] = useState<ReadonlyMap<string, string>>(new Map());
 
   const handled = useMemo(() => new Set(outcomes.filter((o) => o.result !== "skipped").map((o) => o.id)), [outcomes]);
   const isOpen = useCallback((id: string) => !handled.has(id) && liveIds.has(id), [handled, liveIds]);
@@ -139,7 +173,20 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     for (let i = index; i < order.length; i++) if (isOpen(order[i]!) || order[i] === writingFor) return i;
     return -1;
   }, [order, index, isOpen, writingFor]);
-  const stop = order && at >= 0 ? known.current.get(order[at]!) : undefined;
+  // As the list has it now; one that left the list as it was last.
+  const here = order && at >= 0 ? order[at]! : undefined;
+  const stop = here ? (live?.find((s) => s.id === here) ?? known.current.get(here)) : undefined;
+  // The stop as it is answered: without the projects taken out, and named by the first one left.
+  const told = useMemo(() => {
+    const all = todosOf(stop);
+    const to = all.filter((t) => !isOut(without, stop, t));
+    if (!stop || to.length === all.length) return stop;
+    const first = to[0];
+    if (!first || first === all[0]) return { ...stop, todos: to };
+    const handle = first.project_handle;
+    const project = projects?.find((p) => p.handle === handle);
+    return { ...stop, todos: to, title: first.title, url: `/p/${handle}/todos`, project_handle: handle, project_name: project?.name ?? handle, theme: project?.theme };
+  }, [projects, stop, without]);
   const finished = order !== null && (leaving || at === -1);
   const noteOpen = note !== null && note.stop === stop?.id;
   const noteText = noteOpen ? note.text : "";
@@ -149,6 +196,17 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
 
   const pending = useRef<{ id: string; timer: number; run: () => void } | null>(null);
   const [undoable, setUndoable] = useState<{ id: string; label: string } | null>(null);
+
+  // An answer that did not go out: the stop is open again under the id it had, and whatever came
+  // back to it because of that answer did not.
+  const takeBack = useCallback((id: string) => {
+    const [base, n = "1"] = id.split("#");
+    for (const k of [...known.current.keys()]) {
+      const [b, m = "1"] = k.split("#");
+      if (b === base && Number(m) > Number(n)) known.current.delete(k);
+    }
+    setOutcomes((prev) => prev.filter((o) => o.id !== id));
+  }, []);
 
   const refresh = useCallback(() => {
     for (const key of [keys.rounds, keys.overview, keys.projectAll, keys.decisionAll, keys.catchup]) {
@@ -180,7 +238,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             }
             // Not sent: the stop is open again, so nothing is silently lost.
             setFailure(`${label}: ${errorMessage(err)}`);
-            setOutcomes((prev) => prev.filter((o) => o.id !== id));
+            takeBack(id);
             setLeaving(false);
           });
       };
@@ -192,7 +250,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       pending.current = { id, timer, run };
       setUndoable({ id, label });
     },
-    [flush, refresh, undoMs],
+    [flush, refresh, takeBack, undoMs],
   );
 
   // Leaving the page sends what is still waiting: going elsewhere in the app, and hiding,
@@ -232,7 +290,6 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     setIndex(at + 1);
     setFailure(null);
     setDrag(0);
-    setWithout(new Set());
     forgetDrafts();
   }, [at, forgetDrafts]);
 
@@ -260,11 +317,12 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   // A todo is answered with a change to it, with or without words; a request of several projects
   // with the same change to each of theirs.
   const changeTodos = useCallback(
-    (s: RoundStop, result: Result, label: string, change: ReturnType<typeof todoAnswer>) => {
-      const chosen = todosOf(s).filter((t) => !without.has(t.id));
-      if (chosen.length === 0) return;
-      record(s, result, chosen.length > 1 ? `${label} · for ${chosen.length} projects` : label);
-      sendLater(s.id, `${label} (${s.title})`, async () => {
+    (result: Result, label: string, change: ReturnType<typeof todoAnswer>) => {
+      const chosen = todosOf(told);
+      if (!told || chosen.length === 0) return;
+      const asked = new Set(todosOf(stop).map((t) => t.id));
+      record(told, result, chosen.length > 1 ? `${label} · for ${chosen.length} projects` : label);
+      sendLater(told.id, `${label} (${told.title})`, async () => {
         const sent = await Promise.allSettled(
           chosen.map((t) => unwrap(api.PATCH("/api/v1/todos/{todo}", { params: { path: { todo: t.id } }, body: change, keepalive: true }))),
         );
@@ -273,10 +331,12 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           refresh();
           throw failed.reason;
         }
+        // Those taken out get an answer of their own now.
+        setWithout((prev) => new Map([...prev].filter(([id, from]) => !asked.has(id) && from !== told.id)));
       });
       advance();
     },
-    [advance, record, refresh, sendLater, without],
+    [advance, record, refresh, sendLater, stop, told],
   );
 
   const act = useCallback(
@@ -287,7 +347,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
         window.clearTimeout(p.timer);
         pending.current = null;
         setUndoable(null);
-        setOutcomes((prev) => prev.filter((o) => o.id !== p.id));
+        takeBack(p.id);
         setIndex(Math.max(0, order.indexOf(p.id)));
         // A note written at the next stop belongs there, not with the answer taken back.
         forgetDrafts();
@@ -339,8 +399,8 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
         }
         case "todo": {
           const words = noteText.trim();
-          const label = [action.how === "done" ? doneLabel(stop) : TODO_LABEL[action.how], words].filter(Boolean).join(" — ");
-          changeTodos(stop, TODO_RESULT[action.how], label, todoAnswer(action.how, words));
+          const label = [action.how === "done" ? doneLabel(told ?? stop) : TODO_LABEL[action.how], words].filter(Boolean).join(" — ");
+          changeTodos(TODO_RESULT[action.how], label, todoAnswer(action.how, words));
           break;
         }
         case "skip":
@@ -358,7 +418,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           break;
       }
     },
-    [advance, answer, at, attached, back, changeTodos, finished, flush, forgetDrafts, isOpen, navigate, noteText, order, outcomes, record, refresh, sendLater, stop],
+    [advance, answer, at, attached, back, changeTodos, finished, flush, forgetDrafts, isOpen, navigate, noteText, order, outcomes, record, refresh, sendLater, stop, takeBack, told],
   );
 
   const submitNote = useCallback(() => {
@@ -376,7 +436,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       return;
     }
     if (todosOf(stop).length > 0) {
-      changeTodos(stop, "noted", text, { reply: text });
+      changeTodos("noted", text, { reply: text });
       return;
     }
     record(stop, "noted", text);
@@ -455,8 +515,6 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   );
   const decisions = useDecisionsById(finished ? answeredIds : []);
   const now = useNow();
-  const overview = useOverview();
-  const projectOf = (handle: string) => overview.data?.projects.find((p) => p.handle === handle);
 
   /* ---- screens ---- */
 
@@ -485,7 +543,9 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     </Link>
   );
 
-  if (finished && outcomes.length === 0) {
+  // An answer that could not be sent leaves no outcome, but its stop is open again.
+  const remaining = order.filter((id) => isOpen(id)).length;
+  if (finished && outcomes.length === 0 && remaining === 0 && !failure) {
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-testid="round-empty">
         <Panel className="flex flex-col items-center gap-3 px-4 py-8 text-center">
@@ -509,6 +569,11 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
 
   if (finished) {
     const by = (result: Result) => outcomes.filter((o) => o.result === result);
+    const projectsOf = (s: RoundStop) =>
+      [...new Set([s.project_handle, ...todosOf(s).map((t) => t.project_handle)])].map((handle) => ({
+        handle,
+        name: handle === s.project_handle ? s.project_name : (projectOf(handle)?.name ?? handle),
+      }));
     const group = (title: string, list: Outcome[], testId: string, line: (o: Outcome) => string) =>
       list.length > 0 && (
         <section data-testid={testId} aria-label={title}>
@@ -516,27 +581,35 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             {title} <span className="tabular-nums">({list.length})</span>
           </h2>
           <ul className="space-y-1.5">
-            {list.map((o) => (
-              <li
-                key={o.id}
-                style={themeScope(o.stop.theme) as CSSProperties}
-                data-theme-name={o.stop.theme ?? undefined}
-                className="rounded-xl border-2 border-ink bg-bg px-3 py-2 text-sm"
-              >
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-display font-semibold">{o.stop.project_name}</span>
-                  <Ref>{o.stop.project_handle}</Ref>
-                  <Link to={o.stop.url} className="min-w-0 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
-                    {o.stop.title}
-                  </Link>
-                </div>
-                {line(o) && <div className="mt-0.5 text-muted">{line(o)}</div>}
-              </li>
-            ))}
+            {list.map((o) => {
+              const named = projectsOf(o.stop);
+              // As on the card, a request of several projects has the colours of none of them.
+              const theme = named.length > 1 ? undefined : o.stop.theme;
+              return (
+                <li
+                  key={o.id}
+                  style={themeScope(theme) as CSSProperties}
+                  data-theme-name={theme ?? undefined}
+                  className="rounded-xl border-2 border-ink bg-bg px-3 py-2 text-sm"
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    {named.map((p) => (
+                      <span key={p.handle} className="inline-flex min-w-0 items-baseline gap-x-2">
+                        <span className="min-w-0 font-display font-semibold break-words">{p.name}</span>
+                        <Ref>{p.handle}</Ref>
+                      </span>
+                    ))}
+                    <Link to={o.stop.url} className="min-w-0 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
+                      {o.stop.title}
+                    </Link>
+                  </div>
+                  {line(o) && <div className="mt-0.5 text-muted">{line(o)}</div>}
+                </li>
+              );
+            })}
           </ul>
         </section>
       );
-    const remaining = order.filter((id) => isOpen(id)).length;
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-testid="round-summary">
         <Panel className="space-y-4 px-4 py-4">
@@ -596,7 +669,9 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const todos = todosOf(stop);
   const todo = todos[0];
   const shared = todos.length > 1;
-  const chosen = todos.filter((t) => !without.has(t.id)).length;
+  // One that is left alone keeps its tick while it is taken out: the words meant for the others are not for it.
+  const ticks = shared || (todo !== undefined && isOut(without, stop, todo));
+  const chosen = todosOf(told).length;
   const due = todo ? dueWords(todo, now) : null;
   const notePlaceholder = d
     ? d.options.length > 0
@@ -727,12 +802,14 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           </div>
         </div>
 
-        {shared && (
+        {ticks && (
           <div className="mt-3 space-y-2" role="group" aria-label="Projects your answer goes to">
-            <p className="text-sm font-medium">They ask for the same. Your answer goes to each one that is ticked:</p>
+            <p className="text-sm font-medium">
+              {shared ? "They ask for the same. Your answer goes to each one that is ticked:" : "You took this one out of your answer. Tick it to answer it:"}
+            </p>
             <ul className="space-y-1.5">
               {todos.map((t) => {
-                const on = !without.has(t.id);
+                const on = !isOut(without, stop, t);
                 const project = projectOf(t.project_handle);
                 return (
                   <li key={t.id} style={themeScope(project?.theme) as CSSProperties} data-theme-name={project?.theme ?? undefined}>
@@ -744,8 +821,9 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                       data-project={t.project_handle}
                       onClick={() =>
                         setWithout((prev) => {
-                          const next = new Set(prev);
-                          if (!next.delete(t.id)) next.add(t.id);
+                          const next = new Map(prev);
+                          if (on) next.set(t.id, stop.id);
+                          else next.delete(t.id);
                           return next;
                         })
                       }
@@ -767,7 +845,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                         </span>
                       </span>
                     </button>
-                    {t.notes && <Markdown className="mt-1 px-2.5 text-xs text-muted">{t.notes}</Markdown>}
+                    {shared && t.notes && <Markdown className="mt-1 px-2.5 text-xs text-muted">{t.notes}</Markdown>}
                   </li>
                 );
               })}

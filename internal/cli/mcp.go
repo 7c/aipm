@@ -618,7 +618,7 @@ func NewMCPServer(env Env) *mcp.Server {
 					if strings.TrimSpace(in.Text) == "" {
 						return errors.New("a reply needs your words in text")
 					}
-					return a.cmdTodo(append([]string{"reply", in.Todo, in.Text}, flagArgs(in.Project)...))
+					return a.cmdTodo(append([]string{"reply", in.Todo, "-m", in.Text}, flagArgs(in.Project)...))
 				case "remove", "rm", "delete":
 					return a.cmdTodo(append([]string{"rm", in.Todo}, flagArgs(in.Project)...))
 				case "edit":

@@ -38,6 +38,27 @@ export function todosOf(stop: RoundStop | undefined): Schemas["Todo"][] {
   return stop?.kind === "todo" || stop?.kind === "todo_answered" ? (stop.todos ?? []) : [];
 }
 
+/**
+ * Whether a stop that was answered is the human's again, though the server calls it the same: all
+ * that is left of it are todos the answer did not go to, or an agent answered on one that stayed
+ * open (`stays`: the human wrote about it, or put it off). `then` is the stop as it was answered.
+ */
+export function isBack(then: RoundStop, now: RoundStop, stays: "noted" | "snoozed" | null): boolean {
+  const read = new Map(todosOf(then).map((t) => [t.id, new Set(t.replies.map((r) => r.id))]));
+  const todos = todosOf(now);
+  const answered = todos.filter((t) => read.has(t.id));
+  if (answered.length === 0) return todos.length > 0;
+  return (
+    stays !== null &&
+    answered.some((t) => {
+      const since = t.replies.filter((r) => !read.get(t.id)!.has(r.id));
+      const last = since.at(-1);
+      // An agent's words from before the human's arrived are no answer to them.
+      return last !== undefined && !last.human && last.kind === "reply" && (stays === "snoozed" || since.some((r) => r.human));
+    })
+  );
+}
+
 /** What a key press or a swipe asks for at one stop of the rounds. */
 export type RoundAction =
   | { type: "choose"; option: string }

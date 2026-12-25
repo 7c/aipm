@@ -881,9 +881,10 @@ type HookRequest struct {
 	Ctx HookContext `json:"ctx"`
 
 	// Native What AIPM uses of the agent's hook input: `hook_event_name`, `session_id`, `cwd`, `source`,
-	// `model`, `transcript_path`, `notification_type` and the `message` of a notification; from
-	// Antigravity, which names them in camelCase, `hookEventName`, `conversationId`, `cwd`,
-	// `modelName`, `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
+	// `model`, `transcript_path`, `notification_type`, the `message` of a notification and
+	// `agent_id`, which says that a helper of the agent calls; from Antigravity, which names them in
+	// camelCase, `hookEventName`, `conversationId`, `rootConversationId`, `cwd`, `modelName`,
+	// `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
 	// The `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
 	// commands, are ignored, and the audit log keeps only their names.
 	Native map[string]interface{} `json:"native"`
@@ -1857,7 +1858,7 @@ type TodoSyncEntry struct {
 	// Code The code of the todo it is (T5). Then that is what counts, and not the ref
 	Code *string `json:"code,omitempty"`
 
-	// Done True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Use todo_update (PATCH /todos/{todo}) for that
+	// Done True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Only one that the list itself had as not needed, and that is still closed, is opened again by false. Use todo_update (PATCH /todos/{todo}) for that
 	Done *bool `json:"done,omitempty"`
 
 	// DueAt For a recurring todo its first due date: once it was ticked off, the next one is counted from then and this is not applied again

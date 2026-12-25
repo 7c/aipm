@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -40,40 +41,50 @@ type todoLink struct {
 	todo   gen.Todo
 	itemID string
 	number int
+	at     time.Time // when the human finished it with words or closed it
 }
 
-// openTodosForHuman lists the open todos for the human of a project, in the order of their codes.
-func (s *Service) openTodosForHuman(ctx context.Context, db q, projectID string) ([]todoLink, error) {
+// todosForHuman lists the todos for the human of a project: the open ones in the order of their
+// codes, and those they finished with words or closed as not needed.
+func (s *Service) todosForHuman(ctx context.Context, db q, projectID string) (open, answered []todoLink, err error) {
 	todos, err := s.todosWhere(ctx, db, `t.project_id = ? AND t.owner = ?`, projectID, ownerHuman)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, item_id FROM todos WHERE project_id = ? AND owner = ? AND item_id IS NOT NULL`, projectID, ownerHuman)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	itemOf := map[string]string{}
 	for rows.Next() {
 		var id, item string
 		if err := rows.Scan(&id, &item); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		itemOf[id] = item
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []todoLink{}
 	for _, td := range todos {
-		if td.State != gen.TodoStateOpen {
+		_, n := codeOf(td.Code)
+		link := todoLink{todo: td, itemID: itemOf[td.Id], number: n}
+		if td.State == gen.TodoStateOpen {
+			open = append(open, link)
 			continue
 		}
-		_, n := codeOf(td.Code)
-		out = append(out, todoLink{todo: td, itemID: itemOf[td.Id], number: n})
+		// The last answer of this kind counts, whatever was written on the todo after it.
+		for _, r := range slices.Backward(td.Replies) {
+			if r.Human && r.Kind != gen.TodoReplyKindReply {
+				link.at = r.CreatedAt
+				answered = append(answered, link)
+				break
+			}
+		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].number < out[j].number })
-	return out, nil
+	sort.SliceStable(open, func(i, j int) bool { return open[i].number < open[j].number })
+	return open, answered, nil
 }
 
 // waitsFor says whether an item waits for a todo: it was added for the item, or the item's summary
@@ -129,7 +140,7 @@ func (s *Service) extrasFor(ctx context.Context, db q, planID, projectID string,
 	if len(waiting) == 0 {
 		return ex, nil
 	}
-	todos, err := s.openTodosForHuman(ctx, db, projectID)
+	todos, answered, err := s.todosForHuman(ctx, db, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +156,15 @@ func (s *Service) extrasFor(ctx context.Context, db q, planID, projectID string,
 			}
 		}
 		ex.forYou[it.ID] = mine
-		if at, ok := replies[it.ID]; ok && !at.Before(it.StatusSince) {
+		at := replies[it.ID]
+		// An answer to a todo is one message, about the first item that waited for it. It answers
+		// the others as well.
+		for _, link := range answered {
+			if waitsFor(it, link) && link.at.After(at) {
+				at = link.at
+			}
+		}
+		if !at.IsZero() && !at.Before(it.StatusSince) {
 			ex.replied[it.ID] = at
 		}
 	}

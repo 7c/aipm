@@ -207,3 +207,51 @@ func TestAnEndedAntigravitySessionIsNotOfferedForResuming(t *testing.T) {
 	_, err = s.WakeSession(ctx, "antigravity:c1")
 	refused(t, "waking it", err, 409, "Antigravity")
 }
+
+func TestAnAntigravityTurnThatFailedDoesNotUseUpUpNext(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	agHook(t, s, "PreInvocation", "c1", "/opt/shop", map[string]any{"invocationNum": float64(0)})
+	if _, err := s.AddToQueue(ctx, p.Handle, gen.QueueAdd{Body: "Write the changelog"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"ERROR", "MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "USER_CANCELED"} {
+		if res := agHook(t, s, "Stop", "c1", "/opt/shop", map[string]any{"terminationReason": reason}); res.Stdout != "{}" {
+			t.Errorf("%s: the turn did not end well, so nothing goes on by itself: %s", reason, res.Stdout)
+		}
+		agHook(t, s, "PreInvocation", "c1", "/opt/shop", map[string]any{"invocationNum": float64(0)})
+	}
+	if res := agHook(t, s, "Stop", "c1", "/opt/shop", map[string]any{"terminationReason": "NO_TOOL_CALL"}); !strings.Contains(res.Stdout, "Write the changelog") {
+		t.Errorf("it finished its turn: %s", res.Stdout)
+	}
+}
+
+func TestAnAntigravityHelperTakesNothingFromItsConversation(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	agHook(t, s, "SessionStart", "c1", "/opt/shop", nil)
+	agHook(t, s, "PreInvocation", "c1", "/opt/shop", map[string]any{"invocationNum": float64(0), "modelName": "big"})
+	child := func(event string, num float64) string {
+		t.Helper()
+		return agHook(t, s, event, "c2", "/opt/shop", map[string]any{"rootConversationId": "c1", "invocationNum": num, "modelName": "small"}).Stdout
+	}
+	if got := child("SessionStart", 0); got != "{}" {
+		t.Errorf("a helper starts: %s", got)
+	}
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Use the blue one"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := child("PreInvocation", 1); got != "{}" {
+		t.Errorf("the helper took the human's note: %s", got)
+	}
+	if got := child("Stop", 0); got != "{}" {
+		t.Errorf("the helper was kept going: %s", got)
+	}
+	if text := injected(t, agHook(t, s, "PreInvocation", "c1", "/opt/shop", map[string]any{"rootConversationId": "c1", "invocationNum": float64(1)})); !strings.Contains(text, "Use the blue one") {
+		t.Errorf("the conversation the human opened gets it: %q", text)
+	}
+	list, err := s.ListSessions(ctx, p.Handle, true)
+	if err != nil || len(list) != 1 || list[0].NativeId != "c1" || deref(list[0].Model, "") != "big" {
+		t.Errorf("a helper is no session of its own: %+v %v", list, err)
+	}
+}

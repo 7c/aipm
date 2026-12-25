@@ -1969,7 +1969,7 @@ components:
           additionalProperties: { type: string }
         item: { type: string }
         not_needed: { type: boolean, description: "The list says it is not needed any more: closes it as not needed (with done true or left out). An entry without it never changes how a finished todo was finished" }
-        done: { type: boolean, description: "True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Use todo_update (PATCH /todos/{todo}) for that" }
+        done: { type: boolean, description: "True ticks it off, false reopens a finished one-time todo. For a recurring todo it only counts when the mirror adds it (true: its first round is done); afterwards a mirror never ticks off or reopens its rounds, because a list cannot tell one round from the next. Only one that the list itself had as not needed, and that is still closed, is opened again by false. Use todo_update (PATCH /todos/{todo}) for that" }
 
     TodoSync:
       type: object
@@ -2710,9 +2710,10 @@ components:
           additionalProperties: true
           description: |
             What AIPM uses of the agent's hook input: `hook_event_name`, `session_id`, `cwd`, `source`,
-            `model`, `transcript_path`, `notification_type` and the `message` of a notification; from
-            Antigravity, which names them in camelCase, `hookEventName`, `conversationId`, `cwd`,
-            `modelName`, `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
+            `model`, `transcript_path`, `notification_type`, the `message` of a notification and
+            `agent_id`, which says that a helper of the agent calls; from Antigravity, which names them in
+            camelCase, `hookEventName`, `conversationId`, `rootConversationId`, `cwd`, `modelName`,
+            `transcriptPath`, `invocationNum`, `terminationReason` and `continuationActive`.
             The `aipm hook` command sends nothing else. Other fields, such as prompts and the output of
             commands, are ignored, and the audit log keeps only their names.
         ctx: { $ref: "#/components/schemas/HookContext" }

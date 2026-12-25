@@ -901,3 +901,24 @@ func TestTodoFileSaysNotNeeded(t *testing.T) {
 		t.Errorf("an open box is not closed by the words beside it: %+v", doc.entries[1])
 	}
 }
+
+// The round of a chore rests that the human ticked off, and an agent crosses the chore out for
+// good. Following what the sync says never loses that, and never closes what the human opened again.
+func TestTodoFileSaysNotNeededWhileTheHumansRoundRests(t *testing.T) {
+	f := newTodoFile(t, "# TODO", "", "## For the human", "", "- [ ] Update the dependencies (every week)")
+	f.sync()
+	f.human("T1", gen.TodoPatch{Done: ptr(true)})
+	f.write("# TODO", "", "## For the human", "", "- [x] Update the dependencies (T1, every week, not needed)", "")
+	before := f.text()
+	out := f.sync()
+	want(t, "what is left", out, "the human ticked off this round", "closed as not needed once it is due again", "Leave the line as it is")
+	if strings.Contains(out, "leave its box empty") {
+		t.Errorf("an emptied box would lose it: %s", out)
+	}
+	f.human("T1", gen.TodoPatch{Done: ptr(false)})
+	out = f.sync()
+	want(t, "opened again", out, "was opened again on the board: empty its box")
+	if td := f.board()["T1"]; td.State != gen.TodoStateOpen || f.text() != before {
+		t.Errorf("the human opened it again: %+v\n%s", td, f.text())
+	}
+}

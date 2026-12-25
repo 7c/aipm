@@ -157,3 +157,129 @@ func TestWorkInAFolderThatIsNoProjectIsPointedOutOnce(t *testing.T) {
 	quiet(8, "s1", "/opt/tools")
 	mustSay(t, said(t, s, "UserPromptSubmit", "s1", "/opt/tools"), "for 8 turns")
 }
+
+// A helper that the agent started reports nothing to the board: that is the agent's own job. Its
+// hooks come under the session of the agent and must not use up its reminder.
+func TestAHelperIsNotReminded(t *testing.T) {
+	s, clock := newTestService(t)
+	mustProject(t, s, "/opt/shop")
+	helper := map[string]any{"agent_id": "a1b2c3", "agent_type": "general-purpose"}
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	clock.advance(31 * time.Minute)
+	if res := hook(t, s, "claude", "PostToolBatch", "s1", "/opt/shop", helper, gen.Sync); res.Stdout != "" {
+		t.Errorf("the helper is told: %s", res.Stdout)
+	}
+	mustSay(t, said(t, s, "PostToolBatch", "s1", "/opt/shop"), "for 31 minutes of work")
+
+	// The turn is over; what a helper still does in the background is no turn of the agent's, also
+	// when the hook of an older aipm does not say that it is a helper.
+	said(t, s, "UserPromptSubmit", "s2", "/opt/shop")
+	hook(t, s, "claude", "Stop", "s2", "/opt/shop", nil, gen.Sync)
+	clock.advance(time.Hour)
+	if out := said(t, s, "PostToolBatch", "s2", "/opt/shop"); out != "" {
+		t.Errorf("after the turn: %q", out)
+	}
+	if slim, _ := SlimHook(helper); slim["agent_id"] != "a1b2c3" {
+		t.Errorf("the hook has to say who calls: %v", slim)
+	}
+}
+
+func TestWaitingForTheHumanIsNoWork(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	hook(t, s, "claude", "Notification", "s1", "/opt/shop", map[string]any{"notification_type": "permission_prompt", "message": "May I?"}, gen.Sync)
+	clock.advance(45 * time.Minute)
+	if out := said(t, s, "PostToolBatch", "s1", "/opt/shop"); out != "" {
+		t.Errorf("the human took 45 minutes to allow it: %q", out)
+	}
+	clock.advance(20 * time.Minute)
+	if _, err := s.GetInbox(ctx, p.Handle, "claude:s1", time.Millisecond, "wait"); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(20 * time.Minute)
+	if out := said(t, s, "PostToolBatch", "s1", "/opt/shop"); out != "" {
+		t.Errorf("20 minutes after it waited for an answer: %q", out)
+	}
+	clock.advance(11 * time.Minute)
+	mustSay(t, said(t, s, "PostToolBatch", "s1", "/opt/shop"), "for 31 minutes of work")
+}
+
+// What the human says is for the agent they talk to. A helper would take it along to its own work,
+// and the agent would never hear of it.
+func TestAHelperTakesNoMessages(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Use the blue one"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := hook(t, s, "claude", "PostToolBatch", "s1", "/opt/shop", map[string]any{"agent_id": "a1b2c3"}, gen.Sync); res.Stdout != "" {
+		t.Errorf("the helper took the note: %s", res.Stdout)
+	}
+	mustSay(t, said(t, s, "PostToolBatch", "s1", "/opt/shop"), "Use the blue one")
+}
+
+// A message of the human wakes an idle session without a prompt: that is a turn like any other.
+func TestATurnThatStartsWithAMessageIsRemindedToo(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	hook(t, s, "claude", "Stop", "s1", "/opt/shop", nil, gen.Sync)
+	woken := park(t, s, "s1")
+	clock.advance(3 * time.Hour) // nobody worked
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Go on with the refunds"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-woken; res.ExitCode != 2 {
+		t.Fatalf("the note wakes it: %+v", res)
+	}
+	clock.advance(20 * time.Minute)
+	if out := said(t, s, "PostToolBatch", "s1", "/opt/shop"); out != "" {
+		t.Errorf("after 20 minutes: %q", out)
+	}
+	clock.advance(20 * time.Minute)
+	mustSay(t, said(t, s, "PostToolBatch", "s1", "/opt/shop"), "for 40 minutes of work")
+}
+
+// The waiter of the last pause is still parked while the agent works. What it hands over then
+// starts no new turn.
+func TestAMessageInTheMiddleOfATurnDoesNotStartTheTimeAnew(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	hook(t, s, "claude", "Stop", "s1", "/opt/shop", nil, gen.Sync)
+	woken := park(t, s, "s1")
+	said(t, s, "UserPromptSubmit", "s1", "/opt/shop")
+	clock.advance(25 * time.Minute)
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Leave the refunds for later"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-woken; res.ExitCode != 2 {
+		t.Fatalf("the waiter hands the note over: %+v", res)
+	}
+	clock.advance(15 * time.Minute)
+	mustSay(t, said(t, s, "PostToolBatch", "s1", "/opt/shop"), "for 40 minutes of work")
+}
+
+func TestATurnThatStartsThroughTheCodexQueueIsRemindedToo(t *testing.T) {
+	s, clock := newTestService(t)
+	recordPushes(s, true)
+	p := mustProject(t, s, "/opt/shop")
+	codex := func(event string) string {
+		t.Helper()
+		return hook(t, s, "codex", event, "0199-aa", "/opt/shop", nil, gen.Sync).Stdout
+	}
+	codex("SessionStart")
+	codex("UserPromptSubmit")
+	codex("Stop")
+	if _, err := s.CreateNote(ctx, p.Handle, gen.NoteCreate{Body: "Go on with the refunds"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		msgs, _ := s.ListMessages(ctx, p.Handle)
+		return deref(msgs[0].DeliveredVia, "") == "codex-queue" && sessionState(t, s, "codex:0199-aa") == gen.SessionWorking
+	})
+	clock.advance(31 * time.Minute)
+	mustSay(t, codex("PostToolUse"), "for 31 minutes of work")
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatchupProject, RoundStop } from "../api/client";
 import { makeDecision, makeTodo } from "../test/fixtures";
-import { catchupParts, keyAction, recommendedOption, swipeAction, SWIPE_DISTANCE, todoAnswer } from "./rounds";
+import { catchupParts, isBack, keyAction, recommendedOption, swipeAction, SWIPE_DISTANCE, todoAnswer } from "./rounds";
 
 function question(over: Partial<RoundStop> = {}): RoundStop {
   const decision = makeDecision();
@@ -35,6 +35,36 @@ describe("what an answer to a todo sends", () => {
     expect(todoAnswer("done", "")).toEqual({ done: true });
     expect(todoAnswer("not_needed", "Covered by T4")).toEqual({ not_needed: true, reply: "Covered by T4" });
     expect(todoAnswer("later", "")).toEqual({ later_days: 7 });
+  });
+});
+
+describe("a stop that was answered and is listed again under the same id", () => {
+  const human = { id: "r1", by: "human", human: true, kind: "reply" as const, text: "Which size?", created_at: "2026-11-19T09:05:00Z" };
+  const agent = (id: string) => ({ ...human, id, by: "claude:s1", human: false, text: "The 64 GB one" });
+  const listed = (...todos: RoundStop["todos"] & object): RoundStop => ({ ...idle, id: "open:t1", kind: "todo", todos });
+  const t = (id: string, ...replies: (typeof human)[]) => makeTodo({ id, owner: "human", replies });
+
+  it("is the human's again when only todos are left that the answer did not go to", () => {
+    expect(isBack(listed(t("t2"), t("t3")), listed(t("t1")), null)).toBe(true);
+    // Still being sent: some of those answered are in the list yet.
+    expect(isBack(listed(t("t2"), t("t3")), listed(t("t1"), t("t3")), null)).toBe(false);
+    expect(isBack(listed(t("t1")), listed(t("t1")), null)).toBe(false);
+  });
+
+  it("is the human's again when an agent answered on what stayed open", () => {
+    expect(isBack(listed(t("t1")), listed(t("t1", human, agent("r2"))), "noted")).toBe(true);
+    expect(isBack(listed(t("t1")), listed(t("t1", agent("r2"))), "snoozed")).toBe(true);
+    expect(isBack(listed(t("t1")), listed(t("t1", human)), "noted")).toBe(false);
+    // Words the human had read, or that crossed with theirs, are no answer.
+    expect(isBack(listed(t("t1", agent("r0"))), listed(t("t1", agent("r0"))), "snoozed")).toBe(false);
+    expect(isBack(listed(t("t1")), listed(t("t1", agent("r0"))), "noted")).toBe(false);
+    // A todo that was closed is not up again for words that came late.
+    expect(isBack(listed(t("t1")), listed(t("t1", human, agent("r2"))), null)).toBe(false);
+  });
+
+  it("is never so for what is not a todo", () => {
+    expect(isBack(question(), question(), null)).toBe(false);
+    expect(isBack(idle, idle, "noted")).toBe(false);
   });
 });
 

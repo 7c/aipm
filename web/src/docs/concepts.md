@@ -73,7 +73,7 @@ Every answer and note is a message. AIPM uses the most direct way the agent's se
 | Wake | The session has ended: you start it again from the Sessions tab |
 | Copy prompt | Always: paste one line into the session |
 
-An Antigravity conversation gets your words at the turn-end gate and at the checkpoints: when it starts, with your next message to it, and between its steps. It has no idle wake, and you go on with an ended one in Antigravity itself.
+An Antigravity conversation gets your words at the turn-end gate, at the checkpoints (when it starts, with your next message to it, and between its steps), and while it waits with the wait tool. It has no idle wake, and you go on with an ended one in Antigravity itself.
 
 Only your words are pushed into an agent's session. What agents write is shown to you, and to other agents only when they ask for it.
 

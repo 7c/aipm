@@ -156,7 +156,7 @@ section "A phone asks to be let in (390x844)"
 phone
 ab set viewport 390 844 >/dev/null 2>&1
 go "/"
-eventually "the phone gets the sign-in page" "$(q pair-start) !== null" 20
+eventually "the phone gets the sign-in page" "$(q pair-start) != null" 20
 no_sideways_scroll "the sign-in page"
 tap pair-start
 eventually "it shows a code and waits" "/^[A-Z]{4}-[A-Z]{4}\$/.test($(q pair-code)?.textContent.trim())" || stop "The server takes no requests now."
@@ -167,7 +167,7 @@ card_for "the desktop shows the phone's request with the same code" "$code"
 eventually "marked as full access" "$(q pairing-card)?.dataset.kind === 'browser' && $(q pairing-card).textContent.includes('Full access')"
 ab screenshot "$ART/live-desk-browser.png" >/dev/null 2>&1
 answer approve "$code"
-eventually "it asks once more, with the code" "$(q confirm-ok) !== null && document.querySelector('[role=alertdialog], [role=dialog]')?.textContent.includes('$code') === true" \
+eventually "it asks once more, with the code" "$(q confirm-ok) != null && document.querySelector('[role=alertdialog], [role=dialog]')?.textContent.includes('$code') === true" \
   && { sleep 0.7; tap confirm-ok; }
 phone
 eventually "the phone is let in by itself" "$(in_the_app)" 20 || stop "The phone was not let in."
@@ -247,7 +247,7 @@ eventually "the desktop lists the machine" "[...document.querySelectorAll('[data
 eventually "the page shows the command for the next machine" "$(q connect-command)?.textContent.includes('aipm connect') === true && $(q connect-command).textContent.includes('$HOST')"
 ab screenshot "$ART/live-desk-tokens.png" >/dev/null 2>&1
 js "[...document.querySelectorAll('[data-testid=token-row]')].find(r => r.textContent.includes('$NAME')).querySelector('[data-testid=token-revoke]').click(); true" >/dev/null
-eventually "revoking asks first, with the name" "$(q confirm-ok) !== null && document.querySelector('[role=alertdialog], [role=dialog]')?.textContent.includes('$NAME') === true" \
+eventually "revoking asks first, with the name" "$(q confirm-ok) != null && document.querySelector('[role=alertdialog], [role=dialog]')?.textContent.includes('$NAME') === true" \
   && tap confirm-ok
 eventually "the machine leaves the list" "![...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('$NAME'))"
 contains "its token opens nothing any more" "$(status_of -H "$auth" "$URL/api/v1/overview")" "401"
@@ -255,14 +255,14 @@ contains "its commands are refused" "$(machine "$mac" status 2>&1; echo "exit=$?
 gone=$(js "fetch('/api/v1/logout', { method: 'POST' }).then(r => r.status)")
 contains "the desktop signs out" "$gone" "20"
 go "/"
-eventually "and is outside" "$(q sign-in) !== null" 15
+eventually "and is outside" "$(q sign-in) != null" 15
 phone
 eventually "the phone is still in" "$(in_the_app)"
 now=$(js "fetch('/api/v1/projects').then(r => r.json()).then(l => l.length)")
 [ "$now" = "$projects" ] && ok "the projects on the server are as they were ($projects)" || ko "the projects on the server are as they were" "$projects before, $now after"
 js "fetch('/api/v1/logout', { method: 'POST' }).then(r => r.status)" >/dev/null
 go "/"
-eventually "the phone signs out" "$(q sign-in) !== null" 15
+eventually "the phone signs out" "$(q sign-in) != null" 15
 if left=$(tokens "$NAME") && [ -z "$left" ]; then ok "no token of this test is left"; else ko "no token of this test is left" "$left"; fi
 
 summary

@@ -1,13 +1,15 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Decision, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { Picker } from "../components/kit";
+import { routes } from "../router";
 import { makeDecision, makeProject, makeSession } from "../test/fixtures";
-import { mockApi, renderApp, type Call } from "../test/harness";
+import { mockApi, newQueryClient, renderApp, type Call } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
 import { RoundsPage } from "./Rounds";
 
@@ -458,6 +460,18 @@ describe("rounds", () => {
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
   });
 
+  it("does not say all clear when the only answer could not be sent", async () => {
+    const w = start([question(webhooks)], 30, {
+      "POST /api/v1/decisions/d4/answer": { status: 500, json: { error: { code: "internal", message: "the disk is full" } } },
+    });
+    await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
+    await w.user.keyboard("1");
+    await waitFor(() => expect(document.body.textContent).toContain("Drop v1: the disk is full"));
+    expect(screen.queryByTestId("round-empty")).toBeNull();
+    await w.user.click(within(screen.getByTestId("round-summary")).getByTestId("round-again"));
+    await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
+  });
+
   it("says all clear when nothing needs the human", async () => {
     start([]);
     expect((await screen.findByTestId("round-empty")).textContent).toContain("All clear");
@@ -634,11 +648,14 @@ describe("the round of open todos", () => {
     agent: "claude",
     todos,
   });
-  /** Starts the round on a server that keeps the list, and says what each todo was sent. */
-  function round(stops: RoundStop[], route = "/rounds/todos", over: Parameters<typeof mockApi>[0] = {}) {
+  /**
+   * Starts the round on a server that keeps the list, and says what each todo was sent. As on the
+   * real one, what is left of a request of several projects is named by the first todo left.
+   */
+  function round(stops: RoundStop[], route = "/rounds/todos", over: Parameters<typeof mockApi>[0] = {}, undoMs = 30) {
     let left = [...stops];
     const ids = stops.flatMap((s) => s.todos!.map((t) => t.id));
-    const w = start([], 30, {
+    const w = start([], undoMs, {
       "GET /api/v1/rounds/todos": () => ({ json: { stops: left, snoozed: 0, todos: left.length } }),
       "GET /api/v1/overview": {
         json: { projects: Object.entries(names).map(([handle, name]) => makeProject({ id: handle, handle, name })), decisions: [], waiting: [], untracked_sessions: [], last_seq: 1 },
@@ -647,15 +664,35 @@ describe("the round of open todos", () => {
         ids.map((id) => [
           `PATCH /api/v1/todos/${id}`,
           () => {
-            left = left.filter((s) => s.todos![0]!.id !== id);
+            left = left.flatMap((s) => {
+              const rest = s.todos!.filter((t) => t.id !== id);
+              return rest.length === s.todos!.length ? [s] : rest.length > 0 ? [about(...rest)] : [];
+            });
             return { json: makeTodo({ id }) };
           },
         ]),
       ),
       ...over,
     }, undefined, route);
-    return { ...w, patched: (id: string) => w.calls.filter((c) => c.method === "PATCH" && c.path === `/api/v1/todos/${id}`).map((c) => c.body) };
+    return {
+      ...w,
+      patched: (id: string) => w.calls.filter((c) => c.method === "PATCH" && c.path === `/api/v1/todos/${id}`).map((c) => c.body),
+      /** The list changes by itself, as when an agent answers. */
+      listNow: async (change: (left: RoundStop[]) => RoundStop[]) => {
+        left = change(left);
+        await act(() => w.client.refetchQueries({ queryKey: keys.rounds }));
+      },
+    };
   }
+  /** The same request of three projects. */
+  const address = () =>
+    about(
+      todo(1, "Give the address for error reports"),
+      todo(2, "Provide the error reports address", { project_handle: "0x7aa", notes: "For the crawler." }),
+      todo(3, "Error reports address for the site", { project_handle: "0x0d2" }),
+    );
+  const ticked = (code: string) => within(stop()).getByTestId(`round-for-${code}`).getAttribute("aria-checked");
+  const full = { status: 500, json: { error: { code: "internal", message: "the disk is full" } } };
 
   it("answers each with one key: go ahead, don't, done, later, not needed, or a reply", async () => {
     const w = round([
@@ -707,31 +744,207 @@ describe("the round of open todos", () => {
   });
 
   it("answers what several projects ask for at once, but for a project that is taken out", async () => {
-    const w = round([
-      about(
-        todo(1, "Give the address for error reports"),
-        todo(2, "Provide the error reports address", { project_handle: "0x7aa", notes: "For the crawler." }),
-        todo(3, "Error reports address for the site", { project_handle: "0x0d2" }),
-      ),
-    ]);
+    const w = round([address()]);
     await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
     expect(stop().textContent).toMatch(/^3 projects/);
     expect(document.body.textContent).not.toContain("Swipe right");
     for (const words of ["payments-api", "search", "docs-site", "T2", "Provide the error reports address"]) expect(stop().textContent).toContain(words);
     await w.user.click(within(stop()).getByTestId("round-for-T3"));
-    expect(within(stop()).getByTestId("round-for-T3").getAttribute("aria-checked")).toBe("false");
+    expect(ticked("T3")).toBe("false");
     await w.user.keyboard("n");
     await w.user.type(await screen.findByTestId("round-note"), "It is in the secret store{Enter}");
     await waitFor(() => expect(w.patched("t1")).toEqual([{ reply: "It is in the secret store" }]));
     expect(w.patched("t2")).toEqual([{ reply: "It is in the secret store" }]);
     expect(w.patched("t3")).toEqual([]);
+    // What was taken out comes up by itself.
+    await waitFor(() => expect(stop().textContent).toContain("Error reports address for the site"));
+    await w.user.keyboard("{ArrowRight}");
     expect((await screen.findByTestId("round-summary-noted")).textContent).toContain("for 2 projects");
+  });
+
+  it("keeps a project out of the answer when that is taken back, skipped or not sent", async () => {
+    const w = round([address(), about(todo(9, "Renew the domain"))], "/rounds/todos", { "PATCH /api/v1/todos/t1": full, "PATCH /api/v1/todos/t3": full }, 700);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    await w.user.click(within(stop()).getByTestId("round-for-T2"));
+    await w.user.keyboard("1");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await w.user.keyboard("z");
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    expect(["T1", "T2", "T3"].map(ticked)).toEqual(["true", "false", "true"]);
+    await w.user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await w.user.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(ticked("T2")).toBe("false"));
+    await w.user.keyboard("2");
+    await waitFor(() => expect(document.body.textContent).toContain("the disk is full"), { timeout: 4000 });
+    expect(w.patched("t1")).toEqual([{ done: true, reply: "Don't do it." }]);
+    expect(w.patched("t3")).toEqual([{ done: true, reply: "Don't do it." }]);
+    await w.user.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(ticked("T2")).toBe("false"));
+    expect(w.patched("t2")).toEqual([]);
+  });
+
+  it("offers the todo of the first project when that was taken out, and names those the answer went to", async () => {
+    const w = round([address()]);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    await w.user.click(within(stop()).getByTestId("round-for-T1"));
+    await w.user.keyboard("1");
+    await waitFor(() => expect(w.patched("t3")).toEqual([{ done: true, reply: "Go ahead." }]));
+    expect(w.patched("t2")).toEqual([{ done: true, reply: "Go ahead." }]);
+    // Left alone, it is a card of its own, with nothing to tick and every answer possible.
+    await waitFor(() => expect(stop().textContent).toContain("Give the address for error reports"));
+    expect(screen.getByTestId("round-progress").textContent).toContain("2 of 2");
+    expect(stop().textContent).not.toContain("They ask for the same.");
+    await w.user.keyboard("d");
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ done: true }]));
+
+    const answered = within(await screen.findByTestId("round-summary-answered")).getByRole("listitem").textContent;
+    for (const words of ["search", "0x7aa", "docs-site", "0x0d2", "Provide the error reports address", "Go ahead · for 2 projects"]) expect(answered).toContain(words);
+    expect(answered).not.toContain("payments-api");
+    const done = within(screen.getByTestId("round-summary-ticked")).getByRole("listitem").textContent;
+    for (const words of ["payments-api", "Give the address for error reports (T1)"]) expect(done).toContain(words);
+    expect(screen.getByTestId("round-summary").textContent).toContain("2 sent");
+  });
+
+  it("never sends the words to a project that was taken out, also when it is the only one left", async () => {
+    const said = { id: "r1", by: "claude:3f9a1c2e-0000", human: false, kind: "reply" as const, text: "Any will do", created_at: "2026-11-19T09:10:00Z" };
+    const first = todo(1, "Give the address for error reports");
+    const second = todo(2, "Provide the error reports address", { project_handle: "0x7aa" });
+    for (const left of [[about(first)], [about(first), about({ ...second, replies: [said] })]]) {
+      const w = round([about(first, second)]);
+      await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+      await w.user.click(within(stop()).getByTestId("round-for-T1"));
+      await w.user.keyboard("n");
+      await w.user.type(await screen.findByTestId("round-note"), "Only for search");
+      // Meanwhile the other todo is ticked off elsewhere, or its agent writes and it gets a card of its own.
+      await w.listNow(() => left);
+      await waitFor(() => expect(within(stop()).queryByTestId("round-for-T2")).toBeNull());
+      await w.user.keyboard("{Enter}");
+      await new Promise((r) => setTimeout(r, 60));
+      expect(w.patched("t1")).toEqual([]);
+      expect(ticked("T1")).toBe("false");
+      expect((screen.getByTestId("round-send-note") as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByTestId("round-note") as HTMLTextAreaElement).value).toBe("Only for search");
+      // Ticked again, it is what the human wants.
+      await w.user.click(within(stop()).getByTestId("round-for-T1"));
+      await w.user.click(screen.getByTestId("round-send-note"));
+      await waitFor(() => expect(w.patched("t1")).toEqual([{ reply: "Only for search" }]));
+      cleanup();
+    }
+  });
+
+  it("lets a todo be answered that was taken out and got a card of its own meanwhile", async () => {
+    const said = { id: "r1", by: "claude:3f9a1c2e-0000", human: false, kind: "reply" as const, text: "Any will do", created_at: "2026-11-19T09:10:00Z" };
+    const first = todo(1, "Give the address for error reports");
+    const second = todo(2, "Provide the error reports address", { project_handle: "0x7aa" });
+    // Its card comes up before the answer to the other one has gone, and after it.
+    for (const undoMs of [700, 1]) {
+      const w = round([about(first, second)], "/rounds/todos", {}, undoMs);
+      await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+      await w.user.click(within(stop()).getByTestId("round-for-T2"));
+      await w.listNow(() => [about(first), about({ ...second, replies: [said] })]);
+      await waitFor(() => expect(within(stop()).queryByTestId("round-for-T2")).toBeNull());
+      await w.user.keyboard("d");
+      await waitFor(() => expect(stop().textContent).toContain("Provide the error reports address"));
+      expect(stop().textContent).not.toContain("You took this one out");
+      await w.user.keyboard("1");
+      await waitFor(() => expect(w.patched("t2")).toEqual([{ done: true, reply: "Go ahead." }]));
+      expect(w.patched("t1")).toEqual([{ done: true }]);
+      cleanup();
+    }
+  });
+
+  it("asks once for a todo that is answered after another answer was taken back", async () => {
+    const first = todo(1, "Give the address for error reports");
+    const second = todo(2, "Provide the error reports address", { project_handle: "0x7aa" });
+    const third = about(todo(3, "Renew the domain"));
+    const w = round([about(first, second), third], "/rounds/todos", {}, 8000);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    await w.user.click(within(stop()).getByTestId("round-for-T1"));
+    await w.user.keyboard("d");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    // The other one is ticked off elsewhere before the answer has gone, so the first one is asked for alone.
+    await w.listNow(() => [about(first), third]);
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("2 of 3"));
+    await w.user.keyboard("z");
+    await waitFor(() => expect(ticked("T1")).toBe("false"));
+    await w.user.click(within(stop()).getByTestId("round-for-T1"));
+    await w.user.keyboard("1");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await w.user.keyboard("{ArrowRight}");
+    await screen.findByTestId("round-summary");
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ done: true, reply: "Go ahead." }]));
+    expect(w.patched("t2")).toEqual([]);
+  });
+
+  it("keeps a todo that no answer went to in the round when one that was answered is opened again", async () => {
+    const first = todo(1, "Give the address for error reports");
+    const second = todo(2, "Provide the error reports address", { project_handle: "0x7aa" });
+    const w = round([about(first, second)]);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    await w.user.click(within(stop()).getByTestId("round-for-T1"));
+    await w.user.keyboard("d");
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("2 of 2"));
+    await w.listNow(() => [about(first, second)]);
+    await waitFor(() => expect(stop().textContent).toContain("They ask for the same."));
+    expect(screen.getByTestId("round-progress").textContent).toContain("2 of 2");
+    await w.user.keyboard("1");
+    await waitFor(() => expect(w.patched("t1")).toEqual([{ done: true, reply: "Go ahead." }]));
+    await screen.findByTestId("round-summary");
+    expect(screen.queryByTestId("round-again")).toBeNull();
+  });
+
+  it("says what could not be sent instead of all clear, and goes through it again", async () => {
+    const w = round([about(todo(1, "Drop the v1 API?"))], "/rounds/todos", { "PATCH /api/v1/todos/t1": full });
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "But not before Friday");
+    await w.user.click(screen.getByTestId("round-todo-go"));
+    await waitFor(() => expect(document.body.textContent).toContain("the disk is full"));
+    expect(screen.queryByTestId("round-empty")).toBeNull();
+    const summary = screen.getByTestId("round-summary");
+    expect(summary.textContent).toContain("But not before Friday");
+    expect(summary.textContent).toContain("0 sent");
+    const again = within(summary).getByTestId("round-again");
+    expect(again.textContent).toBe("Go through the 1 still waiting");
+    await w.user.click(again);
+    await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
+  });
+
+  it("brings a todo back into the round once an agent answers", async () => {
+    const said = (id: string, by: string, text: string) => ({ id, by, human: by === "human", kind: "reply" as const, text, created_at: "2026-11-19T09:10:00Z" });
+    const w = round([about(todo(1, "Order a larger machine")), about(todo(2, "Choose a colour")), about(todo(3, "Renew the domain"))]);
+    await waitFor(() => expect(stop().textContent).toContain("Order a larger machine"));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "Which size?{Enter}");
+    await waitFor(() => expect(stop().textContent).toContain("Choose a colour"));
+    await w.user.keyboard("s");
+    await waitFor(() => expect(w.patched("t2")).toEqual([{ later_days: 7 }]));
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    expect(screen.getByTestId("round-progress").textContent).toContain("3 of 3");
+
+    const size = todo(1, "Order a larger machine", { replies: [said("r1", "human", "Which size?"), said("r2", "claude:3f9a1c2e-0000", "The 64 GB one")] });
+    const colour = todo(2, "Choose a colour", { replies: [said("r3", "claude:3f9a1c2e-0000", "Blue is taken")] });
+    await w.listNow((left) => [about(size), about(colour), ...left]);
+    // The card in front of the human stays; the answers join the end.
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("3 of 5"));
+    expect(stop().textContent).toContain("Renew the domain");
+    await w.user.keyboard("d");
+    await waitFor(() => expect(stop().textContent).toContain("The 64 GB one"));
+    await w.user.keyboard("1");
+    await waitFor(() => expect(stop().textContent).toContain("Blue is taken"));
+    await w.user.keyboard("x");
+
+    // Both what the human wrote first and how it ended are in the summary.
+    expect((await screen.findByTestId("round-summary-noted")).textContent).toContain("You wrote: Which size?");
+    expect(screen.getByTestId("round-summary-answered").textContent).toContain("Order a larger machine");
+    expect(screen.queryByTestId("round-again")).toBeNull();
   });
 
   it("takes an answer back with Z, and opens the todo again when it could not be sent", async () => {
     const w = round([about(todo(1, "Drop the v1 API?")), about(todo(2, "Renew the domain"))], "/rounds/todos", {
       "PATCH /api/v1/todos/t2": { status: 500, json: { error: { code: "internal", message: "the disk is full" } } },
-    });
+    }, 8000); // long enough on a busy machine; the last answer goes out at once
     await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
     await w.user.keyboard("1z");
     await waitFor(() => expect(stop().textContent).toContain("Drop the v1 API?"));
@@ -749,6 +962,33 @@ describe("the round of open todos", () => {
     expect(w.calls.find((c) => c.path === "/api/v1/rounds/todos")!.search.get("project")).toBe("0x995");
     await w.user.keyboard("{Escape}");
     await waitFor(() => expect(where()).toBe("/p/0x995/todos"));
+  });
+
+  it("starts a new round when going from one project's todos to those of all", async () => {
+    const first = about(todo(1, "Drop the v1 API?"));
+    const all = [first, about(todo(2, "Renew the domain")), about(todo(3, "Choose a colour", { project_handle: "0x7aa" }))];
+    mockApi({
+      "GET /api/v1/rounds/todos": (call) => {
+        const stops = call.search.get("project") ? all.slice(0, 2) : all;
+        return { json: { stops, snoozed: 0, todos: stops.length } };
+      },
+    });
+    const router = createMemoryRouter(routes, { initialEntries: ["/rounds/todos?project=0x995"] });
+    render(
+      <QueryClientProvider client={newQueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("1 of 2"));
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(stop().textContent).toContain("Renew the domain"));
+    await user.keyboard("{Escape}");
+    await screen.findByTestId("round-summary");
+    // Where the palette's "Your open todos in all projects" goes.
+    await act(() => router.navigate("/rounds/todos"));
+    await waitFor(() => expect(screen.getByTestId("round-progress").textContent).toContain("1 of 3"));
+    expect(stop().textContent).toContain("Drop the v1 API?");
   });
 
   it("shows a bar instead of a hundred dots, and says when there is nothing to do", async () => {

@@ -467,8 +467,12 @@ func (ed *todoFileEdit) notNeeded(e todoEntry) {
 	ed.changed = true
 	raw := ed.line(e.last)
 	text := strings.TrimRight(raw, " \t\r")
+	var whole []string // the brackets may have been opened on a line above
+	for i := e.line; i < e.last; i++ {
+		whole = append(whole, strings.TrimSpace(ed.line(i)))
+	}
 	var probe todoEntry
-	if found, err := probe.takeBrackets(text); err == nil && found {
+	if found, err := probe.takeBrackets(strings.Join(append(whole, text), " ")); err == nil && found {
 		ed.lines[e.last] = text[:len(text)-1] + ", not needed)" + raw[len(text):]
 		return
 	}

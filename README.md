@@ -182,7 +182,7 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 go install github.com/7c/aipm/cmd/aipm@v0.1.0
 ```
 
-Then go on as after an update: restart the server, and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
+Then go on as after an update: restart the server, and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.7.0 with data from 0.8.0 (it shows a todo closed as not needed like any finished one, but its `aipm todo sync` stops at the words "not needed" in a `TODO.md`: take them out of the brackets first), 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
 
 **Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code, Codex and Antigravity on this machine, and what each of them got from AIPM. When something is out of step it says what to do:
 
@@ -594,7 +594,7 @@ Every answer is tried on the first rung that applies to the session, and the UI 
 | Resume | The session is resumed headlessly, on your click (Wake on the Sessions tab, or from Cmd+K). It gets its messages at start, may use the AIPM tools, and ends on its own | The session has ended |
 | Copy | You paste a one-line prompt | Always |
 
-Antigravity has the turn-end gate and the checkpoints (the start of a conversation, each of your messages, each step of a turn), and none of the rest yet: its hooks hold the agent while they run, so there is no idle waiter, and AIPM does not resume its conversations.
+Antigravity has the turn-end gate, the checkpoints (the start of a conversation, each of your messages, each step of a turn), Wait (at most 170 seconds a call, then the agent calls again) and Copy. It has no idle wake, since its hooks hold the agent while they run, and AIPM does not resume its conversations yet.
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
@@ -750,7 +750,7 @@ Agents keep the file, so they tick off your todos too once they are done: you sa
 | Reply, then "Send and tick off" | Your words with the tick |
 | Not needed, with or without why | That the todo is closed as not needed any more: it does not do it and stops waiting for it. A recurring todo stops coming back |
 
-When a module or phase waits on the todo, the message names it, as for a tick. The agent answers on the todo (`aipm todo reply T5 "the 64 GB one"`, or the `todo_update` tool with action `reply`). The exchange shows under the todo as speech bubbles, yours on the right, and the card says "Claude answered" until you write again or the todo is done. Until then the todo is also under "Needs you" on Home and in the rounds, with the same answers, and a browser that may send you notifications tells you. An agent's words are shown as text, never as markup, and are pushed into no other session. Agents close a todo as not needed with `aipm todo done T5 --not-needed -m "why"`; what you closed, only you open again.
+When a module or phase waits on the todo, the message names it, as for a tick. The agent answers on the todo (`aipm todo reply T5 "the 64 GB one"`, or the `todo_update` tool with action `reply`). The exchange shows under the todo as speech bubbles, yours on the right, and the card says "Claude answered" until you write again or the todo is done. Until then the todo is also under "Needs you" on Home and in the rounds, with the same answers, and a browser that may send you notifications tells you. An agent's words are shown as text, never as markup, and are pushed into no other session. Agents close a todo as not needed with `aipm todo done T5 --not-needed -m "why"`; a todo for you that you closed, only you open again.
 
 ### TODO.md and the board
 
@@ -919,7 +919,7 @@ What every change needs:
 
 Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the Antigravity plugin, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. The agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal; Antigravity's `agy` 1.6.3 headless, where a session reported, its tools worked from the plugin's folder, an answer arrived with the next message and a note at the next step).
 
-Tests: Go suites for every package, 532 web unit tests, and 861 checks in real browsers on desktop and phone (`make check`), passing in Chrome. In Firefox the suite passed before pairing was added (569 checks) and has not been run since.
+Tests: Go suites for every package, web unit tests, and more than a thousand checks in a real browser on desktop and phone (`make check`), passing in Chrome. In Firefox the suite passed before pairing was added and has not been run since.
 
 Not done yet:
 

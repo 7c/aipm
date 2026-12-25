@@ -94,7 +94,7 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 	case kindClosed:
 		summary = "The agent will be told about a closed question: " + clip(body, 120)
 	case kindTodo:
-		summary = "The agent will be told that a todo was ticked off: " + clip(body, 120)
+		summary = "The agent will be told what you did with a todo: " + clip(body, 120)
 	}
 	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: actor,
 		Summary: summary, Data: map[string]any{"message_id": id, "kind": kind}}); err != nil {
@@ -195,7 +195,7 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 			case gen.MessageKindClosed:
 				what = "The end of " + deref(m.DecisionCode, "decision")
 			case gen.MessageKindTodo:
-				what = "News of a ticked-off todo"
+				what = "What you did with a todo"
 			}
 			if err := t.emit(ctx, evt{Type: "message.delivered", Project: proj, Decision: deref(m.DecisionId, ""),
 				Session: sessionField(session), Actor: "system",
@@ -227,14 +227,23 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 func (s *Service) take(ctx context.Context, proj *projectRow, session, via string, includeDelivered, wakes bool) ([]gen.Message, error) {
 	var out []gen.Message
 	err := s.write(ctx, func(t *txn) error {
+		was, err := s.sessionByID(ctx, t, session)
+		if err != nil {
+			return err
+		}
 		if err := s.seenSession(ctx, t, session, proj, false); err != nil {
 			return err
 		}
-		var err error
 		if out, err = s.takeTx(ctx, t, proj, session, via, includeDelivered); err != nil || !wakes || len(out) == 0 {
 			return err
 		}
-		return s.seenSession(ctx, t, session, proj, true)
+		if err := s.seenSession(ctx, t, session, proj, true); err != nil {
+			return err
+		}
+		if was != nil && was.State != sessIdle && was.State != sessEnded {
+			return nil // in the middle of a turn: the waiter of the last pause was still parked
+		}
+		return t.turnStarts(ctx, session, s.now())
 	})
 	return out, err
 }
@@ -254,6 +263,9 @@ func (s *Service) GetInbox(ctx context.Context, projectRef, session string, wait
 	var msgs []gen.Message
 	if wait > 0 {
 		msgs, _, err = s.waitMessages(ctx, proj, session, wait, via, false)
+		if err == nil && session != "" {
+			err = s.write(ctx, func(t *txn) error { return t.workStarts(ctx, session, s.now()) }) // waiting was no work
+		}
 	} else {
 		msgs, err = s.take(ctx, proj, session, via, true, false)
 	}
@@ -604,6 +616,9 @@ func (s *Service) activePush(projectID, messageID string) {
 			// The push starts a turn: the session works on the message from now on.
 			cur, err := s.sessionByID(ctx, t, sess.ID)
 			if err != nil || cur == nil || cur.State != sessIdle {
+				return err
+			}
+			if err := t.turnStarts(ctx, sess.ID, s.now()); err != nil {
 				return err
 			}
 			return s.setSessionState(ctx, t, cur, proj, sessWorking, "")

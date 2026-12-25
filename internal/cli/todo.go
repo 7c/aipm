@@ -419,6 +419,13 @@ func (a *app) cmdTodo(args []string) error {
 				if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, patch, &out); err != nil {
 					return err
 				}
+				// A server from before replies and closing ignores both.
+				if out.Replies == nil && patch.NotNeeded != nil {
+					return fmt.Errorf("the server is older than this command and cannot close %s as not needed: update and restart it", todoWords(st, out))
+				}
+				if out.Replies == nil && patch.Reply != nil {
+					return fmt.Errorf("%s is done, but the server is older than this command and dropped your words: update and restart it, or tell the human in the chat", todoWords(st, out))
+				}
 				switch {
 				case verb == "reopen":
 					a.done("Todo %s is open again.\n", todoWords(st, out))
@@ -439,17 +446,23 @@ func (a *app) cmdTodo(args []string) error {
 		return nil
 
 	case "reply":
-		if len(pos) < 2 {
+		words := first(flags, "m") + first(flags, "message") // for words that begin with a dash
+		if len(pos) > 1 {
+			words = strings.Join(pos[1:], " ")
+		}
+		if len(pos) == 0 || strings.TrimSpace(words) == "" {
 			return usageError("aipm todo reply <code> WORDS    answer the human on the todo: your words are shown to them")
 		}
 		t, err := a.todoByCode(ctx, p.Handle, pos[0])
 		if err != nil {
 			return err
 		}
-		words := strings.Join(pos[1:], " ")
 		var out gen.Todo
 		if err := a.c.Do(ctx, "PATCH", "/api/v1/todos/"+t.Id, gen.TodoPatch{Reply: &words}, &out); err != nil {
 			return err
+		}
+		if out.Replies == nil {
+			return fmt.Errorf("the server is older than this command and dropped your words about %s: update and restart it, or tell the human in the chat", todoWords(st, out))
 		}
 		a.done("Your reply about todo %s is on the board, shown to the human.\n", todoWords(st, out))
 		return nil

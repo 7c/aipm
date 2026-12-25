@@ -408,8 +408,10 @@ export function ProjectLayout() {
   useEffect(() => setTab(routeTab), [routeTab]);
 
   if (isPending) return <Loading />;
-  if (isError) {
-    if (error instanceof ApiError && error.status === 404) {
+  const deleted = error instanceof ApiError && error.status === 404;
+  // While the server restarts the page stays, with what is being written on it.
+  if (isError && (!detail || deleted)) {
+    if (deleted) {
       return (
         <Empty title={`No project with handle ${handle}`} doodle="lost">
           It may have been deleted, or the handle was mistyped.{" "}

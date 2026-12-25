@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Overview, ProjectDetail } from "../api/client";
+import { keys } from "../api/queries";
 import { routes } from "../router";
 import { makeDecision, makeDetail, makeItem, makeMessage, makePlan, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
@@ -70,13 +71,42 @@ function open(route: string, extra: Parameters<typeof mockApi>[0] = {}) {
     ...extra,
   });
   const router = createMemoryRouter(routes, { initialEntries: [route] });
+  const client = newQueryClient();
   render(
-    <QueryClientProvider client={newQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { calls, router, user: userEvent.setup() };
+  return { calls, router, client, user: userEvent.setup() };
 }
+
+describe("a project page while the server cannot be reached", () => {
+  it("keeps what is there, and words being written", async () => {
+    let up = true;
+    const { client, user } = open("/p/0x995/todos", {
+      "GET /api/v1/projects/0x995": () => (up ? { json: detail } : { status: 502, json: { error: { code: "bad_gateway", message: "restarting" } } }),
+    });
+    await user.type(await screen.findByTestId("todo-title-input"), "Renew the certificate");
+    up = false;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: keys.project("0x995") });
+      await new Promise((r) => setTimeout(r, 30)); // the page hears of it a moment later
+    });
+    expect(client.getQueryState(keys.project("0x995"))?.status).toBe("error");
+    expect((screen.getByTestId("todo-title-input") as HTMLInputElement).value).toBe("Renew the certificate");
+  });
+
+  it("says so when the project was deleted meanwhile", async () => {
+    let there = true;
+    const { client } = open("/p/0x995/todos", {
+      "GET /api/v1/projects/0x995": () => (there ? { json: detail } : { status: 404, json: { error: { code: "not_found", message: "gone" } } }),
+    });
+    await screen.findByTestId("todo-title-input");
+    there = false;
+    await act(() => client.refetchQueries({ queryKey: keys.project("0x995") }));
+    expect(await screen.findByText("No project with handle 0x995")).toBeTruthy();
+  });
+});
 
 const row = (path: string) => screen.findByTestId(`item-${path}`);
 
@@ -368,6 +398,14 @@ describe("telling the agent and waking it", () => {
     const chip = screen.getByTestId("up-next-chip");
     expect(chip.textContent).toBe("2 lined up next");
     expect(chip.getAttribute("href")).toBe("/p/0x995/sessions#up-next");
+  });
+
+  it("says that a message is about a todo, whatever the human answered", async () => {
+    const reply = makeMessage({ id: "m7", kind: "todo", decision_id: null, decision_code: null, body: "Which size do you mean?" });
+    open("/p/0x995/sessions", { "GET /api/v1/projects/0x995": { json: { ...detail, messages: [reply] } } });
+    const row = await screen.findByTestId("message-row");
+    expect(row.textContent).toContain("about a todo");
+    expect(row.textContent).not.toContain("ticked off");
   });
 
   it("offers Wake only for a resumable session, and asks before starting unattended work", async () => {

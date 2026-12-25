@@ -388,7 +388,7 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 	// Todos to be done now: one-time ones not done, recurring ones that are due.
 	var todosOpen, todosHuman int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(owner = 'human'), 0) FROM todos WHERE project_id = ? AND
-		((recur_every IS NULL AND done_at IS NULL) OR (recur_every IS NOT NULL AND (done_at IS NULL OR due_at IS NULL OR due_at <= ?)))`,
+		NOT (not_needed = 1 AND done_at IS NOT NULL) AND ((recur_every IS NULL AND done_at IS NULL) OR (recur_every IS NOT NULL AND (done_at IS NULL OR due_at IS NULL OR due_at <= ?)))`,
 		p.ID, ts(s.now())).Scan(&todosOpen, &todosHuman); err != nil {
 		return out, err
 	}
