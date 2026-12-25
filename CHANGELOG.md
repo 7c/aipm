@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.9.0
+
+Nothing yet.
+
 ## 0.8.0
 
 - Answer a todo with more than a tick. Every todo has **Reply** and **Not needed** beside Edit. Reply asks back or says more; the todo stays open, and "Send and tick off" does both. Not needed closes a todo for good, a recurring one too, with why if you like. Your words, and the tick or close they come with, go to the project's agents as your words, naming the module or phase that waits on the todo. Agents answer on the todo itself (`aipm todo reply T5 "..."`, tool `todo_update` with action `reply`); the exchange shows under the todo as speech bubbles, and the card says "Claude answered". Until you react, the todo is also under "Needs you" on Home and in the rounds (N replies, D ticks off, X is not needed), and a browser that may send you notifications tells you. An agent's words are shown as text and pushed into no other session. In `TODO.md` a todo closed as not needed is crossed out as `- [x] Title (T5, not needed)`, both ways. Update `aipm` on every machine whose agents sync the same `TODO.md`: earlier versions stop at "not needed" there. Agents can close one too: `aipm todo done T5 --not-needed -m "why"`. Run `aipm install claude`, `codex` or `antigravity` again so that your agents learn to answer.
