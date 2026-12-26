@@ -196,7 +196,12 @@ contains "it saved the address of the server" "$(json url <"$mac/.aipm/remote.js
 contains "nobody else can read what it saved" "$(stat -c %a "$mac/.aipm/remote.json" 2>/dev/null || stat -f %Lp "$mac/.aipm/remote.json")" "600"
 auth="Authorization: Bearer $token"
 contains "the server knows it as an agent" "$(curl -s -H "$auth" "$URL/api/v1/me")" '"role":"agent"'
-contains "it can read the work" "$(status_of -H "$auth" "$URL/api/v1/overview")" "200"
+contains "it can read what is for every agent" "$(status_of -H "$auth" "$URL/api/v1/rules")" "200"
+if as_admin /api/v1/settings | grep -q '"cross_project":true'; then
+  contains "as the human lets agents work across projects, it sees all of them" "$(status_of -H "$auth" "$URL/api/v1/overview")" "200"
+else
+  contains "it does not see the projects of others" "$(curl -s -H "$auth" "$URL/api/v1/overview")" '"code":"home_unknown"'
+fi
 # Nothing is written: there is no such project. What counts is who answers. A proxy that may not write its
 # temporary folder lets small requests through and fails with an error of its own on large ones.
 for kb in 20 300 3000; do
