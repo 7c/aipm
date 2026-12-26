@@ -49,6 +49,7 @@ const noPrivate = " No personal data or credentials in it."
 
 // mcpWording rewrites CLI hints into tool terms.
 var mcpWording = strings.NewReplacer(
+	"work in its folder, or open it first with `aipm project --location` and its place", "open it first with project_open and its location",
 	"run `aipm project` to register it", "call the project_open tool to register it",
 	"`aipm project --project <handle>`", "project_open with project set to that handle",
 	"`aipm project --new`", "project_open with new set to true",
@@ -81,6 +82,7 @@ type mcpTools struct {
 	mu      sync.Mutex
 	session string
 	cwds    map[string]string // where each Antigravity conversation works
+	opened  map[string]string // the project each session opened with these tools
 }
 
 // agConversation names the calling conversation in the _meta of Antigravity's tool calls.
@@ -220,7 +222,19 @@ func (m *mcpTools) run(ctx context.Context, req *mcp.CallToolRequest, fn func(a 
 	if env.Via == "" {
 		env.Via = "mcp"
 	}
-	err := fn(newApp(env))
+	m.mu.Lock()
+	env.Opened = m.opened[sid]
+	m.mu.Unlock()
+	a := newApp(env)
+	err := fn(a)
+	if a.Opened != env.Opened {
+		m.mu.Lock()
+		if m.opened == nil {
+			m.opened = map[string]string{}
+		}
+		m.opened[sid] = a.Opened
+		m.mu.Unlock()
+	}
 	text, isErr := strings.TrimSpace(out.String()), false
 	var ue usageError
 	var ee exitError

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,8 @@ type Env struct {
 
 	// NoCwd says there is no meaningful working directory (MCP over HTTP): the project must be named.
 	NoCwd bool
+	// Opened is the project these tools opened earlier, for when their folder is none itself.
+	Opened string
 	// Via labels requests in the audit log ("cli" unless set).
 	Via string
 
@@ -323,14 +326,20 @@ func (a *app) homeHere() string {
 	if ref := strings.TrimSpace(a.Getenv("AIPM_PROJECT")); ref != "" {
 		return url.PathEscape(ref)
 	}
+	if !a.NoCwd {
+		if conf, err := projectConf(a.Cwd); err == nil && conf != nil {
+			return conf.Project
+		}
+	}
+	if a.Opened != "" {
+		return a.Opened
+	}
 	if a.NoCwd {
-		return ""
+		return "none" // to say nothing is what the commands from before this rule do
 	}
-	if conf, err := FindConf(a.Cwd); err == nil && conf != nil {
-		return conf.Project
-	}
+	root := FindRoot(a.Cwd)
 	userName, host := a.who()
-	return url.PathEscape(userName) + "@" + url.PathEscape(host) + ":" + (&url.URL{Path: FindRoot(a.Cwd)}).EscapedPath()
+	return url.PathEscape(userName) + "@" + url.PathEscape(host) + ":" + (&url.URL{Path: cmp.Or(mainWorktree(root), root)}).EscapedPath()
 }
 
 func (a *app) uiURL(path string) string { return strings.TrimRight(a.c.Base, "/") + path }
@@ -353,7 +362,19 @@ func (a *app) lookup(ctx context.Context, flags map[string][]string) (*gen.Proje
 		}
 		return &d.Project, nil
 	}
+	if a.Opened != "" {
+		if conf, err := a.confHere(); err != nil || conf == nil {
+			return a.lookup(ctx, map[string][]string{"project": {a.Opened}})
+		}
+	}
 	return a.lookupHere(ctx)
+}
+
+func (a *app) confHere() (*Conf, error) {
+	if a.NoCwd {
+		return nil, nil
+	}
+	return projectConf(a.Cwd)
 }
 
 // lookupHere finds the project the working directory belongs to, whatever project was named.
@@ -361,7 +382,7 @@ func (a *app) lookupHere(ctx context.Context) (*gen.Project, error) {
 	if a.NoCwd {
 		return nil, errNoDirectory
 	}
-	conf, err := FindConf(a.Cwd)
+	conf, err := projectConf(a.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -373,6 +394,7 @@ func (a *app) lookupHere(ctx context.Context) (*gen.Project, error) {
 		return &d.Project, nil
 	}
 	root := FindRoot(a.Cwd)
+	root = cmp.Or(mainWorktree(root), root)
 	userName, host := a.who()
 	var res gen.ProjectEnsureResult
 	if err := a.c.Do(ctx, "POST", "/api/v1/projects/ensure",
@@ -417,6 +439,7 @@ func (a *app) cmdProject(args []string) error {
 		return fmt.Errorf("asked for project %s, but the server answered with %s (%s): it is probably an older AIPM "+
 			"that does not know AIPM.conf; restart it with the new binary. %s was left as it was", *in.Project, p.Name, p.Handle, ConfName)
 	}
+	a.Opened = p.Id
 	state := "already registered"
 	if res.Created {
 		state = "registered"
@@ -492,8 +515,24 @@ func (a *app) projectRequest(flags map[string][]string) (gen.ProjectEnsure, *Con
 			return in, nil, err
 		}
 		root := FindRoot(a.Cwd)
+		main := mainWorktree(root)
 		if conf != nil {
 			root = conf.Dir
+		}
+		// To open the project in a worktree is no move. Claimed or new, this folder itself is meant.
+		if main != "" && !fresh && claim == "" {
+			if conf, err = projectConf(a.Cwd); err != nil {
+				return in, nil, err
+			}
+			there, err := FindConf(main)
+			switch {
+			case err != nil:
+				return in, nil, err
+			case conf == nil:
+				root = main
+			case there != nil && there.Project == conf.Project:
+				root = there.Dir
+			}
 		}
 		userName, host := a.who()
 		in = gen.ProjectEnsure{Path: &root, User: &userName, Host: &host}
@@ -1109,8 +1148,11 @@ func (a *app) cmdHook(args []string) (code int) {
 	req := gen.HookRequest{Native: slim, Ctx: gen.HookContext{Cwd: cwd, Root: &root, User: &userName, Host: &host, Servers: servers}}
 	// The nearest AIPM.conf says which project this is, wherever the directory is now. A file
 	// that cannot be read must not stand in the agent's way: the location decides then.
-	if conf, err := FindConf(cwd); err == nil && conf != nil {
-		req.Ctx.Root, req.Ctx.Project = &conf.Dir, &conf.Project
+	if conf, err := projectConf(cwd); err == nil && conf != nil {
+		req.Ctx.Project = &conf.Project
+		if near, err := FindConf(cwd); err == nil && near != nil && near.Dir == conf.Dir {
+			req.Ctx.Root = &conf.Dir
+		}
 	}
 	if native["hook_event_name"] == "SessionStart" || native["hookEventName"] == "SessionStart" {
 		// What this agent reads by itself need not be told to it again.

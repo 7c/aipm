@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"reflect"
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/core"
@@ -59,19 +60,33 @@ var reaches = map[string]scope{
 }
 
 // partInPath are the things in a project that a path can name.
-var partInPath = map[string]core.Part{"plan": core.PartPlan, "item": core.PartItem, "decision": core.PartDecision, "todo": core.PartTodo}
+var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo}
+
+// named is what the path of a request names, as the handler gets it. It is read from the request that
+// goes to the handler and not from the address: that is decoded once more on the way, so an id that
+// is encoded twice in the address would be one thing here and another one there.
+func named(request any, field string) string {
+	v := reflect.ValueOf(request)
+	if v.Kind() != reflect.Struct {
+		return ""
+	}
+	if f := v.FieldByName(field); f.IsValid() && f.Kind() == reflect.String {
+		return f.String()
+	}
+	return ""
+}
 
 // homeGate lets an agent do only what stays in its own project.
 func (s *Server) homeGate(f gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		if err := s.mayDo(ctx, r, operationID); err != nil {
+		if err := s.mayDo(ctx, request, operationID); err != nil {
 			return nil, err
 		}
 		return f(ctx, w, r, request)
 	}
 }
 
-func (s *Server) mayDo(ctx context.Context, r *http.Request, operationID string) error {
+func (s *Server) mayDo(ctx context.Context, request any, operationID string) error {
 	c := coreCaller(ctx)
 	if c.Older && !c.Human {
 		note(ctx, "home", "not said")
@@ -84,11 +99,11 @@ func (s *Server) mayDo(ctx context.Context, r *http.Request, operationID string)
 	case !ok || how != inProject:
 		return core.Forbidden("this operation is not open to agents")
 	}
-	if ref := r.PathValue("project"); ref != "" {
+	if ref := named(request, "Project"); ref != "" {
 		return s.svc.MayReach(ctx, c, ref)
 	}
 	for name, part := range partInPath {
-		if id := r.PathValue(name); id != "" {
+		if id := named(request, name); id != "" {
 			return s.svc.MayReachPart(ctx, c, part, id)
 		}
 	}

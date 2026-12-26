@@ -102,7 +102,7 @@ func (a *app) lineProject() string {
 		case <-time.After(lineStdin):
 		}
 	}
-	if conf, err := FindConf(dir); err == nil && conf != nil {
+	if conf, err := projectConf(dir); err == nil && conf != nil {
 		return conf.Project
 	}
 	return ""

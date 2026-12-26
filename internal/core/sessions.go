@@ -94,11 +94,18 @@ func (s *Service) touchSession(ctx context.Context, t *txn, session string, proj
 	return s.seenSession(ctx, t, session, proj, true)
 }
 
+// isKept says whether the server keeps a session it hears of only through the API: those of the
+// agents whose sessions have an id of their own.
+func isKept(session string) bool {
+	agent, _, _ := strings.Cut(session, ":")
+	return ValidSessionID(session) && (agent == "claude" || agent == "codex" || agent == "antigravity")
+}
+
 // seenSession updates a session's last-seen time. With active set, an idle or ended session
 // becomes working again; reading the inbox passes false because waiting is not work.
 func (s *Service) seenSession(ctx context.Context, t *txn, session string, proj *projectRow, active bool) error {
 	agent, native, _ := strings.Cut(session, ":")
-	if !ValidSessionID(session) || (agent != "claude" && agent != "codex") {
+	if !isKept(session) {
 		return nil
 	}
 	now := ts(s.now())
@@ -355,7 +362,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 
 	var proj *projectRow
 	err := s.write(ctx, func(t *txn) error {
-		sess, p, err := s.upsertHookSession(ctx, t, agent, native, sid, req)
+		sess, p, err := s.upsertHookSession(ctx, t, agent, native, sid, &req)
 		if err != nil {
 			return err
 		}
@@ -571,7 +578,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 	return resp, nil
 }
 
-func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, sid string, req gen.HookRequest) (*sessionRow, *projectRow, error) {
+func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, sid string, req *gen.HookRequest) (*sessionRow, *projectRow, error) {
 	host := shortHost(strings.ToLower(deref(req.Ctx.Host, s.Host)))
 	user := deref(req.Ctx.User, "")
 	cwd := req.Ctx.Cwd
@@ -638,6 +645,8 @@ func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, 
 		if home, err := s.projectByRef(ctx, t, sess.ProjectID); err == nil {
 			proj = home
 			root = cmp.Or(sess.Root, root)
+			// The files it told of are those of the folder it is in, not of its home.
+			req.Ctx.RulesFiles = nil
 		}
 	}
 	var projectID any

@@ -157,3 +157,52 @@ func TestWorkBeforeTheProjectWasRegisteredCountsInIt(t *testing.T) {
 		workIn(t, s, "Stop", "a", "/opt/new", "")
 	}
 }
+
+func TestWorkWhoseEndIsNotInTheLogAnyMoreDoesNotGoOnForEver(t *testing.T) {
+	s, clock := newTestService(t) // 2026-11-19 09:00 UTC
+	workIn(t, s, "UserPromptSubmit", "a", "/opt/new", "")
+	clock.advance(10 * time.Minute)
+	p := mustProject(t, s, "root@testhost:/opt/new")
+	workIn(t, s, "Stop", "a", "/opt/new", "")
+	if err := s.DeleteProject(ctx, p.Handle); err != nil { // takes what the log says of it along
+		t.Fatal(err)
+	}
+	clock.advance(5 * time.Hour)
+	again := mustProject(t, s, "root@testhost:/opt/new")
+	m, err := s.Heatmap(ctx, time.Time{}, 60, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := heatOf(t, m, again).Heat; h.TotalMinutes != 10 {
+		t.Errorf("it worked for 10 minutes: %+v", h)
+	}
+	workIn(t, s, "SessionStart", "a", "/opt/new", "") // what it does next is not the end of that either
+	if m, err = s.Heatmap(ctx, time.Time{}, 60, 24); err != nil {
+		t.Fatal(err)
+	}
+	if h := heatOf(t, m, again).Heat; h.TotalMinutes != 10 {
+		t.Errorf("heard again, it still worked for 10 minutes: %+v", h)
+	}
+}
+
+func TestWorkThatWentOnInADeletedProjectEndsThere(t *testing.T) {
+	s, clock := newTestService(t)
+	shop, blog := mustProject(t, s, "root@testhost:/opt/shop"), mustProject(t, s, "root@testhost:/opt/blog")
+	acrossProjects(t, s, true)
+	workIn(t, s, "UserPromptSubmit", "a", "/opt/shop", "")
+	clock.advance(10 * time.Minute)
+	workIn(t, s, "Stop", "a", "/opt/blog", "")
+	if err := s.DeleteProject(ctx, blog.Handle); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(5 * time.Hour)
+	workIn(t, s, "UserPromptSubmit", "a", "/opt/shop", "")
+	clock.advance(5 * time.Minute)
+	m, err := s.Heatmap(ctx, time.Time{}, 60, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := heatOf(t, m, shop).Heat; h.TotalMinutes != 15 {
+		t.Errorf("10 minutes then and 5 now: %+v", h)
+	}
+}

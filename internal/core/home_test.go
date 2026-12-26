@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -471,5 +472,113 @@ func TestTheGroundNamesOtherProjectsButNotTheirWork(t *testing.T) {
 	all, err := s.ListServersFor(ctx, Caller{Human: true}, "web-7.example.com")
 	if err != nil || len(all) != 1 || len(all[0].Mentions) != 2 || all[0].Uses[0].Session == nil {
 		t.Errorf("the human sees everything: %+v, %v", all, err)
+	}
+}
+
+func TestAnAddressInAnotherProjectIsNotAnsweredWithTheOwnItem(t *testing.T) {
+	s, _ := newTestService(t)
+	shop, blog := mustProject(t, s, "root@testhost:/opt/shop"), mustProject(t, s, "root@testhost:/opt/blog")
+	for _, p := range []gen.Project{shop, blog} {
+		if _, err := s.CreatePlan(ctx, p.Handle, samplePlan(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AskDecision(ctx, p.Handle, gen.DecisionCreate{Question: "Which logo for " + p.Name + "?"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := Caller{Home: shop.Handle}
+	for _, q := range []string{"/M1/P1", "/D1", " D1", "", "/PL1/M1/P1"} {
+		if res, err := s.ResolveFor(ctx, c, blog.Handle+q, ""); !refusedAs(err, "other_project") {
+			t.Errorf("%q: %+v %v", blog.Handle+q, res.Matches, err)
+		}
+		if res, err := s.ResolveFor(ctx, c, shop.Handle+q, ""); err != nil || len(res.Matches) == 0 {
+			t.Errorf("%q: %+v %v", shop.Handle+q, res.Matches, err)
+		}
+	}
+	// What only looks like a handle names no project.
+	if _, err := s.ResolveFor(ctx, c, "0xfff M1", ""); err != nil {
+		t.Errorf("a number: %v", err)
+	}
+}
+
+func TestASessionStartedAboveItsProjectOpensIt(t *testing.T) {
+	s, _ := newTestService(t)
+	shop, blog := mustProject(t, s, "root@testhost:/work/shop"), mustProject(t, s, "root@testhost:/opt/blog")
+	above := Caller{Home: "root@testhost:/work"} // tools that have no session id, started in the folder above
+	if _, err := s.EnsureProjectFor(ctx, gen.ProjectEnsure{Location: ptr("root@testhost:/work/shop")}, above); err != nil {
+		t.Errorf("by its place: %v", err)
+	}
+	if _, err := s.EnsureProjectFor(ctx, gen.ProjectEnsure{Location: ptr("root@testhost:/opt/blog")}, above); !refusedAs(err, "other_project") {
+		t.Errorf("one that is somewhere else: %v", err)
+	}
+	// Until then the refusal says what to do, and does not send the project into this folder.
+	err := s.MayReach(ctx, above, shop.Handle)
+	if !refusedAs(err, "other_project") || !strings.Contains(err.Error(), "root@testhost:/work/shop") || strings.Contains(err.Error(), "--project") {
+		t.Errorf("below: %v", err)
+	}
+	if err := s.MayReach(ctx, above, blog.Handle); !refusedAs(err, "other_project") || strings.Contains(err.Error(), "/opt/blog") {
+		t.Errorf("elsewhere: %v", err)
+	}
+	// A conversation the hooks do not know has its first project too, and only that one.
+	ag := Caller{Session: "antigravity:c1", Home: "none"}
+	if err := s.MayReach(ctx, ag, blog.Handle); err != nil {
+		t.Errorf("its first project: %v", err)
+	}
+	if err := s.MayReach(ctx, ag, shop.Handle); !refusedAs(err, "other_project") {
+		t.Errorf("its second: %v", err)
+	}
+	if err := s.MayReach(ctx, Caller{Home: "none"}, shop.Handle); !refusedAs(err, "home_unknown") {
+		t.Errorf("tools that know neither folder nor session: %v", err)
+	}
+}
+
+func TestASilentSessionDoesNotKeepAProjectFromMoving(t *testing.T) {
+	s, clock := newTestService(t)
+	shop := mustProject(t, s, "root@testhost:/opt/shop")
+	workIn(t, s, "SessionStart", "gone", "/opt/shop", "")
+	workIn(t, s, "Stop", "gone", "/opt/shop", "")
+	in := gen.ProjectEnsure{Location: ptr("root@testhost:/srv/shop"), Project: &shop.Handle}
+	claim := func() error {
+		_, err := s.EnsureProjectFor(ctx, in, Caller{Session: "claude:new", Home: "root@testhost:/srv/shop"})
+		return err
+	}
+	if err := claim(); !refusedAs(err, "other_project") {
+		t.Fatalf("an agent was there just now: %v", err)
+	}
+	clock.advance(time.Hour)
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); err != nil {
+		t.Errorf("an hour after the last sign: %v", err)
+	}
+}
+
+func TestTheInstructionFilesOfAnotherFolderAreNotThoseOfTheHome(t *testing.T) {
+	s, _ := newTestService(t)
+	shop, blog := mustProject(t, s, "root@testhost:/opt/shop"), mustProject(t, s, "root@testhost:/opt/blog")
+	start := func(source, root, conf, file string) {
+		t.Helper()
+		mode, files := gen.Sync, []gen.RulesFile{{Path: file, Version: 1, Rules: []string{}}}
+		if _, err := s.HandleHook(ctx, "claude", gen.HookRequest{Native: map[string]any{"hook_event_name": "SessionStart", "source": source, "session_id": "a", "cwd": root},
+			Ctx: gen.HookContext{Cwd: root, Root: &root, Host: ptr("testhost"), Project: &conf, Mode: &mode, RulesFiles: &files}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(p gen.Project) string {
+		row, err := s.projectByRef(ctx, s.db, p.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(row.RulesFiles)
+	}
+	start("startup", "/opt/shop", shop.Id, "AGENTS.md")
+	start("compact", "/opt/blog", blog.Id, "docs/BLOG.md") // it went there, and stays at home in the shop
+	if got := has(shop); !strings.Contains(got, "AGENTS.md") || strings.Contains(got, "BLOG") {
+		t.Errorf("the shop has %s", got)
+	}
+	start("compact", "/opt/shop", shop.Id, "docs/SHOP.md")
+	if got := has(shop); !strings.Contains(got, "SHOP.md") {
+		t.Errorf("back at home: %s", got)
 	}
 }

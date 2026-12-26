@@ -627,6 +627,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return // fell behind; the client reconnects and replays
 			}
+			if ev.Type == "settings.updated" && !coreCaller(ctx).Human {
+				// The human may have allowed work across projects, or taken it back.
+				if projectID, err = s.svc.EventsOf(ctx, coreCaller(ctx), r.URL.Query().Get("project")); err != nil {
+					return
+				}
+			}
 			if ev.Seq <= last || (projectID != "" && (ev.ProjectId == nil || *ev.ProjectId != projectID)) {
 				continue
 			}

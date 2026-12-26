@@ -8,6 +8,7 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 - **Tools over HTTP need the project in their address now:** `https://aipm.example.com/mcp?project=0x78f`. Your own scripts with an agent token send it as `X-AIPM-Home: 0x78f`. Whoever has the `aipm` command has nothing to change.
 - Versions of `aipm` before this one keep working and are held to their project where AIPM knows their session. Update them on every machine to hold them to it everywhere, and run `aipm install claude`, `codex` or `antigravity` again there.
+- **A git worktree counts to its repository.** `aipm`, its tools and its hooks find the project of the repository there, also when the branch has no `AIPM.conf`, and `aipm project` in a worktree no longer moves the project's place into it.
 
 **Heatmap.** A new page shows which agents are at work now, and when agents were at work in each project: by the hour for the last 24 hours, in quarters of a day for the last 7 days, or by the day for 4 weeks. It is made from the log of events, so it shows the weeks before the update too (`GET /api/v1/heatmap` in the API). See [When agents are at work](README.md#when-agents-are-at-work).
 

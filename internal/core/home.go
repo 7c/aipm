@@ -63,7 +63,11 @@ func errOther(format string, args ...any) *Error {
 
 var errHomeUnknown = &Error{http.StatusForbidden, "home_unknown", "every agent stays in its own project, and this request does not say which one that is. " +
 	"The aipm command says it by itself. Others send the handle of their project, such as 0x995, in the header X-AIPM-Home; " +
-	"for the tools over HTTP it goes into their address: /mcp?project=0x995"}
+	"for the tools over HTTP it goes into their address: /mcp?project=0x995, and tools that run in no folder take it from AIPM_PROJECT"}
+
+// homeNone is what the aipm command says when it knows no folder it works in, as the tools of
+// Antigravity before their first hook. It is not silent then: only commands from before the rule are.
+const homeNone = "none"
 
 const howToAllow = "If the human wants this, they can allow work across projects on the Rules page of AIPM: tell them what you need there instead of trying another way."
 
@@ -72,11 +76,19 @@ func (r reach) refuse(other *projectRow) *Error {
 	switch {
 	case r.home != nil:
 		return errOther("%s is another project. This agent works in %s, and every agent stays in its own project. %s", other.label(), r.home.label(), howToAllow)
+	case r.above(other):
+		return errOther("this folder is not a project in AIPM, so nothing of %s is reached from it. That project is below it: work in its folder, "+
+			"or open it first with `aipm project --location` and its place, %s", other.label(), other.location())
 	case r.said:
-		return errOther("this folder is not a project in AIPM, so nothing of %s is reached from it; run `aipm project` to register it, "+
-			"or `aipm project --project <handle>` if it is a registered project that moved here", other.label())
+		return errOther("this folder is not a project in AIPM, so nothing of %s is reached from it. Work in the folder of that project. "+
+			"Only if the project itself was moved to this folder: `aipm project --project <handle>`", other.label())
 	}
 	return errHomeUnknown
+}
+
+// above says whether a caller without a project works in a folder above that of p.
+func (r reach) above(p *projectRow) bool {
+	return r.home == nil && r.place.Path != "" && r.place.Host == p.Host && r.place.Path != p.Path && within(r.place.Path, p.Path)
 }
 
 func (s *Service) crossProject(ctx context.Context, db q) (bool, error) {
@@ -99,13 +111,12 @@ func (s *Service) reachOf(ctx context.Context, db q, c Caller) (reach, error) {
 		r.home, err = s.projectByRef(ctx, db, r.sess.ProjectID)
 		return r, err
 	}
-	if said := strings.TrimSpace(c.Home); said != "" {
+	if said := strings.TrimSpace(c.Home); said != "" && said != homeNone {
 		r.said = true
 		r.home, r.place, err = s.saidHome(ctx, db, said)
 		return r, err
 	}
-	agent, _, _ := strings.Cut(r.sessionID, ":")
-	r.first = r.sess != nil || agent == "claude" || agent == "codex"
+	r.first = r.sess != nil || isKept(r.sessionID)
 	r.all = !r.first && c.Older
 	return r, nil
 }
@@ -298,7 +309,16 @@ func (s *Service) ResolveFor(ctx context.Context, c Caller, query, asked string)
 	if none {
 		return gen.ResolveResult{}, r.noProject()
 	}
-	// An address in the text names its project whatever project the search is limited to.
+	if !r.all {
+		// A handle in the text names its project whatever project the search is limited to.
+		for _, h := range handleRe.FindAllString(query, -1) {
+			if p, err := s.projectByRef(ctx, s.db, h); err == nil {
+				if err := s.mayReach(ctx, r, p); err != nil {
+					return gen.ResolveResult{}, err
+				}
+			}
+		}
+	}
 	res, err := s.Resolve(ctx, query, own)
 	if err != nil || r.all {
 		return res, err
@@ -353,21 +373,26 @@ func (s *Service) ListServersFor(ctx context.Context, c Caller, asked string) ([
 // mayEnsure says whether a caller may open or register a project. One that has a project opens only
 // that one. It may register the folder it works in as a project of its own when that is a copy, and
 // give up a project that was registered there with nothing in it for the one that lives there.
-// Nobody takes a project away from agents that are at work in it: then it did not move.
+// Nobody takes a project away from agents that are at work in it: then it did not move. A caller that
+// has none and no session either opens one that is below its folder, or that moved to it.
 func (s *Service) mayEnsure(ctx context.Context, t *txn, r reach, in gen.ProjectEnsure, loc Location, target *projectRow) error {
 	if r.all || (r.home != nil && target != nil && target.ID == r.home.ID) {
 		return nil
 	}
 	claims := in.Project != nil && target != nil && loc.Path != "" && (target.Host != loc.Host || target.Path != loc.Path)
 	if claims {
-		if busy, err := atWork(ctx, t, target, r.sessionID); err != nil {
+		if busy, err := s.atWork(ctx, t, target, r.sessionID); err != nil {
 			return err
 		} else if busy {
 			return errOther("%s is another project and agents are at work in it at %s, so it did not move here. %s", target.label(), target.location(), howToAllow)
 		}
 	}
 	if r.home == nil {
-		return nil
+		moved := claims && r.place.Path != "" && r.place.Host == loc.Host && r.place.Path == loc.Path
+		if target == nil || r.first || r.above(target) || moved {
+			return nil
+		}
+		return r.refuse(target)
 	}
 	if target != nil {
 		if claims && r.home.Host == loc.Host && r.home.Path == loc.Path {
@@ -378,18 +403,48 @@ func (s *Service) mayEnsure(ctx context.Context, t *txn, r reach, in gen.Project
 		return r.refuse(target)
 	}
 	if in.New != nil && *in.New && r.worksAt(loc, in.Location != nil) {
-		return nil
+		if taken, err := s.takenAt(ctx, t, loc, r.home); err != nil || !taken {
+			return err
+		}
 	}
 	return errOther("this agent works in %s, and every agent stays in its own project, so it does not register another one. "+
 		"A session started in that folder can. %s", r.home.label(), howToAllow)
 }
 
-// atWork says whether a session other than this one works in the folder of a project.
-func atWork(ctx context.Context, t *txn, p *projectRow, but string) (bool, error) {
-	var n int
-	err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE project_id = ? AND host = ? AND state != ? AND id != ?
-		AND (root = ? OR substr(cwd || '/', 1, length(?)) = ?)`, p.ID, p.Host, sessEnded, but, p.Path, p.Path+"/", p.Path+"/").Scan(&n)
-	return n > 0, err
+// atWork says whether a session other than this one is there now and works in the folder of a project.
+func (s *Service) atWork(ctx context.Context, t *txn, p *projectRow, but string) (bool, error) {
+	open, err := s.sessionsWhere(ctx, t, `project_id = ? AND host = ? AND state != ? AND id != ?`, p.ID, p.Host, sessEnded, but)
+	for _, sess := range open {
+		if (sess.Root == p.Path || within(p.Path, sess.Cwd)) && s.isThere(sess) {
+			return true, err
+		}
+	}
+	return false, err
+}
+
+// takenAt says whether another project, or a session of one, is in a folder or below it, or whether
+// the folder is in a project that does not hold the home too.
+func (s *Service) takenAt(ctx context.Context, t *txn, loc Location, home *projectRow) (bool, error) {
+	inside := func(host, path string) bool { return path != "" && host == loc.Host && within(loc.Path, path) }
+	for _, archived := range []bool{false, true} {
+		all, err := s.allProjects(ctx, t, archived)
+		if err != nil {
+			return false, err
+		}
+		for _, p := range all {
+			around := p.Host == loc.Host && within(p.Path, loc.Path) && !(home.Host == p.Host && within(p.Path, home.Path))
+			if p.ID != home.ID && (around || inside(p.Host, p.Path)) {
+				return true, nil
+			}
+		}
+	}
+	open, err := s.sessionsWhere(ctx, t, `project_id IS NOT NULL AND project_id != ? AND state != ?`, home.ID, sessEnded)
+	for _, sess := range open {
+		if inside(sess.Host, sess.Root) {
+			return true, err
+		}
+	}
+	return false, err
 }
 
 // worksAt says whether loc is the folder the caller works in: the one its session is known to work

@@ -504,7 +504,8 @@ func TestAgentsAreToldToKeepTODOmd(t *testing.T) {
 		t.Fatalf("todo_list: %v %q", isErr, text)
 	}
 	// Over HTTP the tools run on the server, which must not read a file of its own.
-	server := NewMCPServer(Env{NoCwd: true, Version: "test", Getenv: func(k string) string { return map[string]string{"AIPM_URL": f.url}[k] }})
+	env := map[string]string{"AIPM_URL": f.url, "AIPM_PROJECT": f.project.Handle} // from /mcp?project=
+	server := NewMCPServer(Env{NoCwd: true, Version: "test", Getenv: func(k string) string { return env[k] }})
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(context.Background(), st, nil); err != nil {
 		t.Fatal(err)

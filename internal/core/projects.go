@@ -223,7 +223,7 @@ func (s *Service) ensureProject(ctx context.Context, in gen.ProjectEnsure, sessi
 				return err
 			}
 		}
-		if stacks != nil && !sameStacks(stacks, p.Stacks) {
+		if stacks != nil && !lookOnly && !sameStacks(stacks, p.Stacks) {
 			if err := s.storeStacks(ctx, t, p, stacks, actorOf(session), session); err != nil {
 				return err
 			}
@@ -525,11 +525,17 @@ func (s *Service) presence(ctx context.Context, db q, projectID string, open []*
 		return gen.InProgress, sign, nil
 	}
 	for _, sess := range open {
-		if sess.State == sessAttention || sess.LastSeen.After(since) || s.Listening(sess.ID) {
+		if s.isThere(sess) {
 			return gen.InProgress, sign, nil
 		}
 	}
 	return gen.Silent, sign, nil
+}
+
+// isThere says whether an agent is there now: it waits at its terminal, is connected, or gave a sign
+// a moment ago. A session that was closed without a word is open for the server, and not there.
+func (s *Service) isThere(sess *sessionRow) bool {
+	return sess.State == sessAttention || sess.LastSeen.After(s.now().Add(-quietAfter)) || s.Listening(sess.ID)
 }
 
 // lastReport is when an agent without a session of its own in the project last did something
@@ -774,11 +780,27 @@ func (s *Service) RenameProject(ctx context.Context, ref, name string, by Caller
 	return out, err
 }
 
+// keepEnds notes when work ended that began outside a project and ended in it, before the log of
+// that project is deleted. Without it the work would seem to go on until the session is heard again.
+func keepEnds(ctx context.Context, t *txn, projectID string) error {
+	_, err := t.ExecContext(ctx, `UPDATE events SET data = json_set(data, '$.until', x.next_at)
+		FROM (SELECT seq, LEAD(ts) OVER w AS next_at, LEAD(project_id) OVER w AS next_in FROM events
+			WHERE type IN ('session.started', 'session.state', 'session.ended')
+			AND session_id IN (SELECT session_id FROM events WHERE project_id = ? AND session_id IS NOT NULL)
+			WINDOW w AS (PARTITION BY session_id ORDER BY seq)) x
+		WHERE x.seq = events.seq AND x.next_in = ? AND COALESCE(events.project_id, '') != ?
+			AND json_extract(events.data, '$.state') = ?`, projectID, projectID, projectID, sessWorking)
+	return err
+}
+
 // DeleteProject removes a project and everything in it (human action).
 func (s *Service) DeleteProject(ctx context.Context, ref string) error {
 	return s.write(ctx, func(t *txn) error {
 		p, err := s.projectByRef(ctx, t, ref)
 		if err != nil {
+			return err
+		}
+		if err := keepEnds(ctx, t, p.ID); err != nil {
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, p.ID); err != nil {

@@ -52,8 +52,10 @@ case "$BROWSER" in
       if [ "$1" != fill ]; then "$AB_BIN" --session "$SESSION" "$@"; return; fi
       for _ in 1 2 3; do
         "$AB_BIN" --session "$SESSION" "$@" || return
-        [ "$("$AB_BIN" --session "$SESSION" eval "document.querySelector($(json "$2"))?.value === $(json "$3")" 2>/dev/null | tail -1)" = false ] || return 0
+        [ "$("$AB_BIN" --session "$SESSION" eval "document.querySelector($(quoted "$2"))?.value === $(quoted "$3")" 2>/dev/null | tail -1)" = true ] && return 0
       done
+      ko "fill $2" "the field does not hold what was typed"
+      return 1
     }
     ;;
   firefox | safari)
@@ -63,8 +65,8 @@ case "$BROWSER" in
   *) echo "${R}AIPM_E2E_BROWSER must be chrome, firefox or safari, not $BROWSER${N}"; exit 2 ;;
 esac
 
-# json <text>: the text as a string of JavaScript.
-json() { node -p 'JSON.stringify(process.argv[1])' -- "$1"; }
+# quoted <text>: the text as a string of JavaScript.
+quoted() { node -p 'JSON.stringify(process.argv[1])' -- "$1"; }
 
 ok() { pass=$((pass + 1)); printf "  ${G}✔${N} %s\n" "$1"; }
 ko() { fail=$((fail + 1)); failed+=("$1"); printf "  ${R}✘ %s${N}\n" "$1"; [ -n "${2:-}" ] && printf "      ${D}%s${N}\n" "$2"; }

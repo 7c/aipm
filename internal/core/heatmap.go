@@ -27,6 +27,10 @@ type workSpan struct{ from, to time.Time }
 type workChange struct {
 	at                      time.Time
 	project, session, state string
+	until                   time.Time // set when what came next was deleted with another project
+	// What the session does now, and since when.
+	now   string
+	since time.Time
 }
 
 // Heatmap says for each project in how many minutes of each step an agent was at work. The last
@@ -65,7 +69,7 @@ func (s *Service) Heatmap(ctx context.Context, until time.Time, stepMinutes, ste
 		if row.Presence, row.LastSignAt, err = s.presence(ctx, s.db, p.ID, open); err != nil {
 			return out, err
 		}
-		row.Sessions = s.sessionsThere(open, p, now)
+		row.Sessions = s.sessionsThere(open, p)
 		out.Projects = append(out.Projects, row)
 	}
 	out.Together = heatIn(together, from, step, steps)
@@ -87,10 +91,10 @@ func nearness(p gen.HeatmapProject) int {
 }
 
 // sessionsThere are the open sessions that are there now, as presence counts them; those at work first.
-func (s *Service) sessionsThere(open []*sessionRow, p *projectRow, now time.Time) []gen.Session {
+func (s *Service) sessionsThere(open []*sessionRow, p *projectRow) []gen.Session {
 	out := []gen.Session{}
 	for _, sess := range open {
-		if sess.State == sessWorking || sess.State == sessAttention || sess.LastSeen.After(now.Add(-quietAfter)) || s.Listening(sess.ID) {
+		if sess.State == sessWorking || s.isThere(sess) {
 			out = append(out, s.buildSession(sess, p))
 		}
 	}
@@ -111,7 +115,8 @@ func (s *Service) sessionsThere(open []*sessionRow, p *projectRow, now time.Time
 func (s *Service) workSpans(ctx context.Context, from, until, now time.Time) (map[string][]workSpan, error) {
 	// An agent may register its project in the middle of its first turn. The log has none for what
 	// came before; it was work on that project all the same.
-	rows, err := s.db.QueryContext(ctx, `SELECT e.ts, e.type, COALESCE(e.project_id, s.project_id, ''), e.session_id, e.data
+	rows, err := s.db.QueryContext(ctx, `SELECT e.ts, e.type, COALESCE(e.project_id, s.project_id, ''), e.session_id, e.data,
+			COALESCE(s.state, ''), COALESCE(s.state_since, '')
 		FROM events e LEFT JOIN sessions s ON s.id = e.session_id
 		WHERE e.type IN ('session.started', 'session.state', 'session.ended') AND e.session_id IS NOT NULL ORDER BY e.seq DESC`)
 	if err != nil {
@@ -121,19 +126,21 @@ func (s *Service) workSpans(ctx context.Context, from, until, now time.Time) (ma
 	var changes []workChange // the latest first
 	for rows.Next() {
 		var c workChange
-		var at, kind, data string
-		if err := rows.Scan(&at, &kind, &c.project, &c.session, &data); err != nil {
+		var at, kind, data, since string
+		if err := rows.Scan(&at, &kind, &c.project, &c.session, &data, &c.now, &since); err != nil {
 			return nil, err
 		}
+		c.since = parseTS(since)
 		if c.at = parseTS(at); c.at.Before(from.Add(-heatLookBack)) {
 			break
 		}
 		var d struct {
 			State string `json:"state"`
 			Since string `json:"silent_since"`
+			Until string `json:"until"`
 		}
 		_ = json.Unmarshal([]byte(data), &d)
-		c.state = d.State
+		c.state, c.until = d.State, parseTS(d.Until)
 		if d.Since != "" { // it was found silent later than it counts as gone
 			c.at = parseTS(d.Since)
 		}
@@ -146,8 +153,15 @@ func (s *Service) workSpans(ctx context.Context, from, until, now time.Time) (ma
 	ends := map[string]time.Time{} // when what a session did next began
 	for _, c := range changes {
 		to, ok := ends[c.session]
-		if !ok || to.After(now) {
-			to = now
+		if !ok {
+			// Nothing came after it, so it still goes on. Unless the log lost the end: it goes with the
+			// project it was in, when that is deleted.
+			if to = now; c.now != sessWorking {
+				to = latest(c.at, c.since)
+			}
+		}
+		if to = earliest(to, now); !c.until.IsZero() {
+			to = earliest(to, c.until)
 		}
 		ends[c.session] = c.at
 		if c.state != sessWorking || c.project == "" {

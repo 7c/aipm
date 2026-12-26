@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -116,6 +117,13 @@ func TestNoOperationReachesIntoAnotherProject(t *testing.T) {
 			body = obj{}
 		}
 		var out gen.Error
+		// Encoded once more than needed, an id is not to pass for one that nobody knows.
+		twice := regexp.MustCompile(`\{(\w+)\}`).ReplaceAllStringFunc(o.path, func(m string) string {
+			return url.PathEscape(strings.NewReplacer("_", "%5F", "0x", "%30x").Replace(ids[strings.Trim(m, "{}")]))
+		})
+		if code := e.do(o.method, twice, body, &out, home(shop), raw); code < 400 {
+			t.Errorf("%s with an id encoded twice (%s %s): %d", o.id, o.method, twice, code)
+		}
 		if code := e.do(o.method, path, body, &out, home(shop), raw); code != 403 || out.Error.Code != "other_project" {
 			t.Errorf("%s (%s %s): %d %+v", o.id, o.method, path, code, out.Error)
 		}
@@ -261,5 +269,118 @@ func TestCommandsFromBeforeTheRuleGoOnWorking(t *testing.T) {
 	})
 	if unsaid < 2 || refused != 1 {
 		t.Errorf("the audit log says who did not say where it works (%d) and what was refused (%d)", unsaid, refused)
+	}
+}
+
+func TestAnIDEncodedTwiceIsTheSameID(t *testing.T) {
+	e := newEnv(t)
+	shop, _, ids := twoProjects(e)
+	for part, path := range map[string]string{"plan": "/api/v1/plans/", "decision": "/api/v1/decisions/"} {
+		var out gen.Error
+		id := url.PathEscape(strings.Replace(ids[part], "_", "%5F", 1))
+		if code := e.do("GET", path+id, nil, &out, home(shop), raw); code != 403 || out.Error.Code != "other_project" {
+			t.Errorf("%s %s: %d %+v", part, id, code, out.Error)
+		}
+	}
+}
+
+func TestOpeningAnotherProjectNeedsAPlaceOfItsOwn(t *testing.T) {
+	e := newEnv(t)
+	_, blog, _ := twoProjects(e)
+	before := blogAsSeen(e, blog)
+	for name, who := range map[string][]reqOpt{"no word of where it works": {raw}, "a folder that is no project": {home("root@box:/srv/loose"), raw}} {
+		for what, in := range map[string]obj{
+			"by its handle, only looking": {"project": blog, "create": false, "stacks": []string{"cobol"}},
+			"by its handle":               {"project": blog, "stacks": []string{"cobol"}},
+			"by its place":                {"location": "root@box:/opt/blog", "stacks": []string{"cobol"}},
+			"moving it somewhere":         {"project": blog, "location": "root@box:/opt/elsewhere"},
+		} {
+			var out gen.Error
+			if code := e.do("POST", "/api/v1/projects/ensure", in, &out, who...); code != 403 {
+				t.Errorf("%s, %s: %d %+v", name, what, code, out)
+			}
+		}
+	}
+	if after := blogAsSeen(e, blog); after != before {
+		t.Errorf("the blog is now\n%s\nwas\n%s", after, before)
+	}
+	// Whoever only looks changes nothing, not even in their own project.
+	if code := e.do("POST", "/api/v1/projects/ensure", obj{"project": blog, "create": false, "stacks": []string{"cobol"}}, nil, home(blog), raw); code != 200 {
+		t.Errorf("looking at its own: %d", code)
+	}
+	if after := blogAsSeen(e, blog); after != before {
+		t.Error("looking changed the stacks")
+	}
+	// A new project is nobody else's.
+	if code := e.do("POST", "/api/v1/projects/ensure", obj{"location": "root@box:/srv/new"}, nil, raw); code != 201 && code != 200 {
+		t.Errorf("a new one: %d", code)
+	}
+}
+
+func TestACopyIsNotRegisteredInsideAnotherProject(t *testing.T) {
+	e := newEnv(t)
+	shop, blog, _ := twoProjects(e)
+	e.do("POST", "/api/v1/hooks/claude", obj{"native": obj{"hook_event_name": "SessionStart", "session_id": "writer", "cwd": "/opt/blog/api"},
+		"ctx": obj{"cwd": "/opt/blog/api", "root": "/opt/blog/api", "host": "box"}}, nil)
+	var empty struct{ Project struct{ Handle string } }
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "root@box:/opt/empty"}, &empty, asHuman)
+	at := func(path string) int {
+		return e.do("POST", "/api/v1/projects/ensure", obj{"path": path, "host": "box", "user": "root", "new": true}, nil, home(shop), raw)
+	}
+	for _, path := range []string{"/opt/blog/api", "/opt/blog", "/opt/empty", "/opt"} {
+		if code := at(path); code != 403 {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+	if code := e.do("GET", "/api/v1/projects/"+empty.Project.Handle, nil, nil, asHuman); code != 200 {
+		t.Errorf("the empty project is gone: %d", code)
+	}
+	var sessions []gen.Session
+	e.do("GET", "/api/v1/sessions?project="+blog, nil, &sessions, asHuman)
+	if len(sessions) != 1 {
+		t.Errorf("the blog lost its session: %+v", sessions)
+	}
+	if code := at("/opt/shop-copy"); code != 200 && code != 201 {
+		t.Errorf("a copy beside the shop: %d", code)
+	}
+}
+
+func TestTakingTheSettingBackHoldsForOpenStreams(t *testing.T) {
+	e := newEnv(t)
+	shop, blog, _ := twoProjects(e)
+	allow := func(on bool) { e.do("PATCH", "/api/v1/settings", obj{"cross_project": on}, nil, asHuman) }
+	allow(true)
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/events/stream", nil)
+	req.Header.Set("X-AIPM-Home", shop)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	time.AfterFunc(5*time.Second, func() { res.Body.Close() })
+	lines := bufio.NewScanner(res.Body)
+	lines.Scan() // it is connected
+	todo := func(project, title string) {
+		e.do("POST", "/api/v1/projects/"+project+"/todos", obj{"title": title}, nil, asHuman)
+	}
+	todo(blog, "Seen by all")
+	heard := func(until string) string {
+		var all []string
+		for lines.Scan() {
+			all = append(all, lines.Text())
+			if strings.Contains(lines.Text(), until) {
+				break
+			}
+		}
+		return strings.Join(all, "\n")
+	}
+	if got := heard("Seen by all"); !strings.Contains(got, "Seen by all") {
+		t.Fatalf("while it is allowed: %s", got)
+	}
+	allow(false)
+	todo(blog, "Of the blog alone")
+	todo(shop, "Of the shop")
+	if got := heard("Of the shop"); strings.Contains(got, "Of the blog alone") || !strings.Contains(got, "Of the shop") {
+		t.Errorf("after it was taken back: %s", got)
 	}
 }

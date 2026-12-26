@@ -167,3 +167,227 @@ func TestToolsOverHTTPSayTheirProjectInTheAddress(t *testing.T) {
 		t.Errorf("another one: %v %q", isErr, text)
 	}
 }
+
+func TestToolsStartedAboveAProjectWorkInTheOneTheyOpen(t *testing.T) {
+	f := newFixture(t)
+	_, blog := f.secondProject("blog")
+	above := t.TempDir()
+	shop := filepath.Join(above, "shop")
+	if err := os.MkdirAll(filepath.Join(shop, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	env := map[string]string{"AIPM_URL": f.url, "USER": "tester", "HOME": f.home}
+	at := "tester@" + host + ":" + shop
+	cs := connectMCPWith(t, above, env)
+	text, isErr := call(t, cs, "project_open", map[string]any{"location": at, "name": "Shop"})
+	handle := regexp.MustCompile(`0x[0-9a-f]+`).FindString(text)
+	if isErr || handle == "" {
+		t.Fatal(text)
+	}
+	for _, args := range []map[string]any{{"project": handle, "title": "Paint it"}, {"title": "Dry it"}} {
+		if text, isErr := call(t, cs, "todo_add", args); isErr {
+			t.Errorf("%v: %s", args, text)
+		}
+	}
+	for tool, args := range map[string]map[string]any{"status": {"project": blog.Handle}, "project_open": {"project": blog.Handle}} {
+		if text, isErr := call(t, cs, tool, args); !isErr || !strings.Contains(text, "another project") {
+			t.Errorf("%s of a second project: %s", tool, text)
+		}
+	}
+
+	// Started again, the tools know nothing of it: they hear how to go on, and what they do then
+	// does not move the project into the folder above.
+	cs = connectMCPWith(t, above, env)
+	text, isErr = call(t, cs, "status", map[string]any{"project": handle})
+	if !isErr || !strings.Contains(text, "project_open") || !strings.Contains(text, at) || strings.Contains(text, "`aipm") {
+		t.Errorf("the refusal: %s", text)
+	}
+	if text, isErr = call(t, cs, "project_open", map[string]any{"location": at}); isErr {
+		t.Errorf("opening it: %s", text)
+	}
+	if text, isErr = call(t, cs, "status", nil); isErr || !strings.Contains(text, "Shop") {
+		t.Errorf("after that: %s", text)
+	}
+	if _, err := os.Stat(filepath.Join(above, ConfName)); err == nil {
+		t.Error("the folder above became the project")
+	}
+}
+
+func TestAWorktreeBesideTheRepositoryIsItsProject(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errs := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errs)
+	}
+	tree := filepath.Join(filepath.Dir(f.dir), "shop-old-branch") // from before AIPM.conf was committed
+	inGit := filepath.Join(f.dir, ".git", "worktrees", "shop-old-branch")
+	for _, dir := range []string{filepath.Join(tree, "web"), inGit} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+inGit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plain := map[string]string{"AIPM_URL": f.url, "USER": "tester", "HOME": f.home}
+	for _, dir := range []string{tree, filepath.Join(tree, "web")} {
+		if code, out, errs := f.runEnv(dir, plain, "status"); code != 0 || !strings.Contains(out, "Shop") {
+			t.Errorf("%s: %d %q %q", dir, code, out, errs)
+		}
+	}
+	// A session that starts there is at home in it.
+	hook := `{"hook_event_name":"SessionStart","session_id":"in-tree","cwd":"` + tree + `"}`
+	if code, _, errs := f.runIn(tree, hook, "hook", "claude"); code != 0 {
+		t.Fatal(errs)
+	}
+	sessions, err := f.svc.ListSessions(context.Background(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range sessions {
+		if s.Id == "claude:in-tree" {
+			found = s.ProjectId != nil
+		}
+	}
+	if !found {
+		t.Errorf("the session has no project: %+v", sessions)
+	}
+	// A module of a repository is a repository of its own.
+	module := filepath.Join(t.TempDir(), "module")
+	if err := os.MkdirAll(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(module, ".git"), []byte("gitdir: "+filepath.Join(f.dir, ".git", "modules", "x")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := f.runEnv(module, plain, "status"); code == 0 {
+		t.Errorf("a submodule: %s", out)
+	}
+}
+
+func TestAConversationWithoutHooksHasOneProject(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errs := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errs)
+	}
+	_, blog := f.secondProject("blog")
+	list, err := f.svc.ListProjects(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop := list[0]
+	for _, p := range list {
+		if p.Name == "Shop" {
+			shop = p
+		}
+	}
+	env := map[string]string{"AIPM_URL": f.url, "USER": "tester", "HOME": f.home}
+	server := NewMCPServer(Env{Cwd: t.TempDir(), Getenv: func(k string) string { return env[k] }, Version: "test", Agent: "antigravity", LookPath: nowhere})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	status := func(meta mcp.Meta, project string) (string, bool) {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"project": project}, Meta: meta})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	conversation := mcp.Meta{agConversation: "unknown-1"}
+	if text, isErr := status(conversation, shop.Handle); isErr {
+		t.Errorf("its first project: %s", text)
+	}
+	if text, isErr := status(conversation, blog.Handle); !isErr || !strings.Contains(text, "another project") {
+		t.Errorf("a second one: %s", text)
+	}
+	if text, isErr := status(nil, blog.Handle); !isErr || !strings.Contains(text, "AIPM_PROJECT") {
+		t.Errorf("without a conversation: %s", text)
+	}
+}
+
+// Opening the project from a worktree is no move: its place stays the repository, whether the branch
+// has the AIPM.conf or not. Only who says so makes the worktree the place, or a project of its own.
+func TestOpeningAProjectInItsWorktreeDoesNotMoveIt(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errs := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errs)
+	}
+	handle := ""
+	place := func() (string, int) {
+		t.Helper()
+		all, err := f.svc.ListProjects(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range all {
+			if p.Name == "Shop" {
+				handle = p.Handle
+				return p.Path, len(all)
+			}
+		}
+		return "", len(all)
+	}
+	home, count := place()
+	conf, err := os.ReadFile(filepath.Join(f.dir, ConfName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := func(name string, withConf bool) string {
+		t.Helper()
+		tree, inGit := filepath.Join(filepath.Dir(f.dir), name), filepath.Join(f.dir, ".git", "worktrees", name)
+		for _, dir := range []string{tree, inGit} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		files := map[string]string{".git": "gitdir: " + inGit + "\n"}
+		if withConf {
+			files[ConfName] = string(conf)
+		}
+		for file, text := range files {
+			if err := os.WriteFile(filepath.Join(tree, file), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return tree
+	}
+	plain := map[string]string{"AIPM_URL": f.url, "USER": "tester", "HOME": f.home}
+	for name, withConf := range map[string]bool{"shop-with": true, "shop-without": false} {
+		code, out, errs := f.runEnv(worktree(name, withConf), plain, "project")
+		if now, n := place(); code != 0 || !strings.Contains(out, "Shop") || now != home || n != count {
+			t.Errorf("%s: %d %q %q, now %d projects, Shop at %s and not %s", name, code, out, errs, n, now, home)
+		}
+	}
+	// One that was made a project of its own stays that.
+	own := worktree("shop-own", true)
+	for _, args := range [][]string{{"project", "--new", "--name", "Shop next"}, {"project"}, {"status"}} {
+		code, out, errs := f.runEnv(own, plain, args...)
+		if now, n := place(); code != 0 || !strings.Contains(out, "Shop next") || now != home || n != count+1 {
+			t.Errorf("%v in a worktree of its own: %d %q %q, now %d projects, Shop at %s", args, code, out, errs, n, now)
+		}
+	}
+	count++
+	// A repository without the file: its worktree is no project of its own either.
+	if err := os.Remove(filepath.Join(f.dir, ConfName)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := f.runEnv(worktree("shop-bare", false), plain, "project")
+	if now, n := place(); code != 0 || now != home || n != count {
+		t.Errorf("without the file: %d %q %q, now %d projects, Shop at %s and not %s", code, out, errs, n, now, home)
+	}
+	// Said in so many words, the worktree becomes the place.
+	tree := worktree("shop-with", true)
+	if code, out, errs := f.runEnv(tree, plain, "project", "--project", handle); code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	if now, _ := place(); now != tree {
+		t.Errorf("claimed for the worktree, Shop is at %s and not %s", now, tree)
+	}
+}

@@ -1,12 +1,15 @@
 // Unit tests for e2e/wd.mjs, the WebDriver client that runs the real-browser checks in Firefox
-// and Safari. The HTTP flow is tested against a fake driver; the browsers themselves are
-// exercised by e2e/run.sh. Run with: node --test e2e/
+// and Safari, and for the helpers in e2e/lib.sh. The HTTP flow is tested against a fake driver; the
+// browsers themselves are exercised by e2e/run.sh. Run with: node --test e2e/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseCli, keyActions, fillKeys, formatResult, capabilities, windowFor, run } from './wd.mjs'
 
 test('parseCli takes the session name from anywhere before the command', () => {
@@ -218,3 +221,56 @@ test('the session file holds only the session id', () => withDriver({}, async ({
   await wd('open', 'http://127.0.0.1:1/')
   assert.deepEqual(JSON.parse(await readFile(join(state, 'wd-t.json'), 'utf8')), { id: 's1' })
 }))
+
+// The helpers of the shell scripts.
+const e2e = dirname(fileURLToPath(import.meta.url))
+
+test('no helper of the shell scripts is defined twice: the second would silently replace the first', () => {
+  const names = (file) => [...readFileSync(join(e2e, file), 'utf8').matchAll(/^([a-z_0-9]+)\(\)/gm)].map((m) => m[1])
+  for (const script of ['run.sh', 'live.sh']) {
+    const all = [...names('lib.sh'), ...names(script)]
+    assert.deepEqual(all.filter((n, i) => all.indexOf(n) !== i), [], script)
+  }
+})
+
+// A browser that puts the new words behind the old ones, as Chrome does when the page draws a field
+// anew between emptying and typing: so many times, then it fills the field properly.
+function fillWith(appends) {
+  const root = mkdtempSync(join(tmpdir(), 'aipm-lib-'))
+  try {
+    mkdirSync(join(root, 'e2e/node_modules/.bin'), { recursive: true })
+    const browser = join(root, 'e2e/node_modules/.bin/agent-browser')
+    writeFileSync(join(root, 'field'), 'old')
+    writeFileSync(join(root, 'left'), String(appends))
+    writeFileSync(browser, `#!/usr/bin/env node
+const fs = require('fs'), at = (f) => ${JSON.stringify(root)} + '/' + f, [, , , , what, a, b] = process.argv
+const field = fs.readFileSync(at('field'), 'utf8'), left = Number(fs.readFileSync(at('left'), 'utf8'))
+if (what === 'fill') {
+  fs.writeFileSync(at('field'), left > 0 ? field + b : b)
+  fs.writeFileSync(at('left'), String(left - 1))
+}
+if (what === 'eval') {
+  const document = { querySelector: (css) => (css === '[data-testid="rule-text"]' ? { value: field } : null) }
+  console.log(String(eval(a)))
+}
+`)
+    chmodSync(browser, 0o755)
+    const script = `ROOT=${JSON.stringify(root)}; BROWSER=chrome; SESSION=s; AIPM_E2E_BROWSER=chrome
+. ${JSON.stringify(join(e2e, 'lib.sh'))} >/dev/null
+ab fill '[data-testid="rule-text"]' 'new "words"' >/dev/null 2>&1
+echo "fail=$fail"`
+    const out = execFileSync('bash', ['-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, AGENT_BROWSER_EXECUTABLE_PATH: '/bin/true' } })
+    return { field: readFileSync(join(root, 'field'), 'utf8'), failed: out.includes('fail=1') }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+test('ab fill looks at what the field holds, and does it again', () => {
+  assert.deepEqual(fillWith(0), { field: 'new "words"', failed: false })
+  assert.deepEqual(fillWith(2), { field: 'new "words"', failed: false })
+})
+
+test('ab fill that does not succeed is a failure of the run, not something to go on with', () => {
+  assert.equal(fillWith(99).failed, true)
+})

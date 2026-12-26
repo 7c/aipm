@@ -83,6 +83,47 @@ func FindConf(dir string) (*Conf, error) {
 	}
 }
 
+// projectConf is the AIPM.conf that says which project a folder belongs to: the nearest one, and in a
+// worktree whose branch does not have the file, that of the repository it is a worktree of.
+func projectConf(dir string) (*Conf, error) {
+	conf, err := FindConf(dir)
+	if err != nil {
+		return nil, err
+	}
+	tree := FindRoot(dir)
+	if conf != nil && (conf.Dir == tree || strings.HasPrefix(conf.Dir, tree+string(os.PathSeparator))) {
+		return conf, nil
+	}
+	if main := mainWorktree(tree); main != "" {
+		if c, err := FindConf(main); err != nil || c != nil {
+			return c, err
+		}
+	}
+	return conf, nil
+}
+
+// mainWorktree is the folder of the repository that root is a worktree of, empty when it is none.
+// Git keeps a file instead of a folder there: "gitdir: /srv/shop/.git/worktrees/fix".
+func mainWorktree(root string) string {
+	text, err := os.ReadFile(filepath.Join(root, ".git"))
+	dir, ok := strings.CutPrefix(strings.TrimSpace(string(text)), "gitdir: ")
+	if err != nil || !ok {
+		return ""
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	worktrees := filepath.Dir(filepath.Clean(dir))
+	git := filepath.Dir(worktrees)
+	if filepath.Base(worktrees) != "worktrees" || filepath.Base(git) != ".git" {
+		return ""
+	}
+	if _, err := os.Stat(git); err != nil {
+		return "" // the repository moved, or is not on this machine
+	}
+	return filepath.Dir(git)
+}
+
 // ProjectRoot is the directory of the nearest AIPM.conf, else the repository root, else dir.
 func ProjectRoot(dir string) string {
 	if c, err := FindConf(dir); err == nil && c != nil {
