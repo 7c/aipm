@@ -14,7 +14,11 @@ export function newQueryClient(): QueryClient {
 /** Shows where the router is, so a test can assert a navigation. */
 function Where() {
   const location = useLocation();
-  return <output data-testid="where">{location.pathname + location.search}</output>;
+  return (
+    <output data-testid="where" data-state={JSON.stringify(location.state)}>
+      {location.pathname + location.search}
+    </output>
+  );
 }
 
 export function renderApp(

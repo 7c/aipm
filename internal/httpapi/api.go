@@ -25,7 +25,7 @@ func val[T any](p *T) (v T) {
 }
 
 // apiLevel is what clients can rely on (Health.level in the API contract says what each is).
-const apiLevel = 2
+const apiLevel = 3
 
 func (a *api) GetHealth(ctx context.Context, _ gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {
 	level := apiLevel
@@ -384,7 +384,7 @@ func (a *api) Login(ctx context.Context, r gen.LoginRequestObject) (gen.LoginRes
 		return nil, err
 	}
 	return gen.Login200JSONResponse{
-		Body:    a.me(caller{role: gen.Human}),
+		Body:    a.me(caller{role: gen.MeRoleHuman}),
 		Headers: gen.Login200ResponseHeaders{SetCookie: sessionCookie(ctx, value, int(core.HumanSessionTTL.Seconds()))},
 	}, nil
 }
@@ -465,6 +465,11 @@ func (a *api) GetSendoff(ctx context.Context, _ gen.GetSendoffRequestObject) (ge
 	out, err := a.s.svc.GetSendoff(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// The outlook is for everyone who works here; what the human said before is theirs, as in
+	// GetSaidBefore.
+	if callerOf(ctx).role != gen.MeRoleHuman {
+		out.SaidBefore = []gen.SaidBefore{}
 	}
 	return gen.GetSendoff200JSONResponse(out), nil
 }

@@ -14,7 +14,7 @@ import (
 func (f *fixture) runWith(extra map[string]string, args ...string) (int, string, string) {
 	f.t.Helper()
 	var out, errb bytes.Buffer
-	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester"}
+	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home}
 	for k, v := range extra {
 		env[k] = v
 	}

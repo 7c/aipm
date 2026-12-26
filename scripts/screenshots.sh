@@ -209,6 +209,21 @@ for step in "When partial refunds are done, run the full refund test suite and p
             "Then open a draft pull request and stop."; do
   human POST "/api/v1/projects/$SHOP/queue" "{\"body\":\"$step\"}" >/dev/null
 done
+
+# House rules: what the human wants of every agent, in two versions; one project keeps them in its
+# repository and is a version behind.
+RULE1='{"title":"Commit after every tested step","text":"Small commits, with a message that says what changed and why."}'
+RULES='{"title":"Write in English","text":"Code, comments and commit messages. Talk to me in the language I use."},{"title":"Ask before you delete data"}'
+human PUT "/api/v1/rules" "{\"base_version\":0,\"rules\":[$RULE1,$RULES]}" >/dev/null
+human PATCH "/api/v1/projects/$DATA/rules" '{"kept":"repository"}' >/dev/null
+curl -fsS -X PUT "$URL/api/v1/projects/$DATA/rules/files" -H "Content-Type: application/json" \
+  -d '{"files":[{"path":"AGENTS.md","version":1,"rules":["R1@1","R2@1","R3@1"]}]}' >/dev/null
+human PUT "/api/v1/rules" '{"base_version":1,"note":"The tests were skipped twice","rules":[
+  {"code":"R1","title":"Commit after every tested step","text":"Small commits, with a message that says what changed and why. Run the tests first."},
+  {"code":"R2","title":"Write in English","text":"Code, comments and commit messages. Talk to me in the language I use."},
+  {"code":"R3","title":"Ask before you delete data"},
+  {"title":"Run the type checker before every commit","scope":{"to":"stacks","values":["typescript"]}},
+  {"title":"Keep the task list up to date","scope":{"to":"agents","values":["codex"]}}]}' >/dev/null
 echo "  projects: Web shop ($SHOP), Mobile app ($APP), Data pipeline ($DATA), Docs site ($DOCS)"
 
 # ---------------------------------------------------------------------------------------
@@ -287,6 +302,10 @@ shot plan-document
 go "/p/$APP/activity"
 settle "$(text 'Replaying queued changes')"
 shot activity
+
+go "/rules"
+settle "$(text 'Run the type checker') && $(has "standing-$DATA")"
+shot rules --full
 
 go "/docs"
 settle "$(has docs-concepts)"
@@ -407,7 +426,7 @@ settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySel
 shot pairing
 
 section "Result"
-want=30
+want=31
 if [ "$shots" -eq "$want" ]; then
   echo "  ${G}$shots screenshots written to $OUT${N}"
 else

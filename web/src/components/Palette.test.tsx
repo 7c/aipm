@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dialog } from "@ui-sdk/react/dialog";
 import { useState } from "react";
@@ -591,6 +591,21 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
     expect(where()).toBe("/");
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  // A row of the list is one thing to a screen reader, so the › inside is hidden from it. On a
+  // touch screen there is no Tab either: the same way stands beside the list, as buttons.
+  it("offers the actions of what was found to a screen reader on a touch screen", async () => {
+    const { user } = openPalette("/");
+    await typeAndWait(user, "m20 p8");
+    const ways = screen.getByRole("group", { name: "Actions for what was found" });
+    expect(ways.closest("[role=listbox]")).toBeNull();
+    const way = within(ways).getByRole("button", { name: /^Actions for Retry logic/ });
+    expect(way.tabIndex).toBe(-1); // Tab already does this from the keyboard, for the row it is on
+    await user.click(way);
+    await waitFor(() => expect(palette().getAttribute("data-mode")).toBe("act"));
+    expect(document.activeElement).toBe(input());
+    expect(screen.queryByRole("group", { name: "Actions for what was found" })).toBeNull();
   });
 
   it("copies the same reference the roadmap's copy button does", async () => {

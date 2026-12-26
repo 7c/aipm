@@ -735,6 +735,28 @@ function PaletteBody({
           entries.map((e) => <Item key={e.key} e={e} />)
         )}
       </CommandList>
+      {entries.some((e) => e.target) && (
+        // For a screen reader a row is one thing, and the › in it cannot be reached; on a touch
+        // screen there is no Tab either. These are the same way in, only read out.
+        <div role="group" aria-label="Actions for what was found" data-testid="palette-act-spoken" className="sr-only">
+          {entries.map(
+            (e) =>
+              e.target && (
+                <button
+                  key={e.key}
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => {
+                    push({ type: "act", target: e.target! });
+                    controller.focus();
+                  }}
+                >
+                  Actions for {e.title} {e.address && <Ref>{e.address}</Ref>}
+                </button>
+              ),
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 rule-t border-line px-4 py-1.5 text-2xs text-muted">
         <span className="clear:max-md:hidden">↑↓ move</span>
         <span className="clear:max-md:hidden">↵ choose</span>

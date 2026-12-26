@@ -280,7 +280,7 @@ func TestSendingOffIsAllOrNothing(t *testing.T) {
 		{"empty instruction", gen.SendoffCreate{Body: "  ", Projects: []string{a.Handle}}, 400},
 		{"too long", gen.SendoffCreate{Body: strings.Repeat("x", maxQueueBody+1), Projects: []string{a.Handle}}, 400},
 		{"no project ticked", gen.SendoffCreate{Body: "Write the tests"}, 400},
-		{"unknown project", gen.SendoffCreate{Body: "Write the tests", Projects: []string{a.Handle, "0xfff"}}, 404},
+		{"unknown project", gen.SendoffCreate{Body: "Write the tests", Projects: []string{a.Handle, "0xfffff"}}, 404},
 		{"archived project", gen.SendoffCreate{Body: "Write the tests", Projects: []string{a.Handle, old.Handle}}, 400},
 		{"a full list", gen.SendoffCreate{Body: "Write the tests", Projects: []string{a.Handle, full.Handle}}, 400},
 	}
@@ -433,7 +433,7 @@ func TestYouSaidBeforeInThisProjectComesFirst(t *testing.T) {
 			t.Errorf("the send-off's list is as before: %+v", sb)
 		}
 	}
-	if _, err := s.SaidBefore(ctx, "0xfff"); !isNotFound(err) {
+	if _, err := s.SaidBefore(ctx, "0xfffff"); !isNotFound(err) {
 		t.Errorf("a project that is not there: %v", err)
 	}
 }
@@ -464,5 +464,21 @@ func TestYouSaidBeforeInAQuietProjectIsFoundToo(t *testing.T) {
 	}
 	if len(said) == 0 || said[0].Body != "Check the checkout page" || deref(said[0].Here, 0) != 1 || said[0].Times != 1 {
 		t.Fatalf("the shop's own instruction comes first, counted once: %+v", said)
+	}
+}
+
+// What the human asks for with a button is worded by AIPM. It is not among their own words.
+func TestYouSaidBeforeIsWhatYouSaid(t *testing.T) {
+	s, _ := newTestService(t)
+	saveRules(t, s, "", everyone("Commit after every tested step", ""))
+	keep := gen.RulesKeptRepository
+	for _, name := range []string{"shop", "blog"} {
+		p := sendoffProject(t, s, name, true)
+		if _, err := s.PatchProjectRules(ctx, p.Handle, gen.ProjectRulesPatch{Kept: &keep}); err != nil {
+			t.Fatal(err)
+		}
+		if said, err := s.SaidBefore(ctx, p.Handle); err != nil || len(said) != 0 {
+			t.Errorf("%+v %v", said, err)
+		}
 	}
 }

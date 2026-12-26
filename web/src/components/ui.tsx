@@ -207,19 +207,19 @@ export function SectionTitle({
 }) {
   return (
     <div className="mb-2.5 flex flex-wrap items-center gap-2">
-      <h2 className="text-lg leading-none font-semibold">{children}</h2>
+      <h2 className={cx("text-lg leading-none font-semibold", count === undefined && "clear:mr-auto")}>{children}</h2>
       {count !== undefined && (
         <span
           data-testid="section-count"
           className={cx(
-            "rounded-full edge border-ink px-1.5 font-display text-xs leading-4 font-semibold tabular-nums clear:border-0 clear:leading-5",
+            "rounded-full edge border-ink px-1.5 font-display text-xs leading-4 font-semibold tabular-nums clear:mr-auto clear:border-0 clear:leading-5",
             tone === "warn" ? "bg-warn-fill text-onfill" : "bg-panel text-fg clear:bg-transparent clear:px-0 clear:font-normal clear:text-muted",
           )}
         >
           {count}
         </span>
       )}
-      {aside && <div className="ml-auto flex items-center gap-2">{aside}</div>}
+      {aside && <div className="ml-auto flex items-center gap-2 clear:ml-0">{aside}</div>}
     </div>
   );
 }

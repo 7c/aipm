@@ -18,12 +18,23 @@ describe("affectedKeys", () => {
   });
 
   it("refreshes only the overview for an event without a project", () => {
+    expect(affectedKeys(makeEvent({ type: "settings.other", project_handle: null }))).toEqual([keys.overview]);
     expect(affectedKeys(makeEvent({ type: "session.started", project_handle: null }))).toEqual([
       keys.overview,
       keys.rounds,
       keys.catchup,
       keys.sendoff,
+      keys.ruleProjects,
     ]);
+  });
+
+  it("refreshes all about the house rules when they change, and who knows them when a session moves", () => {
+    expect(affectedKeys(makeEvent({ type: "rules.saved", project_handle: null }))).toContainEqual(keys.rules);
+    expect(affectedKeys(makeEvent({ type: "rules.written", project_handle: "0x995" }))).toContainEqual(keys.rules);
+    const session = affectedKeys(makeEvent({ type: "session.ended", project_handle: "0x995" }));
+    expect(session).toContainEqual(keys.ruleProjects);
+    expect(session).toContainEqual(keys.projectRules("0x995"));
+    expect(affectedKeys(makeEvent({ type: "decision.answered" }))).toContainEqual(keys.ruleSuggestions);
   });
 
   it("refreshes the document cache when a plan document changes", () => {

@@ -60,6 +60,10 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ![Sessions of a project and the messages sent to the agent](assets/screenshots/sessions.png)
 
+**House rules.** What you want of every agent, said once: for all projects, for some, or for one kind of agent. Each save is a version; running sessions hear only what changed, and you can bring an earlier version back. See [House rules](#house-rules).
+
+![House rules: five rules with whom each is for, and the projects that are behind](assets/screenshots/rules.png)
+
 **Quick actions.** Press Cmd+K (Ctrl+K) to switch projects, answer a question, tell the agent something, change the theme, or look up agent shorthand such as "M3 P2". Press **Tab** on a project, module or phase you found (on a phone, the › at the end of its row) to act on it without going there: tell its agent about exactly that item, line something up for when the agent finishes, copy a reference for the chat (for a project: the prompt, or wake an ended session), or open it. A reference pasted from the chat finds its item too. When you write, your own earlier instructions are offered, the ones you gave that project first; Enter puts one in the field and sends nothing yet.
 
 | Things to do here | Search | Tab on what you found |
@@ -560,6 +564,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | Decision | A question from an agent with options. It marks the item it is about as waiting on you. With one that is "not blocking" the agent goes on with other work meanwhile. |
 | Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
 | Session | One agent session, with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and will wake on a message. |
+| House rule | What you want every agent to do, in your words, told to each session. See [House rules](#house-rules). |
 
 Anything can be addressed and looked up: `0x995/M20/P8`, `0x995/PL1/M20/P8` (in plan PL1), `0x995/D4`, the agent's own phrase "P8-9 of M20", or a reference copied from the roadmap (the search box, or `aipm resolve`).
 
@@ -664,6 +669,44 @@ aipm plan restore PL1     # back among the plans
 
 The agents on each machine get the tool and the instructions with `aipm install claude` or `aipm install codex`, run there again after the update.
 
+## House rules
+
+"Commit after every tested step." "Ask before you delete data." You say such things to every agent, in every project. House rules are the place to say them once, under **Rules**.
+
+- A rule is one line in your words, with more about it if it needs that. It is for every project, or only for projects built with something (`go`, `react`), for some agents, or for some projects.
+- AIPM tells each session the rules that hold for it when it starts. When you change them, the sessions that are open hear at their next step what changed, and nothing else.
+- Before you save, the form says whom the change reaches, and warns about what looks like a password, a key or an address: every agent reads the rules.
+- Every save is a version. **History** shows what changed in each, with the reason if you gave one, and brings an earlier one back.
+- **Make this a house rule** stands under a note you wrote and under an answer you gave. What you said in several projects is suggested by itself.
+
+**Where they are kept.** On the board only, unless you choose otherwise: nothing is written into your projects. On the **Rules** tab of a project you can keep them in its repository too, so that people and agents without AIPM read them. An agent of the project then writes them into `AGENTS.md`, between two marks, and commits the file; the page says whether the repository is up to date and asks the agents when it is not. The same tab leaves a rule out for this one project.
+
+Codex and Antigravity read `AGENTS.md` by themselves. Claude Code does where the project has no file of instructions for Claude alone; where it has one, put the line `@AGENTS.md` into it, so that Claude Code reads the rules without AIPM too. With AIPM it is told them either way.
+
+**When a rule and the project disagree**, the project's own instructions win, and the agent asks you which one holds.
+
+Only you change the rules. Agents read them with `aipm rules` or the `house_rules` tool. One session is told at most 6,000 characters, so that the rules reach it whole; a version that would be longer for some agent is not saved, and the page says so.
+
+```bash
+aipm rules                   # the rules that hold in this project, and where they are kept
+aipm rules sync              # for agents: write them into the repository, where you want that
+aipm rules install claude    # on a machine without the hooks: into a file that agent reads in every folder
+aipm rules uninstall claude  # take them out again
+```
+
+## Servers that other projects use too
+
+Two projects on one database server, two agents, and one of them restarts it. Neither knew of the other. AIPM sees which servers the agents go to, and tells them of each other:
+
+> [AIPM] The project "Web shop" (0x78f) works on db1.example.com too: its Claude session was there just now. If you change something there that others may depend on, look first at who is on it and what is open about it: the aipm ground tool, or: aipm ground db1.example.com
+
+- An agent whose command goes to a server on which another project was in the last half hour gets this line, once in two hours. It reads it together with what that command printed, so before the next one. **No command is ever held back.**
+- What an agent should do *before* it changes something on a server that others may use too is told to it at the start: look with `aipm ground`.
+- `aipm ground db1.example.com`, or the `ground` tool, shows an agent (and you) everything known about a server: who was there in the last 7 days, which projects live on it, and the open work that names it. Without a name it lists the servers.
+- The project's page says "shares db1 with Web shop". On its **Sessions** tab you switch the lines off for one server ("Not about this one") or for the whole project.
+
+This comes from the hook that runs before a shell command. It reads the command on the agent's machine, finds the servers that `ssh`, `scp`, `sftp` and `rsync` go to, and sends **only their names**, never the command. Names are forgotten after 7 days. A private address such as 192.168.1.10 may be another machine in every network, so there only agents that run on the same computer are compared. It needs the plugin of this version: run `aipm install claude`, `codex` or `antigravity` again on each machine.
+
 ## The web UI
 
 - **Home**: "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; what changed since you last looked (one line per project, with "I'm caught up"); every project, live.
@@ -675,6 +718,7 @@ The agents on each machine get the tool and the instructions with `aipm install 
 - **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
 - **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something. With more than one plan, the plan picker groups them into in progress, completed, abandoned and archived (see [Finished plans](#finished-plans)).
 - **Board**: all modules of all projects in columns.
+- **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules).
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
 - **Roadmap filters**: All, Not done, Needs attention, Working, Not started, Done, kept in the link.
@@ -852,7 +896,7 @@ Agents identify their session with the `X-AIPM-Session` header (`<agent>:<native
 
 - Without remote mode the server listens on `127.0.0.1` only. It refuses requests with a foreign `Host` or `Origin`, so a web page cannot drive it.
 - In remote mode every API and MCP request needs credentials; looking like the web UI is not enough. See [What protects it](#what-protects-it).
-- Letting machines and browsers in, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
+- Letting machines and browsers in, writing house rules, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
 - Text supplied by agents is rendered sanitized.
 - The plugin tells every agent by default to keep personal data and credentials out of what it sends, and to say where a secret is kept instead. That is an instruction, not a filter: AIPM does not search what arrives.
 - Tokens, the secrets of requests and sign-in links, the admin token and session cookies are never written to the audit log. Who asked, from where, and what you answered is.

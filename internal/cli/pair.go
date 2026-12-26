@@ -460,11 +460,11 @@ func (l *linking) withToken(token string) error {
 	if err != nil {
 		return err
 	}
-	if me.Role == gen.None && l.fromEnv {
+	if me.Role == gen.MeRoleNone && l.fromEnv {
 		return fmt.Errorf("the server at %s does not accept the token in AIPM_TOKEN. Take it out of the environment (unset AIPM_TOKEN) "+
 			"and run the command again: aipm connect %s", l.to.URL, l.to.URL)
 	}
-	if me.Role == gen.None {
+	if me.Role == gen.MeRoleNone {
 		return fmt.Errorf("the server at %s does not accept this token. Ask for one that it does: aipm connect %s (or make one there: aipm token add <name>)",
 			l.to.URL, l.to.URL)
 	}
@@ -473,7 +473,7 @@ func (l *linking) withToken(token string) error {
 		return err
 	}
 	who := describeMe(l.st, me, l.to.URL)
-	if l.fromEnv && me.Role == gen.Human {
+	if l.fromEnv && me.Role == gen.MeRoleHuman {
 		// As long as AIPM_TOKEN is set, connecting again would only save it again.
 		who = l.st.warn("with the admin token in AIPM_TOKEN, which is yours alone; unset AIPM_TOKEN, then let this machine ask for its own: aipm connect " + l.to.URL)
 	}
@@ -498,12 +498,12 @@ func (l *linking) withoutToken(late <-chan piped) error {
 	if err != nil {
 		return err
 	}
-	if stillGood := l.hadLink() && me.Role == gen.Agent; stillGood || !me.AuthRequired {
+	if stillGood := l.hadLink() && me.Role == gen.MeRoleAgent; stillGood || !me.AuthRequired {
 		word := "Connected to"
 		if stillGood {
 			word, l.to.Token = "Already connected to", saved
 		} else {
-			me = gen.Me{Role: gen.Agent} // the server asks nobody for credentials, so none are saved
+			me = gen.Me{Role: gen.MeRoleAgent} // the server asks nobody for credentials, so none are saved
 		}
 		if l.to != l.old {
 			if err := saveRemote(l.home, l.to); err != nil {
@@ -512,7 +512,7 @@ func (l *linking) withoutToken(late <-chan piped) error {
 		}
 		return l.connected(word, describeMe(l.st, me, l.to.URL), true)
 	}
-	if saved != "" && me.Role == gen.None {
+	if saved != "" && me.Role == gen.MeRoleNone {
 		fmt.Fprintln(l.Stdout, l.st.warn("The token saved for this server is no longer accepted. Asking for a new one."))
 	}
 	if err := checkWritable(l.home); err != nil {
@@ -735,7 +735,7 @@ func (l *linking) keep(got gen.PairingOutcome) error {
 	case err != nil:
 		fmt.Fprintln(l.Stderr, l.errSt.warn("The token is saved, but the server did not answer when it was tried. Look again with: aipm connect"))
 		return l.connected("Let in by", "as agent token "+l.st.bold(deref(got.Name)), true)
-	case me.Role == gen.None:
+	case me.Role == gen.MeRoleNone:
 		return fmt.Errorf("the token is saved, but %s does not accept it; was it revoked just now? Ask again: aipm connect %s", l.to.URL, l.to.URL)
 	}
 	return l.connected("Connected to", describeMe(l.st, me, l.to.URL), true)

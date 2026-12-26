@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { errorMessage, type Plan } from "../api/client";
 import { useCreateNote, useQueueActions } from "../api/queries";
 import { flatten } from "../lib/items";
 import { Picker, toast, type PickerOption } from "./kit";
+import { SaidBeforeMenu, withSaidBefore } from "./SaidBeforeMenu";
 import { Button, ErrorNote, formatTitled } from "./ui";
 
 const WHOLE_PROJECT = "@project";
@@ -37,6 +38,7 @@ export function NoteBox({
   const create = useCreateNote(handle);
   const queue = useQueueActions(handle).add;
   const [body, setBody] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
   const [picked, setItem] = useState(defaultItem ?? WHOLE_PROJECT);
   const item = fixedItem ?? picked;
   const [sent, setSent] = useState(false);
@@ -91,6 +93,7 @@ export function NoteBox({
   return (
     <div className="space-y-2" data-testid="note-box">
       <Textarea
+        ref={field}
         value={body}
         onValueChange={(next) => {
           setBody(next);
@@ -106,6 +109,16 @@ export function NoteBox({
         data-testid="note-text"
         className="max-h-64 w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
       />
+      {fixedItem === undefined && (
+        <SaidBeforeMenu
+          handle={handle}
+          field={field}
+          onPick={(words) => {
+            setBody((written) => withSaidBefore(written, words));
+            setSent(false);
+          }}
+        />
+      )}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         {fixedItem === undefined && options.length > 1 && (
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">

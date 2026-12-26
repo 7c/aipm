@@ -14,14 +14,17 @@ import (
 // codexEvents are the Codex hook events AIPM listens to. Codex has no batch event and no
 // idle waiter, so messages arrive at session start, with a prompt, after a tool call, or
 // through the Stop hook.
-var codexEvents = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"}
+var codexEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"}
 
 // codexHookTimeout is how many seconds Codex lets an AIPM hook run. Codex cuts SessionEnd
 // hooks off after 3 seconds and warns on every start about a longer timeout; reporting the
 // end takes milliseconds.
 func codexHookTimeout(event string) int {
-	if event == "SessionEnd" {
+	switch event {
+	case "SessionEnd":
 		return 3
+	case "PreToolUse":
+		return 5 // a command waits for it
 	}
 	return 10
 }
@@ -91,9 +94,13 @@ func MergeCodexHooks(existing []byte, o Options) ([]byte, error) {
 	withoutOurs(hooks)
 	for _, event := range codexEvents {
 		groups, _ := hooks[event].([]any)
-		hooks[event] = append(groups, map[string]any{
+		group := map[string]any{
 			"hooks": []any{map[string]any{"type": "command", "command": o.command("hook codex"), "timeout": codexHookTimeout(event)}},
-		})
+		}
+		if event == "PreToolUse" {
+			group["matcher"] = "Bash" // only shell commands, which may go to a server another project is on
+		}
+		hooks[event] = append(groups, group)
 	}
 	doc["hooks"] = hooks
 	return mustJSON(doc), nil

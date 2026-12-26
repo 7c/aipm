@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -133,8 +134,18 @@ func inboxText(msgs []gen.Message) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// maxAtStart is how many characters a session is told when it starts. Claude Code keeps 10,000 of
+// what a hook adds, and Codex about as much.
+const maxAtStart = 9800
+
 // digest tells an agent where its project stands; injected at session start.
 func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, error) {
+	return s.digestWithin(ctx, db, proj, maxAtStart)
+}
+
+// digestWithin is the digest in at most this many characters, as far as that goes: with less room
+// it names fewer finished plans and open questions, and says how many there are.
+func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room int) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[AIPM] This directory is tracked as project %q (%s). The human follows it live in the AIPM web UI.\n", proj.Name, proj.Handle)
 	plans, err := s.plansForProject(ctx, db, proj.ID)
@@ -163,42 +174,82 @@ func (s *Service) digest(ctx context.Context, db q, proj *projectRow) (string, e
 	} else {
 		b.WriteString("No plan has been submitted yet. When you have a multi-step plan, upload it with the aipm plan_submit tool.\n")
 	}
-	// A few at a time: a project with many old plans would otherwise fill the start of every session.
-	due := 0
-	for i := range plans {
-		if plans[i].reviewDue(s.now()) {
-			if due < reviewsAtStart {
-				b.WriteString(reviewLine(&plans[i], s.now()) + "\n")
-			}
-			due++
-		}
-	}
-	if more := due - reviewsAtStart; more == 1 {
-		b.WriteString("1 more finished plan waits for the same decision: the aipm status tool lists it.\n")
-	} else if more > 1 {
-		fmt.Fprintf(&b, "%d more finished plans wait for the same decision: the aipm status tool lists them.\n", more)
-	}
 	open, err := s.decisionsWhere(ctx, db, `d.project_id = ? AND d.status = 'open' ORDER BY d.created_at`, proj.ID)
 	if err != nil {
 		return "", err
 	}
-	for _, d := range open {
-		fmt.Fprintf(&b, "Waiting on the human: %s %q", d.Code, d.Question)
+	var due []*planRow
+	for i := range plans {
+		if plans[i].reviewDue(s.now()) {
+			due = append(due, &plans[i])
+		}
+	}
+	end := ""
+	if len(proj.Stacks) == 0 {
+		end = ("This project has no stack tags yet. Call project_open with stacks set to its one to three dominant stacks " +
+			"(what it is mainly built with, for example go or react), not every file type you find in it.\n")
+	}
+	end += Protocol
+	// A few at a time: a project with many old plans would otherwise fill the start of every session.
+	text := ""
+	for _, most := range []struct{ plans, questions int }{{reviewsAtStart, questionsAtStart}, {1, questionsAtStart}, {1, 3}, {1, 1}, {0, 1}, {0, 0}} {
+		text = b.String() + s.plansToDecide(due, most.plans) + questionsOpen(open, most.questions) + end
+		if utf8.RuneCountInString(text) <= room {
+			break
+		}
+	}
+	return text, nil
+}
+
+// plansToDecide asks about the finished plans that are due, at most this many of them.
+func (s *Service) plansToDecide(due []*planRow, most int) string {
+	var b strings.Builder
+	for i := 0; i < min(len(due), most); i++ {
+		b.WriteString(reviewLine(due[i], s.now()) + "\n")
+	}
+	more := len(due) - most
+	switch {
+	case more <= 0:
+	case most == 0 && more == 1:
+		b.WriteString("1 finished plan waits for you to decide whether it is still relevant: the aipm status tool lists it.\n")
+	case most == 0:
+		fmt.Fprintf(&b, "%d finished plans wait for you to decide whether they are still relevant: the aipm status tool lists them.\n", more)
+	case more == 1:
+		b.WriteString("1 more finished plan waits for the same decision: the aipm status tool lists it.\n")
+	default:
+		fmt.Fprintf(&b, "%d more finished plans wait for the same decision: the aipm status tool lists them.\n", more)
+	}
+	return b.String()
+}
+
+// questionsOpen names the questions that wait on the human, at most this many of them.
+func questionsOpen(open []gen.Decision, most int) string {
+	if len(open) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, d := range open {
+		if i == most {
+			more := "And %d more; the aipm status tool lists them all.\n"
+			if most == 0 {
+				more = "Open questions that wait on the human: %d; the aipm status tool lists them all.\n"
+			}
+			fmt.Fprintf(&b, more, len(open)-i)
+			break
+		}
+		fmt.Fprintf(&b, "Waiting on the human: %s %q", d.Code, clip(d.Question, 200))
 		if d.ItemTitle != nil && d.ItemPath != nil {
 			b.WriteString(questionAbout(*d.ItemTitle+" ("+lastRef(*d.ItemPath)+")", d.Blocking))
 		}
 		b.WriteString("\n")
 	}
-	if len(open) > 0 {
-		b.WriteString(closeHint + "\n")
-	}
-	if len(proj.Stacks) == 0 {
-		b.WriteString("This project has no stack tags yet. Call project_open with stacks set to its one to three dominant stacks " +
-			"(what it is mainly built with, for example go or react), not every file type you find in it.\n")
-	}
-	b.WriteString(Protocol)
-	return b.String(), nil
+	b.WriteString(closeHint + "\n")
+	return b.String()
 }
+
+// questionsAtStart is how many open questions the start of a session names at most: agents keep
+// only so much of what a hook adds, and the house rules come after it.
+const questionsAtStart = 5
 
 // reviewsAtStart is how many finished plans the start of a session asks about at most.
 const reviewsAtStart = 3

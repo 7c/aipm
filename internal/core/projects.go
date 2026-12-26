@@ -29,6 +29,16 @@ type projectRow struct {
 	// whichever is later. Not valid: no rule.
 	StandingAfter sql.NullInt64
 	StandingSince time.Time
+	// The house rules: where the project keeps them, the codes it leaves out, and what its files of
+	// instructions had of them when an agent's machine last said so (a JSON list of gen.RulesFile).
+	RulesKept    gen.RulesKept
+	RulesLeftOut []string
+	RulesFiles   string
+	RulesFilesAt *time.Time
+	// Whether its agents are warned when another project works on the same server, and the servers
+	// they are not warned about.
+	ServerWatch    bool
+	ServersIgnored []string
 }
 
 func (p *projectRow) location() string {
@@ -39,15 +49,17 @@ func (p *projectRow) location() string {
 func (p *projectRow) label() string { return fmt.Sprintf("%s (%s)", p.Name, p.Handle) }
 
 const projectCols = `id, handle, name, loc_user, loc_host, loc_path, description, archived, created_at, updated_at, stacks, COALESCE(theme, ''),
-	standing_after, COALESCE(standing_since, '')`
+	standing_after, COALESCE(standing_since, ''), rules_kept, rules_left_out, COALESCE(rules_files, ''), rules_files_at,
+	server_watch, servers_ignored`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanProject(sc scanner) (*projectRow, error) {
 	var p projectRow
-	var created, updated, stacks, standingSince string
+	var created, updated, stacks, standingSince, leftOut, ignored string
+	var filesAt sql.NullString
 	if err := sc.Scan(&p.ID, &p.Handle, &p.Name, &p.User, &p.Host, &p.Path, &p.Description, &p.Archived, &created, &updated,
-		&stacks, &p.Theme, &p.StandingAfter, &standingSince); err != nil {
+		&stacks, &p.Theme, &p.StandingAfter, &standingSince, &p.RulesKept, &leftOut, &p.RulesFiles, &filesAt, &p.ServerWatch, &ignored); err != nil {
 		return nil, err
 	}
 	p.CreatedAt, p.UpdatedAt = parseTS(created), parseTS(updated)
@@ -56,6 +68,11 @@ func scanProject(sc scanner) (*projectRow, error) {
 	}
 	p.Stacks = []string{}
 	_ = json.Unmarshal([]byte(stacks), &p.Stacks)
+	p.RulesLeftOut = []string{}
+	_ = json.Unmarshal([]byte(leftOut), &p.RulesLeftOut)
+	p.RulesFilesAt = parseTSPtr(filesAt)
+	p.ServersIgnored = []string{}
+	_ = json.Unmarshal([]byte(ignored), &p.ServersIgnored)
 	return &p, nil
 }
 
@@ -255,13 +272,17 @@ func (s *Service) registerProject(ctx context.Context, t *txn, loc Location, in 
 	if err != nil {
 		return nil, err
 	}
-	name := strings.TrimSpace(deref(in.Name, ""))
-	if name == "" {
-		name = path.Base(loc.Path)
+	// The agents of other projects read it too: it is a name and nothing more.
+	name := oneLine(path.Base(loc.Path), maxProjectName)
+	if given := deref(in.Name, ""); strings.TrimSpace(given) != "" {
+		if name, err = projectName(given); err != nil {
+			return nil, err
+		}
 	}
 	now := s.now()
 	p := &projectRow{ID: newID("prj"), Handle: handle, Name: name, User: loc.User, Host: loc.Host,
-		Path: loc.Path, Description: deref(in.Description, ""), CreatedAt: now, UpdatedAt: now}
+		Path: loc.Path, Description: deref(in.Description, ""), CreatedAt: now, UpdatedAt: now,
+		RulesKept: gen.RulesKeptBoard, RulesLeftOut: []string{}, ServerWatch: true, ServersIgnored: []string{}}
 	if _, err := t.ExecContext(ctx, `INSERT INTO projects
 		(id, handle, name, loc_user, loc_host, loc_path, description, archived, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		p.ID, p.Handle, p.Name, p.User, p.Host, p.Path, p.Description, false, ts(now), ts(now)); err != nil {
@@ -345,6 +366,7 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 		Id: p.ID, Handle: p.Handle, Name: p.Name, Location: p.location(), User: p.User, Host: p.Host, Path: p.Path,
 		Description: p.Description, Archived: p.Archived, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		Sessions: []gen.Session{}, Attention: gen.AttentionEmpty,
+		Servers: &gen.ServerWatch{Enabled: p.ServerWatch, Ignored: p.ServersIgnored},
 	}
 	if p.StandingAfter.Valid {
 		out.StandingAnswer = &gen.StandingAnswer{AfterMinutes: int(p.StandingAfter.Int64)}
@@ -492,6 +514,11 @@ func (s *Service) GetProject(ctx context.Context, ref string) (gen.ProjectDetail
 		return out, err
 	}
 	out.Todos = &todos
+	shared, err := s.sharedServers(ctx, s.db, p)
+	if err != nil {
+		return out, err
+	}
+	out.SharedServers = &shared
 	sessions, err := s.sessionsWhere(ctx, s.db, `project_id = ? ORDER BY (state = 'ended'), last_seen DESC LIMIT 30`, p.ID)
 	if err != nil {
 		return out, err
@@ -545,6 +572,15 @@ func (s *Service) PatchProject(ctx context.Context, ref string, in gen.ProjectPa
 			}
 			summary = standingSummary(p)
 		}
+		if in.Servers != nil {
+			said, err := p.watchServers(*in.Servers)
+			if err != nil {
+				return err
+			}
+			if said != "" {
+				summary = said
+			}
+		}
 		p.UpdatedAt = s.now()
 		stacksJSON, _ := json.Marshal(p.Stacks)
 		var standingSince any
@@ -552,8 +588,9 @@ func (s *Service) PatchProject(ctx context.Context, ref string, in gen.ProjectPa
 			standingSince = ts(p.StandingSince)
 		}
 		if _, err := t.ExecContext(ctx, `UPDATE projects SET name = ?, description = ?, archived = ?, theme = ?, stacks = ?, standing_after = ?,
-			standing_since = ?, updated_at = ? WHERE id = ?`,
-			p.Name, p.Description, p.Archived, emptyNull(p.Theme), string(stacksJSON), p.StandingAfter, standingSince, ts(p.UpdatedAt), p.ID); err != nil {
+			standing_since = ?, server_watch = ?, servers_ignored = ?, updated_at = ? WHERE id = ?`,
+			p.Name, p.Description, p.Archived, emptyNull(p.Theme), string(stacksJSON), p.StandingAfter, standingSince,
+			p.ServerWatch, ignoredJSON(p.ServersIgnored), ts(p.UpdatedAt), p.ID); err != nil {
 			return err
 		}
 		if err := t.emit(ctx, evt{Type: "project.updated", Project: p, Actor: "human", Summary: summary}); err != nil {
@@ -567,6 +604,20 @@ func (s *Service) PatchProject(ctx context.Context, ref string, in gen.ProjectPa
 
 const maxProjectName = 80 // characters
 
+// unseen are characters that change what a person or an agent reads without being seen.
+func unseen(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }
+
+// oneLine is words of somebody else as they may stand in the middle of a line: short, and nothing
+// in them begins a new one.
+func oneLine(v string, n int) string {
+	return clip(strings.Map(func(r rune) rune {
+		if unseen(r) {
+			return ' '
+		}
+		return r
+	}, v), n)
+}
+
 // projectName is a name as it is stored: one line that looks the same wherever it is shown. It
 // also goes into AIPM.conf and onto terminals.
 func projectName(raw string) (string, error) {
@@ -576,7 +627,7 @@ func projectName(raw string) (string, error) {
 		return "", errBad("name must not be empty")
 	case utf8.RuneCountInString(name) > maxProjectName:
 		return "", errBad("the name is too long (at most %d characters)", maxProjectName)
-	case strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }):
+	case strings.ContainsFunc(name, unseen):
 		return "", errBad("the name has characters that cannot be seen")
 	}
 	return name, nil

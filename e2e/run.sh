@@ -590,7 +590,19 @@ upnext_flow() {
   contains "the parked agent wakes with that instruction" "$(cat "$WORK/upnext-wake-$n.out" 2>/dev/null)" "Update the docs ($n)"
   [ "$(cat "$WORK/upnext-wake-$n.code" 2>/dev/null)" = "2" ] && ok "the waiter wakes the agent (exit code 2)" || ko "the waiter wakes the agent (exit code 2)" "exit $(cat "$WORK/upnext-wake-$n.code" 2>/dev/null)"
 
+  # What the human said before, to use again: here in the panel, below in the note box.
+  tap "said-before"
+  eventually "the panel offers what was said before in this project" "[...document.querySelectorAll('[role=menuitem]')].some(e => e.textContent.includes('Write the tests ($n)') && e.textContent.includes('here'))" 5
+  [ "$width" -lt 600 ] && eventually "the earlier words are comfortable tap targets" "[$(q said-before), ...document.querySelectorAll('[data-testid^=said-before-]')].every(e => e.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "the list of earlier words"
+  ab screenshot "$ART/$label-said-before.png" >/dev/null 2>&1
+  js "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Write the tests ($n)')).click(); true" >/dev/null
+  eventually "picking one puts it in the field, with the keyboard" "$(q up-next-text)?.value === 'Write the tests ($n)' && document.activeElement === $(q up-next-text)" 5
+  eventually "and lines nothing up by itself" "$(entries) === 0"
+  ab fill '[data-testid="up-next-text"]' "" >/dev/null 2>&1
+
   tap "note-toggle"
+  eventually "the note box offers them too" "$(q note-box)?.querySelector('[data-testid=said-before]') != null" 5
   ab fill '[data-testid="note-text"]' "Then open a draft pull request ($n)" >/dev/null 2>&1 || ko "type into the note box"
   eventually "the note box offers to queue it for later" "$(q note-queue)?.disabled === false" 5
   tap "note-queue"
@@ -1513,6 +1525,8 @@ JSON
     return c.measureText(i.placeholder).width <= i.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) })($(q palette-input))" 3
   find_first "$reference" "Retry logic ($n)"
   [ "$width" -lt 600 ] && eventually "the › of a result is a comfortable tap target" "(r => r && r.width >= 44 && r.height >= 44)($(q palette-act)?.getBoundingClientRect())" 3
+  eventually "a screen reader has the same way in, beside the list" "(b => !!b && b.textContent.includes('Retry logic ($n)') && !b.closest('[role=listbox]') && b.tabIndex === -1)($(q palette-act-spoken)?.querySelector('button'))" 3
+  no_sideways_scroll "the palette with what was found"
   act_on "what can be done to the phase opens, on Home"
   eventually "the bar names it title first, with its plan, which is not the current one, and its project" "(t => t.includes('Retry logic ($n) (P2) of Payments ($n) (M1) in the plan Shop launch ($n) (PL1)') && t.includes('$name ($handle)'))($(q palette-mode)?.textContent ?? '')"
   eventually "nothing was opened" "location.pathname === '/'"
@@ -1608,6 +1622,158 @@ JSON
 
 run palette_act_flow desktop 1280 900 1
 run palette_act_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# House rules: written once by the human, told to the agents, changed, brought back, left out of a
+# project, and written into its repository by its agent.
+rules_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "House rules, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/rules$n" name="Ruled $n" title="Commit after tested step $n" handle code out
+  mkdir -p "$dir/.git"
+  printf '# Ruled\n\nOur own words.\n' > "$dir/AGENTS.md"
+  ruled() { (cd "$dir" && AIPM_SESSION="claude:e2e-ruled$n" "$BIN" "$@"); }
+  ruled_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-ruled$n\",\"cwd\":\"$dir\",\"prompt\":\"go on\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
+  ruled project --name "$name" --stack go >/dev/null
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  ruled_hook SessionStart >/dev/null
+
+  go "/"
+  eventually "the main navigation has Rules" "(e => { e?.click(); return !!e })([...document.querySelectorAll('[data-testid=nav-rules]')].find(e => e.getClientRects().length > 0))"
+  eventually "it opens the house rules" "location.pathname === '/rules' && $(q rule-new) != null"
+  tap "rule-new"
+  eventually "the field for the rule has the keyboard" "document.activeElement === $(q rule-title)" 5
+  ab fill '[data-testid="rule-title"]' "$title" >/dev/null 2>&1
+  ab fill '[data-testid="rule-text"]' "The key is password: hunter2secret" >/dev/null 2>&1
+  eventually "a password in a rule is pointed out before it is saved" "$(q rule-warning)?.textContent.includes('password or token') === true"
+  ab fill '[data-testid="rule-text"]' "Small commits, with why." >/dev/null 2>&1
+  eventually "and no more once it is out" "$(q rule-warning) === null && $(q rule-reach)?.textContent.includes('hear') === true"
+  no_sideways_scroll "the form for a rule"
+  [ "$width" -lt 600 ] && eventually "its controls are comfortable tap targets" "[...document.querySelectorAll('[data-testid=rule-form] :is(button, input:not([type=radio], [type=checkbox]), textarea, [role=radio])')].filter(e => e.getClientRects().length > 0 && !e.closest('[aria-hidden=true]')).every(e => e.getBoundingClientRect().height >= 44)" 3
+  ab screenshot "$ART/$label-rule-form.png" >/dev/null 2>&1
+  tap "rule-save"
+  eventually "the rule stands in the list" "$(q rule-form) === null && [...document.querySelectorAll('[data-testid=rules-page] h3')].some(h => h.textContent.includes('$title'))"
+  out=$(ruled rules)
+  code=$(echo "$out" | grep -F "$title" | grep -oE '\(R[0-9]+\)' | tr -d '()' | head -1)
+  contains "an agent reads it with aipm rules, title first and the code beside it" "$out" "$title (${code:-no code})"
+  out=$(ruled_hook UserPromptSubmit)
+  contains "the session that is open hears of it with the next prompt" "$out" "$title"
+  contains "as the human's words" "$out" "House rules"
+  [[ "$(ruled_hook UserPromptSubmit)" != *"$title"* ]] && ok "once" || ko "once" "told again"
+
+  # Changed, with a reason; the history has both, and brings the first back.
+  js "$(q "rule-$code")?.querySelector('[data-testid=rule-edit]')?.scrollIntoView({ block: 'center' }); true" >/dev/null
+  ab click "[data-testid=\"rule-$code\"] [data-testid=rule-edit]" >/dev/null 2>&1
+  eventually "a rule opens where it stands" "$(q rule-text)?.value === 'Small commits, with why.'" 5
+  ab fill '[data-testid="rule-text"]' "Small commits. Run the tests first." >/dev/null 2>&1
+  ab fill '[data-testid="rule-note"]' "The tests were skipped" >/dev/null 2>&1
+  tap "rule-save"
+  eventually "the new words are in the list" "$(q "rule-$code")?.textContent.includes('Run the tests first') === true"
+  out=$(ruled_hook UserPromptSubmit)
+  contains "the open session hears what changed" "$out" "Run the tests first"
+  contains "and between which versions" "$out" "is now version"
+  tap "rules-history-toggle"
+  eventually "the history says what it was and what it is" "(v => v?.textContent.includes('The tests were skipped') === true && v.querySelector('[data-testid=rule-before]')?.textContent.includes('with why') === true && v.querySelector('[data-testid=rule-after]')?.textContent.includes('Run the tests first') === true)(document.querySelector('[data-testid^=rules-version-]'))"
+  no_sideways_scroll "the history of the rules"
+  eventually "one note says that it is saved, not one for each version" "document.querySelectorAll('[data-testid=toast]').length <= 1" 3
+  toasts_gone "the note that it is saved"
+  tap "rules-restore"
+  eventually "bringing a version back is asked first" "$(q confirm-ok) != null" 5
+  tap "confirm-ok"
+  eventually "the earlier words hold again" "$(q "rule-$code")?.textContent.includes('with why') === true"
+
+  # Changed in another browser while the words are being typed here.
+  toasts_gone "the note that the earlier words hold"
+  js "$(q "rule-$code")?.querySelector('[data-testid=rule-edit]')?.click(); true" >/dev/null
+  eventually "the rule is open once more" "$(q rule-text)?.value === 'Small commits, with why.'" 5
+  ab fill '[data-testid="rule-text"]' "Small commits, one thing each." >/dev/null 2>&1
+  out=$(curl -fsS "$URL/api/v1/rules" | grep -oE '"version":[0-9]+' | tail -1 | cut -d: -f2)
+  curl -fsS -X POST "$URL/api/v1/rules/versions/$((out - 1))/restore" -H "Authorization: Bearer $(cat "$WORK/home/token")" >/dev/null || ko "a change from another browser"
+  eventually "the form says what the rule is by now" "$(q rule-changed)?.textContent.includes('Run the tests first') === true"
+  eventually "what was typed stays" "$(q rule-text)?.value === 'Small commits, one thing each.' && $(q rule-save).textContent.includes('Replace it with mine')" 5
+  no_sideways_scroll "a rule that was changed meanwhile"
+  ab screenshot "$ART/$label-rule-changed.png" >/dev/null 2>&1
+  tap "rule-take-theirs"
+  eventually "one can go on from their words" "$(q rule-changed) === null && $(q rule-text)?.value === 'Small commits. Run the tests first.'" 5
+  tap "rule-cancel"
+  eventually "and leave them as they are" "$(q rule-form) === null && $(q confirm-ok) === null" 5
+
+  # In the project: into the repository, and out of this one project.
+  go "/p/$handle/rules"
+  eventually "the project has a tab with the rules that hold in it" "$(q "here-$code") != null"
+  no_sideways_scroll "the rules of a project"
+  contains "nothing is written into the project unasked" "$(cat "$dir/AGENTS.md")" "Our own words."
+  [[ "$(ruled rules sync; cat "$dir/AGENTS.md")" != *"$title ($code)"* ]] && ok "not by a sync either" || ko "not by a sync either" "$(cat "$dir/AGENTS.md")"
+  tap "kept-repository"
+  eventually "keeping them in the repository is asked first" "$(q confirm-ok) != null" 5
+  tap "confirm-ok"
+  eventually "the page says they are not there yet" "$(q rules-standing)?.textContent.includes('not in the repository yet') === true"
+  check "the agent writes them" ruled rules sync
+  contains "into the file with the project's own words" "$(cat "$dir/AGENTS.md")" "Our own words."
+  contains "with the rule" "$(cat "$dir/AGENTS.md")" "$title ($code)"
+  eventually "the page follows without a reload" "$(q rules-standing)?.textContent.includes('has them as they are now') === true"
+  js "$(q "here-$code")?.scrollIntoView({ block: 'center' }); true" >/dev/null
+  ab click "[data-testid=\"here-$code\"] [data-testid=rule-leave-out]" >/dev/null 2>&1
+  eventually "a rule is left out of this one project" "$(q "here-$code") === null && $(q "not-here-$code")?.textContent.includes('you left it out') === true"
+  [[ "$(ruled rules | sed '/NOT IN/,$d')" != *"$title"* ]] && ok "and its agents are told so" || ko "and its agents are told so" "$(ruled rules)"
+
+  # A rule from what the human said.
+  curl -fsS -X POST "$URL/api/v1/projects/$handle/notes" -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' -d "{\"body\":\"Show me a picture of every page $n\"}" >/dev/null
+  go "/p/$handle/sessions"
+  eventually "a note can become a rule" "$(q make-rule) != null"
+  tap "make-rule"
+  eventually "the form has the words of the note" "location.pathname === '/rules' && $(q rule-title)?.value === 'Show me a picture of every page $n'"
+  tap "rule-cancel"
+  contains "an agent cannot write rules" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$URL/api/v1/rules" -H "X-AIPM-Session: claude:e2e-ruled$n" -H 'Content-Type: application/json' -d '{"base_version":0,"rules":[]}')" "403"
+}
+
+run rules_flow desktop 1280 900 1
+run rules_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Two projects on one server: the agent that comes second hears of the first, and the page says so.
+servers_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Servers that other projects use too, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local first="$WORK/first$n" second="$WORK/second$n" server="db$n.example.com" handle out
+  mkdir -p "$first/.git" "$second/.git"
+  (cd "$first" && AIPM_SESSION="claude:e2e-first$n" "$BIN" project --name "First $n" >/dev/null)
+  (cd "$second" && AIPM_SESSION="claude:e2e-second$n" "$BIN" project --name "Second $n" >/dev/null)
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Second $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  # before <first|second> <command>: what the hook says before an agent's shell command.
+  before() { echo "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"e2e-$1$n\",\"cwd\":\"$WORK/$1$n\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$2\"}}" | (cd "$WORK/$1$n" && "$BIN" hook claude 2>&1); }
+
+  out=$(before first "ssh deploy@$server 'cat /srv/secret-$n'")
+  [ -z "$out" ] && ok "the first on a server is told nothing" || ko "the first on a server is told nothing" "$out"
+  out=$(before second "cd /tmp && scp app.tar deploy@$server:/srv/")
+  contains "the second hears who is there" "$out" "First $n"
+  [[ "$out" != *deny* && "$out" != *block* ]] && ok "and is not held back" || ko "and is not held back" "$out"
+  [ -z "$(before second "ssh $server uptime")" ] && ok "it is said once" || ko "it is said once"
+  contains "aipm ground shows both" "$(cd "$second" && "$BIN" ground "$server")" "First $n"
+  no_secrets "the command itself never reached the server" "$WORK/logs" "secret-$n" "app.tar"
+
+  # On a low window the servers are further down than one sees.
+  ab set viewport "$width" 480 >/dev/null 2>&1
+  go "/p/$handle"
+  eventually "the project says what it shares" "$(q shared-chip)?.textContent.includes('First $n') === true"
+  tap "shared-chip"
+  eventually "that leads to its servers" "location.pathname === '/p/$handle/sessions' && $(q shared-servers)?.textContent.includes('$server') === true"
+  eventually "and brings them into view" "(r => r.top >= 0 && r.top < innerHeight - 120)($(q shared-servers).getBoundingClientRect())" 6
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  no_sideways_scroll "the servers of a project"
+  ab screenshot "$ART/$label-servers.png" >/dev/null 2>&1
+  tap "server-ignore"
+  eventually "the lines about one server can be switched off" "$(q server-heed) != null" 6
+  tap "servers-watch"
+  eventually "and all of them" "$(q servers-watch)?.textContent.includes('again') === true" 6
+  tap "servers-watch"
+  eventually "and on again" "$(q servers-watch)?.textContent.includes('Stop') === true" 6
+}
+
+run servers_flow desktop 1280 900 1
+run servers_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.

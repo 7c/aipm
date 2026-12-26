@@ -34,6 +34,16 @@ export type SendoffHandover = Schemas["SendoffHandover"];
 export type SendoffResult = Schemas["SendoffResult"];
 export type SaidBefore = Schemas["SaidBefore"];
 export type Pairing = Schemas["Pairing"];
+export type HouseRule = Schemas["HouseRule"];
+export type HouseRules = Schemas["HouseRules"];
+export type HouseRulesSaved = Schemas["HouseRulesSaved"];
+export type RuleScope = Schemas["RuleScope"];
+export type RuleSuggestion = Schemas["RuleSuggestion"];
+export type RulesReach = Schemas["RulesReach"];
+export type RulesStanding = Schemas["RulesStanding"];
+export type RulesVersion = Schemas["RulesVersion"];
+export type ProjectRules = Schemas["ProjectRules"];
+export type SharedServer = Schemas["SharedServer"];
 export type AgentToken = Schemas["AgentToken"];
 export type SignedInBrowser = Schemas["SignedInBrowser"];
 

@@ -251,6 +251,21 @@ describe("an answered decision", () => {
     expect(screen.getByTestId("dc-answer").textContent).toBe("You answered: Drop v1 – “no v1 customers left”");
   });
 
+  it("lets the human make a house rule of what they answered, and only of that", async () => {
+    mockApi({});
+    const { unmount } = renderApp(<DecisionCard decision={answered} />);
+    await userEvent.setup().click(screen.getByTestId("make-rule"));
+    expect(screen.getByTestId("where").textContent).toBe("/rules");
+    expect(JSON.parse(screen.getByTestId("where").dataset.state!)).toEqual({ rule: { title: "Keep Stripe v1 webhooks?", text: "Drop v1: no v1 customers left" } });
+    unmount();
+    // What a rule of the project or the agent's notes answered is not in the human's words.
+    for (const by of ["standing_answer", "chat"] as const) {
+      const other = renderApp(<DecisionCard decision={{ ...answered, answered_by: by }} />);
+      expect(screen.queryByTestId("make-rule")).toBeNull();
+      other.unmount();
+    }
+  });
+
   it("does not call for the human while an answer is on its way to the agent", () => {
     mockApi({});
     renderApp(<DecisionCard decision={answered} />);

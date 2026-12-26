@@ -353,13 +353,13 @@ func (s *Service) saidBefore(ctx context.Context, db q, projectID string) ([]gen
 	// The latest everywhere, and with a project its own latest too: a project worked on less
 	// than others would otherwise have nothing of its own in the window.
 	const instructions = `SELECT src, id, body, project_id, created_at FROM (
-		SELECT 'note' AS src, id, body, project_id, created_at FROM messages WHERE kind = ?
+		SELECT 'note' AS src, id, body, project_id, created_at FROM messages WHERE kind = ? AND body != ?
 		UNION ALL SELECT 'next', id, body, project_id, created_at FROM queue_entries
 	)`
 	type row struct{ key, body, projectID, created string }
 	var found []row
 	read := func(where string, args ...any) error {
-		rows, err := db.QueryContext(ctx, instructions+where+` ORDER BY created_at DESC LIMIT ?`, append(append([]any{kindNote}, args...), saidBeforeScan)...)
+		rows, err := db.QueryContext(ctx, instructions+where+` ORDER BY created_at DESC LIMIT ?`, append(append([]any{kindNote, syncAsked}, args...), saidBeforeScan)...)
 		if err != nil {
 			return err
 		}

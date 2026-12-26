@@ -65,6 +65,11 @@ var mcpWording = strings.NewReplacer(
 	"or close the question with --not-needed", "or close the question with not_needed",
 	"with `aipm todo rm <code>`", "with todo_update (action remove)",
 	"with `aipm todo done <code>`", "with todo_update (action done)",
+	"In full: `aipm rules`", "In full: the house_rules tool",
+	"`aipm rules sync` in a project", "house_rules (action sync) in a project",
+	"Write them: `aipm rules sync`", "Write them with house_rules (action sync)",
+	"Write them again: `aipm rules sync`", "Write them again with house_rules (action sync)",
+	"Take them out: `aipm rules sync`", "Take them out with house_rules (action sync)",
 )
 
 type mcpTools struct {
@@ -390,6 +395,15 @@ func optArgs(pairs ...string) []string {
 	return args
 }
 
+type houseRulesIn struct {
+	Action  string `json:"action,omitempty" jsonschema:"show (the default) or sync"`
+	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+}
+
+type groundIn struct {
+	Server string `json:"server,omitempty" jsonschema:"The server, as you reach it: db1.example.com, an address, or its name in your ssh configuration. Leave out for all of them"`
+}
+
 type resolveIn struct {
 	Query   string `json:"query" jsonschema:"Shorthand or text to look up, for example P8-9 of M20, 0x995/M20/P8, D4, or a reference the human pasted, as it is"`
 	Project string `json:"project,omitempty" jsonschema:"Limit the search to one project handle; a pasted reference keeps the project it names"`
@@ -654,6 +668,32 @@ func NewMCPServer(env Env) *mcp.Server {
 					args = append(args, "--prune")
 				}
 				return a.cmdTodo(append(args, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "house_rules",
+		Description: "The house rules: what the human wants every agent to do, in their words. You are told those that hold for you when a session starts; action show lists them again, with those that are for other projects or agents. " +
+			"Action sync writes them into the project's AGENTS.md where the human keeps them in the repository, or takes them out where they do not any more, and says which file to commit. Only the human changes the rules, in AIPM. Where a rule and the project's own instructions disagree, go by the project's and ask with decision_ask which one holds."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in houseRulesIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				switch in.Action {
+				case "", "show":
+					return a.cmdRules(flagArgs(in.Project))
+				case "sync":
+					return a.cmdRules(append([]string{"sync"}, flagArgs(in.Project)...))
+				}
+				return fmt.Errorf("the action is show or sync, not %q", in.Action)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "ground",
+		Description: "Who else is on a server: the projects whose agents reached it with ssh, scp, sftp or rsync in the last 7 days, the projects that live there, and the open work of any project that names it. Call it before you change something on a server that others may depend on, such as a restart, an upgrade, a firewall rule or a shared configuration. Without a server it lists every server that agents reached."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in groundIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				if strings.TrimSpace(in.Server) == "" {
+					return a.cmdGround(nil)
+				}
+				return a.cmdGround([]string{strings.TrimLeft(strings.TrimSpace(in.Server), "-")})
 			})
 		})
 

@@ -272,6 +272,29 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "plan", "-f", plan, "--revise", "PL1")
 	run(0, "item", "M2/P1", "in_progress", "-m", "started")
 	run(0, "item", "M2/P1", "-m", "a note only")
+	run(0, "ground") // no server yet
+	if _, err := f.svc.HandleHook(context.Background(), "claude", gen.HookRequest{Native: map[string]any{"hook_event_name": "PreToolUse", "session_id": "abc", "cwd": f.dir},
+		Ctx: gen.HookContext{Cwd: f.dir, Root: &f.dir, Servers: &[]gen.ServerReached{{Name: "db1.example.com"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "ground")
+	run(0, "ground", "db1.example.com")
+	run(0, "rules") // there are none yet
+	saveHouseRules(t, f, rule("", "Commit after every tested step", "Small ones.", 0, gen.Everyone), rule("", "Use the task list", "", 0, gen.Agents, "codex"))
+	run(0, "rules")
+	run(0, "rules", "sync") // on the board only
+	f.keepRules(t, gen.RulesKeptRepository)
+	run(0, "rules", "sync")
+	run(0, "status") // with house rules
+	run(0, "rules", "sync")
+	run(1, "rules", "install", "codex") // not there
+	if err := os.MkdirAll(filepath.Join(f.home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "rules", "install", "codex")
+	run(0, "rules", "install", "codex")
+	run(0, "rules", "uninstall")
+	run(0, "rules", "uninstall", "codex")
 	run(0, "resolve", "P1")
 	run(0, "resolve", "nothing like it")
 	run(0, "inbox")

@@ -89,7 +89,7 @@ func TestTheRoundOfTodosGoesThroughEveryOpenTodoOfTheHuman(t *testing.T) {
 	if got, want := asked(t, todoRounds(t, s, shop.Handle)), "shop/T5 shop/T1 shop/T2"; got != want {
 		t.Errorf("only the shop:\n got %s\nwant %s", got, want)
 	}
-	if _, err := s.GetTodoRounds(ctx, "0xfff"); err == nil {
+	if _, err := s.GetTodoRounds(ctx, "0xfffff"); err == nil {
 		t.Error("a project that is not there")
 	}
 

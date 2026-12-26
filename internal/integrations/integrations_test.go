@@ -44,7 +44,7 @@ func TestClaudePluginFiles(t *testing.T) {
 	}
 
 	hooks := parse(t, files, "aipm/hooks/hooks.json")["hooks"].(map[string]any)
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolBatch", "Stop", "Notification", "SessionEnd"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolBatch", "Stop", "Notification", "SessionEnd"} {
 		groups, ok := hooks[event].([]any)
 		if !ok || len(groups) == 0 {
 			t.Fatalf("no hook for %s", event)
@@ -56,6 +56,13 @@ func TestClaudePluginFiles(t *testing.T) {
 				t.Fatalf("%s hook must call the quoted binary: %v", event, hook)
 			}
 		}
+	}
+	before := hooks["PreToolUse"].([]any)[0].(map[string]any)
+	if before["matcher"] != "Bash" || before["hooks"].([]any)[0].(map[string]any)["timeout"].(float64) > 5 {
+		t.Fatalf("only shell commands wait for AIPM, and not for long: %v", before)
+	}
+	if _, ok := hooks["Stop"].([]any)[0].(map[string]any)["matcher"]; ok {
+		t.Fatal("a matcher where none belongs")
 	}
 	stop := hooks["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)
 	if len(stop) != 2 {
@@ -125,5 +132,31 @@ func TestTheSkillKeepsPrivateDataOffTheBoard(t *testing.T) {
 	}
 	if strings.Contains(skill, "Give me the staging key") {
 		t.Error("an example asks the human to hand a key over through the board")
+	}
+}
+
+// Agents are told how to live with house rules, and to look who is on a server before they change it.
+func TestTheSkillExplainsHouseRulesAndSharedServers(t *testing.T) {
+	skill := string(ClaudePlugin(Options{Bin: "/usr/local/bin/aipm", Version: "1"})["aipm/skills/aipm/SKILL.md"])
+	for title, wants := range map[string][]string{
+		"House rules":                     {"`house_rules`", "`sync`", "commit", "Only the human changes them", "`decision_ask`"},
+		"Servers that other projects use": {"`ground`", "restart", "never held back", "names of the servers"},
+	} {
+		_, section, found := strings.Cut(skill, "\n## "+title+"\n")
+		if !found {
+			t.Errorf("the skill has no section %q", title)
+			continue
+		}
+		section, _, _ = strings.Cut(section, "\n## ")
+		for _, want := range wants {
+			if !strings.Contains(section, want) {
+				t.Errorf("%s should mention %q:\n%s", title, want, section)
+			}
+		}
+	}
+	for _, command := range []string{"aipm rules ", "aipm rules sync", "aipm ground "} {
+		if !strings.Contains(skill, "\n"+command) {
+			t.Errorf("the skill does not name the command %q", command)
+		}
 	}
 }

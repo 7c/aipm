@@ -24,6 +24,8 @@ func AntigravityPlugin(o Options) map[string][]byte {
 		}),
 		"hooks.json": mustJSON(map[string]any{PluginName: map[string]any{
 			"SessionStart": command, "PreInvocation": command, "Stop": command,
+			// Only shell commands, which may go to a server another project is on.
+			"PreToolUse": []map[string]any{{"matcher": "run_command", "hooks": command}},
 		}}),
 		"mcp_config.json":      mustJSON(map[string]any{"mcpServers": map[string]any{"aipm": o.mcpServer("antigravity")}}),
 		"skills/aipm/SKILL.md": skill,

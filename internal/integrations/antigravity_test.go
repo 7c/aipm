@@ -29,8 +29,12 @@ func TestAntigravityPluginFiles(t *testing.T) {
 		t.Fatalf("the hooks are named after the plugin: %v", all)
 	}
 	hooks := all[PluginName].(map[string]any)
-	if len(hooks) != 3 {
-		t.Fatalf("hooks for SessionStart, PreInvocation and Stop only: %v", hooks)
+	if len(hooks) != 4 {
+		t.Fatalf("hooks for SessionStart, PreInvocation, PreToolUse and Stop only: %v", hooks)
+	}
+	before := hooks["PreToolUse"].([]any)[0].(map[string]any)
+	if before["matcher"] != "run_command" || before["hooks"].([]any)[0].(map[string]any)["command"] != `'/Users/a b/bin/aipm' hook antigravity` {
+		t.Fatalf("only shell commands go through the hook before a tool: %v", before)
 	}
 	for _, event := range []string{"SessionStart", "PreInvocation", "Stop"} {
 		list, ok := hooks[event].([]any)

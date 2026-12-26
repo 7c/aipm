@@ -129,7 +129,8 @@ const TABS: { title: string; path: string; keywords: string }[] = [
   { title: "Todos", path: "/todos", keywords: "todo list tasks chores recurring to do" },
   { title: "Activity", path: "/activity", keywords: "events log feed history" },
   { title: "Plan document", path: "/document", keywords: "markdown text read" },
-  { title: "Sessions", path: "/sessions", keywords: "agents messages wake" },
+  { title: "Sessions", path: "/sessions", keywords: "agents messages wake servers" },
+  { title: "Rules", path: "/rules", keywords: "house rules instructions agents.md" },
 ];
 
 const FILTER_WORDS: Record<string, string> = {
@@ -304,6 +305,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
   out.push(
     { key: "page:home", group: "go", kind: "page", title: "Home: needs you and all projects", keywords: "overview inbox start", run: { type: "go", url: "/" } },
     { key: "page:board", group: "go", kind: "page", title: "Board across all projects", keywords: "kanban columns", run: { type: "go", url: "/board" } },
+    { key: "page:rules", group: "go", kind: "page", title: "House rules for every agent", keywords: "instructions system prompt policy conventions always never", quiet: true, run: { type: "go", url: "/rules" } },
   );
   out.push(
     { key: "page:docs", group: "go", kind: "page", title: "Docs: how AIPM works (concepts)", keywords: "help manual guide documentation explain", quiet: true, run: { type: "go", url: "/docs" } },

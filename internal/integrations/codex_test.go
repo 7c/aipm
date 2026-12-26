@@ -40,7 +40,7 @@ func TestCodexHooksAreAddedWithoutTouchingOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := codexHookCommands(t, merged)
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"} {
 		found := false
 		for _, cmd := range got[event] {
 			if cmd == "'/opt/aipm/bin/aipm' hook codex" {
@@ -51,8 +51,11 @@ func TestCodexHooksAreAddedWithoutTouchingOthers(t *testing.T) {
 			t.Errorf("%s should call the AIPM hook pipe: %v", event, got[event])
 		}
 	}
-	if len(got["Stop"]) != 2 || got["Stop"][0] != "python3 notify.py" || len(got["PreToolUse"]) != 1 {
+	if len(got["Stop"]) != 2 || got["Stop"][0] != "python3 notify.py" || len(got["PreToolUse"]) != 2 || got["PreToolUse"][0] != "./guard.sh" {
 		t.Fatalf("existing hooks must be kept, and kept first: %v", got)
+	}
+	if !strings.Contains(string(merged), `"matcher": "Bash"`) {
+		t.Fatalf("only shell commands go through the hook before a tool:\n%s", merged)
 	}
 	if !strings.Contains(string(merged), `"matcher": "shell"`) {
 		t.Fatalf("fields of other hooks must survive:\n%s", merged)
@@ -78,7 +81,7 @@ func TestCodexHooksAreAddedWithoutTouchingOthers(t *testing.T) {
 		t.Fatalf("uninstall should remove only our hooks: %v", got)
 	}
 
-	if fresh, err := MergeCodexHooks(nil, o); err != nil || len(codexHookCommands(t, fresh)) != 5 {
+	if fresh, err := MergeCodexHooks(nil, o); err != nil || len(codexHookCommands(t, fresh)) != 6 {
 		t.Fatalf("a missing hooks file should be created: %v", err)
 	}
 	if _, err := MergeCodexHooks([]byte("{not json"), o); err == nil {
@@ -157,6 +160,9 @@ func TestCodexSessionEndHookStaysWithinCodexsLimit(t *testing.T) {
 		want := 10.0
 		if event == "SessionEnd" {
 			want = 3
+		}
+		if event == "PreToolUse" {
+			want = 5
 		}
 		if got != want {
 			t.Errorf("%s timeout = %v, want %v", event, got, want)

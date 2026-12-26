@@ -21,7 +21,7 @@ import (
 // connectMCP starts the MCP server for the fixture's project directory and returns a client session.
 func connectMCP(t *testing.T, f *fixture, cwd string) *mcp.ClientSession {
 	t.Helper()
-	return connectMCPWith(t, cwd, map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester"})
+	return connectMCPWith(t, cwd, map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home})
 }
 
 // connectMCPWith does the same with exactly the given environment.
@@ -81,7 +81,7 @@ func TestAgentsAreToldToKeepPrivateDataOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These only read, or carry nothing but ids and statuses.
-	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "inbox_ack": true, "todo_list": true, "resolve": true, "plan_archive": true}
+	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "inbox_ack": true, "todo_list": true, "resolve": true, "plan_archive": true, "ground": true, "house_rules": true}
 	for _, tool := range tools.Tools {
 		if said := rule.MatchString(tool.Description); said == silent[tool.Name] {
 			t.Errorf("tool %s: says it: %v, should: %v", tool.Name, said, !silent[tool.Name])

@@ -380,11 +380,11 @@ func (a *app) showConnection(home string) {
 // describeMe says who this machine is to the server at base.
 func describeMe(st style, me gen.Me, base string) string {
 	switch {
-	case me.Role == gen.Agent && me.Name != nil:
+	case me.Role == gen.MeRoleAgent && me.Name != nil:
 		return "as agent token " + st.bold(*me.Name)
-	case me.Role == gen.Agent:
+	case me.Role == gen.MeRoleAgent:
 		return "as an agent (the server asks for no credentials)"
-	case me.Role == gen.Human:
+	case me.Role == gen.MeRoleHuman:
 		return st.warn("with the admin token, which is yours alone; let this machine ask for its own: aipm connect " + base)
 	}
 	return st.bad("token not accepted") + st.prose("; ask for a new one: aipm connect "+base)

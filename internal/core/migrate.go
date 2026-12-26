@@ -84,6 +84,39 @@ var migrations = []string{
 	 ALTER TABLE sessions ADD COLUMN reported_at TEXT;
 	 ALTER TABLE sessions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;
 	 ALTER TABLE sessions ADD COLUMN turn_at TEXT;`,
+	// House rules: every version the human saved, where a project keeps them and which it leaves
+	// out, what its files of instructions have of them, and what each session was told.
+	`CREATE TABLE IF NOT EXISTS rule_versions (
+	   version INTEGER PRIMARY KEY,
+	   note TEXT NOT NULL DEFAULT '',
+	   rules TEXT NOT NULL,
+	   restored_from INTEGER,
+	   saved_at TEXT NOT NULL);
+	 ALTER TABLE projects ADD COLUMN rules_kept TEXT NOT NULL DEFAULT 'board';
+	 ALTER TABLE projects ADD COLUMN rules_left_out TEXT NOT NULL DEFAULT '[]';
+	 ALTER TABLE projects ADD COLUMN rules_files TEXT;
+	 ALTER TABLE projects ADD COLUMN rules_files_at TEXT;
+	 ALTER TABLE sessions ADD COLUMN rules_told TEXT;`,
+	// Which session was on which server, whom an agent was warned about, what it is told at its
+	// next step, and what the human set for a project.
+	`CREATE TABLE IF NOT EXISTS server_uses (
+	   server TEXT NOT NULL,
+	   session TEXT NOT NULL,
+	   called TEXT,
+	   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+	   first_used TEXT NOT NULL,
+	   last_used TEXT NOT NULL,
+	   times INTEGER NOT NULL DEFAULT 1,
+	   PRIMARY KEY (server, session));
+	 CREATE TABLE IF NOT EXISTS server_warnings (
+	   who TEXT NOT NULL,
+	   server TEXT NOT NULL,
+	   project_id TEXT NOT NULL,
+	   at TEXT NOT NULL,
+	   PRIMARY KEY (who, server, project_id));
+	 ALTER TABLE sessions ADD COLUMN say_next TEXT;
+	 ALTER TABLE projects ADD COLUMN server_watch INTEGER NOT NULL DEFAULT 1;
+	 ALTER TABLE projects ADD COLUMN servers_ignored TEXT NOT NULL DEFAULT '[]';`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

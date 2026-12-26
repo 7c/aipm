@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -53,6 +53,16 @@ function open(route = "/board", start: Partial<Schemas["Settings"]> = {}, authRe
 const names = (nav: HTMLElement) => within(nav).getAllByRole("link").map((l) => l.textContent);
 
 describe("the frame of the app", () => {
+  it("leads to the house rules from every page, also from the bar of a phone", async () => {
+    for (const width of [1280, 390]) {
+      windowOf(width);
+      const { router, user } = open();
+      await user.click(await screen.findByTestId("nav-rules"));
+      expect(router.state.location.pathname).toBe("/rules");
+      cleanup();
+    }
+  });
+
   it("lists the projects at the side, those that need the human first, with how much waits", async () => {
     const { user, router } = open();
     const projects = await screen.findByRole("navigation", { name: "Projects" });
@@ -131,7 +141,7 @@ describe("the frame of the app", () => {
     const { user } = open("/p/0x7aa", {}, true);
     const bar = await screen.findByRole("banner");
     expect(screen.queryByTestId("rail")).toBeNull();
-    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardDocs");
+    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardRulesDocs");
     // The name of the project is in sight however far the page is scrolled.
     await screen.findByTestId("frame-more");
     expect(bar.textContent).not.toContain("search");

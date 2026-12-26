@@ -180,6 +180,8 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 		}
 	}
 
+	a.renderRulesOf(st, p.Handle, &started)
+
 	st.section(w, "WAITING ON YOU", &started)
 	open := 0
 	for i := len(d.Decisions) - 1; i >= 0; i-- { // oldest first

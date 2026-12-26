@@ -159,9 +159,9 @@ func TestAntigravityHookLifecycle(t *testing.T) {
 	}
 
 	// Events AIPM does not use still get valid JSON, and change nothing.
-	for _, event := range []string{"PostInvocation", "PostToolUse", "PreToolUse"} {
-		if res := agHook(t, s, event, conv, "/opt/shop", nil); strings.TrimSpace(res.Stdout) != "{}" {
-			t.Fatalf("%s prints {}: %q", event, res.Stdout)
+	for event, want := range map[string]string{"PostInvocation": "{}", "PostToolUse": "{}", "PreToolUse": `{"decision":"allow"}`} {
+		if res := agHook(t, s, event, conv, "/opt/shop", nil); strings.TrimSpace(res.Stdout) != want {
+			t.Fatalf("%s prints %s: %q", event, want, res.Stdout)
 		}
 	}
 }

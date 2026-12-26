@@ -323,6 +323,7 @@ describe("project tabs", () => {
       "tab-activity",
       "tab-document",
       "tab-sessions",
+      "tab-rules",
     ]);
     expect(screen.getByTestId("tab-roadmap").getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("tab-decisions").getAttribute("aria-selected")).toBe("false");

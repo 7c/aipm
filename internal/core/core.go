@@ -263,6 +263,12 @@ func normalizeHost(h string) string {
 
 func shortHost(h string) string { return normalizeHost(h) }
 
+// isBad reports whether err says that what was sent makes no sense.
+func isBad(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusBadRequest
+}
+
 // isNotFound reports whether err is the not-found failure of a lookup.
 func isNotFound(err error) bool {
 	var e *Error

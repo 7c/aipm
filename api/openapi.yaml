@@ -37,6 +37,8 @@ tags:
   - name: queue
   - name: sendoff
   - name: todos
+  - name: rules
+    description: The human's own rules for every agent, with versions.
   - name: human
     description: Human-only actions.
 paths:
@@ -401,7 +403,8 @@ paths:
         One row per project that is not archived, problems first: what happens to its agent as
         of now, since when, and what one more instruction lined up there would do. Also up to
         six of the human's own earlier instructions (notes and Up next entries), most used
-        first. A snapshot, not a promise.
+        first; those are for the human only, an agent gets an empty list. A snapshot, not a
+        promise.
       responses:
         "200":
           description: OK
@@ -481,6 +484,230 @@ paths:
               schema: { $ref: "#/components/schemas/Settings" }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/rules:
+    get:
+      tags: [rules]
+      operationId: getRules
+      summary: The house rules as they are now
+      description: |
+        Rules the human writes once for every agent. Every save makes a new version; version 0
+        means that there were never any. Agents are told the rules that apply to them at the start
+        of a session, and the difference when the rules change.
+      parameters:
+        - { name: agent, in: query, required: false, schema: { $ref: "#/components/schemas/AgentKind" }, description: "Only what applies to this agent in every folder: the rules for all projects and those for this agent. A machine-wide file holds these" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseRules" }
+        "400": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [rules, human]
+      operationId: saveRules
+      summary: Save the house rules as a new version (human only)
+      description: |
+        Takes the whole list, in its order. A rule with a `code` is one that exists; one without
+        gets the next free code. A list that changes nothing makes no version. With `dry_run`
+        nothing is saved: the answer says what would change, whom it reaches, and what looks like
+        a credential, a person or an address in it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HouseRulesSave" }
+      responses:
+        "200":
+          description: Saved, or what saving would do
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseRulesSaved" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/rules/versions:
+    get:
+      tags: [rules]
+      operationId: listRuleVersions
+      summary: Every version of the house rules with what it changed, newest first
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RulesVersion" }
+
+  /api/v1/rules/versions/{version}/restore:
+    parameters:
+      - { name: version, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [rules, human]
+      operationId: restoreRules
+      summary: Make the rules of an earlier version the rules again, as a new version (human only)
+      responses:
+        "200":
+          description: The rules as they are now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseRulesSaved" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/rules/projects:
+    get:
+      tags: [rules]
+      operationId: listRulesByProject
+      summary: Where every project stands with the house rules, those that are behind first
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RulesStanding" }
+
+  /api/v1/rules/tell:
+    post:
+      tags: [rules, human]
+      operationId: tellRules
+      summary: Ask the agents of projects whose repository is behind to bring it up to date (human only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projects:
+                  type: array
+                  description: Ids or handles; without it every project that is behind
+                  items: { type: string }
+      responses:
+        "200":
+          description: Who was told
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [told]
+                properties:
+                  told:
+                    type: array
+                    description: Handles of the projects whose agents were told now. One that was told and has not acted yet is not told again
+                    items: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/rules/suggestions:
+    get:
+      tags: [rules, human]
+      operationId: listRuleSuggestions
+      summary: What the human told several projects and could be a house rule (human only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RuleSuggestion" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/rules/suggestions/{suggestion}/dismiss:
+    parameters:
+      - { name: suggestion, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [rules, human]
+      operationId: dismissRuleSuggestion
+      summary: Do not suggest this again (human only)
+      responses:
+        "204": { description: Gone }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/rules:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    get:
+      tags: [rules, projects]
+      operationId: getProjectRules
+      summary: The house rules of one project, and where its agents get them
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRules" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [rules, projects, human]
+      operationId: patchProjectRules
+      summary: Keep the rules in the project's repository or not, leave a rule out, or take it back in (human only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectRulesPatch" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRules" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/rules/files:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    put:
+      tags: [rules, projects]
+      operationId: reportRulesFiles
+      summary: Say which house rules the files of the project's repository have now
+      description: Sent by `aipm rules sync` after it wrote them, so that the board knows at once.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items: { $ref: "#/components/schemas/RulesFile" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRules" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/servers:
+    get:
+      tags: [sessions]
+      operationId: listServers
+      summary: Servers that agents reached lately with ssh, scp, sftp or rsync, and who did
+      parameters:
+        - { name: name, in: query, required: false, schema: { type: string }, description: "One server; the answer then also says what names it. Without it, every server used in the last 7 days" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServerGround" }
+        "400": { $ref: "#/components/responses/Error" }
 
   /api/v1/resolve:
     get:
@@ -1602,7 +1829,7 @@ components:
         name: { type: string }
         theme: { type: string, nullable: true }
         attention: { $ref: "#/components/schemas/Attention" }
-        now: { type: string, nullable: true, description: What is in progress now, by title }
+        now: { type: string, nullable: true, description: "What is in progress now, by title" }
         events: { type: integer, description: How many things the agents reported }
         modules_done:
           type: array
@@ -1669,14 +1896,14 @@ components:
         decision: { $ref: "#/components/schemas/Decision" }
         session: { $ref: "#/components/schemas/Session" }
         item_path: { type: string, nullable: true }
-        item_ref: { type: string, nullable: true, description: The item's own short ref, for a stop about a module or phase }
-        plan_code: { type: string, nullable: true, description: The plan of the item, for a stop about a module or phase }
+        item_ref: { type: string, nullable: true, description: "The item's own short ref, for a stop about a module or phase" }
+        plan_code: { type: string, nullable: true, description: "The plan of the item, for a stop about a module or phase" }
         plan_title: { type: string, nullable: true, description: The title of that plan }
         todos:
           type: array
           description: "`waiting`: the open todos for the human that the item waits on; `todo_answered`: the todo, with its exchange; `todo`: the todo, or the todos of several projects that ask for the same"
           items: { $ref: "#/components/schemas/Todo" }
-        agent: { type: string, nullable: true, description: Which agent this is about (claude, codex) }
+        agent: { type: string, nullable: true, description: "Which agent this is about (claude, codex)" }
 
     SendoffOutlook:
       type: string
@@ -1753,7 +1980,7 @@ components:
           items: { $ref: "#/components/schemas/SendoffProject" }
         said_before:
           type: array
-          description: Up to six of the human's own earlier instructions, most used first
+          description: Up to six of the human's own earlier instructions, most used first; empty for an agent
           items: { $ref: "#/components/schemas/SaidBefore" }
 
     SendoffCreate:
@@ -1811,7 +2038,7 @@ components:
         body: { type: string }
         item_path: { type: string, nullable: true }
         item_title: { type: string, nullable: true }
-        position: { type: integer, description: Place in the order, starting at 1 }
+        position: { type: integer, description: "Place in the order, starting at 1" }
         created_at: { type: string, format: date-time }
 
     QueueAdd:
@@ -1820,7 +2047,7 @@ components:
       properties:
         body: { type: string }
         item: { type: string, description: Item path the instruction is about }
-        plan: { type: string, description: The plan the item is in, by code or id; without it the current plan }
+        plan: { type: string, description: "The plan the item is in, by code or id; without it the current plan" }
 
     QueuePatch:
       type: object
@@ -1831,7 +2058,7 @@ components:
       type: object
       properties:
         body: { type: string }
-        position: { type: integer, minimum: 1, description: New place in the order, starting at 1 }
+        position: { type: integer, minimum: 1, description: "New place in the order, starting at 1" }
 
     TodoState:
       type: string
@@ -1861,7 +2088,7 @@ components:
         owner: { type: string, description: "Who it is for: `human`, `ai`, `system`, or any other short name" }
         state: { $ref: "#/components/schemas/TodoState" }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
-        due_at: { type: string, format: date-time, nullable: true, description: When it is due; for a recurring todo, when it is due next }
+        due_at: { type: string, format: date-time, nullable: true, description: "When it is due; for a recurring todo, when it is due next" }
         later_until: { type: string, format: date-time, nullable: true, description: "The human put it off until then: it stays open, but the rounds leave it out" }
         done_at: { type: string, format: date-time, nullable: true, description: When it was (last) ticked off }
         done_by: { type: string, nullable: true, description: "`human` or the agent session that ticked it off" }
@@ -1911,7 +2138,7 @@ components:
           type: object
           description: Replaces all metadata
           additionalProperties: { type: string }
-        done: { type: boolean, description: True ticks it off, false reopens it }
+        done: { type: boolean, description: "True ticks it off, false reopens it" }
         not_needed: { type: boolean, description: "True closes it as not needed any more: finished for good, a recurring todo too. Reopen it with `done` false" }
         later_days:
           type: integer
@@ -2018,6 +2245,7 @@ components:
           description: |
             What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
             todo list is matched by code and compared with what it said before (`PUT …/todos`).
+            3: it has the house rules (`/api/v1/rules`) and knows who uses which server.
         time: { type: string, format: date-time }
         ui_build:
           type: string
@@ -2075,12 +2303,13 @@ components:
         now: { type: string, nullable: true, description: Plain-language line naming the item in progress }
         open_decisions: { type: integer }
         up_next: { type: integer, description: Instructions the human lined up that were not handed over yet }
-        todos_open: { type: integer, description: Todos that are to be done now, for anyone }
-        todos_human: { type: integer, description: Of those, the ones that are for the human }
+        todos_open: { type: integer, description: "Todos that are to be done now, for anyone" }
+        todos_human: { type: integer, description: "Of those, the ones that are for the human" }
         waiting_since: { type: string, format: date-time, nullable: true, description: When the oldest open decision was asked }
         active_plan: { $ref: "#/components/schemas/PlanSummary" }
         plan_count: { type: integer }
         standing_answer: { $ref: "#/components/schemas/StandingAnswer" }
+        servers: { $ref: "#/components/schemas/ServerWatch" }
         sessions:
           type: array
           items: { $ref: "#/components/schemas/Session" }
@@ -2119,7 +2348,7 @@ components:
             (for example `["go", "react"]`). Not every file type present: a shell script in a Go
             project does not make it a shell project. Replaces the stored tags when given.
           items: { type: string }
-        create: { type: boolean, default: true, description: When false, only look up }
+        create: { type: boolean, default: true, description: "When false, only look up" }
 
     ProjectEnsureResult:
       type: object
@@ -2151,6 +2380,305 @@ components:
           type: string
           description: A theme name, or an empty string to follow the global theme
         standing_answer: { $ref: "#/components/schemas/StandingAnswerPatch" }
+        servers: { $ref: "#/components/schemas/ServerWatchPatch" }
+
+    RuleScope:
+      type: object
+      required: [to]
+      description: Who a house rule is for
+      properties:
+        to:
+          type: string
+          enum: [everyone, stacks, agents, projects]
+          description: "`everyone`: every agent in every project. `stacks`: projects tagged with one of `values`. `agents`: only these agents, in every project. `projects`: only these projects"
+        values:
+          type: array
+          description: Stack tags, agents, or project handles; empty for everyone
+          items: { type: string }
+
+    HouseRule:
+      type: object
+      required: [code, title, text, scope, changed_in]
+      properties:
+        code: { type: string, example: R3 }
+        title: { type: string, description: "What the rule is, in one line" }
+        text: { type: string, description: The rule in full; may be empty when the title says it all }
+        scope: { $ref: "#/components/schemas/RuleScope" }
+        changed_in: { type: integer, description: "The version its words are from. A rule that is brought back has the one it had" }
+
+    HouseRules:
+      type: object
+      required: [version, note, rules]
+      properties:
+        version: { type: integer, description: 0 when no rule was ever saved }
+        note: { type: string, description: What the human wrote about this version }
+        saved_at: { type: string, format: date-time, nullable: true }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/HouseRule" }
+
+    HouseRuleInput:
+      type: object
+      required: [title]
+      properties:
+        code: { type: string, description: The code of a rule that exists; leave out for a new one }
+        title: { type: string, description: One line of at most 120 characters }
+        text: { type: string, description: At most 2000 characters }
+        scope: { $ref: "#/components/schemas/RuleScope" }
+
+    HouseRulesSave:
+      type: object
+      required: [base_version, rules]
+      properties:
+        base_version: { type: integer, description: The version this list was made from; 409 when another was saved since }
+        note: { type: string, description: "What changed and why, in one line" }
+        dry_run: { type: boolean, default: false }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/HouseRuleInput" }
+
+    RuleChange:
+      type: object
+      required: [kind, code, title]
+      description: What one version did to one rule
+      properties:
+        kind: { type: string, enum: [added, changed, removed] }
+        code: { type: string, description: Empty for a new rule that was not saved yet }
+        title: { type: string }
+        before: { $ref: "#/components/schemas/HouseRule" }
+        after: { $ref: "#/components/schemas/HouseRule" }
+
+    RulesVersion:
+      type: object
+      required: [version, note, saved_at, changes, rules]
+      properties:
+        version: { type: integer }
+        note: { type: string }
+        saved_at: { type: string, format: date-time }
+        restored_from: { type: integer, nullable: true, description: The version it brought back }
+        changes:
+          type: array
+          description: Against the version before
+          items: { $ref: "#/components/schemas/RuleChange" }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/HouseRule" }
+
+    RulesReach:
+      type: object
+      required: [live, in_repository, sessions]
+      description: Whom a change of the house rules reaches
+      properties:
+        live:
+          type: array
+          description: Projects whose agents are told by AIPM
+          items: { $ref: "#/components/schemas/ProjectName" }
+        in_repository:
+          type: array
+          description: Projects that keep the rules in their repository, where an agent has to write them
+          items: { $ref: "#/components/schemas/ProjectName" }
+        sessions: { type: integer, description: Open sessions that hear of this change at their next step }
+
+    ProjectName:
+      type: object
+      required: [handle, name]
+      properties:
+        handle: { type: string }
+        name: { type: string }
+
+    RuleWarning:
+      type: object
+      required: [rule, title, found]
+      properties:
+        rule: { type: integer, description: "Place of the rule in the list, from 0" }
+        title: { type: string }
+        found: { type: string, description: "What it looks like, never the text itself", example: a password }
+
+    HouseRulesSaved:
+      type: object
+      required: [saved, house_rules, changes, reach, warnings]
+      properties:
+        saved: { type: boolean, description: False for a dry run and when nothing changed }
+        house_rules: { $ref: "#/components/schemas/HouseRules" }
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/RuleChange" }
+        reach: { $ref: "#/components/schemas/RulesReach" }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/RuleWarning" }
+
+    RulesFile:
+      type: object
+      required: [path, version, rules]
+      description: The block of house rules in one file of instructions
+      properties:
+        path: { type: string, description: Relative to the project's directory, example: AGENTS.md }
+        version: { type: integer, description: "0 when the file has no block, or one that was edited by hand" }
+        rules:
+          type: array
+          description: What is in it, each as code and the version its text is from
+          items: { type: string, example: R3@7 }
+        machine_wide: { type: boolean, description: "A file for every project on the machine, such as `~/.codex/AGENTS.md`" }
+        loaded: { type: boolean, description: The agent that started reads this file by itself }
+
+    RulesKept:
+      type: string
+      enum: [board, repository]
+      description: "`board`: AIPM tells the agents and nothing is written into the project. `repository`: a block in AGENTS.md, committed with the project"
+
+    ProjectRule:
+      type: object
+      required: [rule, applies, left_out]
+      properties:
+        rule: { $ref: "#/components/schemas/HouseRule" }
+        applies: { type: boolean, description: False for a rule that is for others and for one that is left out here }
+        left_out: { type: boolean }
+
+    RulesStanding:
+      type: object
+      required: [project, name, kept, state, version, rules, sessions, sessions_current]
+      properties:
+        project: { type: string, description: Handle }
+        name: { type: string }
+        kept: { $ref: "#/components/schemas/RulesKept" }
+        state:
+          type: string
+          enum: [current, behind, missing, leftover, none]
+          description: |
+            `current`: the repository has the rules of this project, or its agents are told them.
+            `behind`: the repository has older ones. `missing`: they are to be in the repository and
+            are not. `leftover`: they are to be on the board only, and the repository still has a
+            block. `none`: no rule applies here.
+        version: { type: integer, description: The version of the block in the repository; the current version when AIPM tells them }
+        rules: { type: integer, description: How many rules apply to the project }
+        sessions: { type: integer, description: Open sessions }
+        sessions_current: { type: integer, description: "Of those, the ones that know the rules as they are now" }
+        told: { type: boolean, description: Its agents were asked to bring the repository up to date and have not yet }
+
+    ProjectRules:
+      type: object
+      required: [version, standing, rules, files, agents]
+      properties:
+        version: { type: integer }
+        standing: { $ref: "#/components/schemas/RulesStanding" }
+        rules:
+          type: array
+          description: Every house rule, and whether it applies here
+          items: { $ref: "#/components/schemas/ProjectRule" }
+        files:
+          type: array
+          description: The files of the repository that have, or had to have, the block, as last seen
+          items: { $ref: "#/components/schemas/RulesFile" }
+        files_seen_at: { type: string, format: date-time, nullable: true }
+        agents:
+          type: array
+          description: The agents that worked in this project so far
+          items: { $ref: "#/components/schemas/AgentKind" }
+
+    ProjectRulesPatch:
+      type: object
+      properties:
+        kept: { $ref: "#/components/schemas/RulesKept" }
+        leave_out: { type: string, description: Code of a rule that is not to apply here }
+        take_in: { type: string, description: Code of a rule that applies here again }
+
+    RuleSuggestion:
+      type: object
+      required: [id, kind, title, text, projects]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [answer, note], description: "Several projects got the same answer to the same question, or the same instruction" }
+        title: { type: string, description: "A title to start from. For an answer it is the question, which an agent wrote" }
+        text: { type: string, description: What the human said }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectName" }
+
+    ServerWatch:
+      type: object
+      required: [enabled, ignored]
+      description: Whether the project's agents are warned when another project works on the same server
+      properties:
+        enabled: { type: boolean }
+        ignored:
+          type: array
+          description: Servers they are not warned about
+          items: { type: string }
+
+    ServerWatchPatch:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        ignore: { type: string, description: A server not to warn about in this project }
+        heed: { type: string, description: A server to warn about again }
+
+    ServerUse:
+      type: object
+      required: [agent, state, first_used, last_used, times]
+      description: One session that reached a server
+      properties:
+        project: { type: string, nullable: true, description: Handle; absent for a session in a folder that is no project }
+        name: { type: string, nullable: true, description: Name of the project }
+        session: { type: string }
+        agent: { $ref: "#/components/schemas/AgentKind" }
+        state: { $ref: "#/components/schemas/SessionState" }
+        host: { type: string, description: The machine the session runs on }
+        first_used: { type: string, format: date-time }
+        last_used: { type: string, format: date-time }
+        times: { type: integer, description: Commands that went there }
+
+    ServerMention:
+      type: object
+      required: [project, name, kind, title, code, status]
+      description: Open work that names the server
+      properties:
+        project: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [todo, item, decision] }
+        code: { type: string, description: "Code of the todo or question, or the path of the module or phase" }
+        title: { type: string }
+        status: { type: string }
+
+    ServerGround:
+      type: object
+      required: [server, uses, lives_here, mentions]
+      properties:
+        server: { type: string, description: Its name as ssh reaches it }
+        called: { type: string, nullable: true, description: "What agents call it, when that is another name" }
+        uses:
+          type: array
+          description: Sessions that reached it in the last 7 days, latest first
+          items: { $ref: "#/components/schemas/ServerUse" }
+        lives_here:
+          type: array
+          description: Projects whose directory is on this server; only when one server was asked for
+          items: { $ref: "#/components/schemas/ProjectName" }
+        mentions:
+          type: array
+          description: Open work of any project that names it; only when one server was asked for
+          items: { $ref: "#/components/schemas/ServerMention" }
+
+    SharedServer:
+      type: object
+      required: [server, with]
+      description: A server that this project and others used in the last 24 hours
+      properties:
+        server: { type: string }
+        called: { type: string, nullable: true }
+        with:
+          type: array
+          description: The other projects, latest first
+          items: { $ref: "#/components/schemas/SharedWith" }
+
+    SharedWith:
+      type: object
+      required: [project, name, last_used, working]
+      properties:
+        project: { type: string }
+        name: { type: string }
+        last_used: { type: string, format: date-time }
+        working: { type: boolean, description: A session of it that was there is working now }
 
     StandingAnswer:
       type: object
@@ -2178,6 +2706,9 @@ components:
       required: [project, plans, decisions, sessions, messages]
       properties:
         project: { $ref: "#/components/schemas/Project" }
+        shared_servers:
+          type: array
+          items: { $ref: "#/components/schemas/SharedServer" }
         queue: { $ref: "#/components/schemas/Queue" }
         todos:
           type: array
@@ -2297,19 +2828,19 @@ components:
       properties:
         id: { type: string }
         plan_id: { type: string }
-        ref: { type: string, description: The agent's own short ref, for example `M20`, example: M20 }
-        path: { type: string, description: Refs from the plan root, for example `M20/P8`, example: M20/P8 }
+        ref: { type: string, description: "The agent's own short ref, for example `M20`", example: M20 }
+        path: { type: string, description: "Refs from the plan root, for example `M20/P8`", example: M20/P8 }
         title: { type: string }
         summary: { type: string }
         status: { $ref: "#/components/schemas/ItemStatus" }
         note: { type: string, nullable: true, description: Latest progress note }
-        depth: { type: integer, description: 1 for modules, 2 for phases }
+        depth: { type: integer, description: "1 for modules, 2 for phases" }
         position: { type: integer }
         started_at: { type: string, format: date-time, nullable: true }
         finished_at: { type: string, format: date-time, nullable: true }
         status_since: { type: string, format: date-time }
-        active_seconds: { type: integer, format: int64, description: Time spent in progress, excluding the current stretch }
-        waiting_seconds: { type: integer, format: int64, description: Time spent waiting on a decision or blocked, excluding the current stretch }
+        active_seconds: { type: integer, format: int64, description: "Time spent in progress, excluding the current stretch" }
+        waiting_seconds: { type: integer, format: int64, description: "Time spent waiting on a decision or blocked, excluding the current stretch" }
         open_decisions:
           type: array
           description: Codes of open decisions blocking this item
@@ -2337,7 +2868,7 @@ components:
       type: object
       required: [ref, title]
       properties:
-        ref: { type: string, description: Short ref unique among siblings, for example `M3` }
+        ref: { type: string, description: "Short ref unique among siblings, for example `M3`" }
         title: { type: string, description: Human title; must not just repeat the ref }
         summary: { type: string, description: One plain line on what this delivers }
         status: { $ref: "#/components/schemas/ItemStatus" }
@@ -2367,7 +2898,7 @@ components:
       required: [item]
       properties:
         plan: { type: string, description: Plan code or id; defaults to the project's active plan }
-        item: { type: string, description: Item path such as `M20/P8`, or a ref that is unique in the plan }
+        item: { type: string, description: "Item path such as `M20/P8`, or a ref that is unique in the plan" }
         status: { $ref: "#/components/schemas/ItemStatus" }
         note: { type: string }
 
@@ -2551,7 +3082,7 @@ components:
       properties:
         body: { type: string }
         item: { type: string, description: Item path the note is about }
-        plan: { type: string, description: The plan the item is in, by code or id; without it the current plan }
+        plan: { type: string, description: "The plan the item is in, by code or id; without it the current plan" }
         target_session: { type: string }
 
     SessionState:
@@ -2579,8 +3110,8 @@ components:
         activity: { type: string, nullable: true, description: What the agent last said it is doing }
         attention_reason: { type: string, nullable: true }
         model: { type: string, nullable: true }
-        attended: { type: boolean, nullable: true, description: False for a headless session, true for an interactive one, absent when unknown }
-        listening: { type: boolean, description: An idle waiter is connected, so a message wakes this session immediately }
+        attended: { type: boolean, nullable: true, description: "False for a headless session, true for an interactive one, absent when unknown" }
+        listening: { type: boolean, description: "An idle waiter is connected, so a message wakes this session immediately" }
         resumable: { type: boolean, description: The session has ended and can be resumed headlessly on this host }
 
     WakeResult:
@@ -2700,13 +3231,28 @@ components:
         user: { type: string }
         host: { type: string }
         cwd: { type: string }
-        root: { type: string, description: Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd) }
+        root: { type: string, description: "Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd)" }
         project: { type: string, description: The project id named by the nearest AIPM.conf; the session joins that project wherever it runs }
         attended: { type: boolean, description: False when the session runs headless with nobody at the keyboard }
+        rules_files:
+          type: array
+          description: At the start of a session, the files of instructions that have, or could have, a block of house rules
+          items: { $ref: "#/components/schemas/RulesFile" }
+        servers:
+          type: array
+          description: Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent
+          items: { $ref: "#/components/schemas/ServerReached" }
         mode:
           type: string
           enum: [sync, wait]
           default: sync
+
+    ServerReached:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: The server as ssh reaches it on that machine }
+        called: { type: string, description: "What the command called it, when that is an alias" }
 
     HookRequest:
       type: object
@@ -2732,4 +3278,4 @@ components:
         exit_code: { type: integer }
         stdout: { type: string }
         stderr: { type: string }
-        retry: { type: boolean, description: In wait mode, nothing arrived yet; call again }
+        retry: { type: boolean, description: "In wait mode, nothing arrived yet; call again" }

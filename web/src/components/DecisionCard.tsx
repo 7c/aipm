@@ -13,6 +13,7 @@ import { themeScope } from "../lib/themes";
 import { fmtDateTime, Since } from "../lib/time";
 import { AgentFace, type Mood } from "./Bot";
 import { DeliveryTrail } from "./DeliveryTrail";
+import { MakeRule } from "./MakeRule";
 import { DismissMenu } from "./DismissMenu";
 import { Fold, toast } from "./kit";
 import { Markdown } from "./Markdown";
@@ -134,6 +135,12 @@ function AnswerAfterAll({ decision, label }: { decision: Decision; label: string
       {label}
     </Button>
   );
+}
+
+/** What was answered, as plain text. */
+function answerWords(decision: Decision): string {
+  const choice = decision.options.find((o) => o.key === decision.answer_option)?.label ?? decision.answer_option;
+  return [choice, decision.answer_text].filter(Boolean).join(": ");
 }
 
 function AnswerSummary({ decision }: { decision: Decision }) {
@@ -319,6 +326,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                   attempts={message?.attempts}
                 />
               )}
+              {decision.status === "answered" && (decision.answered_by ?? "human") === "human" && <MakeRule title={decision.question} text={answerWords(decision)} />}
               {dismissed && <AnswerAfterAll decision={decision} label="Answer here after all" />}
               {inChat && <AnswerAfterAll decision={decision} label="Not what you said? Answer here" />}
             </div>

@@ -27,6 +27,8 @@ type fixture struct {
 	svc *core.Service
 	url string
 	dir string // a project directory with a .git marker
+	// home is where the agents of the tests keep their files, never those of this machine.
+	home string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -55,7 +57,7 @@ func newFixtureWith(t *testing.T, now func() time.Time) *fixture {
 	if err := os.MkdirAll(filepath.Join(dir, "api", "v2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{t: t, svc: svc, url: srv.URL, dir: dir}
+	return &fixture{t: t, svc: svc, url: srv.URL, dir: dir, home: t.TempDir()}
 }
 
 // run executes the CLI in the fixture's project directory (or cwd when given).
@@ -66,7 +68,7 @@ func (f *fixture) run(stdin string, args ...string) (int, string, string) {
 func (f *fixture) runIn(cwd, stdin string, args ...string) (int, string, string) {
 	f.t.Helper()
 	var out, errb bytes.Buffer
-	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester"}
+	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home}
 	code := Run(Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Cwd: cwd,
 		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	return code, out.String(), errb.String()

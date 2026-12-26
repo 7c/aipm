@@ -16,6 +16,7 @@ You run several projects with AI agents (Claude Code, Codex, Antigravity). Each 
 | Decision | A question from an agent, usually with options and a recommendation. It marks the item it is about as waiting on you. One that is “not blocking” needs your answer too, but the agent goes on with other work. |
 | Message | Your answer or a note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
 | Session | One agent session with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and wakes on a message. |
+| House rule | What you want every agent to do, in your words. AIPM tells it to each session it holds for. |
 | Todo | Something to be done later, for you, for the agents, for the system or for anyone else. It can recur. |
 
 ## When a project moves
@@ -92,6 +93,20 @@ An agent may stop a module or phase on you without a question: look at the site,
 You answer it where you see it, instead of in the chat: under the item on the roadmap, under "Needs you" on Home, and in the rounds. Tick off the todo it waits on, or **Reply** about the item. The agent is told either way, and moves the item on itself.
 
 An item you replied to, with nothing of yours left to tick off, leaves "Needs you" until the agent writes to it again.
+
+## House rules
+
+What you want every agent to do, said once, under **Rules**: for every project, for projects built with something, for some agents or for some projects. Each session is told those that hold for it when it starts; an open one hears what changed at its next step. Every save is a version, with a history and a way back.
+
+They stay on the board. On the **Rules** tab of a project you can keep them in its repository too, where an agent writes them into `AGENTS.md`, and you can leave a rule out for that project. Where a rule and the project's own instructions disagree, the project's win and the agent asks you.
+
+Only you change the rules. **Make this a house rule** under a note or an answer starts one from what you said.
+
+## Servers that other projects use too
+
+When an agent's command goes to a server on which another project was in the last half hour, the agent gets one line with the result of that command. It says who, and that `aipm ground` shows what is open there. No command is held back. A project's page names the servers it shares; on its **Sessions** tab you switch the lines off for one server or for all.
+
+Only the names of the servers leave the agent's machine, never the command, and they are forgotten after 7 days.
 
 ## Finished plans
 
@@ -178,6 +193,7 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Read projects, plans, decisions, todos | Agents and you |
 | Report progress, ask a decision, record what you answered in the chat, add a todo | Agents (and you, for todos) |
 | Rename a project | You (the pencil beside its name) and agents; the activity and the catch-up say who did it. Only people read the name: everything finds the project by its id or handle |
+| Write, change and bring back house rules, say where a project keeps them | Only you; agents read them |
 | Answer or dismiss a question, send a note, line up instructions (also in a send-off), snooze, wake, archive or delete a project, change themes, set a standing answer | Only you |
 | Tick off a todo that is for you | You and agents; what you ticked off, only you open again |
 | Reply about a todo, close one as not needed | You and agents; your words go to the agents, theirs are shown to you |

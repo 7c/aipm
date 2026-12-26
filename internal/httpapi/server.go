@@ -76,6 +76,8 @@ var humanOnly = map[string]bool{
 	"SendOff": true, "GetSaidBefore": true,
 	"ListPairings": true, "ApprovePairing": true, "RefusePairing": true, "CreateLoginLink": true,
 	"ListBrowsers": true, "SignOutBrowser": true,
+	"SaveRules": true, "RestoreRules": true, "TellRules": true, "PatchProjectRules": true,
+	"ListRuleSuggestions": true, "DismissRuleSuggestion": true,
 }
 
 type ctxKey int
@@ -178,7 +180,7 @@ func isLoopbackName(host string) bool {
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		refuse := func(code, message string) {
-			nobody := r.WithContext(context.WithValue(r.Context(), callerKey, caller{role: gen.None}))
+			nobody := r.WithContext(context.WithValue(r.Context(), callerKey, caller{role: gen.MeRoleNone}))
 			s.audited(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				writeError(w, 403, code, message)
 			})).ServeHTTP(w, nobody)
@@ -214,22 +216,22 @@ func (s *Server) identify(r *http.Request) caller {
 	ctx := r.Context()
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
 		if s.opts.AdminToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.opts.AdminToken)) == 1 {
-			return caller{role: gen.Human}
+			return caller{role: gen.MeRoleHuman}
 		}
 		if name, ok := s.svc.AgentTokenName(ctx, token); ok {
-			return caller{role: gen.Agent, name: name}
+			return caller{role: gen.MeRoleAgent, name: name}
 		}
 	}
 	if s.signedIn(r) != "" {
-		return caller{role: gen.Human}
+		return caller{role: gen.MeRoleHuman}
 	}
 	if s.opts.Auth {
-		return caller{role: gen.None}
+		return caller{role: gen.MeRoleNone}
 	}
 	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
-		return caller{role: gen.Human}
+		return caller{role: gen.MeRoleHuman}
 	}
-	return caller{role: gen.Agent}
+	return caller{role: gen.MeRoleAgent}
 }
 
 // signedIn returns the cookie value the browser is signed in with, or "". Another site under
@@ -259,7 +261,7 @@ func callerOf(ctx context.Context) caller {
 	if c, ok := ctx.Value(callerKey).(caller); ok {
 		return c
 	}
-	return caller{role: gen.None}
+	return caller{role: gen.MeRoleNone}
 }
 
 func requestOf(ctx context.Context) *http.Request {
@@ -280,7 +282,7 @@ var openInRemoteMode = map[string]bool{
 func (s *Server) credentialGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp")
-		if s.opts.Auth && api && !openInRemoteMode[r.Method+" "+r.URL.Path] && callerOf(r.Context()).role == gen.None {
+		if s.opts.Auth && api && !openInRemoteMode[r.Method+" "+r.URL.Path] && callerOf(r.Context()).role == gen.MeRoleNone {
 			refuseNoCredentials(w)
 			return
 		}
@@ -294,7 +296,7 @@ func refuseNoCredentials(w http.ResponseWriter) {
 		"this AIPM server asks for credentials: sign in in the web UI, or link this machine with aipm connect (scripts: AIPM_TOKEN)")
 }
 
-func (s *Server) isHuman(r *http.Request) bool { return callerOf(r.Context()).role == gen.Human }
+func (s *Server) isHuman(r *http.Request) bool { return callerOf(r.Context()).role == gen.MeRoleHuman }
 
 func (s *Server) humanGate(f gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
@@ -327,7 +329,7 @@ func (s *Server) sessionGate(next http.Handler) http.Handler {
 // session the caller names. Authority comes from the first part only.
 func coreCaller(ctx context.Context) core.Caller {
 	c := callerOf(ctx)
-	out := core.Caller{Human: c.role == gen.Human}
+	out := core.Caller{Human: c.role == gen.MeRoleHuman}
 	if r := requestOf(ctx); r != nil {
 		out.Session = r.Header.Get(sessionHeader)
 	}
@@ -442,7 +444,7 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			return
 		}
 		start, room := time.Now(), maxAuditBody
-		if s.opts.Auth && callerOf(r.Context()).role == gen.None {
+		if s.opts.Auth && callerOf(r.Context()).role == gen.MeRoleNone {
 			room = maxNobodyAudit
 			if r.Body != nil {
 				r.Body = http.MaxBytesReader(w, r.Body, maxNobodyBody)
@@ -554,7 +556,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	allowed := func() bool { return !s.opts.Auth || s.identify(r).role != gen.None }
+	allowed := func() bool { return !s.opts.Auth || s.identify(r).role != gen.MeRoleNone }
 	lost := func() {
 		if end, ok := ctx.Value(streamEndKey).(*streamEnd); ok {
 			end.reason = "the credentials it was opened with are no longer valid"
@@ -643,7 +645,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			// that something changed: agents can read this stream too, and what a stranger calls
 			// itself is nothing for the event log.
 			pairings = s.svc.PairingsChanged()
-			if s.identify(r).role == gen.Human {
+			if s.identify(r).role == gen.MeRoleHuman {
 				fmt.Fprint(w, "event: pairings\ndata: {}\n\n")
 				flusher.Flush()
 			}

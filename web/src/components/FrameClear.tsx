@@ -204,7 +204,7 @@ export function Bar(p: FrameProps) {
         )}
         <nav
           aria-label="Main"
-          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-4 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
+          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-5 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
         >
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"} className={navClass} data-testid={n.testId}>

@@ -239,7 +239,7 @@ func TestInstallCodexMergesIntoExistingFiles(t *testing.T) {
 	if !strings.HasPrefix(string(config), "model = \"gpt-5\"\n") || !strings.Contains(string(config), `command = "/opt/aipm/bin/aipm"`) {
 		t.Fatalf("config.toml should keep its content and gain the MCP server:\n%s", config)
 	}
-	if !strings.Contains(string(hooks), "say done") || strings.Count(string(hooks), "'/opt/aipm/bin/aipm' hook codex") != 5 {
+	if !strings.Contains(string(hooks), "say done") || strings.Count(string(hooks), "'/opt/aipm/bin/aipm' hook codex") != 6 {
 		t.Fatalf("hooks.json should keep its hooks and gain ours:\n%s", hooks)
 	}
 	if err != nil || !strings.Contains(string(skill), "name: aipm") {
@@ -250,7 +250,7 @@ func TestInstallCodexMergesIntoExistingFiles(t *testing.T) {
 		t.Fatalf("second install: %s", errOut)
 	}
 	hooks, _ = os.ReadFile(filepath.Join(codex, "hooks.json"))
-	if strings.Count(string(hooks), "hook codex") != 5 {
+	if strings.Count(string(hooks), "hook codex") != 6 {
 		t.Fatalf("installing twice must not duplicate hooks:\n%s", hooks)
 	}
 

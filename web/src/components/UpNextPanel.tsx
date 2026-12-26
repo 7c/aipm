@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { errorMessage, type Queue, type QueueEntry } from "../api/client";
 import { useQueueActions } from "../api/queries";
 import { cx } from "../lib/cx";
 import { useLook } from "../lib/look";
 import { toast } from "./kit";
+import { SaidBeforeMenu, withSaidBefore } from "./SaidBeforeMenu";
 import { Button, ErrorNote, Panel, SectionTitle, Titled } from "./ui";
 
 const FIELD = "w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]";
@@ -169,6 +170,7 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
   const actions = useQueueActions(handle);
   const look = useLook();
   const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const body = text.trim();
   const failure = [actions.add, actions.pause, actions.change, actions.remove].find((m) => m.isError)?.error;
@@ -282,6 +284,7 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
         )}
         <div className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-end clear:px-0 clear:pb-0">
           <Textarea
+            ref={field}
             value={text}
             onValueChange={(next) => setText(next)}
             submitShortcut="mod+enter"
@@ -296,6 +299,9 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
           <Button kind="primary" data-testid="up-next-add" className="max-sm:w-full" disabled={!body || actions.add.isPending} onClick={add}>
             {actions.add.isPending ? "Adding…" : "Line it up"}
           </Button>
+        </div>
+        <div className="px-3.5 pb-2 empty:hidden clear:px-0 clear:pt-1 clear:pb-0">
+          <SaidBeforeMenu handle={handle} field={field} onPick={(words) => setText((written) => withSaidBefore(written, words))} />
         </div>
         {failure ? (
           <div className="px-3.5 pb-3 clear:px-0 clear:pt-3 clear:pb-0">

@@ -13,6 +13,7 @@ import { cx } from "../lib/cx";
 import { useLook } from "../lib/look";
 import { pickPlan } from "../lib/items";
 import { archivedWords, finishedWords, PLAN_GROUPS, planGroup, planHint, plansInOrder } from "../lib/plans";
+import { sharedWords } from "../lib/servers";
 import { ATTENTION } from "../lib/status";
 import { THEMES as COLOUR_THEMES } from "../lib/themes";
 import { Ago, Since, useNow } from "../lib/time";
@@ -149,7 +150,7 @@ export function AllPlansArchived({ detail }: { detail: ProjectDetail }) {
   );
 }
 
-const TAB_IDS = ["roadmap", "board", "decisions", "todos", "activity", "document", "sessions"] as const;
+const TAB_IDS = ["roadmap", "board", "decisions", "todos", "activity", "document", "sessions", "rules"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
 const TAB_LABEL: Record<TabId, string> = {
@@ -160,6 +161,7 @@ const TAB_LABEL: Record<TabId, string> = {
   document: "Plan document",
   sessions: "Sessions",
   todos: "Todos",
+  rules: "Rules",
 };
 
 /** Which tab a path under /p/:handle belongs to. */
@@ -458,6 +460,7 @@ export function ProjectLayout() {
     document: `${base}/document${planQuery}`,
     sessions: `${base}/sessions`,
     todos: `${base}/todos`,
+    rules: `${base}/rules`,
   };
   const tabCount: Partial<Record<TabId, React.ReactNode>> = {
     decisions: <Count n={openDecisions} warn />,
@@ -546,6 +549,16 @@ export function ProjectLayout() {
             ))}
             {liveSessions.length === 0 && <span className="text-xs text-muted">No agent session open</span>}
           </span>
+          {(detail.shared_servers?.length ?? 0) > 0 && (
+            <Link
+              to={`${base}/sessions#servers`}
+              data-testid="shared-chip"
+              title="Agents of these projects reached the same server in the last 24 hours"
+              className={cx("text-xs text-muted hover:text-fg hover:underline", TAP)}
+            >
+              {sharedWords(detail.shared_servers!)}
+            </Link>
+          )}
           {project.last_activity_at && (
             <span className="text-xs text-muted sm:ml-auto">
               updated <Ago iso={project.last_activity_at} />

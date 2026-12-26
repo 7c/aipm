@@ -111,6 +111,8 @@ For agents (run inside the project directory)
   aipm say "text"                                                one line on what you are doing now
   aipm todo sync                                                 mirror the project's TODO.md, the main copy of its todo list, on the board
   aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
+  aipm rules [sync]                                              the house rules that hold here; sync writes them into the repository, where the human wants that
+  aipm ground [server]                                           who else works on a server, before you change something there
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
@@ -119,6 +121,7 @@ Integration
   aipm mcp                                                       MCP server on stdio
   aipm install <claude|codex|antigravity> [--print]              install hooks, MCP entry and skill for an agent
   aipm uninstall <claude|codex|antigravity>                      remove them again
+  aipm rules install|uninstall [claude|codex|antigravity]        house rules in the agent's own file of instructions, for work outside of projects
   aipm version [--json]                                          what is installed here and what runs, and whether it fits together
   aipm --version                                                 this command's version only, for scripts
 
@@ -171,6 +174,7 @@ func Run(e Env) int {
 		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
+		"ground": a.cmdGround, "rules": a.cmdRules,
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -1020,18 +1024,25 @@ func (a *app) cmdOpen(args []string) error {
 // cmdHook is the pipe agent hooks call. It forwards the native payload to the server and
 // does what the server says. It must never disturb the agent: every failure exits 0 silently.
 // Antigravity reads what a hook prints as JSON, strictly: there it prints {} instead of nothing.
-func (a *app) cmdHook(args []string) int {
+func (a *app) cmdHook(args []string) (code int) {
 	flags, pos := parse(args)
 	if len(pos) != 1 {
 		return 0
 	}
 	ag := pos[0] == "antigravity"
+	nothing := "{}" // what Antigravity reads when there is nothing to say
 	quiet := func() int {
 		if ag {
-			fmt.Fprint(a.Stdout, "{}")
+			fmt.Fprint(a.Stdout, nothing)
 		}
 		return 0
 	}
+	defer func() {
+		// Go ends a program that fails with 2, which tells an agent that its command is refused.
+		if recover() != nil {
+			code = quiet()
+		}
+	}()
 	if a.isTerminal(a.Stdin) {
 		// No agent does this: somebody typed it, and would wait for an event that never comes.
 		fmt.Fprintf(a.Stderr, "%s\n", a.errLook().prose(fmt.Sprintf("aipm hook is for the agent itself, which sends it an event on stdin. "+
@@ -1046,6 +1057,18 @@ func (a *app) cmdHook(args []string) int {
 	if json.Unmarshal(raw, &native) != nil {
 		return quiet()
 	}
+	userName, host := a.who()
+	patience := 4 * time.Second
+	var servers *[]gen.ServerReached
+	if native["hook_event_name"] == "PreToolUse" || native["hookEventName"] == "PreToolUse" {
+		nothing = core.AllowAntigravity
+		// Before a shell command. AIPM hears of the few that go to a server, and only its name.
+		found := serversIn(shellCommand(native), a.userHome(), host)
+		if len(found) == 0 {
+			return quiet()
+		}
+		servers, patience = &found, 2*time.Second // the command waits
+	}
 	cwd, _ := native["cwd"].(string)
 	if cwd == "" && ag {
 		// Antigravity runs its hooks in the plugin's folder: only the workspace says where the agent is.
@@ -1059,14 +1082,18 @@ func (a *app) cmdHook(args []string) int {
 	if cwd == "" {
 		cwd = a.Cwd
 	}
-	userName, host := a.who()
 	root := FindRoot(cwd)
 	slim, _ := core.SlimHook(native) // prompts, replies and command output stay on this machine
-	req := gen.HookRequest{Native: slim, Ctx: gen.HookContext{Cwd: cwd, Root: &root, User: &userName, Host: &host}}
+	req := gen.HookRequest{Native: slim, Ctx: gen.HookContext{Cwd: cwd, Root: &root, User: &userName, Host: &host, Servers: servers}}
 	// The nearest AIPM.conf says which project this is, wherever the directory is now. A file
 	// that cannot be read must not stand in the agent's way: the location decides then.
 	if conf, err := FindConf(cwd); err == nil && conf != nil {
 		req.Ctx.Root, req.Ctx.Project = &conf.Dir, &conf.Project
+	}
+	if native["hook_event_name"] == "SessionStart" || native["hookEventName"] == "SessionStart" {
+		// What this agent reads by itself need not be told to it again.
+		files := rulesFilesSeen(*req.Ctx.Root, pos[0], a.userHome(), a.Getenv)
+		req.Ctx.RulesFiles = &files
 	}
 	// Claude Code tells its hooks whether somebody is at the keyboard. Other agents do not, and
 	// a Claude variable inherited from a parent shell says nothing about them.
@@ -1084,7 +1111,7 @@ func (a *app) cmdHook(args []string) int {
 	path := "/api/v1/hooks/" + url.PathEscape(pos[0])
 
 	if first(flags, "wait") == "" {
-		c.HTTP = a.httpc(4 * time.Second)
+		c.HTTP = a.httpc(patience)
 		var res gen.HookResponse
 		if c.Do(context.Background(), "POST", path, req, &res) != nil {
 			return quiet()

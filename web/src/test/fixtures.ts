@@ -1,6 +1,7 @@
 import type {
   AipmEvent,
   Decision,
+  HouseRule,
   Item,
   Message,
   Pairing,
@@ -8,6 +9,7 @@ import type {
   Project,
   ProjectDetail,
   ResolveMatch,
+  RulesStanding,
   Session,
   Todo,
 } from "../api/client";
@@ -239,4 +241,12 @@ export function makeTodo(over: Partial<Todo> = {}): Todo {
     updated_at: "2026-11-19T09:00:00Z",
     ...over,
   };
+}
+
+export function makeRule(over: Partial<HouseRule> = {}): HouseRule {
+  return { code: "R1", title: "Commit after every tested step", text: "Small ones.\nSay why.", scope: { to: "everyone", values: [] }, changed_in: 1, ...over };
+}
+
+export function makeStanding(over: Partial<RulesStanding> = {}): RulesStanding {
+  return { project: "0x995", name: "payments-api", kept: "board", state: "current", version: 3, rules: 2, sessions: 0, sessions_current: 0, ...over };
 }

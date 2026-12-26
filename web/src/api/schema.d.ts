@@ -392,7 +392,7 @@ export interface paths {
         };
         /**
          * Before the human leaves, what will stop each project's agent, and their earlier instructions
-         * @description One row per project that is not archived, problems first: what happens to its agent as of now, since when, and what one more instruction lined up there would do. Also up to six of the human's own earlier instructions (notes and Up next entries), most used first. A snapshot, not a promise.
+         * @description One row per project that is not archived, problems first: what happens to its agent as of now, since when, and what one more instruction lined up there would do. Also up to six of the human's own earlier instructions (notes and Up next entries), most used first; those are for the human only, an agent gets an empty list. A snapshot, not a promise.
          */
         get: operations["getSendoff"];
         put?: never;
@@ -443,6 +443,202 @@ export interface paths {
         head?: never;
         /** Change settings shared by every browser, the look and the global colour theme (human only) */
         patch: operations["patchSettings"];
+        trace?: never;
+    };
+    "/api/v1/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The house rules as they are now
+         * @description Rules the human writes once for every agent. Every save makes a new version; version 0
+         *     means that there were never any. Agents are told the rules that apply to them at the start
+         *     of a session, and the difference when the rules change.
+         */
+        get: operations["getRules"];
+        /**
+         * Save the house rules as a new version (human only)
+         * @description Takes the whole list, in its order. A rule with a `code` is one that exists; one without
+         *     gets the next free code. A list that changes nothing makes no version. With `dry_run`
+         *     nothing is saved: the answer says what would change, whom it reaches, and what looks like
+         *     a credential, a person or an address in it.
+         */
+        put: operations["saveRules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every version of the house rules with what it changed, newest first */
+        get: operations["listRuleVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make the rules of an earlier version the rules again, as a new version (human only) */
+        post: operations["restoreRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where every project stands with the house rules, those that are behind first */
+        get: operations["listRulesByProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/tell": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the agents of projects whose repository is behind to bring it up to date (human only) */
+        post: operations["tellRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the human told several projects and could be a house rule (human only) */
+        get: operations["listRuleSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/suggestions/{suggestion}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestion: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Do not suggest this again (human only) */
+        post: operations["dismissRuleSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        /** The house rules of one project, and where its agents get them */
+        get: operations["getProjectRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Keep the rules in the project's repository or not, leave a rule out, or take it back in (human only) */
+        patch: operations["patchProjectRules"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/rules/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say which house rules the files of the project's repository have now
+         * @description Sent by `aipm rules sync` after it wrote them, so that the board knows at once.
+         */
+        put: operations["reportRulesFiles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Servers that agents reached lately with ssh, scp, sftp or rsync, and who did */
+        get: operations["listServers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/resolve": {
@@ -1306,7 +1502,7 @@ export interface components {
             name: string;
             theme?: string | null;
             attention: components["schemas"]["Attention"];
-            /** @description What is in progress now */
+            /** @description What is in progress now, by title */
             now?: string | null;
             /** @description How many things the agents reported */
             events: number;
@@ -1368,15 +1564,15 @@ export interface components {
             decision?: components["schemas"]["Decision"];
             session?: components["schemas"]["Session"];
             item_path?: string | null;
-            /** @description The item's own short ref */
+            /** @description The item's own short ref, for a stop about a module or phase */
             item_ref?: string | null;
-            /** @description The plan of the item */
+            /** @description The plan of the item, for a stop about a module or phase */
             plan_code?: string | null;
             /** @description The title of that plan */
             plan_title?: string | null;
             /** @description `waiting`: the open todos for the human that the item waits on; `todo_answered`: the todo, with its exchange; `todo`: the todo, or the todos of several projects that ask for the same */
             todos?: components["schemas"]["Todo"][];
-            /** @description Which agent this is about (claude */
+            /** @description Which agent this is about (claude, codex) */
             agent?: string | null;
         };
         /**
@@ -1432,7 +1628,7 @@ export interface components {
             as_of: string;
             /** @description One row per project that is not archived, problems first. `decision` is the oldest question that blocks a stuck agent; `session` is the session waiting in its terminal, or for nobody the ended session that can be woken; `next` is what one more instruction lined up now would do. */
             projects: components["schemas"]["SendoffProject"][];
-            /** @description Up to six of the human's own earlier instructions, most used first */
+            /** @description Up to six of the human's own earlier instructions, most used first; empty for an agent */
             said_before: components["schemas"]["SaidBefore"][];
         };
         SendoffCreate: {
@@ -1468,7 +1664,7 @@ export interface components {
             body: string;
             item_path?: string | null;
             item_title?: string | null;
-            /** @description Place in the order */
+            /** @description Place in the order, starting at 1 */
             position: number;
             /** Format: date-time */
             created_at: string;
@@ -1477,7 +1673,7 @@ export interface components {
             body: string;
             /** @description Item path the instruction is about */
             item?: string;
-            /** @description The plan the item is in */
+            /** @description The plan the item is in, by code or id; without it the current plan */
             plan?: string;
         };
         QueuePatch: {
@@ -1485,7 +1681,7 @@ export interface components {
         };
         QueueEntryPatch: {
             body?: string;
-            /** @description New place in the order */
+            /** @description New place in the order, starting at 1 */
             position?: number;
         };
         /**
@@ -1516,7 +1712,7 @@ export interface components {
             recurrence?: components["schemas"]["TodoRecurrence"];
             /**
              * Format: date-time
-             * @description When it is due; for a recurring todo
+             * @description When it is due; for a recurring todo, when it is due next
              */
             due_at?: string | null;
             /**
@@ -1581,7 +1777,7 @@ export interface components {
             metadata?: {
                 [key: string]: string;
             };
-            /** @description True ticks it off */
+            /** @description True ticks it off, false reopens it */
             done?: boolean;
             /** @description True closes it as not needed any more: finished for good, a recurring todo too. Reopen it with `done` false */
             not_needed?: boolean;
@@ -1674,6 +1870,7 @@ export interface components {
             /**
              * @description What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
              *     todo list is matched by code and compared with what it said before (`PUT …/todos`).
+             *     3: it has the house rules (`/api/v1/rules`) and knows who uses which server.
              */
             level?: number;
             /** Format: date-time */
@@ -1725,9 +1922,9 @@ export interface components {
             open_decisions: number;
             /** @description Instructions the human lined up that were not handed over yet */
             up_next?: number;
-            /** @description Todos that are to be done now */
+            /** @description Todos that are to be done now, for anyone */
             todos_open?: number;
-            /** @description Of those */
+            /** @description Of those, the ones that are for the human */
             todos_human?: number;
             /**
              * Format: date-time
@@ -1737,6 +1934,7 @@ export interface components {
             active_plan?: components["schemas"]["PlanSummary"];
             plan_count?: number;
             standing_answer?: components["schemas"]["StandingAnswer"];
+            servers?: components["schemas"]["ServerWatch"];
             sessions: components["schemas"]["Session"][];
             /** Format: date-time */
             last_activity_at?: string | null;
@@ -1776,7 +1974,7 @@ export interface components {
              */
             stacks?: string[];
             /**
-             * @description When false
+             * @description When false, only look up
              * @default true
              */
             create: boolean;
@@ -1800,6 +1998,259 @@ export interface components {
             /** @description A theme name, or an empty string to follow the global theme */
             theme?: string;
             standing_answer?: components["schemas"]["StandingAnswerPatch"];
+            servers?: components["schemas"]["ServerWatchPatch"];
+        };
+        /** @description Who a house rule is for */
+        RuleScope: {
+            /**
+             * @description `everyone`: every agent in every project. `stacks`: projects tagged with one of `values`. `agents`: only these agents, in every project. `projects`: only these projects
+             * @enum {string}
+             */
+            to: "everyone" | "stacks" | "agents" | "projects";
+            /** @description Stack tags, agents, or project handles; empty for everyone */
+            values?: string[];
+        };
+        HouseRule: {
+            /** @example R3 */
+            code: string;
+            /** @description What the rule is, in one line */
+            title: string;
+            /** @description The rule in full; may be empty when the title says it all */
+            text: string;
+            scope: components["schemas"]["RuleScope"];
+            /** @description The version its words are from. A rule that is brought back has the one it had */
+            changed_in: number;
+        };
+        HouseRules: {
+            /** @description 0 when no rule was ever saved */
+            version: number;
+            /** @description What the human wrote about this version */
+            note: string;
+            /** Format: date-time */
+            saved_at?: string | null;
+            rules: components["schemas"]["HouseRule"][];
+        };
+        HouseRuleInput: {
+            /** @description The code of a rule that exists; leave out for a new one */
+            code?: string;
+            /** @description One line of at most 120 characters */
+            title: string;
+            /** @description At most 2000 characters */
+            text?: string;
+            scope?: components["schemas"]["RuleScope"];
+        };
+        HouseRulesSave: {
+            /** @description The version this list was made from; 409 when another was saved since */
+            base_version: number;
+            /** @description What changed and why, in one line */
+            note?: string;
+            /** @default false */
+            dry_run: boolean;
+            rules: components["schemas"]["HouseRuleInput"][];
+        };
+        /** @description What one version did to one rule */
+        RuleChange: {
+            /** @enum {string} */
+            kind: "added" | "changed" | "removed";
+            /** @description Empty for a new rule that was not saved yet */
+            code: string;
+            title: string;
+            before?: components["schemas"]["HouseRule"];
+            after?: components["schemas"]["HouseRule"];
+        };
+        RulesVersion: {
+            version: number;
+            note: string;
+            /** Format: date-time */
+            saved_at: string;
+            /** @description The version it brought back */
+            restored_from?: number | null;
+            /** @description Against the version before */
+            changes: components["schemas"]["RuleChange"][];
+            rules: components["schemas"]["HouseRule"][];
+        };
+        /** @description Whom a change of the house rules reaches */
+        RulesReach: {
+            /** @description Projects whose agents are told by AIPM */
+            live: components["schemas"]["ProjectName"][];
+            /** @description Projects that keep the rules in their repository, where an agent has to write them */
+            in_repository: components["schemas"]["ProjectName"][];
+            /** @description Open sessions that hear of this change at their next step */
+            sessions: number;
+        };
+        ProjectName: {
+            handle: string;
+            name: string;
+        };
+        RuleWarning: {
+            /** @description Place of the rule in the list, from 0 */
+            rule: number;
+            title: string;
+            /**
+             * @description What it looks like, never the text itself
+             * @example a password
+             */
+            found: string;
+        };
+        HouseRulesSaved: {
+            /** @description False for a dry run and when nothing changed */
+            saved: boolean;
+            house_rules: components["schemas"]["HouseRules"];
+            changes: components["schemas"]["RuleChange"][];
+            reach: components["schemas"]["RulesReach"];
+            warnings: components["schemas"]["RuleWarning"][];
+        };
+        /** @description The block of house rules in one file of instructions */
+        RulesFile: {
+            /**
+             * @description Relative to the project's directory
+             * @example AGENTS.md
+             */
+            path: string;
+            /** @description 0 when the file has no block, or one that was edited by hand */
+            version: number;
+            /** @description What is in it, each as code and the version its text is from */
+            rules: string[];
+            /** @description A file for every project on the machine, such as `~/.codex/AGENTS.md` */
+            machine_wide?: boolean;
+            /** @description The agent that started reads this file by itself */
+            loaded?: boolean;
+        };
+        /**
+         * @description `board`: AIPM tells the agents and nothing is written into the project. `repository`: a block in AGENTS.md, committed with the project
+         * @enum {string}
+         */
+        RulesKept: "board" | "repository";
+        ProjectRule: {
+            rule: components["schemas"]["HouseRule"];
+            /** @description False for a rule that is for others and for one that is left out here */
+            applies: boolean;
+            left_out: boolean;
+        };
+        RulesStanding: {
+            /** @description Handle */
+            project: string;
+            name: string;
+            kept: components["schemas"]["RulesKept"];
+            /**
+             * @description `current`: the repository has the rules of this project, or its agents are told them.
+             *     `behind`: the repository has older ones. `missing`: they are to be in the repository and
+             *     are not. `leftover`: they are to be on the board only, and the repository still has a
+             *     block. `none`: no rule applies here.
+             * @enum {string}
+             */
+            state: "current" | "behind" | "missing" | "leftover" | "none";
+            /** @description The version of the block in the repository; the current version when AIPM tells them */
+            version: number;
+            /** @description How many rules apply to the project */
+            rules: number;
+            /** @description Open sessions */
+            sessions: number;
+            /** @description Of those, the ones that know the rules as they are now */
+            sessions_current: number;
+            /** @description Its agents were asked to bring the repository up to date and have not yet */
+            told?: boolean;
+        };
+        ProjectRules: {
+            version: number;
+            standing: components["schemas"]["RulesStanding"];
+            /** @description Every house rule, and whether it applies here */
+            rules: components["schemas"]["ProjectRule"][];
+            /** @description The files of the repository that have, or had to have, the block, as last seen */
+            files: components["schemas"]["RulesFile"][];
+            /** Format: date-time */
+            files_seen_at?: string | null;
+            /** @description The agents that worked in this project so far */
+            agents: components["schemas"]["AgentKind"][];
+        };
+        ProjectRulesPatch: {
+            kept?: components["schemas"]["RulesKept"];
+            /** @description Code of a rule that is not to apply here */
+            leave_out?: string;
+            /** @description Code of a rule that applies here again */
+            take_in?: string;
+        };
+        RuleSuggestion: {
+            id: string;
+            /**
+             * @description Several projects got the same answer to the same question, or the same instruction
+             * @enum {string}
+             */
+            kind: "answer" | "note";
+            /** @description A title to start from. For an answer it is the question, which an agent wrote */
+            title: string;
+            /** @description What the human said */
+            text: string;
+            projects: components["schemas"]["ProjectName"][];
+        };
+        /** @description Whether the project's agents are warned when another project works on the same server */
+        ServerWatch: {
+            enabled: boolean;
+            /** @description Servers they are not warned about */
+            ignored: string[];
+        };
+        ServerWatchPatch: {
+            enabled?: boolean;
+            /** @description A server not to warn about in this project */
+            ignore?: string;
+            /** @description A server to warn about again */
+            heed?: string;
+        };
+        /** @description One session that reached a server */
+        ServerUse: {
+            /** @description Handle; absent for a session in a folder that is no project */
+            project?: string | null;
+            /** @description Name of the project */
+            name?: string | null;
+            session?: string;
+            agent: components["schemas"]["AgentKind"];
+            state: components["schemas"]["SessionState"];
+            /** @description The machine the session runs on */
+            host?: string;
+            /** Format: date-time */
+            first_used: string;
+            /** Format: date-time */
+            last_used: string;
+            /** @description Commands that went there */
+            times: number;
+        };
+        /** @description Open work that names the server */
+        ServerMention: {
+            project: string;
+            name: string;
+            /** @enum {string} */
+            kind: "todo" | "item" | "decision";
+            /** @description Code of the todo or question, or the path of the module or phase */
+            code: string;
+            title: string;
+            status: string;
+        };
+        ServerGround: {
+            /** @description Its name as ssh reaches it */
+            server: string;
+            /** @description What agents call it, when that is another name */
+            called?: string | null;
+            /** @description Sessions that reached it in the last 7 days, latest first */
+            uses: components["schemas"]["ServerUse"][];
+            /** @description Projects whose directory is on this server; only when one server was asked for */
+            lives_here: components["schemas"]["ProjectName"][];
+            /** @description Open work of any project that names it; only when one server was asked for */
+            mentions: components["schemas"]["ServerMention"][];
+        };
+        /** @description A server that this project and others used in the last 24 hours */
+        SharedServer: {
+            server: string;
+            called?: string | null;
+            /** @description The other projects, latest first */
+            with: components["schemas"]["SharedWith"][];
+        };
+        SharedWith: {
+            project: string;
+            name: string;
+            /** Format: date-time */
+            last_used: string;
+            /** @description A session of it that was there is working now */
+            working: boolean;
         };
         /**
          * @description A rule the human set for this project: a question that does not block work (`blocking`
@@ -1819,6 +2270,7 @@ export interface components {
         };
         ProjectDetail: {
             project: components["schemas"]["Project"];
+            shared_servers?: components["schemas"]["SharedServer"][];
             queue?: components["schemas"]["Queue"];
             todos?: components["schemas"]["Todo"][];
             plans: components["schemas"]["Plan"][];
@@ -1911,12 +2363,12 @@ export interface components {
             id: string;
             plan_id: string;
             /**
-             * @description The agent's own short ref
+             * @description The agent's own short ref, for example `M20`
              * @example M20
              */
             ref: string;
             /**
-             * @description Refs from the plan root
+             * @description Refs from the plan root, for example `M20/P8`
              * @example M20/P8
              */
             path: string;
@@ -1925,7 +2377,7 @@ export interface components {
             status: components["schemas"]["ItemStatus"];
             /** @description Latest progress note */
             note?: string | null;
-            /** @description 1 for modules */
+            /** @description 1 for modules, 2 for phases */
             depth: number;
             position: number;
             /** Format: date-time */
@@ -1936,12 +2388,12 @@ export interface components {
             status_since: string;
             /**
              * Format: int64
-             * @description Time spent in progress
+             * @description Time spent in progress, excluding the current stretch
              */
             active_seconds: number;
             /**
              * Format: int64
-             * @description Time spent waiting on a decision or blocked
+             * @description Time spent waiting on a decision or blocked, excluding the current stretch
              */
             waiting_seconds: number;
             /** @description Codes of open decisions blocking this item */
@@ -1958,7 +2410,7 @@ export interface components {
             updated_at: string;
         };
         ItemInput: {
-            /** @description Short ref unique among siblings */
+            /** @description Short ref unique among siblings, for example `M3` */
             ref: string;
             /** @description Human title; must not just repeat the ref */
             title: string;
@@ -1984,7 +2436,7 @@ export interface components {
         ProgressReport: {
             /** @description Plan code or id; defaults to the project's active plan */
             plan?: string;
-            /** @description Item path such as `M20/P8` */
+            /** @description Item path such as `M20/P8`, or a ref that is unique in the plan */
             item: string;
             status?: components["schemas"]["ItemStatus"];
             note?: string;
@@ -2140,7 +2592,7 @@ export interface components {
             body: string;
             /** @description Item path the note is about */
             item?: string;
-            /** @description The plan the item is in */
+            /** @description The plan the item is in, by code or id; without it the current plan */
             plan?: string;
             target_session?: string;
         };
@@ -2169,9 +2621,9 @@ export interface components {
             activity?: string | null;
             attention_reason?: string | null;
             model?: string | null;
-            /** @description False for a headless session */
+            /** @description False for a headless session, true for an interactive one, absent when unknown */
             attended?: boolean | null;
-            /** @description An idle waiter is connected */
+            /** @description An idle waiter is connected, so a message wakes this session immediately */
             listening: boolean;
             /** @description The session has ended and can be resumed headlessly on this host */
             resumable: boolean;
@@ -2255,17 +2707,27 @@ export interface components {
             user?: string;
             host?: string;
             cwd: string;
-            /** @description Project root as detected by the hook (the directory of the nearest AIPM.conf */
+            /** @description Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd) */
             root?: string;
             /** @description The project id named by the nearest AIPM.conf; the session joins that project wherever it runs */
             project?: string;
             /** @description False when the session runs headless with nobody at the keyboard */
             attended?: boolean;
+            /** @description At the start of a session, the files of instructions that have, or could have, a block of house rules */
+            rules_files?: components["schemas"]["RulesFile"][];
+            /** @description Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent */
+            servers?: components["schemas"]["ServerReached"][];
             /**
              * @default sync
              * @enum {string}
              */
             mode: "sync" | "wait";
+        };
+        ServerReached: {
+            /** @description The server as ssh reaches it on that machine */
+            name: string;
+            /** @description What the command called it, when that is an alias */
+            called?: string;
         };
         HookRequest: {
             /**
@@ -2286,7 +2748,7 @@ export interface components {
             exit_code: number;
             stdout: string;
             stderr: string;
-            /** @description In wait mode */
+            /** @description In wait mode, nothing arrived yet; call again */
             retry: boolean;
         };
     };
@@ -2936,6 +3398,312 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    getRules: {
+        parameters: {
+            query?: {
+                /** @description Only what applies to this agent in every folder: the rules for all projects and those for this agent. A machine-wide file holds these */
+                agent?: components["schemas"]["AgentKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseRules"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    saveRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HouseRulesSave"];
+            };
+        };
+        responses: {
+            /** @description Saved, or what saving would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseRulesSaved"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listRuleVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesVersion"][];
+                };
+            };
+        };
+    };
+    restoreRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules as they are now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseRulesSaved"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listRulesByProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesStanding"][];
+                };
+            };
+        };
+    };
+    tellRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Ids or handles; without it every project that is behind */
+                    projects?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Who was told */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Handles of the projects whose agents were told now. One that was told and has not acted yet is not told again */
+                        told: string[];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listRuleSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleSuggestion"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    dismissRuleSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestion: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    getProjectRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRules"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    patchProjectRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRulesPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRules"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    reportRulesFiles: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    files: components["schemas"]["RulesFile"][];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRules"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listServers: {
+        parameters: {
+            query?: {
+                /** @description One server; the answer then also says what names it. Without it, every server used in the last 7 days */
+                name?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerGround"][];
+                };
+            };
+            400: components["responses"]["Error"];
         };
     };
     resolve: {

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
 )
@@ -261,7 +262,7 @@ func SlimHook(native map[string]any) (slim map[string]any, leftOut []string) {
 // antigravityHook puts what Antigravity's hooks send into the words of the other agents. A turn
 // starts with the model call numbered 0, which is the human's prompt; later model calls of the
 // same turn are mid-turn. The events AIPM does not use keep the session alive and do nothing.
-func antigravityHook(native map[string]any) map[string]any {
+func fromAntigravity(native map[string]any) map[string]any {
 	event := str(native["hookEventName"])
 	switch event {
 	case "PreInvocation":
@@ -270,12 +271,12 @@ func antigravityHook(native map[string]any) map[string]any {
 		} else {
 			event = "PostToolBatch"
 		}
-	case "SessionStart", "Stop":
+	case "SessionStart", "Stop", "PreToolUse":
 	default:
 		event = ""
 	}
 	out := map[string]any{"hook_event_name": event, "session_id": str(native["conversationId"]), "cwd": str(native["cwd"]),
-		"model": str(native["modelName"]), "transcript_path": str(native["transcriptPath"])}
+		"model": str(native["modelName"]), "transcript_path": str(native["transcriptPath"]), "agent_id": str(native["agent_id"])}
 	// Only a turn that came to its own end goes on with what the human lined up. One that the human
 	// stopped is theirs, and one that failed or ran out of steps would use up the list in vain.
 	if why := str(native["terminationReason"]); event == "Stop" && why != "" && why != "NO_TOOL_CALL" {
@@ -294,19 +295,36 @@ func (s *Service) HandleHook(ctx context.Context, agent string, req gen.HookRequ
 	}
 	if root := str(req.Native["rootConversationId"]); root != "" && root != str(req.Native["conversationId"]) {
 		// A helper that a conversation started is a conversation of its own to Antigravity. To the
-		// human it is not: what they say is for the one they opened.
+		// human it is not: what they say is for the one they opened, and so is what its helper is to
+		// be told about a server.
+		if str(req.Native["hookEventName"]) == "PreToolUse" {
+			helper := str(req.Native["conversationId"])
+			req.Native = map[string]any{"hookEventName": "PreToolUse", "conversationId": root, "agent_id": helper, "cwd": req.Native["cwd"]}
+			return s.antigravityHook(ctx, req)
+		}
 		err := s.write(ctx, func(t *txn) error {
 			_, err := t.ExecContext(ctx, `UPDATE sessions SET last_seen = ? WHERE id = ? AND state != 'ended'`, ts(s.now()), "antigravity:"+root)
 			return err
 		})
 		return gen.HookResponse{Stdout: "{}"}, err
 	}
-	// Antigravity reads what a hook prints strictly: it must always be JSON with only the keys of
-	// that event, or nothing reaches the agent.
-	req.Native = antigravityHook(req.Native)
-	resp, err := s.handleHook(ctx, agent, req, true)
+	return s.antigravityHook(ctx, req)
+}
+
+// AllowAntigravity is what the hook before a command says to Antigravity: its own checks decide, as
+// without a hook. Nothing at all should mean the same, but was seen to be taken for a refusal.
+const AllowAntigravity = `{"decision":"allow"}`
+
+// antigravityHook answers a hook of Antigravity, which reads what a hook prints strictly: it must
+// always be JSON with only the keys of that event, or nothing reaches the agent.
+func (s *Service) antigravityHook(ctx context.Context, req gen.HookRequest) (gen.HookResponse, error) {
+	req.Native = fromAntigravity(req.Native)
+	resp, err := s.handleHook(ctx, "antigravity", req, true)
 	if err == nil && resp.Stdout == "" {
 		resp.Stdout = "{}"
+		if str(req.Native["hook_event_name"]) == "PreToolUse" {
+			resp.Stdout = AllowAntigravity
+		}
 	}
 	return resp, err
 }
@@ -358,7 +376,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if proj == nil {
 				return nil
 			}
-			lead, err := s.digest(ctx, t, proj)
+			rules, ask, err := s.rulesAtStart(ctx, t, sess, proj, req.Ctx.RulesFiles)
 			if err != nil {
 				return err
 			}
@@ -366,11 +384,43 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err != nil {
 				return err
 			}
+			rules = strings.TrimSpace(rules + "\n" + unlessAsked(ask, msgs))
+			// The human's words come through whole; what the board says of the project gets the room
+			// that they leave.
+			room := maxAtStart - utf8.RuneCountInString(rules) - utf8.RuneCountInString(inboxText(msgs)) - 4
+			lead, err := s.digestWithin(ctx, t, proj, room)
+			if err != nil {
+				return err
+			}
+			lead = strings.TrimSpace(lead + "\n\n" + rules)
 			inject(msgs, lead, "")
 			// A session is open now: the list continues if something can wake it. What goes
 			// out is not put into this start context, which would not start a turn.
 			_, err = s.releaseNext(ctx, t, proj, "")
 			return err
+		case "PreToolUse":
+			// Before a shell command that goes to another server.
+			servers := deref(req.Ctx.Servers, nil)
+			if len(servers) == 0 {
+				return nil
+			}
+			if sess.State == sessAttention {
+				// It waited for the human in the terminal, which is no work.
+				if err := t.workStarts(ctx, sid, s.now()); err != nil {
+					return err
+				}
+			}
+			if err := s.setSessionState(ctx, t, sess, proj, sessWorking, ""); err != nil {
+				return err
+			}
+			warning, err := s.reachServers(ctx, t, sess, proj, str(req.Native["agent_id"]), servers)
+			if err != nil || warning == "" {
+				return err
+			}
+			if ag {
+				return t.saidLater(ctx, sid, warning)
+			}
+			inject(nil, warning, "")
 		case "UserPromptSubmit", "PostToolBatch", "PostToolUse":
 			if sess.State == sessAttention {
 				// It waited for the human in the terminal, which is no work.
@@ -398,18 +448,30 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if event != "UserPromptSubmit" {
 				via = "mid-turn"
 			}
+			rules, ask, err := s.rulesSince(ctx, t, sess, proj)
+			if err != nil {
+				return err
+			}
+			later, err := t.takeSaidLater(ctx, sid)
+			if err != nil {
+				return err
+			}
 			msgs, err := s.takeTx(ctx, t, proj, sid, via, false)
 			if err != nil {
 				return err
 			}
+			rules = strings.TrimSpace(strings.TrimSpace(rules+"\n"+unlessAsked(ask, msgs)) + "\n\n" + later)
 			trail := ""
 			if event == "UserPromptSubmit" {
 				if trail, err = s.openQuestions(ctx, t, proj, sid); err != nil {
 					return err
 				}
 			}
-			inject(msgs, "", strings.TrimSpace(trail+"\n\n"+reminder))
+			inject(msgs, rules, strings.TrimSpace(trail+"\n\n"+reminder))
 		case "Stop":
+			if err := t.dropSaidLater(ctx, sid); err != nil {
+				return err
+			}
 			if proj != nil && req.Native["cancelled"] != true {
 				msgs, err := s.takeTx(ctx, t, proj, sid, "stop-gate", false)
 				if err != nil {
@@ -593,7 +655,7 @@ func (s *Service) Reap(ctx context.Context) error {
 				return err
 			}
 		}
-		return nil
+		return t.forgetServers(ctx, now)
 	})
 }
 

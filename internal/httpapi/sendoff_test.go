@@ -32,11 +32,18 @@ func TestOnlyTheHumanSendsOff(t *testing.T) {
 	if code := e.do("GET", "/api/v1/sendoff", nil, &so, session("claude:s1")); code != 200 {
 		t.Fatalf("read the send-off: %d", code)
 	}
-	rows, said := so["projects"].([]any), so["said_before"].([]any)
+	rows := so["projects"].([]any)
 	if len(rows) != 1 || rows[0].(obj)["outlook"] != "keeps" || rows[0].(obj)["up_next"] != 1.0 {
 		t.Fatalf("the project keeps working through what was lined up: %v", rows)
 	}
-	if len(said) != 1 || said[0].(obj)["body"] != "Write the release notes" {
+	// What the human said before is theirs, here as in GET /said-before. The list is there, empty.
+	if said, ok := so["said_before"].([]any); !ok || len(said) != 0 {
+		t.Fatalf("an agent reads what the human said in other projects: %v", so["said_before"])
+	}
+	if code := e.do("GET", "/api/v1/sendoff", nil, &so, asHuman); code != 200 {
+		t.Fatalf("the human reads the send-off: %d", code)
+	}
+	if said := so["said_before"].([]any); len(said) != 1 || said[0].(obj)["body"] != "Write the release notes" {
 		t.Fatalf("the instruction is offered again: %v", said)
 	}
 }

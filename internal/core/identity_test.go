@@ -292,7 +292,7 @@ func TestAnAgentRenamesAProject(t *testing.T) {
 	if events = eventsOfType(t, s, p.Handle, "project.renamed"); len(events) != 2 || !slices.ContainsFunc(events, func(e gen.Event) bool { return e.Actor == "human" }) {
 		t.Errorf("the human's own renaming is the human's: %+v", events)
 	}
-	if _, err := s.RenameProject(ctx, "0xfff", "Nowhere", agent); !isNotFound(err) {
+	if _, err := s.RenameProject(ctx, "0xfffff", "Nowhere", agent); !isNotFound(err) {
 		t.Errorf("an unknown project: %v", err)
 	}
 }

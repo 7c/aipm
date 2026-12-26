@@ -56,13 +56,18 @@ type hook struct {
 }
 
 type hookGroup struct {
-	Hooks []hook `json:"hooks"`
+	Matcher string `json:"matcher,omitempty"` // the tools it is for, where an event is about a tool
+	Hooks   []hook `json:"hooks"`
 }
 
 func (o Options) hooks(agent string, idleWaiter bool, events ...string) map[string][]hookGroup {
 	out := map[string][]hookGroup{}
 	for _, event := range events {
 		group := hookGroup{Hooks: []hook{{Type: "command", Command: o.command("hook " + agent), Timeout: 10}}}
+		if event == "PreToolUse" {
+			// Only shell commands, which wait for it: AIPM says when another project is on the server they go to.
+			group.Matcher, group.Hooks[0].Timeout = "Bash", 5
+		}
 		if event == "Stop" && idleWaiter {
 			// The waiter long-polls AIPM while the session is idle and wakes it (exit code 2)
 			// when the human answers.
@@ -100,7 +105,7 @@ func ClaudePlugin(o Options) map[string][]byte {
 		}),
 		PluginName + "/hooks/hooks.json": mustJSON(map[string]any{
 			"description": description,
-			"hooks":       o.hooks("claude", true, "SessionStart", "UserPromptSubmit", "PostToolBatch", "Stop", "Notification", "SessionEnd"),
+			"hooks":       o.hooks("claude", true, "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolBatch", "Stop", "Notification", "SessionEnd"),
 		}),
 		PluginName + "/.mcp.json":            mustJSON(map[string]any{"mcpServers": map[string]any{"aipm": o.mcpServer("claude")}}),
 		PluginName + "/skills/aipm/SKILL.md": skill,

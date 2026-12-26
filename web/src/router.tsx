@@ -9,8 +9,10 @@ import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
 import { ProjectBoard } from "./pages/ProjectBoard";
 import { ProjectLayout } from "./pages/ProjectLayout";
+import { ProjectRules } from "./pages/ProjectRules";
 import { Roadmap } from "./pages/Roadmap";
 import { RoundsPage } from "./pages/Rounds";
+import { Rules } from "./pages/Rules";
 import { SendoffPage } from "./pages/Sendoff";
 import { Sessions } from "./pages/Sessions";
 import { Todos } from "./pages/Todos";
@@ -33,6 +35,7 @@ export const routes: RouteObject[] = [
       { path: "rounds", element: <RoundsPage /> },
       { path: "rounds/todos", element: <TodoRounds /> },
       { path: "sendoff", element: <SendoffPage /> },
+      { path: "rules", element: <Rules /> },
       { path: "tokens", element: <Tokens /> },
       {
         path: "docs",
@@ -53,6 +56,7 @@ export const routes: RouteObject[] = [
           { path: "activity", element: <Activity /> },
           { path: "document", element: <DocumentPage /> },
           { path: "sessions", element: <Sessions /> },
+          { path: "rules", element: <ProjectRules /> },
         ],
       },
       { path: "*", element: <NotFound /> },

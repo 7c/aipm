@@ -227,19 +227,19 @@ func (e LookName) Valid() bool {
 
 // Defines values for MeRole.
 const (
-	Agent MeRole = "agent"
-	Human MeRole = "human"
-	None  MeRole = "none"
+	MeRoleAgent MeRole = "agent"
+	MeRoleHuman MeRole = "human"
+	MeRoleNone  MeRole = "none"
 )
 
 // Valid indicates whether the value is a known member of the MeRole enum.
 func (e MeRole) Valid() bool {
 	switch e {
-	case Agent:
+	case MeRoleAgent:
 		return true
-	case Human:
+	case MeRoleHuman:
 		return true
-	case None:
+	case MeRoleNone:
 		return true
 	default:
 		return false
@@ -402,6 +402,114 @@ func (e RoundStopKind) Valid() bool {
 	}
 }
 
+// Defines values for RuleChangeKind.
+const (
+	Added   RuleChangeKind = "added"
+	Changed RuleChangeKind = "changed"
+	Removed RuleChangeKind = "removed"
+)
+
+// Valid indicates whether the value is a known member of the RuleChangeKind enum.
+func (e RuleChangeKind) Valid() bool {
+	switch e {
+	case Added:
+		return true
+	case Changed:
+		return true
+	case Removed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleScopeTo.
+const (
+	Agents   RuleScopeTo = "agents"
+	Everyone RuleScopeTo = "everyone"
+	Projects RuleScopeTo = "projects"
+	Stacks   RuleScopeTo = "stacks"
+)
+
+// Valid indicates whether the value is a known member of the RuleScopeTo enum.
+func (e RuleScopeTo) Valid() bool {
+	switch e {
+	case Agents:
+		return true
+	case Everyone:
+		return true
+	case Projects:
+		return true
+	case Stacks:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleSuggestionKind.
+const (
+	RuleSuggestionKindAnswer RuleSuggestionKind = "answer"
+	RuleSuggestionKindNote   RuleSuggestionKind = "note"
+)
+
+// Valid indicates whether the value is a known member of the RuleSuggestionKind enum.
+func (e RuleSuggestionKind) Valid() bool {
+	switch e {
+	case RuleSuggestionKindAnswer:
+		return true
+	case RuleSuggestionKindNote:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RulesKept.
+const (
+	RulesKeptBoard      RulesKept = "board"
+	RulesKeptRepository RulesKept = "repository"
+)
+
+// Valid indicates whether the value is a known member of the RulesKept enum.
+func (e RulesKept) Valid() bool {
+	switch e {
+	case RulesKeptBoard:
+		return true
+	case RulesKeptRepository:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RulesStandingState.
+const (
+	RulesStandingStateBehind   RulesStandingState = "behind"
+	RulesStandingStateCurrent  RulesStandingState = "current"
+	RulesStandingStateLeftover RulesStandingState = "leftover"
+	RulesStandingStateMissing  RulesStandingState = "missing"
+	RulesStandingStateNone     RulesStandingState = "none"
+)
+
+// Valid indicates whether the value is a known member of the RulesStandingState enum.
+func (e RulesStandingState) Valid() bool {
+	switch e {
+	case RulesStandingStateBehind:
+		return true
+	case RulesStandingStateCurrent:
+		return true
+	case RulesStandingStateLeftover:
+		return true
+	case RulesStandingStateMissing:
+		return true
+	case RulesStandingStateNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SendoffDelivery.
 const (
 	DeliveryBehind  SendoffDelivery = "behind"
@@ -456,6 +564,27 @@ func (e SendoffOutlook) Valid() bool {
 	case OutlookStuck:
 		return true
 	case OutlookTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ServerMentionKind.
+const (
+	ServerMentionKindDecision ServerMentionKind = "decision"
+	ServerMentionKindItem     ServerMentionKind = "item"
+	ServerMentionKindTodo     ServerMentionKind = "todo"
+)
+
+// Valid indicates whether the value is a known member of the ServerMentionKind enum.
+func (e ServerMentionKind) Valid() bool {
+	switch e {
+	case ServerMentionKindDecision:
+		return true
+	case ServerMentionKindItem:
+		return true
+	case ServerMentionKindTodo:
 		return true
 	default:
 		return false
@@ -695,7 +824,7 @@ type CatchupProject struct {
 	ModulesDone []CatchupItem `json:"modules_done"`
 	Name        string        `json:"name"`
 
-	// Now What is in progress now
+	// Now What is in progress now, by title
 	Now        *string `json:"now,omitempty"`
 	PhasesDone int     `json:"phases_done"`
 
@@ -864,6 +993,7 @@ type Event struct {
 type Health struct {
 	// Level What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
 	// todo list is matched by code and compared with what it said before (`PUT …/todos`).
+	// 3: it has the house rules (`/api/v1/rules`) and knows who uses which server.
 	Level  *int      `json:"level,omitempty"`
 	Status string    `json:"status"`
 	Time   time.Time `json:"time"`
@@ -886,9 +1016,15 @@ type HookContext struct {
 	// Project The project id named by the nearest AIPM.conf; the session joins that project wherever it runs
 	Project *string `json:"project,omitempty"`
 
-	// Root Project root as detected by the hook (the directory of the nearest AIPM.conf
+	// Root Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd)
 	Root *string `json:"root,omitempty"`
-	User *string `json:"user,omitempty"`
+
+	// RulesFiles At the start of a session, the files of instructions that have, or could have, a block of house rules
+	RulesFiles *[]RulesFile `json:"rules_files,omitempty"`
+
+	// Servers Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent
+	Servers *[]ServerReached `json:"servers,omitempty"`
+	User    *string          `json:"user,omitempty"`
 }
 
 // HookContextMode defines model for HookContext.Mode.
@@ -912,10 +1048,76 @@ type HookRequest struct {
 type HookResponse struct {
 	ExitCode int `json:"exit_code"`
 
-	// Retry In wait mode
+	// Retry In wait mode, nothing arrived yet; call again
 	Retry  bool   `json:"retry"`
 	Stderr string `json:"stderr"`
 	Stdout string `json:"stdout"`
+}
+
+// HouseRule defines model for HouseRule.
+type HouseRule struct {
+	// ChangedIn The version its words are from. A rule that is brought back has the one it had
+	ChangedIn int    `json:"changed_in"`
+	Code      string `json:"code"`
+
+	// Scope Who a house rule is for
+	Scope RuleScope `json:"scope"`
+
+	// Text The rule in full; may be empty when the title says it all
+	Text string `json:"text"`
+
+	// Title What the rule is, in one line
+	Title string `json:"title"`
+}
+
+// HouseRuleInput defines model for HouseRuleInput.
+type HouseRuleInput struct {
+	// Code The code of a rule that exists; leave out for a new one
+	Code *string `json:"code,omitempty"`
+
+	// Scope Who a house rule is for
+	Scope *RuleScope `json:"scope,omitempty"`
+
+	// Text At most 2000 characters
+	Text *string `json:"text,omitempty"`
+
+	// Title One line of at most 120 characters
+	Title string `json:"title"`
+}
+
+// HouseRules defines model for HouseRules.
+type HouseRules struct {
+	// Note What the human wrote about this version
+	Note    string      `json:"note"`
+	Rules   []HouseRule `json:"rules"`
+	SavedAt *time.Time  `json:"saved_at,omitempty"`
+
+	// Version 0 when no rule was ever saved
+	Version int `json:"version"`
+}
+
+// HouseRulesSave defines model for HouseRulesSave.
+type HouseRulesSave struct {
+	// BaseVersion The version this list was made from; 409 when another was saved since
+	BaseVersion int   `json:"base_version"`
+	DryRun      *bool `json:"dry_run,omitempty"`
+
+	// Note What changed and why, in one line
+	Note  *string          `json:"note,omitempty"`
+	Rules []HouseRuleInput `json:"rules"`
+}
+
+// HouseRulesSaved defines model for HouseRulesSaved.
+type HouseRulesSaved struct {
+	Changes    []RuleChange `json:"changes"`
+	HouseRules HouseRules   `json:"house_rules"`
+
+	// Reach Whom a change of the house rules reaches
+	Reach RulesReach `json:"reach"`
+
+	// Saved False for a dry run and when nothing changed
+	Saved    bool          `json:"saved"`
+	Warnings []RuleWarning `json:"warnings"`
 }
 
 // Inbox defines model for Inbox.
@@ -933,11 +1135,11 @@ type InboxAck struct {
 
 // Item defines model for Item.
 type Item struct {
-	// ActiveSeconds Time spent in progress
+	// ActiveSeconds Time spent in progress, excluding the current stretch
 	ActiveSeconds int64  `json:"active_seconds"`
 	Children      []Item `json:"children"`
 
-	// Depth 1 for modules
+	// Depth 1 for modules, 2 for phases
 	Depth      int        `json:"depth"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Id         string     `json:"id"`
@@ -948,12 +1150,12 @@ type Item struct {
 	// OpenDecisions Codes of open decisions blocking this item
 	OpenDecisions []string `json:"open_decisions"`
 
-	// Path Refs from the plan root
+	// Path Refs from the plan root, for example `M20/P8`
 	Path     string `json:"path"`
 	PlanId   string `json:"plan_id"`
 	Position int    `json:"position"`
 
-	// Ref The agent's own short ref
+	// Ref The agent's own short ref, for example `M20`
 	Ref string `json:"ref"`
 
 	// RepliedAt Only for an item that waits on the human or is blocked: when the human last sent a note about it, or ticked off one of its todos, since it began waiting
@@ -968,7 +1170,7 @@ type Item struct {
 	TodosForYou *[]Todo   `json:"todos_for_you,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
 
-	// WaitingSeconds Time spent waiting on a decision or blocked
+	// WaitingSeconds Time spent waiting on a decision or blocked, excluding the current stretch
 	WaitingSeconds int64 `json:"waiting_seconds"`
 }
 
@@ -976,7 +1178,7 @@ type Item struct {
 type ItemInput struct {
 	Children *[]ItemInput `json:"children,omitempty"`
 
-	// Ref Short ref unique among siblings
+	// Ref Short ref unique among siblings, for example `M3`
 	Ref    string      `json:"ref"`
 	Status *ItemStatus `json:"status,omitempty"`
 
@@ -1080,7 +1282,7 @@ type NoteCreate struct {
 	// Item Item path the note is about
 	Item *string `json:"item,omitempty"`
 
-	// Plan The plan the item is in
+	// Plan The plan the item is in, by code or id; without it the current plan
 	Plan          *string `json:"plan,omitempty"`
 	TargetSession *string `json:"target_session,omitempty"`
 }
@@ -1269,7 +1471,7 @@ type Progress struct {
 
 // ProgressReport defines model for ProgressReport.
 type ProgressReport struct {
-	// Item Item path such as `M20/P8`
+	// Item Item path such as `M20/P8`, or a ref that is unique in the plan
 	Item string  `json:"item"`
 	Note *string `json:"note,omitempty"`
 
@@ -1295,12 +1497,15 @@ type Project struct {
 	Name           string     `json:"name"`
 
 	// Now Plain-language line naming the item in progress
-	Now           *string   `json:"now,omitempty"`
-	OpenDecisions int       `json:"open_decisions"`
-	Path          string    `json:"path"`
-	PlanCount     *int      `json:"plan_count,omitempty"`
-	Progress      Progress  `json:"progress"`
-	Sessions      []Session `json:"sessions"`
+	Now           *string  `json:"now,omitempty"`
+	OpenDecisions int      `json:"open_decisions"`
+	Path          string   `json:"path"`
+	PlanCount     *int     `json:"plan_count,omitempty"`
+	Progress      Progress `json:"progress"`
+
+	// Servers Whether the project's agents are warned when another project works on the same server
+	Servers  *ServerWatch `json:"servers,omitempty"`
+	Sessions []Session    `json:"sessions"`
 
 	// Stacks The one to three dominant stacks the project is built with, as tagged by its agent
 	Stacks []string `json:"stacks"`
@@ -1315,10 +1520,10 @@ type Project struct {
 	// Theme Colour theme of this project; when absent the project follows the global theme
 	Theme *string `json:"theme,omitempty"`
 
-	// TodosHuman Of those
+	// TodosHuman Of those, the ones that are for the human
 	TodosHuman *int `json:"todos_human,omitempty"`
 
-	// TodosOpen Todos that are to be done now
+	// TodosOpen Todos that are to be done now, for anyone
 	TodosOpen *int `json:"todos_open,omitempty"`
 
 	// UpNext Instructions the human lined up that were not handed over yet
@@ -1338,15 +1543,16 @@ type ProjectDetail struct {
 	Project   Project    `json:"project"`
 
 	// Queue Up next: what the human lined up for a project, handed to the agent one at a time
-	Queue    *Queue    `json:"queue,omitempty"`
-	Sessions []Session `json:"sessions"`
-	Todos    *[]Todo   `json:"todos,omitempty"`
+	Queue         *Queue          `json:"queue,omitempty"`
+	Sessions      []Session       `json:"sessions"`
+	SharedServers *[]SharedServer `json:"shared_servers,omitempty"`
+	Todos         *[]Todo         `json:"todos,omitempty"`
 }
 
 // ProjectEnsure Give either `location` or `path` (with optional `user` and `host`). Add `project` when the
 // directory has an `AIPM.conf`, or to claim the directory for an existing project.
 type ProjectEnsure struct {
-	// Create When false
+	// Create When false, only look up
 	Create      *bool   `json:"create,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Host        *string `json:"host,omitempty"`
@@ -1382,11 +1588,18 @@ type ProjectEnsureResult struct {
 	Project   *Project `json:"project,omitempty"`
 }
 
+// ProjectName defines model for ProjectName.
+type ProjectName struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+}
+
 // ProjectPatch defines model for ProjectPatch.
 type ProjectPatch struct {
-	Archived    *bool   `json:"archived,omitempty"`
-	Description *string `json:"description,omitempty"`
-	Name        *string `json:"name,omitempty"`
+	Archived    *bool             `json:"archived,omitempty"`
+	Description *string           `json:"description,omitempty"`
+	Name        *string           `json:"name,omitempty"`
+	Servers     *ServerWatchPatch `json:"servers,omitempty"`
 
 	// Stacks Replace the stack tags (at most three)
 	Stacks *[]string `json:"stacks,omitempty"`
@@ -1402,6 +1615,41 @@ type ProjectPatch struct {
 type ProjectRename struct {
 	// Name A name a human recognises, on one line and at most 80 characters
 	Name string `json:"name"`
+}
+
+// ProjectRule defines model for ProjectRule.
+type ProjectRule struct {
+	// Applies False for a rule that is for others and for one that is left out here
+	Applies bool      `json:"applies"`
+	LeftOut bool      `json:"left_out"`
+	Rule    HouseRule `json:"rule"`
+}
+
+// ProjectRules defines model for ProjectRules.
+type ProjectRules struct {
+	// Agents The agents that worked in this project so far
+	Agents []AgentKind `json:"agents"`
+
+	// Files The files of the repository that have, or had to have, the block, as last seen
+	Files       []RulesFile `json:"files"`
+	FilesSeenAt *time.Time  `json:"files_seen_at,omitempty"`
+
+	// Rules Every house rule, and whether it applies here
+	Rules    []ProjectRule `json:"rules"`
+	Standing RulesStanding `json:"standing"`
+	Version  int           `json:"version"`
+}
+
+// ProjectRulesPatch defines model for ProjectRulesPatch.
+type ProjectRulesPatch struct {
+	// Kept `board`: AIPM tells the agents and nothing is written into the project. `repository`: a block in AGENTS.md, committed with the project
+	Kept *RulesKept `json:"kept,omitempty"`
+
+	// LeaveOut Code of a rule that is not to apply here
+	LeaveOut *string `json:"leave_out,omitempty"`
+
+	// TakeIn Code of a rule that applies here again
+	TakeIn *string `json:"take_in,omitempty"`
 }
 
 // Queue Up next: what the human lined up for a project, handed to the agent one at a time
@@ -1421,7 +1669,7 @@ type QueueAdd struct {
 	// Item Item path the instruction is about
 	Item *string `json:"item,omitempty"`
 
-	// Plan The plan the item is in
+	// Plan The plan the item is in, by code or id; without it the current plan
 	Plan *string `json:"plan,omitempty"`
 }
 
@@ -1433,7 +1681,7 @@ type QueueEntry struct {
 	ItemPath  *string   `json:"item_path,omitempty"`
 	ItemTitle *string   `json:"item_title,omitempty"`
 
-	// Position Place in the order
+	// Position Place in the order, starting at 1
 	Position int `json:"position"`
 }
 
@@ -1441,7 +1689,7 @@ type QueueEntry struct {
 type QueueEntryPatch struct {
 	Body *string `json:"body,omitempty"`
 
-	// Position New place in the order
+	// Position New place in the order, starting at 1
 	Position *int `json:"position,omitempty"`
 }
 
@@ -1489,20 +1737,20 @@ type ResolveResult struct {
 
 // RoundStop defines model for RoundStop.
 type RoundStop struct {
-	// Agent Which agent this is about (claude
+	// Agent Which agent this is about (claude, codex)
 	Agent    *string   `json:"agent,omitempty"`
 	Decision *Decision `json:"decision,omitempty"`
 	Detail   *string   `json:"detail,omitempty"`
 	Id       string    `json:"id"`
 	ItemPath *string   `json:"item_path,omitempty"`
 
-	// ItemRef The item's own short ref
+	// ItemRef The item's own short ref, for a stop about a module or phase
 	ItemRef *string `json:"item_ref,omitempty"`
 
 	// Kind `question` a decision; `waiting` a module or phase waits on the human without a question to answer; `todo_answered` an agent answered what the human wrote about an open todo of theirs; `terminal` an agent waits in its terminal; `idle` an agent stopped with an unfinished plan; `review` work marked for review; `todo` an open todo for the human (only in the round of todos)
 	Kind RoundStopKind `json:"kind"`
 
-	// PlanCode The plan of the item
+	// PlanCode The plan of the item, for a stop about a module or phase
 	PlanCode *string `json:"plan_code,omitempty"`
 
 	// PlanTitle The title of that plan
@@ -1534,6 +1782,143 @@ type Rounds struct {
 	Todos int `json:"todos"`
 }
 
+// RuleChange What one version did to one rule
+type RuleChange struct {
+	After  *HouseRule `json:"after,omitempty"`
+	Before *HouseRule `json:"before,omitempty"`
+
+	// Code Empty for a new rule that was not saved yet
+	Code  string         `json:"code"`
+	Kind  RuleChangeKind `json:"kind"`
+	Title string         `json:"title"`
+}
+
+// RuleChangeKind defines model for RuleChange.Kind.
+type RuleChangeKind string
+
+// RuleScope Who a house rule is for
+type RuleScope struct {
+	// To `everyone`: every agent in every project. `stacks`: projects tagged with one of `values`. `agents`: only these agents, in every project. `projects`: only these projects
+	To RuleScopeTo `json:"to"`
+
+	// Values Stack tags, agents, or project handles; empty for everyone
+	Values *[]string `json:"values,omitempty"`
+}
+
+// RuleScopeTo `everyone`: every agent in every project. `stacks`: projects tagged with one of `values`. `agents`: only these agents, in every project. `projects`: only these projects
+type RuleScopeTo string
+
+// RuleSuggestion defines model for RuleSuggestion.
+type RuleSuggestion struct {
+	Id string `json:"id"`
+
+	// Kind Several projects got the same answer to the same question, or the same instruction
+	Kind     RuleSuggestionKind `json:"kind"`
+	Projects []ProjectName      `json:"projects"`
+
+	// Text What the human said
+	Text string `json:"text"`
+
+	// Title A title to start from. For an answer it is the question, which an agent wrote
+	Title string `json:"title"`
+}
+
+// RuleSuggestionKind Several projects got the same answer to the same question, or the same instruction
+type RuleSuggestionKind string
+
+// RuleWarning defines model for RuleWarning.
+type RuleWarning struct {
+	// Found What it looks like, never the text itself
+	Found string `json:"found"`
+
+	// Rule Place of the rule in the list, from 0
+	Rule  int    `json:"rule"`
+	Title string `json:"title"`
+}
+
+// RulesFile The block of house rules in one file of instructions
+type RulesFile struct {
+	// Loaded The agent that started reads this file by itself
+	Loaded *bool `json:"loaded,omitempty"`
+
+	// MachineWide A file for every project on the machine, such as `~/.codex/AGENTS.md`
+	MachineWide *bool `json:"machine_wide,omitempty"`
+
+	// Path Relative to the project's directory
+	Path string `json:"path"`
+
+	// Rules What is in it, each as code and the version its text is from
+	Rules []string `json:"rules"`
+
+	// Version 0 when the file has no block, or one that was edited by hand
+	Version int `json:"version"`
+}
+
+// RulesKept `board`: AIPM tells the agents and nothing is written into the project. `repository`: a block in AGENTS.md, committed with the project
+type RulesKept string
+
+// RulesReach Whom a change of the house rules reaches
+type RulesReach struct {
+	// InRepository Projects that keep the rules in their repository, where an agent has to write them
+	InRepository []ProjectName `json:"in_repository"`
+
+	// Live Projects whose agents are told by AIPM
+	Live []ProjectName `json:"live"`
+
+	// Sessions Open sessions that hear of this change at their next step
+	Sessions int `json:"sessions"`
+}
+
+// RulesStanding defines model for RulesStanding.
+type RulesStanding struct {
+	// Kept `board`: AIPM tells the agents and nothing is written into the project. `repository`: a block in AGENTS.md, committed with the project
+	Kept RulesKept `json:"kept"`
+	Name string    `json:"name"`
+
+	// Project Handle
+	Project string `json:"project"`
+
+	// Rules How many rules apply to the project
+	Rules int `json:"rules"`
+
+	// Sessions Open sessions
+	Sessions int `json:"sessions"`
+
+	// SessionsCurrent Of those, the ones that know the rules as they are now
+	SessionsCurrent int `json:"sessions_current"`
+
+	// State `current`: the repository has the rules of this project, or its agents are told them.
+	// `behind`: the repository has older ones. `missing`: they are to be in the repository and
+	// are not. `leftover`: they are to be on the board only, and the repository still has a
+	// block. `none`: no rule applies here.
+	State RulesStandingState `json:"state"`
+
+	// Told Its agents were asked to bring the repository up to date and have not yet
+	Told *bool `json:"told,omitempty"`
+
+	// Version The version of the block in the repository; the current version when AIPM tells them
+	Version int `json:"version"`
+}
+
+// RulesStandingState `current`: the repository has the rules of this project, or its agents are told them.
+// `behind`: the repository has older ones. `missing`: they are to be in the repository and
+// are not. `leftover`: they are to be on the board only, and the repository still has a
+// block. `none`: no rule applies here.
+type RulesStandingState string
+
+// RulesVersion defines model for RulesVersion.
+type RulesVersion struct {
+	// Changes Against the version before
+	Changes []RuleChange `json:"changes"`
+	Note    string       `json:"note"`
+
+	// RestoredFrom The version it brought back
+	RestoredFrom *int        `json:"restored_from,omitempty"`
+	Rules        []HouseRule `json:"rules"`
+	SavedAt      time.Time   `json:"saved_at"`
+	Version      int         `json:"version"`
+}
+
 // SaidBefore defines model for SaidBefore.
 type SaidBefore struct {
 	// Body The instruction as the human last wrote it
@@ -1557,7 +1942,7 @@ type Sendoff struct {
 	// Projects One row per project that is not archived, problems first. `decision` is the oldest question that blocks a stuck agent; `session` is the session waiting in its terminal, or for nobody the ended session that can be woken; `next` is what one more instruction lined up now would do.
 	Projects []SendoffProject `json:"projects"`
 
-	// SaidBefore Up to six of the human's own earlier instructions, most used first
+	// SaidBefore Up to six of the human's own earlier instructions, most used first; empty for an agent
 	SaidBefore []SaidBefore `json:"said_before"`
 }
 
@@ -1631,6 +2016,88 @@ type SendoffResult struct {
 	Lines []SendoffLine `json:"lines"`
 }
 
+// ServerGround defines model for ServerGround.
+type ServerGround struct {
+	// Called What agents call it, when that is another name
+	Called *string `json:"called,omitempty"`
+
+	// LivesHere Projects whose directory is on this server; only when one server was asked for
+	LivesHere []ProjectName `json:"lives_here"`
+
+	// Mentions Open work of any project that names it; only when one server was asked for
+	Mentions []ServerMention `json:"mentions"`
+
+	// Server Its name as ssh reaches it
+	Server string `json:"server"`
+
+	// Uses Sessions that reached it in the last 7 days, latest first
+	Uses []ServerUse `json:"uses"`
+}
+
+// ServerMention Open work that names the server
+type ServerMention struct {
+	// Code Code of the todo or question, or the path of the module or phase
+	Code    string            `json:"code"`
+	Kind    ServerMentionKind `json:"kind"`
+	Name    string            `json:"name"`
+	Project string            `json:"project"`
+	Status  string            `json:"status"`
+	Title   string            `json:"title"`
+}
+
+// ServerMentionKind defines model for ServerMention.Kind.
+type ServerMentionKind string
+
+// ServerReached defines model for ServerReached.
+type ServerReached struct {
+	// Called What the command called it, when that is an alias
+	Called *string `json:"called,omitempty"`
+
+	// Name The server as ssh reaches it on that machine
+	Name string `json:"name"`
+}
+
+// ServerUse One session that reached a server
+type ServerUse struct {
+	// Agent The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
+	Agent     AgentKind `json:"agent"`
+	FirstUsed time.Time `json:"first_used"`
+
+	// Host The machine the session runs on
+	Host     *string   `json:"host,omitempty"`
+	LastUsed time.Time `json:"last_used"`
+
+	// Name Name of the project
+	Name *string `json:"name,omitempty"`
+
+	// Project Handle; absent for a session in a folder that is no project
+	Project *string      `json:"project,omitempty"`
+	Session *string      `json:"session,omitempty"`
+	State   SessionState `json:"state"`
+
+	// Times Commands that went there
+	Times int `json:"times"`
+}
+
+// ServerWatch Whether the project's agents are warned when another project works on the same server
+type ServerWatch struct {
+	Enabled bool `json:"enabled"`
+
+	// Ignored Servers they are not warned about
+	Ignored []string `json:"ignored"`
+}
+
+// ServerWatchPatch defines model for ServerWatchPatch.
+type ServerWatchPatch struct {
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Heed A server to warn about again
+	Heed *string `json:"heed,omitempty"`
+
+	// Ignore A server not to warn about in this project
+	Ignore *string `json:"ignore,omitempty"`
+}
+
 // Session defines model for Session.
 type Session struct {
 	// Activity What the agent last said it is doing
@@ -1639,7 +2106,7 @@ type Session struct {
 	// Agent The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
 	Agent AgentKind `json:"agent"`
 
-	// Attended False for a headless session
+	// Attended False for a headless session, true for an interactive one, absent when unknown
 	Attended        *bool      `json:"attended,omitempty"`
 	AttentionReason *string    `json:"attention_reason,omitempty"`
 	Cwd             string     `json:"cwd"`
@@ -1650,7 +2117,7 @@ type Session struct {
 	Id       string    `json:"id"`
 	LastSeen time.Time `json:"last_seen"`
 
-	// Listening An idle waiter is connected
+	// Listening An idle waiter is connected, so a message wakes this session immediately
 	Listening     bool    `json:"listening"`
 	Model         *string `json:"model,omitempty"`
 	NativeId      string  `json:"native_id"`
@@ -1687,6 +2154,25 @@ type SettingsPatch struct {
 
 	// Theme A colour theme. Status colours (needs you, working, done) are the same in every theme.
 	Theme *ThemeName `json:"theme,omitempty"`
+}
+
+// SharedServer A server that this project and others used in the last 24 hours
+type SharedServer struct {
+	Called *string `json:"called,omitempty"`
+	Server string  `json:"server"`
+
+	// With The other projects, latest first
+	With []SharedWith `json:"with"`
+}
+
+// SharedWith defines model for SharedWith.
+type SharedWith struct {
+	LastUsed time.Time `json:"last_used"`
+	Name     string    `json:"name"`
+	Project  string    `json:"project"`
+
+	// Working A session of it that was there is working now
+	Working bool `json:"working"`
 }
 
 // SignedInBrowser defines model for SignedInBrowser.
@@ -1738,7 +2224,7 @@ type Todo struct {
 	// DoneCount How many times it was ticked off
 	DoneCount int `json:"done_count"`
 
-	// DueAt When it is due; for a recurring todo
+	// DueAt When it is due; for a recurring todo, when it is due next
 	DueAt     *time.Time `json:"due_at,omitempty"`
 	Id        string     `json:"id"`
 	ItemPath  *string    `json:"item_path,omitempty"`
@@ -1806,7 +2292,7 @@ type TodoPatch struct {
 	// ClearRecurrence Make it a one-time todo
 	ClearRecurrence *bool `json:"clear_recurrence,omitempty"`
 
-	// Done True ticks it off
+	// Done True ticks it off, false reopens it
 	Done  *bool      `json:"done,omitempty"`
 	DueAt *time.Time `json:"due_at,omitempty"`
 
@@ -2091,6 +2577,20 @@ type RenameProjectParams struct {
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
 }
 
+// ReportRulesFilesJSONBody defines parameters for ReportRulesFiles.
+type ReportRulesFilesJSONBody struct {
+	Files []RulesFile `json:"files"`
+}
+
+// ReportRulesFilesParams defines parameters for ReportRulesFiles.
+type ReportRulesFilesParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// Owner Only todos for this owner: human, ai, system or any other name
@@ -2132,10 +2632,28 @@ type GetTodoRoundsParams struct {
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 }
 
+// GetRulesParams defines parameters for GetRules.
+type GetRulesParams struct {
+	// Agent Only what applies to this agent in every folder: the rules for all projects and those for this agent. A machine-wide file holds these
+	Agent *AgentKind `form:"agent,omitempty" json:"agent,omitempty"`
+}
+
+// TellRulesJSONBody defines parameters for TellRules.
+type TellRulesJSONBody struct {
+	// Projects Ids or handles; without it every project that is behind
+	Projects *[]string `json:"projects,omitempty"`
+}
+
 // GetSaidBeforeParams defines parameters for GetSaidBefore.
 type GetSaidBeforeParams struct {
 	// Project A project, by id or handle, whose instructions come first
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
+}
+
+// ListServersParams defines parameters for ListServers.
+type ListServersParams struct {
+	// Name One server; the answer then also says what names it. Without it, every server used in the last 7 days
+	Name *string `form:"name,omitempty" json:"name,omitempty"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -2237,6 +2755,12 @@ type AddToQueueJSONRequestBody = QueueAdd
 // RenameProjectJSONRequestBody defines body for RenameProject for application/json ContentType.
 type RenameProjectJSONRequestBody = ProjectRename
 
+// PatchProjectRulesJSONRequestBody defines body for PatchProjectRules for application/json ContentType.
+type PatchProjectRulesJSONRequestBody = ProjectRulesPatch
+
+// ReportRulesFilesJSONRequestBody defines body for ReportRulesFiles for application/json ContentType.
+type ReportRulesFilesJSONRequestBody ReportRulesFilesJSONBody
+
 // CreateTodoJSONRequestBody defines body for CreateTodo for application/json ContentType.
 type CreateTodoJSONRequestBody = TodoCreate
 
@@ -2245,6 +2769,12 @@ type SyncTodosJSONRequestBody = TodoSync
 
 // PatchQueueEntryJSONRequestBody defines body for PatchQueueEntry for application/json ContentType.
 type PatchQueueEntryJSONRequestBody = QueueEntryPatch
+
+// SaveRulesJSONRequestBody defines body for SaveRules for application/json ContentType.
+type SaveRulesJSONRequestBody = HouseRulesSave
+
+// TellRulesJSONRequestBody defines body for TellRules for application/json ContentType.
+type TellRulesJSONRequestBody TellRulesJSONBody
 
 // SendOffJSONRequestBody defines body for SendOff for application/json ContentType.
 type SendOffJSONRequestBody = SendoffCreate
@@ -2537,6 +3067,19 @@ type ClientInterface interface {
 
 	RenameProject(ctx context.Context, project ProjectRef, params *RenameProjectParams, body RenameProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetProjectRules request
+	GetProjectRules(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchProjectRulesWithBody request with any body
+	PatchProjectRulesWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PatchProjectRules(ctx context.Context, project ProjectRef, body PatchProjectRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReportRulesFilesWithBody request with any body
+	ReportRulesFilesWithBody(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReportRulesFiles(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTodos request
 	ListTodos(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2567,6 +3110,34 @@ type ClientInterface interface {
 	// GetTodoRounds request
 	GetTodoRounds(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetRules request
+	GetRules(ctx context.Context, params *GetRulesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SaveRulesWithBody request with any body
+	SaveRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SaveRules(ctx context.Context, body SaveRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRulesByProject request
+	ListRulesByProject(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRuleSuggestions request
+	ListRuleSuggestions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissRuleSuggestion request
+	DismissRuleSuggestion(ctx context.Context, suggestion string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TellRulesWithBody request with any body
+	TellRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	TellRules(ctx context.Context, body TellRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRuleVersions request
+	ListRuleVersions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreRules request
+	RestoreRules(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSaidBefore request
 	GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2577,6 +3148,9 @@ type ClientInterface interface {
 	SendOffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	SendOff(ctx context.Context, body SendOffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListServers request
+	ListServers(ctx context.Context, params *ListServersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSessions request
 	ListSessions(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3536,6 +4110,66 @@ func (c *Client) RenameProject(ctx context.Context, project ProjectRef, params *
 	return c.Client.Do(req)
 }
 
+func (c *Client) GetProjectRules(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectRulesRequest(c.Server, project)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchProjectRulesWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchProjectRulesRequestWithBody(c.Server, project, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchProjectRules(ctx context.Context, project ProjectRef, body PatchProjectRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchProjectRulesRequest(c.Server, project, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReportRulesFilesWithBody(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportRulesFilesRequestWithBody(c.Server, project, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReportRulesFiles(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportRulesFilesRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) ListTodos(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListTodosRequest(c.Server, project, params)
 	if err != nil {
@@ -3668,6 +4302,126 @@ func (c *Client) GetTodoRounds(ctx context.Context, params *GetTodoRoundsParams,
 	return c.Client.Do(req)
 }
 
+func (c *Client) GetRules(ctx context.Context, params *GetRulesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRulesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SaveRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveRulesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SaveRules(ctx context.Context, body SaveRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveRulesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListRulesByProject(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRulesByProjectRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListRuleSuggestions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRuleSuggestionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DismissRuleSuggestion(ctx context.Context, suggestion string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissRuleSuggestionRequest(c.Server, suggestion)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) TellRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTellRulesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) TellRules(ctx context.Context, body TellRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTellRulesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListRuleVersions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRuleVersionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RestoreRules(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreRulesRequest(c.Server, version)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSaidBeforeRequest(c.Server, params)
 	if err != nil {
@@ -3706,6 +4460,18 @@ func (c *Client) SendOffWithBody(ctx context.Context, contentType string, body i
 
 func (c *Client) SendOff(ctx context.Context, body SendOffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSendOffRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListServers(ctx context.Context, params *ListServersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListServersRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -6210,6 +6976,149 @@ func NewRenameProjectRequestWithBody(server string, project ProjectRef, params *
 	return req, nil
 }
 
+// NewGetProjectRulesRequest generates requests for GetProjectRules
+func NewGetProjectRulesRequest(server string, project ProjectRef) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/rules", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPatchProjectRulesRequest calls the generic PatchProjectRules builder with application/json body
+func NewPatchProjectRulesRequest(server string, project ProjectRef, body PatchProjectRulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchProjectRulesRequestWithBody(server, project, "application/json", bodyReader)
+}
+
+// NewPatchProjectRulesRequestWithBody generates requests for PatchProjectRules with any type of body
+func NewPatchProjectRulesRequestWithBody(server string, project ProjectRef, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/rules", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewReportRulesFilesRequest calls the generic ReportRulesFiles builder with application/json body
+func NewReportRulesFilesRequest(server string, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReportRulesFilesRequestWithBody(server, project, params, "application/json", bodyReader)
+}
+
+// NewReportRulesFilesRequestWithBody generates requests for ReportRulesFiles with any type of body
+func NewReportRulesFilesRequestWithBody(server string, project ProjectRef, params *ReportRulesFilesParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/rules/files", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListTodosRequest generates requests for ListTodos
 func NewListTodosRequest(server string, project ProjectRef, params *ListTodosParams) (*http.Request, error) {
 	var err error
@@ -6624,6 +7533,284 @@ func NewGetTodoRoundsRequest(server string, params *GetTodoRoundsParams) (*http.
 	return req, nil
 }
 
+// NewGetRulesRequest generates requests for GetRules
+func NewGetRulesRequest(server string, params *GetRulesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Agent != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSaveRulesRequest calls the generic SaveRules builder with application/json body
+func NewSaveRulesRequest(server string, body SaveRulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSaveRulesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSaveRulesRequestWithBody generates requests for SaveRules with any type of body
+func NewSaveRulesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListRulesByProjectRequest generates requests for ListRulesByProject
+func NewListRulesByProjectRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/projects")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListRuleSuggestionsRequest generates requests for ListRuleSuggestions
+func NewListRuleSuggestionsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/suggestions")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDismissRuleSuggestionRequest generates requests for DismissRuleSuggestion
+func NewDismissRuleSuggestionRequest(server string, suggestion string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suggestion", suggestion, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/suggestions/%s/dismiss", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewTellRulesRequest calls the generic TellRules builder with application/json body
+func NewTellRulesRequest(server string, body TellRulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTellRulesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewTellRulesRequestWithBody generates requests for TellRules with any type of body
+func NewTellRulesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/tell")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListRuleVersionsRequest generates requests for ListRuleVersions
+func NewListRuleVersionsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/versions")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRestoreRulesRequest generates requests for RestoreRules
+func NewRestoreRulesRequest(server string, version int) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/rules/versions/%s/restore", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSaidBeforeRequest generates requests for GetSaidBefore
 func NewGetSaidBeforeRequest(server string, params *GetSaidBeforeParams) (*http.Request, error) {
 	var err error
@@ -6736,6 +7923,55 @@ func NewSendOffRequestWithBody(server string, contentType string, body io.Reader
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListServersRequest generates requests for ListServers
+func NewListServersRequest(server string, params *ListServersParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/servers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Name != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -7367,6 +8603,19 @@ type ClientWithResponsesInterface interface {
 
 	RenameProjectWithResponse(ctx context.Context, project ProjectRef, params *RenameProjectParams, body RenameProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameProjectResponse, error)
 
+	// GetProjectRulesWithResponse request
+	GetProjectRulesWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectRulesResponse, error)
+
+	// PatchProjectRulesWithBodyWithResponse request with any body
+	PatchProjectRulesWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchProjectRulesResponse, error)
+
+	PatchProjectRulesWithResponse(ctx context.Context, project ProjectRef, body PatchProjectRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchProjectRulesResponse, error)
+
+	// ReportRulesFilesWithBodyWithResponse request with any body
+	ReportRulesFilesWithBodyWithResponse(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportRulesFilesResponse, error)
+
+	ReportRulesFilesWithResponse(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportRulesFilesResponse, error)
+
 	// ListTodosWithResponse request
 	ListTodosWithResponse(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*ListTodosResponse, error)
 
@@ -7397,6 +8646,34 @@ type ClientWithResponsesInterface interface {
 	// GetTodoRoundsWithResponse request
 	GetTodoRoundsWithResponse(ctx context.Context, params *GetTodoRoundsParams, reqEditors ...RequestEditorFn) (*GetTodoRoundsResponse, error)
 
+	// GetRulesWithResponse request
+	GetRulesWithResponse(ctx context.Context, params *GetRulesParams, reqEditors ...RequestEditorFn) (*GetRulesResponse, error)
+
+	// SaveRulesWithBodyWithResponse request with any body
+	SaveRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveRulesResponse, error)
+
+	SaveRulesWithResponse(ctx context.Context, body SaveRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveRulesResponse, error)
+
+	// ListRulesByProjectWithResponse request
+	ListRulesByProjectWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRulesByProjectResponse, error)
+
+	// ListRuleSuggestionsWithResponse request
+	ListRuleSuggestionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuleSuggestionsResponse, error)
+
+	// DismissRuleSuggestionWithResponse request
+	DismissRuleSuggestionWithResponse(ctx context.Context, suggestion string, reqEditors ...RequestEditorFn) (*DismissRuleSuggestionResponse, error)
+
+	// TellRulesWithBodyWithResponse request with any body
+	TellRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TellRulesResponse, error)
+
+	TellRulesWithResponse(ctx context.Context, body TellRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*TellRulesResponse, error)
+
+	// ListRuleVersionsWithResponse request
+	ListRuleVersionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuleVersionsResponse, error)
+
+	// RestoreRulesWithResponse request
+	RestoreRulesWithResponse(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*RestoreRulesResponse, error)
+
 	// GetSaidBeforeWithResponse request
 	GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error)
 
@@ -7407,6 +8684,9 @@ type ClientWithResponsesInterface interface {
 	SendOffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendOffResponse, error)
 
 	SendOffWithResponse(ctx context.Context, body SendOffJSONRequestBody, reqEditors ...RequestEditorFn) (*SendOffResponse, error)
+
+	// ListServersWithResponse request
+	ListServersWithResponse(ctx context.Context, params *ListServersParams, reqEditors ...RequestEditorFn) (*ListServersResponse, error)
 
 	// ListSessionsWithResponse request
 	ListSessionsWithResponse(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*ListSessionsResponse, error)
@@ -8663,6 +9943,78 @@ func (r RenameProjectResponse) StatusCode() int {
 	return 0
 }
 
+type GetProjectRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ProjectRules
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type PatchProjectRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ProjectRules
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r PatchProjectRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PatchProjectRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ReportRulesFilesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ProjectRules
+	JSON400      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ReportRulesFilesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReportRulesFilesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListTodosResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -8851,6 +10203,194 @@ func (r GetTodoRoundsResponse) StatusCode() int {
 	return 0
 }
 
+type GetRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *HouseRules
+	JSON400      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SaveRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *HouseRulesSaved
+	JSON400      *Error
+	JSON403      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r SaveRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SaveRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListRulesByProjectResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]RulesStanding
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRulesByProjectResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRulesByProjectResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListRuleSuggestionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]RuleSuggestion
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRuleSuggestionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRuleSuggestionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DismissRuleSuggestionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DismissRuleSuggestionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DismissRuleSuggestionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type TellRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		// Told Handles of the projects whose agents were told now. One that was told and has not acted yet is not told again
+		Told []string `json:"told"`
+	}
+	JSON403 *Error
+	JSON404 *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r TellRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TellRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListRuleVersionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]RulesVersion
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRuleVersionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRuleVersionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RestoreRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *HouseRulesSaved
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreRulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreRulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetSaidBeforeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -8916,6 +10456,29 @@ func (r SendOffResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r SendOffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListServersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]ServerGround
+	JSON400      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListServersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListServersResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9801,6 +11364,49 @@ func (c *ClientWithResponses) RenameProjectWithResponse(ctx context.Context, pro
 	return ParseRenameProjectResponse(rsp)
 }
 
+// GetProjectRulesWithResponse request returning *GetProjectRulesResponse
+func (c *ClientWithResponses) GetProjectRulesWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectRulesResponse, error) {
+	rsp, err := c.GetProjectRules(ctx, project, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectRulesResponse(rsp)
+}
+
+// PatchProjectRulesWithBodyWithResponse request with arbitrary body returning *PatchProjectRulesResponse
+func (c *ClientWithResponses) PatchProjectRulesWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchProjectRulesResponse, error) {
+	rsp, err := c.PatchProjectRulesWithBody(ctx, project, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchProjectRulesResponse(rsp)
+}
+
+func (c *ClientWithResponses) PatchProjectRulesWithResponse(ctx context.Context, project ProjectRef, body PatchProjectRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchProjectRulesResponse, error) {
+	rsp, err := c.PatchProjectRules(ctx, project, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchProjectRulesResponse(rsp)
+}
+
+// ReportRulesFilesWithBodyWithResponse request with arbitrary body returning *ReportRulesFilesResponse
+func (c *ClientWithResponses) ReportRulesFilesWithBodyWithResponse(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportRulesFilesResponse, error) {
+	rsp, err := c.ReportRulesFilesWithBody(ctx, project, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportRulesFilesResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReportRulesFilesWithResponse(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportRulesFilesResponse, error) {
+	rsp, err := c.ReportRulesFiles(ctx, project, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportRulesFilesResponse(rsp)
+}
+
 // ListTodosWithResponse request returning *ListTodosResponse
 func (c *ClientWithResponses) ListTodosWithResponse(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*ListTodosResponse, error) {
 	rsp, err := c.ListTodos(ctx, project, params, reqEditors...)
@@ -9897,6 +11503,94 @@ func (c *ClientWithResponses) GetTodoRoundsWithResponse(ctx context.Context, par
 	return ParseGetTodoRoundsResponse(rsp)
 }
 
+// GetRulesWithResponse request returning *GetRulesResponse
+func (c *ClientWithResponses) GetRulesWithResponse(ctx context.Context, params *GetRulesParams, reqEditors ...RequestEditorFn) (*GetRulesResponse, error) {
+	rsp, err := c.GetRules(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRulesResponse(rsp)
+}
+
+// SaveRulesWithBodyWithResponse request with arbitrary body returning *SaveRulesResponse
+func (c *ClientWithResponses) SaveRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveRulesResponse, error) {
+	rsp, err := c.SaveRulesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveRulesResponse(rsp)
+}
+
+func (c *ClientWithResponses) SaveRulesWithResponse(ctx context.Context, body SaveRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveRulesResponse, error) {
+	rsp, err := c.SaveRules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveRulesResponse(rsp)
+}
+
+// ListRulesByProjectWithResponse request returning *ListRulesByProjectResponse
+func (c *ClientWithResponses) ListRulesByProjectWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRulesByProjectResponse, error) {
+	rsp, err := c.ListRulesByProject(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRulesByProjectResponse(rsp)
+}
+
+// ListRuleSuggestionsWithResponse request returning *ListRuleSuggestionsResponse
+func (c *ClientWithResponses) ListRuleSuggestionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuleSuggestionsResponse, error) {
+	rsp, err := c.ListRuleSuggestions(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuleSuggestionsResponse(rsp)
+}
+
+// DismissRuleSuggestionWithResponse request returning *DismissRuleSuggestionResponse
+func (c *ClientWithResponses) DismissRuleSuggestionWithResponse(ctx context.Context, suggestion string, reqEditors ...RequestEditorFn) (*DismissRuleSuggestionResponse, error) {
+	rsp, err := c.DismissRuleSuggestion(ctx, suggestion, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissRuleSuggestionResponse(rsp)
+}
+
+// TellRulesWithBodyWithResponse request with arbitrary body returning *TellRulesResponse
+func (c *ClientWithResponses) TellRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TellRulesResponse, error) {
+	rsp, err := c.TellRulesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTellRulesResponse(rsp)
+}
+
+func (c *ClientWithResponses) TellRulesWithResponse(ctx context.Context, body TellRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*TellRulesResponse, error) {
+	rsp, err := c.TellRules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTellRulesResponse(rsp)
+}
+
+// ListRuleVersionsWithResponse request returning *ListRuleVersionsResponse
+func (c *ClientWithResponses) ListRuleVersionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuleVersionsResponse, error) {
+	rsp, err := c.ListRuleVersions(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuleVersionsResponse(rsp)
+}
+
+// RestoreRulesWithResponse request returning *RestoreRulesResponse
+func (c *ClientWithResponses) RestoreRulesWithResponse(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*RestoreRulesResponse, error) {
+	rsp, err := c.RestoreRules(ctx, version, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreRulesResponse(rsp)
+}
+
 // GetSaidBeforeWithResponse request returning *GetSaidBeforeResponse
 func (c *ClientWithResponses) GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error) {
 	rsp, err := c.GetSaidBefore(ctx, params, reqEditors...)
@@ -9930,6 +11624,15 @@ func (c *ClientWithResponses) SendOffWithResponse(ctx context.Context, body Send
 		return nil, err
 	}
 	return ParseSendOffResponse(rsp)
+}
+
+// ListServersWithResponse request returning *ListServersResponse
+func (c *ClientWithResponses) ListServersWithResponse(ctx context.Context, params *ListServersParams, reqEditors ...RequestEditorFn) (*ListServersResponse, error) {
+	rsp, err := c.ListServers(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListServersResponse(rsp)
 }
 
 // ListSessionsWithResponse request returning *ListSessionsResponse
@@ -11925,6 +13628,126 @@ func ParseRenameProjectResponse(rsp *http.Response) (*RenameProjectResponse, err
 	return response, nil
 }
 
+// ParseGetProjectRulesResponse parses an HTTP response from a GetProjectRulesWithResponse call
+func ParseGetProjectRulesResponse(rsp *http.Response) (*GetProjectRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectRules
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePatchProjectRulesResponse parses an HTTP response from a PatchProjectRulesWithResponse call
+func ParsePatchProjectRulesResponse(rsp *http.Response) (*PatchProjectRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PatchProjectRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectRules
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReportRulesFilesResponse parses an HTTP response from a ReportRulesFilesWithResponse call
+func ParseReportRulesFilesResponse(rsp *http.Response) (*ReportRulesFilesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReportRulesFilesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectRules
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListTodosResponse parses an HTTP response from a ListTodosWithResponse call
 func ParseListTodosResponse(rsp *http.Response) (*ListTodosResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12217,6 +14040,280 @@ func ParseGetTodoRoundsResponse(rsp *http.Response) (*GetTodoRoundsResponse, err
 	return response, nil
 }
 
+// ParseGetRulesResponse parses an HTTP response from a GetRulesWithResponse call
+func ParseGetRulesResponse(rsp *http.Response) (*GetRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HouseRules
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSaveRulesResponse parses an HTTP response from a SaveRulesWithResponse call
+func ParseSaveRulesResponse(rsp *http.Response) (*SaveRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SaveRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HouseRulesSaved
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRulesByProjectResponse parses an HTTP response from a ListRulesByProjectWithResponse call
+func ParseListRulesByProjectResponse(rsp *http.Response) (*ListRulesByProjectResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRulesByProjectResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []RulesStanding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRuleSuggestionsResponse parses an HTTP response from a ListRuleSuggestionsWithResponse call
+func ParseListRuleSuggestionsResponse(rsp *http.Response) (*ListRuleSuggestionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRuleSuggestionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []RuleSuggestion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDismissRuleSuggestionResponse parses an HTTP response from a DismissRuleSuggestionWithResponse call
+func ParseDismissRuleSuggestionResponse(rsp *http.Response) (*DismissRuleSuggestionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DismissRuleSuggestionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTellRulesResponse parses an HTTP response from a TellRulesWithResponse call
+func ParseTellRulesResponse(rsp *http.Response) (*TellRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TellRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			// Told Handles of the projects whose agents were told now. One that was told and has not acted yet is not told again
+			Told []string `json:"told"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRuleVersionsResponse parses an HTTP response from a ListRuleVersionsWithResponse call
+func ParseListRuleVersionsResponse(rsp *http.Response) (*ListRuleVersionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRuleVersionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []RulesVersion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreRulesResponse parses an HTTP response from a RestoreRulesWithResponse call
+func ParseRestoreRulesResponse(rsp *http.Response) (*RestoreRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HouseRulesSaved
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSaidBeforeResponse parses an HTTP response from a GetSaidBeforeWithResponse call
 func ParseGetSaidBeforeResponse(rsp *http.Response) (*GetSaidBeforeResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12324,6 +14421,39 @@ func ParseSendOffResponse(rsp *http.Response) (*SendOffResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListServersResponse parses an HTTP response from a ListServersWithResponse call
+func ParseListServersResponse(rsp *http.Response) (*ListServersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListServersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []ServerGround
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	}
 
@@ -12813,6 +14943,15 @@ type ServerInterface interface {
 	// Give a project another name
 	// (POST /api/v1/projects/{project}/rename)
 	RenameProject(w http.ResponseWriter, r *http.Request, project ProjectRef, params RenameProjectParams)
+	// The house rules of one project, and where its agents get them
+	// (GET /api/v1/projects/{project}/rules)
+	GetProjectRules(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Keep the rules in the project's repository or not, leave a rule out, or take it back in (human only)
+	// (PATCH /api/v1/projects/{project}/rules)
+	PatchProjectRules(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Say which house rules the files of the project's repository have now
+	// (PUT /api/v1/projects/{project}/rules/files)
+	ReportRulesFiles(w http.ResponseWriter, r *http.Request, project ProjectRef, params ReportRulesFilesParams)
 	// The project's todo list
 	// (GET /api/v1/projects/{project}/todos)
 	ListTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListTodosParams)
@@ -12837,6 +14976,30 @@ type ServerInterface interface {
 	// Every open todo for the human, in the order to go through them
 	// (GET /api/v1/rounds/todos)
 	GetTodoRounds(w http.ResponseWriter, r *http.Request, params GetTodoRoundsParams)
+	// The house rules as they are now
+	// (GET /api/v1/rules)
+	GetRules(w http.ResponseWriter, r *http.Request, params GetRulesParams)
+	// Save the house rules as a new version (human only)
+	// (PUT /api/v1/rules)
+	SaveRules(w http.ResponseWriter, r *http.Request)
+	// Where every project stands with the house rules, those that are behind first
+	// (GET /api/v1/rules/projects)
+	ListRulesByProject(w http.ResponseWriter, r *http.Request)
+	// What the human told several projects and could be a house rule (human only)
+	// (GET /api/v1/rules/suggestions)
+	ListRuleSuggestions(w http.ResponseWriter, r *http.Request)
+	// Do not suggest this again (human only)
+	// (POST /api/v1/rules/suggestions/{suggestion}/dismiss)
+	DismissRuleSuggestion(w http.ResponseWriter, r *http.Request, suggestion string)
+	// Ask the agents of projects whose repository is behind to bring it up to date (human only)
+	// (POST /api/v1/rules/tell)
+	TellRules(w http.ResponseWriter, r *http.Request)
+	// Every version of the house rules with what it changed, newest first
+	// (GET /api/v1/rules/versions)
+	ListRuleVersions(w http.ResponseWriter, r *http.Request)
+	// Make the rules of an earlier version the rules again, as a new version (human only)
+	// (POST /api/v1/rules/versions/{version}/restore)
+	RestoreRules(w http.ResponseWriter, r *http.Request, version int)
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams)
@@ -12846,6 +15009,9 @@ type ServerInterface interface {
 	// Line up one instruction in several projects at once
 	// (POST /api/v1/sendoff)
 	SendOff(w http.ResponseWriter, r *http.Request)
+	// Servers that agents reached lately with ssh, scp, sftp or rsync, and who did
+	// (GET /api/v1/servers)
+	ListServers(w http.ResponseWriter, r *http.Request, params ListServersParams)
 	// Agent sessions, of one project or of all
 	// (GET /api/v1/sessions)
 	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
@@ -14406,6 +16572,105 @@ func (siw *ServerInterfaceWrapper) RenameProject(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRules operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRules(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchProjectRules operation middleware
+func (siw *ServerInterfaceWrapper) PatchProjectRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchProjectRules(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReportRulesFiles operation middleware
+func (siw *ServerInterfaceWrapper) ReportRulesFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReportRulesFilesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportRulesFiles(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTodos operation middleware
 func (siw *ServerInterfaceWrapper) ListTodos(w http.ResponseWriter, r *http.Request) {
 
@@ -14681,6 +16946,153 @@ func (siw *ServerInterfaceWrapper) GetTodoRounds(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetRules operation middleware
+func (siw *ServerInterfaceWrapper) GetRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRulesParams
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRules(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveRules operation middleware
+func (siw *ServerInterfaceWrapper) SaveRules(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveRules(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRulesByProject operation middleware
+func (siw *ServerInterfaceWrapper) ListRulesByProject(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRulesByProject(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRuleSuggestions operation middleware
+func (siw *ServerInterfaceWrapper) ListRuleSuggestions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRuleSuggestions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissRuleSuggestion operation middleware
+func (siw *ServerInterfaceWrapper) DismissRuleSuggestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "suggestion" -------------
+	var suggestion string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suggestion", r.PathValue("suggestion"), &suggestion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "suggestion", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissRuleSuggestion(w, r, suggestion)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TellRules operation middleware
+func (siw *ServerInterfaceWrapper) TellRules(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TellRules(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRuleVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListRuleVersions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRuleVersions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreRules operation middleware
+func (siw *ServerInterfaceWrapper) RestoreRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "version" -------------
+	var version int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", r.PathValue("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreRules(w, r, version)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSaidBefore operation middleware
 func (siw *ServerInterfaceWrapper) GetSaidBefore(w http.ResponseWriter, r *http.Request) {
 
@@ -14727,6 +17139,33 @@ func (siw *ServerInterfaceWrapper) SendOff(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SendOff(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListServers operation middleware
+func (siw *ServerInterfaceWrapper) ListServers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListServersParams
+
+	// ------------- Optional query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListServers(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15147,6 +17586,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/projects/{project}/queue", wrapper.PatchQueue)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/queue", wrapper.AddToQueue)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/rename", wrapper.RenameProject)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/rules", wrapper.GetProjectRules)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/projects/{project}/rules", wrapper.PatchProjectRules)
+	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/projects/{project}/rules/files", wrapper.ReportRulesFiles)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.ListTodos)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.CreateTodo)
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.SyncTodos)
@@ -15155,9 +17597,18 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/resolve", wrapper.Resolve)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rounds", wrapper.GetRounds)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rounds/todos", wrapper.GetTodoRounds)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules", wrapper.GetRules)
+	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/rules", wrapper.SaveRules)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules/projects", wrapper.ListRulesByProject)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules/suggestions", wrapper.ListRuleSuggestions)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/rules/suggestions/{suggestion}/dismiss", wrapper.DismissRuleSuggestion)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/rules/tell", wrapper.TellRules)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules/versions", wrapper.ListRuleVersions)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/rules/versions/{version}/restore", wrapper.RestoreRules)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sendoff", wrapper.GetSendoff)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sendoff", wrapper.SendOff)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/servers", wrapper.ListServers)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sessions", wrapper.ListSessions)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sessions/{session}/wake", wrapper.WakeSession)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
@@ -16853,6 +19304,114 @@ func (response RenameProject404JSONResponse) VisitRenameProjectResponse(w http.R
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetProjectRulesRequestObject struct {
+	Project ProjectRef `json:"project"`
+}
+
+type GetProjectRulesResponseObject interface {
+	VisitGetProjectRulesResponse(w http.ResponseWriter) error
+}
+
+type GetProjectRules200JSONResponse ProjectRules
+
+func (response GetProjectRules200JSONResponse) VisitGetProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectRules404JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetProjectRules404JSONResponse) VisitGetProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type PatchProjectRulesRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Body    *PatchProjectRulesJSONRequestBody
+}
+
+type PatchProjectRulesResponseObject interface {
+	VisitPatchProjectRulesResponse(w http.ResponseWriter) error
+}
+
+type PatchProjectRules200JSONResponse ProjectRules
+
+func (response PatchProjectRules200JSONResponse) VisitPatchProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type PatchProjectRules400JSONResponse struct{ ErrorJSONResponse }
+
+func (response PatchProjectRules400JSONResponse) VisitPatchProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type PatchProjectRules403JSONResponse Error
+
+func (response PatchProjectRules403JSONResponse) VisitPatchProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type PatchProjectRules404JSONResponse Error
+
+func (response PatchProjectRules404JSONResponse) VisitPatchProjectRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportRulesFilesRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  ReportRulesFilesParams
+	Body    *ReportRulesFilesJSONRequestBody
+}
+
+type ReportRulesFilesResponseObject interface {
+	VisitReportRulesFilesResponse(w http.ResponseWriter) error
+}
+
+type ReportRulesFiles200JSONResponse ProjectRules
+
+func (response ReportRulesFiles200JSONResponse) VisitReportRulesFilesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportRulesFiles400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ReportRulesFiles400JSONResponse) VisitReportRulesFilesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportRulesFiles404JSONResponse Error
+
+func (response ReportRulesFiles404JSONResponse) VisitReportRulesFilesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListTodosRequestObject struct {
 	Project ProjectRef `json:"project"`
 	Params  ListTodosParams
@@ -17105,6 +19664,231 @@ func (response GetTodoRoundsdefaultJSONResponse) VisitGetTodoRoundsResponse(w ht
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type GetRulesRequestObject struct {
+	Params GetRulesParams
+}
+
+type GetRulesResponseObject interface {
+	VisitGetRulesResponse(w http.ResponseWriter) error
+}
+
+type GetRules200JSONResponse HouseRules
+
+func (response GetRules200JSONResponse) VisitGetRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetRules400JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetRules400JSONResponse) VisitGetRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SaveRulesRequestObject struct {
+	Body *SaveRulesJSONRequestBody
+}
+
+type SaveRulesResponseObject interface {
+	VisitSaveRulesResponse(w http.ResponseWriter) error
+}
+
+type SaveRules200JSONResponse HouseRulesSaved
+
+func (response SaveRules200JSONResponse) VisitSaveRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SaveRules400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SaveRules400JSONResponse) VisitSaveRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SaveRules403JSONResponse Error
+
+func (response SaveRules403JSONResponse) VisitSaveRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SaveRules409JSONResponse Error
+
+func (response SaveRules409JSONResponse) VisitSaveRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListRulesByProjectRequestObject struct {
+}
+
+type ListRulesByProjectResponseObject interface {
+	VisitListRulesByProjectResponse(w http.ResponseWriter) error
+}
+
+type ListRulesByProject200JSONResponse []RulesStanding
+
+func (response ListRulesByProject200JSONResponse) VisitListRulesByProjectResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListRuleSuggestionsRequestObject struct {
+}
+
+type ListRuleSuggestionsResponseObject interface {
+	VisitListRuleSuggestionsResponse(w http.ResponseWriter) error
+}
+
+type ListRuleSuggestions200JSONResponse []RuleSuggestion
+
+func (response ListRuleSuggestions200JSONResponse) VisitListRuleSuggestionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListRuleSuggestions403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListRuleSuggestions403JSONResponse) VisitListRuleSuggestionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DismissRuleSuggestionRequestObject struct {
+	Suggestion string `json:"suggestion"`
+}
+
+type DismissRuleSuggestionResponseObject interface {
+	VisitDismissRuleSuggestionResponse(w http.ResponseWriter) error
+}
+
+type DismissRuleSuggestion204Response struct {
+}
+
+func (response DismissRuleSuggestion204Response) VisitDismissRuleSuggestionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DismissRuleSuggestion403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DismissRuleSuggestion403JSONResponse) VisitDismissRuleSuggestionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type TellRulesRequestObject struct {
+	Body *TellRulesJSONRequestBody
+}
+
+type TellRulesResponseObject interface {
+	VisitTellRulesResponse(w http.ResponseWriter) error
+}
+
+type TellRules200JSONResponse struct {
+	// Told Handles of the projects whose agents were told now. One that was told and has not acted yet is not told again
+	Told []string `json:"told"`
+}
+
+func (response TellRules200JSONResponse) VisitTellRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type TellRules403JSONResponse struct{ ErrorJSONResponse }
+
+func (response TellRules403JSONResponse) VisitTellRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type TellRules404JSONResponse Error
+
+func (response TellRules404JSONResponse) VisitTellRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListRuleVersionsRequestObject struct {
+}
+
+type ListRuleVersionsResponseObject interface {
+	VisitListRuleVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListRuleVersions200JSONResponse []RulesVersion
+
+func (response ListRuleVersions200JSONResponse) VisitListRuleVersionsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RestoreRulesRequestObject struct {
+	Version int `json:"version"`
+}
+
+type RestoreRulesResponseObject interface {
+	VisitRestoreRulesResponse(w http.ResponseWriter) error
+}
+
+type RestoreRules200JSONResponse HouseRulesSaved
+
+func (response RestoreRules200JSONResponse) VisitRestoreRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RestoreRules403JSONResponse struct{ ErrorJSONResponse }
+
+func (response RestoreRules403JSONResponse) VisitRestoreRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RestoreRules404JSONResponse Error
+
+func (response RestoreRules404JSONResponse) VisitRestoreRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetSaidBeforeRequestObject struct {
 	Params GetSaidBeforeParams
 }
@@ -17196,6 +19980,32 @@ type SendOff404JSONResponse Error
 func (response SendOff404JSONResponse) VisitSendOffResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListServersRequestObject struct {
+	Params ListServersParams
+}
+
+type ListServersResponseObject interface {
+	VisitListServersResponse(w http.ResponseWriter) error
+}
+
+type ListServers200JSONResponse []ServerGround
+
+func (response ListServers200JSONResponse) VisitListServersResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListServers400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListServers400JSONResponse) VisitListServersResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -17645,6 +20455,15 @@ type StrictServerInterface interface {
 	// Give a project another name
 	// (POST /api/v1/projects/{project}/rename)
 	RenameProject(ctx context.Context, request RenameProjectRequestObject) (RenameProjectResponseObject, error)
+	// The house rules of one project, and where its agents get them
+	// (GET /api/v1/projects/{project}/rules)
+	GetProjectRules(ctx context.Context, request GetProjectRulesRequestObject) (GetProjectRulesResponseObject, error)
+	// Keep the rules in the project's repository or not, leave a rule out, or take it back in (human only)
+	// (PATCH /api/v1/projects/{project}/rules)
+	PatchProjectRules(ctx context.Context, request PatchProjectRulesRequestObject) (PatchProjectRulesResponseObject, error)
+	// Say which house rules the files of the project's repository have now
+	// (PUT /api/v1/projects/{project}/rules/files)
+	ReportRulesFiles(ctx context.Context, request ReportRulesFilesRequestObject) (ReportRulesFilesResponseObject, error)
 	// The project's todo list
 	// (GET /api/v1/projects/{project}/todos)
 	ListTodos(ctx context.Context, request ListTodosRequestObject) (ListTodosResponseObject, error)
@@ -17669,6 +20488,30 @@ type StrictServerInterface interface {
 	// Every open todo for the human, in the order to go through them
 	// (GET /api/v1/rounds/todos)
 	GetTodoRounds(ctx context.Context, request GetTodoRoundsRequestObject) (GetTodoRoundsResponseObject, error)
+	// The house rules as they are now
+	// (GET /api/v1/rules)
+	GetRules(ctx context.Context, request GetRulesRequestObject) (GetRulesResponseObject, error)
+	// Save the house rules as a new version (human only)
+	// (PUT /api/v1/rules)
+	SaveRules(ctx context.Context, request SaveRulesRequestObject) (SaveRulesResponseObject, error)
+	// Where every project stands with the house rules, those that are behind first
+	// (GET /api/v1/rules/projects)
+	ListRulesByProject(ctx context.Context, request ListRulesByProjectRequestObject) (ListRulesByProjectResponseObject, error)
+	// What the human told several projects and could be a house rule (human only)
+	// (GET /api/v1/rules/suggestions)
+	ListRuleSuggestions(ctx context.Context, request ListRuleSuggestionsRequestObject) (ListRuleSuggestionsResponseObject, error)
+	// Do not suggest this again (human only)
+	// (POST /api/v1/rules/suggestions/{suggestion}/dismiss)
+	DismissRuleSuggestion(ctx context.Context, request DismissRuleSuggestionRequestObject) (DismissRuleSuggestionResponseObject, error)
+	// Ask the agents of projects whose repository is behind to bring it up to date (human only)
+	// (POST /api/v1/rules/tell)
+	TellRules(ctx context.Context, request TellRulesRequestObject) (TellRulesResponseObject, error)
+	// Every version of the house rules with what it changed, newest first
+	// (GET /api/v1/rules/versions)
+	ListRuleVersions(ctx context.Context, request ListRuleVersionsRequestObject) (ListRuleVersionsResponseObject, error)
+	// Make the rules of an earlier version the rules again, as a new version (human only)
+	// (POST /api/v1/rules/versions/{version}/restore)
+	RestoreRules(ctx context.Context, request RestoreRulesRequestObject) (RestoreRulesResponseObject, error)
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(ctx context.Context, request GetSaidBeforeRequestObject) (GetSaidBeforeResponseObject, error)
@@ -17678,6 +20521,9 @@ type StrictServerInterface interface {
 	// Line up one instruction in several projects at once
 	// (POST /api/v1/sendoff)
 	SendOff(ctx context.Context, request SendOffRequestObject) (SendOffResponseObject, error)
+	// Servers that agents reached lately with ssh, scp, sftp or rsync, and who did
+	// (GET /api/v1/servers)
+	ListServers(ctx context.Context, request ListServersRequestObject) (ListServersResponseObject, error)
 	// Agent sessions, of one project or of all
 	// (GET /api/v1/sessions)
 	ListSessions(ctx context.Context, request ListSessionsRequestObject) (ListSessionsResponseObject, error)
@@ -19254,6 +22100,99 @@ func (sh *strictHandler) RenameProject(w http.ResponseWriter, r *http.Request, p
 	}
 }
 
+// GetProjectRules operation middleware
+func (sh *strictHandler) GetProjectRules(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request GetProjectRulesRequestObject
+
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProjectRules(ctx, request.(GetProjectRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProjectRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectRulesResponseObject); ok {
+		if err := validResponse.VisitGetProjectRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PatchProjectRules operation middleware
+func (sh *strictHandler) PatchProjectRules(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request PatchProjectRulesRequestObject
+
+	request.Project = project
+
+	var body PatchProjectRulesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PatchProjectRules(ctx, request.(PatchProjectRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchProjectRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PatchProjectRulesResponseObject); ok {
+		if err := validResponse.VisitPatchProjectRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReportRulesFiles operation middleware
+func (sh *strictHandler) ReportRulesFiles(w http.ResponseWriter, r *http.Request, project ProjectRef, params ReportRulesFilesParams) {
+	var request ReportRulesFilesRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	var body ReportRulesFilesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReportRulesFiles(ctx, request.(ReportRulesFilesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReportRulesFiles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReportRulesFilesResponseObject); ok {
+		if err := validResponse.VisitReportRulesFilesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTodos operation middleware
 func (sh *strictHandler) ListTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListTodosParams) {
 	var request ListTodosRequestObject
@@ -19484,6 +22423,218 @@ func (sh *strictHandler) GetTodoRounds(w http.ResponseWriter, r *http.Request, p
 	}
 }
 
+// GetRules operation middleware
+func (sh *strictHandler) GetRules(w http.ResponseWriter, r *http.Request, params GetRulesParams) {
+	var request GetRulesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRules(ctx, request.(GetRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRulesResponseObject); ok {
+		if err := validResponse.VisitGetRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveRules operation middleware
+func (sh *strictHandler) SaveRules(w http.ResponseWriter, r *http.Request) {
+	var request SaveRulesRequestObject
+
+	var body SaveRulesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SaveRules(ctx, request.(SaveRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveRulesResponseObject); ok {
+		if err := validResponse.VisitSaveRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRulesByProject operation middleware
+func (sh *strictHandler) ListRulesByProject(w http.ResponseWriter, r *http.Request) {
+	var request ListRulesByProjectRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRulesByProject(ctx, request.(ListRulesByProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRulesByProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRulesByProjectResponseObject); ok {
+		if err := validResponse.VisitListRulesByProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRuleSuggestions operation middleware
+func (sh *strictHandler) ListRuleSuggestions(w http.ResponseWriter, r *http.Request) {
+	var request ListRuleSuggestionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRuleSuggestions(ctx, request.(ListRuleSuggestionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRuleSuggestions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRuleSuggestionsResponseObject); ok {
+		if err := validResponse.VisitListRuleSuggestionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DismissRuleSuggestion operation middleware
+func (sh *strictHandler) DismissRuleSuggestion(w http.ResponseWriter, r *http.Request, suggestion string) {
+	var request DismissRuleSuggestionRequestObject
+
+	request.Suggestion = suggestion
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DismissRuleSuggestion(ctx, request.(DismissRuleSuggestionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissRuleSuggestion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissRuleSuggestionResponseObject); ok {
+		if err := validResponse.VisitDismissRuleSuggestionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TellRules operation middleware
+func (sh *strictHandler) TellRules(w http.ResponseWriter, r *http.Request) {
+	var request TellRulesRequestObject
+
+	var body TellRulesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TellRules(ctx, request.(TellRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TellRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TellRulesResponseObject); ok {
+		if err := validResponse.VisitTellRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRuleVersions operation middleware
+func (sh *strictHandler) ListRuleVersions(w http.ResponseWriter, r *http.Request) {
+	var request ListRuleVersionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRuleVersions(ctx, request.(ListRuleVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRuleVersions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRuleVersionsResponseObject); ok {
+		if err := validResponse.VisitListRuleVersionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreRules operation middleware
+func (sh *strictHandler) RestoreRules(w http.ResponseWriter, r *http.Request, version int) {
+	var request RestoreRulesRequestObject
+
+	request.Version = version
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RestoreRules(ctx, request.(RestoreRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreRulesResponseObject); ok {
+		if err := validResponse.VisitRestoreRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetSaidBefore operation middleware
 func (sh *strictHandler) GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams) {
 	var request GetSaidBeforeRequestObject
@@ -19558,6 +22709,32 @@ func (sh *strictHandler) SendOff(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SendOffResponseObject); ok {
 		if err := validResponse.VisitSendOffResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListServers operation middleware
+func (sh *strictHandler) ListServers(w http.ResponseWriter, r *http.Request, params ListServersParams) {
+	var request ListServersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListServers(ctx, request.(ListServersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListServers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListServersResponseObject); ok {
+		if err := validResponse.VisitListServersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

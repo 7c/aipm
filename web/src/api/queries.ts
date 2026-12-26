@@ -25,6 +25,13 @@ export const keys = {
   sendoff: ["sendoff"] as const,
   saidBeforeAll: ["said-before"] as const,
   saidBefore: (handle: string) => ["said-before", handle] as const,
+  // All about the house rules is below "rules", so that one event refreshes it.
+  rules: ["rules"] as const,
+  ruleList: ["rules", "list"] as const,
+  ruleVersions: ["rules", "versions"] as const,
+  ruleProjects: ["rules", "projects"] as const,
+  ruleSuggestions: ["rules", "suggestions"] as const,
+  projectRules: (handle: string) => ["rules", "project", handle] as const,
   decisionAll: ["decision"] as const,
   decision: (id: string) => ["decision", id] as const,
 };
@@ -525,6 +532,7 @@ export function usePatchProject(handle: string) {
       theme?: string;
       stacks?: string[];
       standing_answer?: Schemas["StandingAnswerPatch"];
+      servers?: Schemas["ServerWatchPatch"];
     }) =>
       unwrap(
         api.PATCH("/api/v1/projects/{project}", { params: { path: { project: handle } }, body: v }),
@@ -571,6 +579,91 @@ export function useDeleteProject(handle: string) {
       qc.removeQueries({ queryKey: keys.project(handle) });
       void qc.invalidateQueries({ queryKey: keys.overview });
       void qc.invalidateQueries({ queryKey: keys.archived });
+    },
+  });
+}
+
+/** The house rules as they are now. */
+export function useRules() {
+  return useQuery({ queryKey: keys.ruleList, queryFn: () => unwrap(api.GET("/api/v1/rules")), retry: false });
+}
+
+export function useRuleVersions(enabled: boolean) {
+  return useQuery({ queryKey: keys.ruleVersions, queryFn: () => unwrap(api.GET("/api/v1/rules/versions")), retry: false, enabled });
+}
+
+/** Where every project stands with the rules, those that are behind first. */
+export function useRuleProjects(enabled: boolean) {
+  return useQuery({ queryKey: keys.ruleProjects, queryFn: () => unwrap(api.GET("/api/v1/rules/projects")), retry: false, enabled });
+}
+
+/** What the human told several projects and could be a rule (human only). */
+export function useRuleSuggestions() {
+  return useQuery({ queryKey: keys.ruleSuggestions, queryFn: () => unwrap(api.GET("/api/v1/rules/suggestions")), retry: false });
+}
+
+/** The whole list and the version it was made from. */
+export type RulesToSave = Omit<Schemas["HouseRulesSave"], "dry_run">;
+
+/** What saving this list would do: whom it reaches, and what does not belong in it. Nothing is saved. */
+export function useRulesPreview(list: RulesToSave | null) {
+  return useQuery({
+    queryKey: ["rules-preview", list],
+    queryFn: () => unwrap(api.PUT("/api/v1/rules", { body: { ...list!, dry_run: true } })),
+    enabled: list !== null,
+    // What was known a moment ago stays while the next letters are typed.
+    placeholderData: (old) => old,
+    retry: false,
+  });
+}
+
+export function useRuleActions() {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: keys.rules });
+  const saved = (data: Schemas["HouseRulesSaved"]) => {
+    qc.setQueryData(keys.ruleList, data.house_rules);
+    void refresh();
+  };
+  return {
+    save: useMutation({
+      mutationFn: (v: RulesToSave) => unwrap(api.PUT("/api/v1/rules", { body: v as Schemas["HouseRulesSave"] })),
+      onSuccess: saved,
+      // Most often somebody saved another version meanwhile: that is the one to look at then.
+      onError: () => void refresh(),
+    }),
+    restore: useMutation({
+      mutationFn: (version: number) => unwrap(api.POST("/api/v1/rules/versions/{version}/restore", { params: { path: { version } } })),
+      onSuccess: saved,
+    }),
+    tell: useMutation({
+      mutationFn: (projects?: string[]) => unwrap(api.POST("/api/v1/rules/tell", { body: projects ? { projects } : {} })),
+      onSuccess: () => void refresh(),
+    }),
+    dismiss: useMutation({
+      mutationFn: (suggestion: string) =>
+        unwrap(api.POST("/api/v1/rules/suggestions/{suggestion}/dismiss", { params: { path: { suggestion } } })),
+      onSettled: () => void qc.invalidateQueries({ queryKey: keys.ruleSuggestions }),
+    }),
+  };
+}
+
+/** The house rules as they hold in one project. */
+export function useProjectRules(handle: string) {
+  return useQuery({
+    queryKey: keys.projectRules(handle),
+    queryFn: () => unwrap(api.GET("/api/v1/projects/{project}/rules", { params: { path: { project: handle } } })),
+    retry: false,
+  });
+}
+
+export function usePatchProjectRules(handle: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: Schemas["ProjectRulesPatch"]) =>
+      unwrap(api.PATCH("/api/v1/projects/{project}/rules", { params: { path: { project: handle } }, body: v })),
+    onSuccess: (data) => {
+      qc.setQueryData(keys.projectRules(handle), data);
+      void qc.invalidateQueries({ queryKey: keys.ruleProjects });
     },
   });
 }

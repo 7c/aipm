@@ -24,6 +24,8 @@ AIPM is a local board where one human follows several projects and agent session
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| You are about to change something on a server: restart, upgrade, firewall, shared configuration | Call `ground` with its name first. See [Servers that other projects use](#servers-that-other-projects-use) |
+| The human asks for the house rules in the repository, or `status` says they are not up to date there | Call `house_rules` with action `sync` and commit the file it names. See [House rules](#house-rules) |
 | You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
@@ -50,6 +52,23 @@ Keep personal data and credentials out of everything you send to AIPM: names, ti
 Instead, say what kind of thing it is and where it is kept: "the staging key in `.env`", "the referral letter in `docs/`", "the patient", "customer 4 in the test data". Read through a plan or a TODO.md before you upload it, and leave these out.
 
 When you need a secret from the human, ask them to put it in a file or a secret store and to tell you when it is there. Do not ask them to type it into an answer. If something slipped in, correct it and tell the human.
+
+## House rules
+
+The human writes rules for all their agents in one place, for example "Commit after every tested step (R1)". AIPM tells you those that hold for you when your session starts, and what changed while you work. They are the human's own words: follow them.
+
+- `house_rules` (shell: `aipm rules`) lists them again, also those that are for other projects or agents.
+- Where a rule disagrees with the project's own instructions (`AGENTS.md` and the like), go by the project's, and ask with `decision_ask` which one holds.
+- Only the human changes them. When they tell you something that should hold in every project, say that they can make it a house rule on the Rules page of AIPM.
+- In some projects the human wants the rules in the repository too, for people and agents without AIPM. `house_rules` with action `sync` (shell: `aipm rules sync`) writes them into `AGENTS.md`, between two marks, and says which file to commit. Do not edit between the marks: the next sync replaces it.
+
+## Servers that other projects use
+
+Agents of several projects may work on the same server without knowing of each other. When a command of yours goes to a server on which another project was in the last half hour, AIPM tells you who in one line. You read it with the result of that command: the command is never held back, so the line is no substitute for looking first.
+
+- Before you change something there that others may depend on (a restart, an upgrade, a firewall rule, a shared configuration), call `ground` with the server's name (shell: `aipm ground db1.example.com`). It says which projects were there in the last 7 days, which live there, and what open work names it.
+- If your change would get in the way of what another project has open, ask the human with `decision_ask` before you make it.
+- AIPM learns this from the hook before a shell command. It sends only the names of the servers that `ssh`, `scp`, `sftp` and `rsync` go to, never the command.
 
 ## The todo list is TODO.md
 
@@ -120,6 +139,9 @@ aipm close D4 --not-needed         # nobody needs the answer any more
 aipm wait                          # blocks until the human answers; run it in the background if you can
 aipm inbox
 aipm ack msg_abc123
+aipm rules                         # the house rules that hold here
+aipm rules sync                    # write them into the repository, where the human wants that
+aipm ground db1.example.com        # who else works on this server
 aipm todo                          # the todo list; add --all for finished ones
 aipm todo add "Update the dependencies" --every weekly
 aipm todo add "Put the staging key in .env" --for human
