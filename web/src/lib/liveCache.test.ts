@@ -25,6 +25,7 @@ describe("affectedKeys", () => {
       keys.catchup,
       keys.sendoff,
       keys.unheeded,
+      keys.heatmap,
       keys.ruleProjects,
     ]);
   });
@@ -51,6 +52,7 @@ describe("affectedKeys", () => {
       keys.rounds,
       keys.catchup,
       keys.sendoff,
+      keys.heatmap,
       keys.board,
     ]);
     expect(affectedKeys(makeEvent({ type: "project.deleted", project_handle: null }))).toEqual([
@@ -60,6 +62,7 @@ describe("affectedKeys", () => {
       keys.rounds,
       keys.catchup,
       keys.sendoff,
+      keys.heatmap,
       keys.board,
     ]);
   });
@@ -72,6 +75,11 @@ describe("affectedKeys", () => {
     expect(affectedKeys(makeEvent({ type: "settings.updated", project_handle: null }))).not.toContainEqual(keys.rounds);
   });
 
+  it("refreshes the heatmap when an agent starts or stops working, not for every event", () => {
+    expect(affectedKeys(makeEvent({ type: "session.state" }))).toContainEqual(["heatmap"]);
+    expect(affectedKeys(makeEvent({ type: "project.renamed" }))).toContainEqual(["heatmap"]);
+    expect(affectedKeys(makeEvent({ type: "item.status" }))).not.toContainEqual(["heatmap"]);
+  });
   it("refreshes the send-off whenever an agent's outlook can change", () => {
     for (const type of ["session.state", "session.ended", "queue.added", "queue.paused", "decision.asked", "sendoff.sent"]) {
       expect(affectedKeys(makeEvent({ type })), type).toContainEqual(keys.sendoff);

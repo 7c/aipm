@@ -14,7 +14,7 @@ function many(n: number, one: string, more = `${one}s`): string {
   return `${n} ${n === 1 ? one : more}`;
 }
 
-/** A project in the clear look: one row, so that a long list can be read down its columns. */
+/** A project: one row, so that a long list can be read down its columns. */
 export function ProjectRow({ project, waiting = [] }: { project: Project; waiting?: RoundStop[] }) {
   const meta = ATTENTION[project.attention];
   const plan = project.active_plan;
@@ -46,7 +46,7 @@ export function ProjectRow({ project, waiting = [] }: { project: Project; waitin
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {/* That there is no plan is said beside it. */}
             {project.attention !== "empty" && (
-              <Pill tone={meta.tone} pulse={meta.pulse} className={quiet(meta.tone) ? "clear:px-0" : undefined} data-testid="attention-pill" data-attention={project.attention}>
+              <Pill tone={meta.tone} pulse={meta.pulse} flush={quiet(meta.tone)} data-testid="attention-pill" data-attention={project.attention}>
                 {meta.label}
               </Pill>
             )}

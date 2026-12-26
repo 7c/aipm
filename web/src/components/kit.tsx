@@ -1,5 +1,5 @@
 /*
- * Small wrappers that dress the behaviour library's parts (@ui-sdk/react) in AIPM's sticker
+ * Small wrappers that dress the behaviour library's parts (@ui-sdk/react) in AIPM's
  * style: a select, a disclosure, one shared confirm dialog and the toast stack.
  */
 import type { ReactNode } from "react";
@@ -69,6 +69,7 @@ export function Picker({
   testId,
   className,
   small,
+  onRail,
   placeholder,
 }: {
   /** Accessible name; the trigger itself only shows the chosen option. */
@@ -79,6 +80,8 @@ export function Picker({
   testId: string;
   className?: string;
   small?: boolean;
+  /** On the dark bar at the side. */
+  onRail?: boolean;
   /** What the trigger says while nothing is chosen. */
   placeholder?: string;
 }) {
@@ -106,7 +109,8 @@ export function Picker({
         data-testid={testId}
         data-value={value}
         className={cx(
-          "sticker-sm pressable inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-xl bg-panel text-left font-display font-semibold text-fg",
+          "control pressable inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-xl text-left",
+          onRail ? "justify-between border-rail-on text-rail-muted hover:text-white" : "bg-panel font-semibold text-fg",
           small ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-sm max-md:min-h-11",
           className,
         )}
@@ -123,8 +127,8 @@ export function Picker({
       >
         {groups
           ? groups.map((g) => (
-              <SelectGroup key={g.key} data-testid={`${testId}-group-${g.key}`} className="not-first:mt-1 not-first:edge-t not-first:border-line not-first:pt-1">
-                <SelectGroupLabel className="px-3 pt-1.5 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
+              <SelectGroup key={g.key} data-testid={`${testId}-group-${g.key}`} className="not-first:mt-1 not-first:border-t not-first:border-line not-first:pt-1">
+                <SelectGroupLabel className="px-3 pt-1.5 pb-0.5 text-2xs font-semibold text-muted">
                   {g.label}
                 </SelectGroupLabel>
                 {g.options.map(item)}
@@ -258,14 +262,10 @@ export function Toasts() {
       {() => (
         <Toast
           data-testid="toast"
-          className={cx(
-            "sticker rounded-2xl bg-panel px-3.5 py-2.5 text-fg",
-            "classic:data-[type=error]:bg-bad-fill classic:data-[type=error]:text-onfill classic:data-[type=success]:bg-ok-fill classic:data-[type=success]:text-onfill",
-            // The clear look: it floats over the page, and only what went wrong has a colour.
-            "clear:shadow-(--popup-shadow) clear:data-[type=error]:border-bad clear:data-[type=error]:bg-bad-soft clear:data-[type=error]:text-bad",
-          )}
+          // It floats over the page, and only what went wrong has a colour.
+          className="card rounded-2xl bg-panel px-3.5 py-2.5 text-fg shadow-(--popup-shadow) data-[type=error]:border-bad data-[type=error]:bg-bad-soft data-[type=error]:text-bad"
         >
-          <ToastTitle className="font-display text-sm font-semibold" />
+          <ToastTitle className="text-sm font-semibold" />
           <ToastDescription className="text-xs" />
         </Toast>
       )}

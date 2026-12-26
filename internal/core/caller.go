@@ -17,6 +17,11 @@ type Caller struct {
 	Local bool
 	// Session is the agent session the caller says it is, as "<agent>:<native id>".
 	Session string
+	// Home is where the caller says it works: the id or handle of a project, or a place such as
+	// "root@shop:/opt/shop". It counts only while the server knows no project of the session.
+	Home string
+	// Older is an aipm command from before agents had to say where they work.
+	Older bool
 }
 
 // Name is how the caller is written down: as the actor of events, and as who created or

@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 import { Dialog } from "@ui-sdk/react/dialog";
 import { isLockedOut, useMe, useOverview, usePairings, usePatchSettings, useSettings, useSignOut } from "../api/queries";
 import { SignIn } from "../pages/SignIn";
 import { dropAsked } from "../lib/askIn";
 import { takeLoginLink } from "../lib/loginLink";
-import { useLook } from "../lib/look";
 import { useNotifyToggle, useTheme, type ThemeChoice } from "../lib/prefs";
 import { needsFirst, needsOf, sortProjects } from "../lib/projects";
-import { focusPage } from "../lib/onTop";
 import { openOtherTabs } from "../lib/tabs";
-import { applyPageTheme, isLook, isThemeName, pageLook, rememberThemes } from "../lib/themes";
+import { applyPageTheme, isThemeName, rememberThemes } from "../lib/themes";
 import { NAVIGATE_EVENT, useLiveState } from "../live";
 import { Frame } from "./Frame";
 import type { FrameProps } from "./frameParts";
@@ -67,32 +65,18 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
   const patchSettings = usePatchSettings();
   const here = useMatch("/p/:handle/*")?.params.handle;
   const globalTheme = settings.data?.theme;
-  const chosenLook = settings.data?.look;
-  const look = useLook();
   const projects = overview.data?.projects;
   const projectTheme = projects?.find((p) => p.handle === here)?.theme ?? null;
   useEffect(() => {
-    const next = isLook(chosenLook) ? chosenLook : pageLook();
-    if (here && isThemeName(projectTheme)) applyPageTheme(projectTheme, next, here);
-    else if (globalTheme) applyPageTheme(globalTheme, next);
-  }, [here, projectTheme, globalTheme, chosenLook]);
+    if (here && isThemeName(projectTheme)) applyPageTheme(projectTheme, here);
+    else if (globalTheme) applyPageTheme(globalTheme);
+  }, [here, projectTheme, globalTheme]);
   useEffect(() => {
-    if (globalTheme && projects) rememberThemes(isLook(chosenLook) ? chosenLook : pageLook(), globalTheme, projects);
-  }, [globalTheme, projects, chosenLook]);
+    if (globalTheme && projects) rememberThemes(globalTheme, projects);
+  }, [globalTheme, projects]);
   const setGlobalTheme = (next: string) => {
     if (isThemeName(next)) patchSettings.mutate({ theme: next });
   };
-  const choseLook = useRef(false);
-  const setLook = (next: string) => {
-    if (!isLook(next)) return;
-    choseLook.current = true;
-    patchSettings.mutate({ look: next });
-  };
-  // The bar in which it was chosen is another one now, and the focus went with the old one.
-  useEffect(() => {
-    if (choseLook.current && document.activeElement === document.body) focusPage();
-    choseLook.current = false;
-  }, [look]);
 
   const questions = overview.data?.decisions.length ?? 0;
   const waiting = overview.data?.waiting ?? [];
@@ -145,8 +129,6 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
     setTheme: (next) => setTheme(next as ThemeChoice),
     colour: globalTheme ?? "sunny",
     setColour: setGlobalTheme,
-    look,
-    setLook,
   };
 
   return (
@@ -169,8 +151,6 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
           toggleAlerts: notify.toggle,
           palette: globalTheme ?? "sunny",
           setPalette: setGlobalTheme,
-          look,
-          setLook,
         }}
       />
       <UpdateNotice />

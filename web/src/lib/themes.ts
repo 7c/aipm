@@ -3,9 +3,9 @@ import type { Schemas } from "../api/client";
 export type ThemeName = Schemas["ThemeName"];
 
 /**
- * The colours a theme changes. Text colours and the status colours (amber for "needs you",
- * blue for working, green for done) are the same in every theme, so a status always reads
- * the same way.
+ * The colours a theme changes: the surfaces, the lines, what is chosen or linked, and the bar with
+ * the projects. Text colours and the status colours (amber for "needs you", blue for working, green
+ * for done) are the same in every theme, so a status always reads the same way.
  */
 export const THEME_TOKENS = [
   "bg",
@@ -17,73 +17,25 @@ export const THEME_TOKENS = [
   "accent-soft",
   "primary",
   "on-primary",
+  "rail",
+  "rail-on",
+  "rail-muted",
 ] as const;
 export type ThemeToken = (typeof THEME_TOKENS)[number];
-
-/** The clear look also colours the bar with the projects. */
-export const RAIL_TOKENS = ["rail", "rail-on", "rail-muted"] as const;
-export type ClearToken = ThemeToken | (typeof RAIL_TOKENS)[number];
-const CLEAR_TOKENS: readonly ClearToken[] = [...THEME_TOKENS, ...RAIL_TOKENS];
-
-/** The two ways the pages can be drawn: see styles.css. The server keeps the choice. */
-export type Look = Schemas["LookName"];
-export const LOOKS: { value: Look; label: string; hint: string }[] = [
-  { value: "clear", label: "Clear", hint: "Since version 0.9" },
-  { value: "classic", label: "Classic", hint: "The cartoon look before it" },
-];
-
-export function isLook(value: unknown): value is Look {
-  return value === "clear" || value === "classic";
-}
 
 export interface Theme {
   name: ThemeName;
   label: string;
-  /** Each token of the classic look as [light mode, dark mode]. */
+  /** Each token as [light mode, dark mode]. */
   tokens: Record<ThemeToken, readonly [string, string]>;
-  /** The same for the clear look. */
-  clear: Record<ClearToken, readonly [string, string]>;
 }
-
-const t = (
-  bg: [string, string],
-  panel: [string, string],
-  panel2: [string, string],
-  line: [string, string],
-  neutral: [string, string],
-  accent: [string, string],
-  accentSoft: [string, string],
-  primary: [string, string],
-  onPrimary: [string, string],
-): Theme["tokens"] => ({
-  bg,
-  panel,
-  "panel-2": panel2,
-  line,
-  "neutral-fill": neutral,
-  accent,
-  "accent-soft": accentSoft,
-  primary,
-  "on-primary": onPrimary,
-});
 
 /** Seven themes; "sunny" is the default. The server knows the same names. */
 export const THEMES: Theme[] = [
   {
     name: "sunny",
     label: "Sunny",
-    tokens: t(
-      ["#fdf4df", "#16162a"],
-      ["#ffffff", "#22223b"],
-      ["#fff8ea", "#2b2b49"],
-      ["#e6dcc3", "#3a3a5c"],
-      ["#efe8d6", "#34345a"],
-      ["#3545d6", "#a5b4ff"],
-      ["#e7eaff", "#2a2d57"],
-      ["#3b4ce0", "#a5b4ff"],
-      ["#ffffff", "#1d1b2e"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#f5f4f1", "#13131a"],
       panel: ["#ffffff", "#1c1c24"],
       "panel-2": ["#f1f0ec", "#23232d"],
@@ -101,18 +53,7 @@ export const THEMES: Theme[] = [
   {
     name: "ocean",
     label: "Ocean",
-    tokens: t(
-      ["#e3f3fb", "#0e1b29"],
-      ["#ffffff", "#17293c"],
-      ["#f0f9fd", "#1d344d"],
-      ["#bcdcec", "#2c4a68"],
-      ["#d5ebf6", "#25405c"],
-      ["#0a559f", "#8fd0ff"],
-      ["#d9eeff", "#16324f"],
-      ["#0b5cab", "#8fd0ff"],
-      ["#ffffff", "#0e1b29"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#eef6fa", "#0c151a"],
       panel: ["#ffffff", "#141f24"],
       "panel-2": ["#e9f2f6", "#1a262c"],
@@ -130,18 +71,7 @@ export const THEMES: Theme[] = [
   {
     name: "forest",
     label: "Forest",
-    tokens: t(
-      ["#e8f5e3", "#0f1e16"],
-      ["#ffffff", "#182f23"],
-      ["#f3fbf0", "#1e3b2c"],
-      ["#c4e0ba", "#2f5440"],
-      ["#d9eed2", "#274937"],
-      ["#17603a", "#9be8b4"],
-      ["#dcf5e2", "#1a3a2a"],
-      ["#1a6a40", "#9be8b4"],
-      ["#ffffff", "#0f1e16"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#f0f6f1", "#0f1610"],
       panel: ["#ffffff", "#171f18"],
       "panel-2": ["#ebf2ec", "#1e271f"],
@@ -159,18 +89,7 @@ export const THEMES: Theme[] = [
   {
     name: "berry",
     label: "Berry",
-    tokens: t(
-      ["#fde8f2", "#25101c"],
-      ["#ffffff", "#36192a"],
-      ["#fff3f8", "#442238"],
-      ["#efc2d9", "#5e3350"],
-      ["#f8d8e8", "#512a44"],
-      ["#9c1757", "#ffa8d0"],
-      ["#ffe0ee", "#40203a"],
-      ["#a61b5e", "#ffa8d0"],
-      ["#ffffff", "#25101c"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#faf2f5", "#191114"],
       panel: ["#ffffff", "#231a1d"],
       "panel-2": ["#f6edf0", "#2c2125"],
@@ -188,18 +107,7 @@ export const THEMES: Theme[] = [
   {
     name: "tangerine",
     label: "Tangerine",
-    tokens: t(
-      ["#ffeedb", "#23150b"],
-      ["#ffffff", "#342113"],
-      ["#fff7ee", "#422b1a"],
-      ["#f0cfab", "#5c4029"],
-      ["#fae0c5", "#4f3521"],
-      ["#9a3d08", "#ffbe85"],
-      ["#ffe6cf", "#40291a"],
-      ["#a6430b", "#ffbe85"],
-      ["#ffffff", "#23150b"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#faf3ec", "#1a120b"],
       panel: ["#ffffff", "#241b12"],
       "panel-2": ["#f7efe7", "#2d2218"],
@@ -217,18 +125,7 @@ export const THEMES: Theme[] = [
   {
     name: "grape",
     label: "Grape",
-    tokens: t(
-      ["#efe8ff", "#18122a"],
-      ["#ffffff", "#241c3f"],
-      ["#f7f3ff", "#2f2552"],
-      ["#d2c4f4", "#45386f"],
-      ["#e2d8fb", "#3a2e60"],
-      ["#5529b8", "#c9b8ff"],
-      ["#e9e0ff", "#2e2456"],
-      ["#5d2fc4", "#c9b8ff"],
-      ["#ffffff", "#18122a"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#f5f3fb", "#15121b"],
       panel: ["#ffffff", "#1e1b25"],
       "panel-2": ["#f1eef7", "#26222e"],
@@ -246,18 +143,7 @@ export const THEMES: Theme[] = [
   {
     name: "slate",
     label: "Slate",
-    tokens: t(
-      ["#ebeff3", "#13171c"],
-      ["#ffffff", "#1d232a"],
-      ["#f5f7f9", "#252c35"],
-      ["#cbd3dc", "#39434f"],
-      ["#dee4ea", "#2f3844"],
-      ["#2b4560", "#b7cbe0"],
-      ["#dfe8f1", "#232e3b"],
-      ["#304c6a", "#b7cbe0"],
-      ["#ffffff", "#13171c"],
-    ),
-    clear: {
+    tokens: {
       bg: ["#f2f5f8", "#111417"],
       panel: ["#ffffff", "#1a1d21"],
       "panel-2": ["#eef0f4", "#212529"],
@@ -285,14 +171,13 @@ export function themeLabel(name: string | null | undefined): string {
 }
 
 /**
- * CSS variables for the whole page in one of the looks, each following light and dark mode.
- * An unknown or missing theme gives nothing, so the colours of the style sheet apply.
+ * CSS variables for the whole page, each following light and dark mode. An unknown or missing
+ * theme gives nothing, so the colours of the style sheet apply.
  */
-export function themeVars(name: string | null | undefined, look: Look): Record<string, string> {
+export function themeVars(name: string | null | undefined): Record<string, string> {
   const theme = name ? BY_NAME.get(name) : undefined;
   if (!theme) return {};
-  const pairs = Object.entries(look === "classic" ? theme.tokens : theme.clear);
-  return Object.fromEntries(pairs.map(([token, [light, dark]]) => [`--${token}`, `light-dark(${light}, ${dark})`]));
+  return Object.fromEntries(Object.entries(theme.tokens).map(([token, [light, dark]]) => [`--${token}`, `light-dark(${light}, ${dark})`]));
 }
 
 function luminance(hex: string): number {
@@ -309,32 +194,17 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const CACHE_KEY = "aipm.colours";
-
-const lookListeners = new Set<() => void>();
-
-/** Calls back whenever the page is drawn in another look; returns how to stop that. */
-export function onLookChange(tell: () => void): () => void {
-  lookListeners.add(tell);
-  return () => lookListeners.delete(tell);
-}
-
-/** The look the page is drawn in at the moment. */
-export function pageLook(): Look {
-  return document.documentElement.dataset.look === "classic" ? "classic" : "clear";
-}
+/** Not "aipm.colours": up to 0.10 the colours of the look that is gone could be kept there. */
+const CACHE_KEY = "aipm.palettes";
 
 /**
- * Puts a look and a theme on the whole page. `project` names the project whose own theme this is;
- * without it the theme is the global one.
+ * Puts a theme on the whole page. `project` names the project whose own theme this is; without it
+ * the theme is the global one.
  */
-export function applyPageTheme(name: string | null | undefined, look: Look, project?: string): void {
+export function applyPageTheme(name: string | null | undefined, project?: string): void {
   const root = document.documentElement;
-  const other = pageLook() !== look;
-  root.dataset.look = look;
-  if (other) for (const tell of lookListeners) tell();
-  for (const token of CLEAR_TOKENS) root.style.removeProperty(`--${token}`);
-  for (const [key, value] of Object.entries(themeVars(name, look))) root.style.setProperty(key, value);
+  for (const token of THEME_TOKENS) root.style.removeProperty(`--${token}`);
+  for (const [key, value] of Object.entries(themeVars(name))) root.style.setProperty(key, value);
   if (isThemeName(name)) root.dataset.palette = name;
   else delete root.dataset.palette;
   if (project) root.dataset.paletteOf = project;
@@ -342,14 +212,13 @@ export function applyPageTheme(name: string | null | undefined, look: Look, proj
 }
 
 /**
- * Remembers the look, the global theme and each project's own theme for the next page load:
- * `theme.js` reads the cache before the app starts.
+ * Remembers the global theme and each project's own theme for the next page load: `theme.js` reads
+ * the cache before the app starts.
  */
-export function rememberThemes(look: Look, global: string | null | undefined, projects: Array<{ handle: string; theme?: string | null }>): void {
+export function rememberThemes(global: string | null | undefined, projects: Array<{ handle: string; theme?: string | null }>): void {
   try {
-    const entry = (name: string | null | undefined) => (isThemeName(name) ? { name, vars: themeVars(name, look) } : undefined);
+    const entry = (name: string | null | undefined) => (isThemeName(name) ? { name, vars: themeVars(name) } : undefined);
     const cache = {
-      look,
       global: entry(global),
       projects: Object.fromEntries(projects.flatMap((p) => (isThemeName(p.theme) ? [[p.handle, entry(p.theme)]] : []))),
     };
@@ -359,17 +228,8 @@ export function rememberThemes(look: Look, global: string | null | undefined, pr
   }
 }
 
-/**
- * The colours of a project for one part of the page (its card, an agent's question), for an element
- * that also says `data-theme-name`. What they do there is the look's business: the classic one tints
- * the surfaces, the clear one sets a mark in the project's colour.
- */
+/** The colour of a project's mark (`bg-mark`) in one part of the page: its row, its card, an agent's question. */
 export function themeScope(name: string | null | undefined): Record<string, string> {
   const theme = name ? BY_NAME.get(name) : undefined;
-  if (!theme) return {};
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(themeVars(name, "classic"))) out[key.replace("--", "--scope-")] = value;
-  const [light, dark] = theme.clear.primary;
-  out["--scope-mark"] = `light-dark(${light}, ${dark})`;
-  return out;
+  return theme ? { "--mark": `light-dark(${theme.tokens.primary.join(", ")})` } : {};
 }

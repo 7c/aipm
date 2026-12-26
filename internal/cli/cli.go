@@ -154,7 +154,7 @@ func newApp(e Env) *app {
 	}
 	conn := resolveConnection(e)
 	a := &app{Env: e, transport: conn.transport, warning: conn.warning}
-	a.c = &client.Client{Base: conn.base, Token: conn.token, Session: SessionFromEnv(e.Getenv), Via: via, HTTP: a.httpc(30 * time.Second)}
+	a.c = &client.Client{Base: conn.base, Token: conn.token, Session: SessionFromEnv(e.Getenv), Via: via, Home: a.homeHere(), HTTP: a.httpc(30 * time.Second)}
 	return a
 }
 
@@ -315,6 +315,22 @@ func (a *app) who() (userName, host string) {
 	}
 	host, _ = os.Hostname()
 	return userName, host
+}
+
+// homeHere says where this command works, for the server to keep it to its own project: the project
+// AIPM_PROJECT or the nearest AIPM.conf names, else the folder. It is empty when none is known.
+func (a *app) homeHere() string {
+	if ref := strings.TrimSpace(a.Getenv("AIPM_PROJECT")); ref != "" {
+		return url.PathEscape(ref)
+	}
+	if a.NoCwd {
+		return ""
+	}
+	if conf, err := FindConf(a.Cwd); err == nil && conf != nil {
+		return conf.Project
+	}
+	userName, host := a.who()
+	return url.PathEscape(userName) + "@" + url.PathEscape(host) + ":" + (&url.URL{Path: FindRoot(a.Cwd)}).EscapedPath()
 }
 
 func (a *app) uiURL(path string) string { return strings.TrimRight(a.c.Base, "/") + path }

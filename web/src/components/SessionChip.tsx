@@ -25,13 +25,13 @@ export function SessionChip({ session, className }: { session: Session; classNam
       data-state={session.state}
       data-listening={session.listening ? "true" : "false"}
       className={cx(
-        "inline-flex max-w-full items-center gap-1.5 rounded-pill edge border-ink py-px pr-2 pl-1 text-xs clear:flex-wrap clear:gap-y-0 clear:border-0 clear:whitespace-nowrap",
-        attention ? "bg-warn-fill text-onfill" : "bg-panel2 text-fg clear:bg-transparent clear:px-0 clear:text-muted",
+        "inline-flex max-w-full flex-wrap items-center gap-x-1.5 rounded-pill py-px text-xs whitespace-nowrap",
+        attention ? "bg-warn-fill pr-2 pl-1 text-onfill" : "text-muted",
         className,
       )}
     >
       <AgentFace mood={moodOfSession(session.state)} size={18} still={session.state !== "working"} />
-      <span className="font-display font-semibold">{agentLabel(session.agent)}</span>
+      <span className="font-semibold">{agentLabel(session.agent)}</span>
       <span>{meta.label}</span>
       {session.listening && session.state !== "ended" && (
         <span className={cx("font-medium", attention ? "" : "text-ok")}>· listening</span>

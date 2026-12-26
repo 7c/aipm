@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When agents were at work in each project, in equal steps of time
+         * @description One row for each project that is not archived, with one number for each step: the minutes
+         *     in which at least one agent session worked there. A session works from the prompt that
+         *     starts a turn to the end of that turn; one that falls silent counts until 15 minutes after
+         *     its last sign. Projects with an agent at work now come first, then those where agents were
+         *     at work the longest.
+         */
+        get: operations["getHeatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/board": {
         parameters: {
             query?: never;
@@ -434,14 +458,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Settings shared by every browser, the look and the global colour theme */
+        /** Settings of the whole board, such as the global colour theme */
         get: operations["getSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Change settings shared by every browser, the look and the global colour theme (human only) */
+        /** Change settings of the whole board, such as the global colour theme (human only) */
         patch: operations["patchSettings"];
         trace?: never;
     };
@@ -665,7 +689,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All projects, or the archived ones */
+        /** All projects, or the archived ones; for an agent its own */
         get: operations["listProjects"];
         put?: never;
         post?: never;
@@ -2015,20 +2039,20 @@ export interface components {
          * @enum {string}
          */
         ThemeName: "sunny" | "ocean" | "forest" | "berry" | "tangerine" | "grape" | "slate";
-        /**
-         * @description How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
-         * @enum {string}
-         */
-        LookName: "clear" | "classic";
         Settings: {
-            look: components["schemas"]["LookName"];
             theme: components["schemas"]["ThemeName"];
             /** @description Every theme that can be chosen */
             themes: components["schemas"]["ThemeName"][];
+            /**
+             * @description Whether agents may work across projects. Off until the human turns it on: every agent
+             *     then stays in its own project.
+             */
+            cross_project: boolean;
         };
         SettingsPatch: {
-            look?: components["schemas"]["LookName"];
             theme?: components["schemas"]["ThemeName"];
+            /** @description Whether agents may work across projects */
+            cross_project?: boolean;
         };
         Health: {
             status: string;
@@ -2915,6 +2939,41 @@ export interface components {
             /** Format: int64 */
             last_seq: number;
         };
+        Heatmap: {
+            /** Format: date-time */
+            from: string;
+            /**
+             * Format: date-time
+             * @description The end of the last step; it may lie ahead
+             */
+            until: string;
+            step_minutes: number;
+            together: components["schemas"]["Heat"];
+            projects: components["schemas"]["HeatmapProject"][];
+        };
+        Heat: {
+            /** @description For each step, the minutes in which at least one agent was at work */
+            minutes: number[];
+            /** @description For each step, how many agents were at work at the same time at most */
+            most: number[];
+            /** @description The minutes of all steps together */
+            total_minutes: number;
+        };
+        HeatmapProject: {
+            id: string;
+            handle: string;
+            name: string;
+            theme?: string | null;
+            presence: components["schemas"]["Presence"];
+            /**
+             * Format: date-time
+             * @description When an agent last gave a sign there
+             */
+            last_sign_at?: string | null;
+            /** @description The agents that are there now: at work, waiting at their terminal, connected, or heard of in the last 15 minutes. Those at work come first */
+            sessions: components["schemas"]["Session"][];
+            heat: components["schemas"]["Heat"];
+        };
         Board: {
             projects: components["schemas"]["BoardProject"][];
         };
@@ -3071,6 +3130,32 @@ export interface operations {
                     "application/json": components["schemas"]["Overview"];
                 };
             };
+        };
+    };
+    getHeatmap: {
+        parameters: {
+            query?: {
+                /** @description The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour */
+                until?: string;
+                step_minutes?: 60 | 360 | 1440;
+                steps?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heatmap"];
+                };
+            };
+            400: components["responses"]["Error"];
         };
     };
     getBoard: {

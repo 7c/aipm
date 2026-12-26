@@ -89,6 +89,8 @@ func (e *testEnv) do(method, path string, body any, out any, opts ...reqOpt) int
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// Most tests are not about who works where: they call like an aipm command that does not say.
+	req.Header.Set("X-AIPM-Via", "cli")
 	for _, o := range opts {
 		o(req)
 	}
@@ -154,7 +156,6 @@ func TestGuardRejectsForeignHostsAndOrigins(t *testing.T) {
 	// A DNS-rebinding page looks same-origin to the browser; it is still not the human.
 	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/ensure", strings.NewReader(`{"location":"x@y:/z"}`))
 	req.Host = "rebound.example.com:7717"
-	asHuman(req)
 	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 403 {
 		t.Fatalf("a rebound POST must be refused: %v %v", res, err)
 	}
@@ -349,6 +350,7 @@ func TestEventStreamIsLiveAndReplays(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", e.srv.URL+"/api/v1/events/stream", nil)
+	asHuman(req)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +372,7 @@ func TestEventStreamIsLiveAndReplays(t *testing.T) {
 
 	// A reconnecting client replays what it missed.
 	req2, _ := http.NewRequestWithContext(ctx, "GET", e.srv.URL+"/api/v1/events/stream", nil)
+	asHuman(req2)
 	req2.Header.Set("Last-Event-ID", "1")
 	res2, err := http.DefaultClient.Do(req2)
 	if err != nil {
@@ -456,37 +459,6 @@ func TestPagesAndServerNameTheBuildOfTheUI(t *testing.T) {
 	}
 }
 
-// The page says itself which look it is to be drawn in: a browser that was never here before, and
-// one that is not signed in, would else draw the other one first.
-func TestThePageArrivesInTheLookThatWasChosen(t *testing.T) {
-	index, err := os.ReadFile("../../web/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := newEnvWith(t, func(o *Options) { o.UI = fstest.MapFS{"index.html": {Data: index}} })
-	says := func(look string) {
-		t.Helper()
-		for _, path := range []string{"/", "/p/0x995", "/index.html"} {
-			res, err := http.Get(e.srv.URL + path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body, _ := io.ReadAll(res.Body)
-			res.Body.Close()
-			if want := `<html lang="en" data-look="` + look + `">`; strings.Count(string(body), want) != 1 || strings.Count(string(body), "data-look") != 1 {
-				t.Errorf("%s should be %s: %.120s", path, look, body)
-			}
-		}
-	}
-	says("clear")
-	if code := e.do("PATCH", "/api/v1/settings", obj{"look": "classic"}, nil, asHuman); code != 200 {
-		t.Fatalf("the look was not set: %d", code)
-	}
-	says("classic")
-	e.do("PATCH", "/api/v1/settings", obj{"look": "clear"}, nil, asHuman)
-	says("clear")
-}
-
 func TestAuditLogRecordsRequestsEventsAndHumanAnswers(t *testing.T) {
 	e := newEnv(t)
 	var ens, dec obj
@@ -558,7 +530,7 @@ func TestThemesAndStacksOverREST(t *testing.T) {
 	if code := e.do("GET", "/api/v1/settings", nil, &settings); code != 200 || settings["theme"] != "sunny" || len(settings["themes"].([]any)) < 5 {
 		t.Fatalf("settings: %d %v", code, settings)
 	}
-	// The look of the human's board is the human's to change.
+	// How the human's board looks is the human's to change.
 	if code := e.do("PATCH", "/api/v1/settings", obj{"theme": "ocean"}, nil, agent); code != 403 {
 		t.Fatalf("agents must not change the theme, got %d", code)
 	}

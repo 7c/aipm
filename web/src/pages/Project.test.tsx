@@ -807,7 +807,7 @@ describe("project theme and stacks", () => {
     await screen.findByTestId("proj-header");
     await waitFor(() => expect(document.documentElement.dataset.palette).toBe("grape"));
     expect(document.documentElement.dataset.paletteOf).toBe("0x995");
-    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("grape", "clear")["--bg"]);
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("grape")["--bg"]);
   });
 
   it("lets the human pick a theme for the project, or go back to the global one", async () => {

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,6 @@ function open(route: string, more: Parameters<typeof mockApi>[0] = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete document.documentElement.dataset.look;
 });
 
 describe("the docs section", () => {
@@ -70,12 +69,7 @@ describe("the docs section", () => {
     expect(within(toc).getByText("Todos").getAttribute("href")).toBe("#todos");
   });
 
-  it("has the table of contents open beside the text where there is room, and always in the classic look", async () => {
-    open("/docs");
-    expect((await screen.findByTestId("docs-toc")).querySelector("details")).toBeNull();
-    cleanup();
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
-    document.documentElement.dataset.look = "classic";
+  it("has the table of contents open beside the text where there is room", async () => {
     open("/docs");
     expect((await screen.findByTestId("docs-toc")).querySelector("details")).toBeNull();
   });

@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Overview, ProjectDetail, Todo } from "../api/client";
 import { makeTodo } from "../test/fixtures";
 import { routes } from "../router";
@@ -78,7 +78,7 @@ describe("the todos tab", () => {
     await screen.findByTestId("todos-page");
     const resting = screen.getByTestId("todo-resting");
     expect(resting.textContent).toContain("Review the invoices");
-    expect(resting.textContent).toContain("back in");
+    expect(resting.textContent).toMatch(/back Jan 1, 2099, in \d+d/);
     expect(resting.textContent).toContain("done 3 times");
     expect(screen.queryByTestId("todo-T6")).toBeNull();
     await user.click(screen.getByTestId("todo-filter-all"));
@@ -219,8 +219,8 @@ describe("the todos tab", () => {
   it("says who added a todo when it was not the human", async () => {
     open();
     await screen.findByTestId("todos-page");
-    expect(row("T2").textContent).toContain("added by Claude");
-    expect(row("T1").textContent).not.toContain("added by");
+    expect(row("T2").textContent).toMatch(/added Nov 19(, 2026)? by Claude/);
+    expect(row("T1").textContent).toMatch(/added Nov 19(, 2026)? by you/);
   });
 
   it("says which agent ticked off a todo the human wrote for themselves", async () => {
@@ -229,16 +229,16 @@ describe("the todos tab", () => {
     await screen.findByTestId("todos-page");
     await user.click(screen.getByTestId("todo-filter-all"));
     expect(row("T7").textContent).toContain("Renew the domain");
-    expect(row("T7").textContent).toContain("done by Claude");
-    expect(row("T7").textContent).not.toContain("added by");
+    expect(row("T7").textContent).toMatch(/done (Dec 22(, 2026)?|\w+) by Claude/);
+    expect(row("T7").textContent).toMatch(/added Nov 19(, 2026)? by you/);
   });
 
   it("says who ticked off the round of a chore that rests", async () => {
     const chore = makeTodo({ id: "t8", code: "T8", title: "Water the plants", owner: "human", created_by: "human", state: "resting", recurrence: { every: 1, unit: "week" }, done_at: "2026-12-22T00:00:00Z", due_at: "2099-01-01T00:00:00Z", done_by: "claude:3f9a1c2e-0000", done_count: 1 });
     open({}, makeDetail({ project, todos: [...todos, chore] }));
     await screen.findByTestId("todos-page");
-    expect(row("T8").textContent).toContain("done by Claude");
-    expect(row("T5").textContent).not.toContain("done by");
+    expect(within(row("T8")).getByTestId("todo-done-at").textContent).toMatch(/^done Dec 2[12](, 2026)? by Claude/);
+    expect(within(row("T5")).queryByTestId("todo-done-at")).toBeNull();
   });
 
   it("replies about a todo, and ticks it off or closes it as not needed with words", async () => {
@@ -322,10 +322,49 @@ describe("the todos tab", () => {
   });
 });
 
-describe("the todos tab in the clear look", () => {
-  afterEach(() => {
-    delete document.documentElement.dataset.look;
+describe("the dates of the todos", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400_000 - 60_000).toISOString();
+  const dated = [
+    makeTodo({ id: "t1", code: "T1", title: "Choose a colour", owner: "human", created_at: ago(4) }),
+    makeTodo({ id: "t2", code: "T2", title: "Renew the domain", owner: "human", created_at: ago(9), due_at: "2099-03-05T12:00:00Z" }),
+    makeTodo({ id: "t3", code: "T3", title: "Tag the release", created_at: ago(9), state: "done", done_at: "2025-12-24T12:00:00Z", done_by: "human", done_count: 1 }),
+  ];
+
+  it("says when each was added, how long it waits and when it is due", async () => {
+    const { user } = open({}, makeDetail({ project, todos: dated }));
+    await screen.findByTestId("todos-page");
+    const added = within(row("T1")).getByTestId("todo-added");
+    expect(added.textContent).toMatch(/^added \w+ \d+(, \d+)? by Claude/);
+    // The day is enough to read; the exact time is there for who wants it.
+    expect(added.title).toBe(new Date(dated[0]!.created_at).toLocaleString());
+    expect(within(row("T1")).getByTestId("todo-waiting").textContent).toBe("waiting 4d");
+    expect(within(row("T1")).queryByTestId("todo-due")).toBeNull();
+    expect(within(row("T2")).getByTestId("todo-due").textContent).toMatch(/^due Mar 5, 2099, in \d+d/);
+    expect(within(row("T2")).getByTestId("todo-due").title).toBe(new Date(dated[1]!.due_at!).toLocaleString());
+    expect(within(row("T2")).getByTestId("todo-waiting").textContent).toBe("waiting 9d");
+
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(within(row("T3")).queryByTestId("todo-waiting")).toBeNull();
+    expect(within(row("T3")).getByTestId("todo-done-at").textContent).toBe("done Dec 24, 2025 by you");
   });
+
+  it("says when one that is not needed was closed", async () => {
+    const { user } = open({}, makeDetail({ project, todos: [{ ...dated[2]!, resolution: "not_needed" }] }));
+    await screen.findByTestId("todos-page");
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(within(row("T3")).getByTestId("todo-done-at").textContent).toBe("closed Dec 24, 2025 by you");
+  });
+
+  it("says when one that came back was last done", async () => {
+    const back = makeTodo({ id: "t4", code: "T4", title: "Check the backups", owner: "human", created_at: ago(90), recurrence: { every: 1, unit: "month" }, done_at: "2025-12-24T12:00:00Z", done_count: 3, due_at: ago(2) });
+    open({}, makeDetail({ project, todos: [back] }));
+    await screen.findByTestId("todos-page");
+    expect(row("T4").textContent).toContain("done 3 times, last Dec 24, 2025");
+    expect(within(row("T4")).queryByTestId("todo-waiting")).toBeNull();
+  });
+});
+
+describe("how the todos tab reads", () => {
   const late = (over: Partial<Todo>) => makeTodo({ id: "t7", code: "T7", title: "Renew the certificate", due_at: "2020-01-01T00:00:00Z", ...over });
   const due = (code: string) => within(row(code)).getByText(/overdue/);
 
@@ -335,14 +374,6 @@ describe("the todos tab in the clear look", () => {
     expect(due("T1").className).toContain("bg-warn-fill");
     expect(due("T7").className).not.toContain("warn");
     expect(due("T7").className).toContain("text-bad");
-  });
-
-  it("has both in amber in the classic look, as it always was", async () => {
-    document.documentElement.dataset.look = "classic";
-    open({}, makeDetail({ project, todos: [todos[0]!, late({ owner: "ai" })] }));
-    await screen.findByTestId("todos-page");
-    expect(due("T1").className).toContain("bg-warn-fill");
-    expect(due("T7").className).toContain("bg-warn-fill");
   });
 
   it("reads a todo first and its buttons after it", async () => {

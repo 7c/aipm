@@ -6,20 +6,16 @@ import { useTodoActions } from "../api/queries";
 import { Fold, Picker, type PickerOption } from "../components/kit";
 import { Markdown } from "../components/Markdown";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
-import { Button, buttonClass, Code, Empty, ErrorNote, Panel, Pill, Ref, Titled } from "../components/ui";
+import { Button, buttonClass, Code, Empty, ErrorNote, Ref, Rows, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
-import { useLook } from "../lib/look";
 import { sessionIdLabel } from "../lib/status";
 import { fmtDuration, useNow } from "../lib/time";
-import { dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue, REPEATS } from "../lib/todos";
+import { dayWords, dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue, REPEATS, waitingWords } from "../lib/todos";
 import { useProjectContext } from "./ProjectLayout";
 
 // On a phone 16 px, or iOS zooms into the page when the field gets the focus.
-const FIELD = "w-full rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]";
+const FIELD = "rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
 const OTHER = "@other";
-/** A list to work through needs no box in the clear look: its rows have lines. */
-const LIST = "clear:rounded-none clear:border-x-0 clear:bg-transparent";
-
 const OWNER_OPTIONS: PickerOption[] = [
   { value: "human", label: "For me" },
   { value: "ai", label: "For the agents" },
@@ -41,27 +37,20 @@ function ownerOptions(owner: string): PickerOption[] {
 
 type Actions = ReturnType<typeof useTodoActions>;
 
-/**
- * A field of the edit form. In the clear look its name stands above it and stays while one writes.
- * The field is the same element in both, so that who is writing goes on when the look changes.
- */
+/** A field of the edit form. Its name stands above it and stays while one writes. */
 function Labelled({ name, hint, children }: { name: string; hint?: string; children: ReactNode }) {
-  const clear = useLook() === "clear";
   return (
-    <label className={cx("block", clear && "space-y-1 text-xs")}>
-      {clear && (
-        <span className="block text-muted">
-          <span className="font-medium text-fg">{name}</span>
-          {hint && ` ${hint}`}
-        </span>
-      )}
+    <label className="block space-y-1 text-xs">
+      <span className="block text-muted">
+        <span className="font-medium text-fg">{name}</span>
+        {hint && ` ${hint}`}
+      </span>
       {children}
     </label>
   );
 }
 
 function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; onClose: () => void }) {
-  const look = useLook();
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes);
   const [owner, setOwner] = useState(todo.owner);
@@ -91,25 +80,24 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
   };
 
   return (
-    <div className="space-y-2 clear:max-w-2xl clear:space-y-3 clear:pb-1">
+    <div className="max-w-2xl space-y-3 pb-1">
       <Labelled name="Title">
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           aria-label={`Title of ${todo.code}`}
           data-testid="todo-edit-title"
-          className={cx(FIELD, "font-medium")}
+          className={cx(FIELD, "w-full font-medium")}
         />
       </Labelled>
       <Labelled name="Details" hint="(markdown)">
         <textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          rows={look === "classic" ? 2 : 3}
-          placeholder={look === "classic" ? "Details (markdown)" : undefined}
+          rows={3}
           aria-label={`Details of ${todo.code}`}
           data-testid="todo-edit-notes"
-          className={cx(FIELD, "resize-y")}
+          className={cx(FIELD, "w-full resize-y")}
         />
       </Labelled>
       <div className="flex flex-wrap items-center gap-2">
@@ -128,7 +116,7 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
         {repeat === "once" && !todo.recurrence && (
           <label className="flex items-center gap-1.5 text-xs text-muted">
             Due
-            <input type="date" value={due} onChange={(e) => setDue(e.target.value)} data-testid="todo-edit-due" className={cx(FIELD, "w-auto py-1")} />
+            <input type="date" value={due} onChange={(e) => setDue(e.target.value)} data-testid="todo-edit-due" className={FIELD} />
           </label>
         )}
       </div>
@@ -137,10 +125,9 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
           value={meta}
           onChange={(e) => setMeta(e.target.value)}
           rows={2}
-          placeholder={look === "classic" ? "Metadata, one per line: file=README.md" : undefined}
           aria-label={`Metadata of ${todo.code}`}
           data-testid="todo-edit-meta"
-          className={cx(FIELD, "resize-y font-mono text-xs")}
+          className={cx(FIELD, "w-full resize-y font-mono")}
         />
       </Labelled>
       <div className="flex flex-wrap gap-2">
@@ -152,9 +139,9 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
         </Button>
         <Button
           small
-          kind={look === "classic" ? "danger" : "ghost"}
+          kind="remove"
           data-testid="todo-remove"
-          className="ml-auto max-md:min-h-11 max-md:px-3.5 clear:text-bad clear:hover:bg-bad-soft clear:hover:text-bad"
+          className="ml-auto max-md:min-h-11 max-md:px-3.5"
           disabled={actions.remove.isPending}
           onClick={() => actions.remove.mutate(todo.id)}
         >
@@ -165,7 +152,7 @@ function EditTodo({ todo, actions, onClose }: { todo: Todo; actions: Actions; on
   );
 }
 
-/** What the box of a todo shows in the clear look: a tick, a tick that shows under the pointer, or that it comes back. */
+/** What the box of a todo shows: a tick, a tick that shows under the pointer, or that it comes back. */
 function TickMark({ state }: { state: Todo["state"] }) {
   return (
     <svg viewBox="0 0 20 20" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -178,22 +165,30 @@ function TickMark({ state }: { state: Todo["state"] }) {
   );
 }
 
-/** Under the title in the clear look: first when it is due and who said what, then the rest, on one quiet line. */
+/** Under the title: first when it is due, how long it waits and who said what, then the rest, on one quiet line. */
 function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwner?: boolean }) {
   const due = dueWords(todo, now);
+  const waiting = waitingWords(todo, now);
+  const added = dayWords(todo.created_at, now);
+  const doneDay = todo.done_at ? dayWords(todo.done_at, now) : "";
+  const exactly = (iso: string) => new Date(iso).toLocaleString();
   const answered = lastWord(todo);
   const notNeeded = todo.resolution === "not_needed";
-  const author = todo.created_by !== "human" ? sessionIdLabel(todo.created_by) : "";
   const facts = [
     // Amber says that the human is needed: what others are late with is red.
     due && (
-      <span key="due" className={cx(due.late ? "font-semibold" : "text-fg", due.late && (todo.owner === "human" ? "rounded-pill bg-warn-fill px-2 text-onfill" : "text-bad"))}>
+      <span key="due" data-testid="todo-due" title={exactly(todo.due_at!)} className={cx(due.late ? "font-semibold" : "text-fg", due.late && (todo.owner === "human" ? "rounded-pill bg-warn-fill px-2 text-onfill" : "text-bad"))}>
         {due.text}
       </span>
     ),
     answered && (
       <span key="answered" data-testid="todo-answered" className="rounded-pill bg-warn-fill px-2 font-semibold text-onfill">
         {answered}
+      </span>
+    ),
+    waiting && (
+      <span key="waiting" data-testid="todo-waiting" title={`Since ${exactly(todo.created_at)}`}>
+        {waiting}
       </span>
     ),
     todo.later_until && (
@@ -220,15 +215,20 @@ function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwne
           {k} <span className="font-mono text-[0.92em] break-all text-fg">{todo.metadata[k]}</span>
         </span>
       )),
-    author && <span key="author">added by {author}</span>,
+    added && (
+      <span key="added" data-testid="todo-added" title={exactly(todo.created_at)}>
+        added {added} by {sessionIdLabel(todo.created_by)}
+      </span>
+    ),
     todo.recurrence && todo.done_count > 0 && (
       <span key="count">
         done {todo.done_count} {todo.done_count === 1 ? "time" : "times"}
+        {todo.state === "open" && doneDay && `, last ${doneDay}`}
       </span>
     ),
     todo.state !== "open" && todo.done_by && (
-      <span key="done-by">
-        {notNeeded ? "closed" : "done"} by {sessionIdLabel(todo.done_by)}
+      <span key="done-by" data-testid="todo-done-at" title={todo.done_at ? exactly(todo.done_at) : undefined}>
+        {notNeeded ? "closed" : "done"} {doneDay} by {sessionIdLabel(todo.done_by)}
       </span>
     ),
   ].filter(Boolean);
@@ -238,15 +238,9 @@ function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwne
 
 function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; showOwner?: boolean }) {
   const now = useNow();
-  const look = useLook();
   const [editing, setEditing] = useState(false);
   const [answering, setAnswering] = useState<AnswerMode | null>(null);
-  const notNeeded = todo.resolution === "not_needed";
-  const answered = lastWord(todo);
   const open = todo.state === "open";
-  const due = dueWords(todo, now);
-  const metaKeys = Object.keys(todo.metadata).sort();
-  const author = todo.created_by !== "human" ? sessionIdLabel(todo.created_by) : "";
   const tickLabel = open ? `Tick off ${todo.title}` : todo.state === "resting" ? `Do ${todo.title} again now` : `Open ${todo.title} again`;
 
   const buttons = (
@@ -265,72 +259,14 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
     </>
   );
 
-  if (look === "clear") {
-    return (
-      <li
-        data-testid={`todo-${todo.code}`}
-        data-state={todo.state}
-        data-owner={todo.owner}
-        className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1 py-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-x-2"
-      >
-        {/* The box is smaller than what can be hit: it stands on the line of the title, its edge under the heading's. */}
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={!open}
-          aria-label={tickLabel}
-          title={tickLabel}
-          data-testid="todo-tick"
-          disabled={actions.change.isPending}
-          onClick={() => actions.change.mutate({ id: todo.id, done: open })}
-          className="group -mt-[11px] -mb-2.5 -ml-2 grid size-11 place-items-center md:-mt-[5px] md:-mb-1 md:-ml-1 md:size-8"
-        >
-          <span
-            className={cx(
-              "pressable grid size-7 place-items-center rounded-lg edge-thick border-ink bg-panel md:size-6",
-              todo.state === "done" ? "text-ok" : todo.state === "resting" ? "text-muted" : "text-fg",
-            )}
-          >
-            <TickMark state={todo.state} />
-          </span>
-        </button>
-        <div className="min-w-0 space-y-1">
-          {editing ? (
-            <EditTodo todo={todo} actions={actions} onClose={() => setEditing(false)} />
-          ) : (
-            <>
-              <div className={cx("text-sm font-medium", !open && "text-muted")}>
-                <Titled title={todo.title} code={todo.code} className={todo.state === "done" ? "line-through" : undefined} />
-              </div>
-              <TodoFacts todo={todo} now={now} showOwner={showOwner} />
-              {todo.notes && (
-                <Fold summary="Details" testId="todo-notes">
-                  <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{todo.notes}</Markdown>
-                </Fold>
-              )}
-              {(todo.replies.length > 0 || answering) && (
-                <div key="answers" className="max-w-2xl space-y-2.5 pt-1">
-                  {todo.replies.length > 0 && <Exchange replies={todo.replies} />}
-                  {answering && <AnswerBox todo={todo} mode={answering} actions={actions} onClose={() => setAnswering(null)} />}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        {!editing && (
-          <div className="col-start-2 -mb-2 -ml-3.5 flex flex-wrap md:col-start-3 md:-mt-px md:mb-0 md:ml-4">{buttons}</div>
-        )}
-      </li>
-    );
-  }
-
   return (
     <li
       data-testid={`todo-${todo.code}`}
       data-state={todo.state}
       data-owner={todo.owner}
-      className="flex gap-2.5 px-3.5 py-2.5"
+      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1 py-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-x-2"
     >
+      {/* The box is smaller than what can be hit: it stands on the line of the title, its edge under the heading's. */}
       <button
         type="button"
         role="checkbox"
@@ -340,75 +276,33 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
         data-testid="todo-tick"
         disabled={actions.change.isPending}
         onClick={() => actions.change.mutate({ id: todo.id, done: open })}
-        className={cx(
-          "pressable mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg edge border-ink font-bold max-md:size-11",
-          open ? "bg-panel text-transparent" : todo.state === "resting" ? "bg-info-fill text-onfill" : "bg-ok-fill text-onfill",
-        )}
+        className="group -mt-[11px] -mb-2.5 -ml-2 grid size-11 place-items-center md:-mt-[5px] md:-mb-1 md:-ml-1 md:size-8"
       >
-        {todo.state === "resting" ? "↻" : "✓"}
+        <span
+          className={cx(
+            "pressable grid size-7 place-items-center rounded-lg border-[1.5px] border-ink bg-panel md:size-6",
+            todo.state === "done" ? "text-ok" : todo.state === "resting" ? "text-muted" : "text-fg",
+          )}
+        >
+          <TickMark state={todo.state} />
+        </span>
       </button>
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 space-y-1">
         {editing ? (
           <EditTodo todo={todo} actions={actions} onClose={() => setEditing(false)} />
         ) : (
           <>
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <Titled title={todo.title} code={todo.code} className={cx("text-sm font-medium", !open && "text-muted", todo.state === "done" && "line-through")} />
-              {todo.recurrence && <Pill tone="info">{recurrenceWords(todo.recurrence)}</Pill>}
-              {due && <Pill tone={due.late ? "warn" : "neutral"}>{due.text}</Pill>}
-              {todo.later_until && (
-                <span data-testid="todo-later" title="Put off: the rounds leave it out until then">
-                  <Pill tone="neutral">later, back in {fmtDuration(Math.max(0, (Date.parse(todo.later_until) - now) / 1000))}</Pill>
-                </span>
-              )}
-              {notNeeded && (
-                <span data-testid="todo-resolution">
-                  <Pill tone="neutral">Not needed</Pill>
-                </span>
-              )}
-              {answered && (
-                <span data-testid="todo-answered">
-                  <Pill tone="warn">{answered}</Pill>
-                </span>
-              )}
-              {showOwner && <span className="text-xs text-muted">{ownerLabel(todo.owner).replace(/^For /, "for ")}</span>}
-              <span className="ml-auto flex flex-wrap gap-1">
-                {buttons}
-              </span>
+            <div className={cx("text-sm font-medium", !open && "text-muted")}>
+              <Titled title={todo.title} code={todo.code} className={todo.state === "done" ? "line-through" : undefined} />
             </div>
-            {(todo.item_path || metaKeys.length > 0 || author || todo.done_count > 0) && (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                {todo.item_path && (
-                  <span>
-                    about{" "}
-                    {todo.item_title ? <Titled title={todo.item_title} code={todo.item_path} className="text-fg" /> : <Ref strong>{todo.item_path}</Ref>}
-                  </span>
-                )}
-                {metaKeys.map((k) => (
-                  <span key={k} className="rounded-md edge-thin border-line px-1.5 py-px font-mono text-2xs">
-                    <span className="text-muted">{k}</span> <span className="text-fg break-all">{todo.metadata[k]}</span>
-                  </span>
-                ))}
-                {author && <span>added by {author}</span>}
-                {todo.recurrence && todo.done_count > 0 && (
-                  <span>
-                    done {todo.done_count} {todo.done_count === 1 ? "time" : "times"}
-                  </span>
-                )}
-                {todo.state !== "open" && todo.done_by && (
-                  <span>
-                    {notNeeded ? "closed" : "done"} by {sessionIdLabel(todo.done_by)}
-                  </span>
-                )}
-              </div>
-            )}
+            <TodoFacts todo={todo} now={now} showOwner={showOwner} />
             {todo.notes && (
               <Fold summary="Details" testId="todo-notes">
-                <Markdown className="mt-1 text-sm">{todo.notes}</Markdown>
+                <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{todo.notes}</Markdown>
               </Fold>
             )}
             {(todo.replies.length > 0 || answering) && (
-              <div key="answers" className="space-y-1">
+              <div key="answers" className="max-w-2xl space-y-2.5 pt-1">
                 {todo.replies.length > 0 && <Exchange replies={todo.replies} />}
                 {answering && <AnswerBox todo={todo} mode={answering} actions={actions} onClose={() => setAnswering(null)} />}
               </div>
@@ -416,6 +310,9 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
           </>
         )}
       </div>
+      {!editing && (
+        <div className="col-start-2 -mb-2 -ml-3.5 flex flex-wrap md:col-start-3 md:-mt-px md:mb-0 md:ml-4">{buttons}</div>
+      )}
     </li>
   );
 }
@@ -436,7 +333,7 @@ function AddTodo({ actions }: { actions: Actions }) {
   };
 
   return (
-    <Panel className="flex flex-col gap-2 p-3 lg:flex-row lg:items-center clear:border-0 clear:bg-transparent clear:p-0" data-testid="todo-add-box">
+    <div className="flex flex-col gap-2 lg:flex-row lg:items-center" data-testid="todo-add-box">
       <input
         value={title}
         onChange={(e) => setTitle(e.target.value)}
@@ -468,7 +365,7 @@ function AddTodo({ actions }: { actions: Actions }) {
           {actions.add.isPending ? "Adding…" : "Add"}
         </Button>
       </div>
-    </Panel>
+    </div>
   );
 }
 
@@ -484,10 +381,10 @@ export function Todos() {
   const todos = detail.todos ?? [];
   const groups = useMemo(() => groupTodos(todos), [todos]);
   const failure = [actions.add, actions.change, actions.remove].find((m) => m.isError)?.error;
-  const list = "divide-rows divide-line";
+  const list = "divide-y divide-line";
 
   return (
-    <div className="space-y-5 clear:space-y-8" data-testid="todos-page">
+    <div className="space-y-8" data-testid="todos-page">
       <AddTodo actions={actions} />
       {failure ? <ErrorNote>{errorMessage(failure)}</ErrorNote> : null}
 
@@ -504,7 +401,7 @@ export function Todos() {
             value={filter}
             onValueChange={(next) => setFilter(next === "all" ? "all" : "todo")}
             aria-label="Which todos to show"
-            className="flex gap-1.5 clear:mb-6"
+            className="flex gap-1.5 mb-6"
           >
             {(
               [
@@ -518,38 +415,38 @@ export function Todos() {
                 data-testid={`todo-filter-${key}`}
                 data-active={filter === key ? "true" : undefined}
                 className={cx(
-                  "inline-flex items-center gap-1.5 rounded-full edge border-ink px-2.5 py-0.5 font-display text-xs font-semibold max-md:min-h-11 max-md:px-3.5 clear:rounded-lg clear:border-0 clear:py-1 clear:font-medium",
-                  filter === key ? "bg-primary text-onprimary lift clear:bg-accent-soft clear:text-accent" : "bg-panel text-fg clear:bg-transparent clear:text-muted clear:hover:bg-neutral-fill clear:hover:text-fg",
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium max-md:min-h-11 max-md:px-3.5",
+                  filter === key ? "bg-accent-soft text-accent" : "text-muted hover:bg-neutral-fill hover:text-fg",
                 )}
               >
                 {label}
-                <span className="rounded-full bg-black/10 px-1.5 text-2xs tabular-nums clear:bg-transparent clear:px-0 clear:font-normal">{count}</span>
+                <span className="text-2xs font-normal tabular-nums">{count}</span>
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
 
           {groups.sections.map((s) => (
             <section key={s.owner} data-testid="todo-section" data-owner={s.owner} aria-label={s.label}>
-              <h2 className="mb-2 flex items-center gap-2 text-base font-semibold clear:mb-2.5 clear:text-lg">
+              <h2 className="flex items-center gap-2 font-semibold mb-2.5 text-lg">
                 {s.label}
-                <span className="rounded-full edge border-ink bg-panel px-1.5 font-display text-xs leading-4 tabular-nums clear:border-0 clear:bg-transparent clear:px-0 clear:font-normal clear:text-muted">{s.todos.length}</span>
+                <span className="text-xs leading-4 font-normal text-muted tabular-nums">{s.todos.length}</span>
                 {s.owner === "human" && s.todos.length > 1 && (
                   <Link
                     to={`/rounds/todos?project=${handle}`}
                     data-testid="todos-go-through"
-                    className={buttonClass("default", true, "ml-auto max-md:min-h-11 max-md:px-3.5 clear:md:ml-2")}
+                    className={buttonClass("default", true, "ml-auto max-md:min-h-11 max-md:px-3.5 md:ml-2")}
                   >
                     Go through them
                   </Link>
                 )}
               </h2>
-              <Panel className={LIST}>
+              <Rows>
                 <ul className={list}>
                   {s.todos.map((t) => (
                     <TodoRow key={t.id} todo={t} actions={actions} />
                   ))}
                 </ul>
-              </Panel>
+              </Rows>
             </section>
           ))}
           {groups.sections.length === 0 && (
@@ -560,29 +457,29 @@ export function Todos() {
 
           {groups.resting.length > 0 && (
             <section data-testid="todo-resting" aria-label="Done for now">
-              <h2 className="mb-2 text-base font-semibold clear:mb-2.5 clear:text-lg">
+              <h2 className="font-semibold mb-2.5 text-lg">
                 Done for now <span className="text-sm font-normal text-muted">· they come back by themselves</span>
               </h2>
-              <Panel className={LIST}>
+              <Rows>
                 <ul className={list}>
                   {groups.resting.map((t) => (
                     <TodoRow key={t.id} todo={t} actions={actions} showOwner />
                   ))}
                 </ul>
-              </Panel>
+              </Rows>
             </section>
           )}
 
           {filter === "all" && groups.done.length > 0 && (
             <section data-testid="todo-done" aria-label="Done">
-              <h2 className="mb-2 text-base font-semibold clear:mb-2.5 clear:text-lg">Done</h2>
-              <Panel className={LIST}>
+              <h2 className="font-semibold mb-2.5 text-lg">Done</h2>
+              <Rows>
                 <ul className={list}>
                   {groups.done.map((t) => (
                     <TodoRow key={t.id} todo={t} actions={actions} showOwner />
                   ))}
                 </ul>
-              </Panel>
+              </Rows>
             </section>
           )}
         </>

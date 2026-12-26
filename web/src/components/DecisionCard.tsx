@@ -74,18 +74,18 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
               key={o.key}
               value={o.key}
               data-testid={`option-${o.key}`}
-              className="sticker-sm pressable group max-w-full rounded-xl bg-panel px-3 py-1.5 text-left text-sm text-fg classic:data-checked:bg-warn-fill classic:data-checked:text-onfill clear:data-checked:border-accent clear:data-checked:bg-accent-soft max-sm:w-full"
+              className="control pressable group max-w-full rounded-xl bg-panel px-3 py-1.5 text-left text-sm text-fg max-sm:w-full data-checked:border-accent data-checked:bg-accent-soft"
             >
               <span className="flex items-center gap-2">
                 <span
                   aria-hidden
-                  className="grid size-4 shrink-0 place-items-center rounded-full edge border-current"
+                  className="grid size-4 shrink-0 place-items-center rounded-full border border-current"
                 >
                   <span className="size-1.5 rounded-full bg-current opacity-0 group-data-checked:opacity-100" />
                 </span>
-                <span className="font-display font-semibold">{o.label}</span>
+                <span className="font-semibold">{o.label}</span>
                 {o.recommended && (
-                  <span className="rounded-full edge-thin border-current px-1.5 text-2xs font-medium whitespace-nowrap clear:border-0 clear:px-0 clear:text-xs clear:font-normal clear:opacity-80">
+                  <span className="text-xs font-normal whitespace-nowrap opacity-80">
                     agent recommends
                   </span>
                 )}
@@ -107,10 +107,10 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
             placeholder={hasOptions ? "Add a note for the agent (optional)" : "Your answer"}
             aria-label={hasOptions ? `Note for ${decision.code}` : `Your answer to ${decision.code}`}
             data-testid="answer-text"
-            className="max-h-48 w-full min-w-0 flex-1 md:min-h-[38px] resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
+            className="max-h-48 w-full min-w-0 flex-1 md:min-h-[38px] resize-y rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
           />
         )}
-        <Button kind="answer" disabled={!canSend} onClick={send} data-testid="answer-submit" className="max-sm:w-full">
+        <Button kind="primary" disabled={!canSend} onClick={send} data-testid="answer-submit" className="max-sm:w-full">
           {answer.isPending ? "Sending…" : "Send answer"}
         </Button>
         {decision.status === "open" && (
@@ -162,7 +162,7 @@ function AnswerSummary({ decision }: { decision: Decision }) {
       <span className="text-muted">
         {WHO_ANSWERED[decision.answered_by ?? "human"]}
       </span>
-      {choice && <span className="font-display font-semibold">{choice}</span>}
+      {choice && <span className="font-semibold">{choice}</span>}
       {decision.answer_text && (
         <span className={cx(choice ? "text-muted" : "font-medium")}>
           {choice ? " – " : ""}“{decision.answer_text}”
@@ -225,7 +225,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
     >
       <div className="flex shrink-0 items-center gap-2 sm:w-12 sm:flex-col sm:gap-0.5 sm:pt-1.5">
         <AgentFace mood={mood} size={gate ? 30 : 38} title={`${who}, ${open ? "waiting on you" : decision.status}`} />
-        <span className="font-display text-2xs leading-tight font-medium text-muted sm:text-center">
+        <span className="text-2xs leading-tight font-medium text-muted sm:text-center">
           {who} {open ? "asks" : "asked"}
         </span>
       </div>
@@ -233,7 +233,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
       <div
         className={cx(
           "bubble min-w-0 flex-1",
-          open ? "sticker-warn" : "sticker-sm",
+          open ? "card-warn" : "control",
           focused && "outline-3 outline-offset-2 outline-accent",
         )}
       >
@@ -243,7 +243,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
               <Link
                 to={`/p/${decision.project_handle}/decisions?d=${decision.code}`}
                 data-testid="dc-project"
-                className={cx("inline-flex items-baseline gap-1.5 font-display font-semibold text-fg hover:underline", TAP)}
+                className={cx("inline-flex items-baseline gap-1.5 font-semibold text-fg hover:underline", TAP)}
               >
                 {decision.project_name}
                 <Ref>{decision.project_handle}</Ref>
@@ -262,7 +262,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
               </span>
             )}
             {gate && (
-              <span className={cx("font-display font-semibold", decision.blocking ? "text-warn" : "text-fg")}>
+              <span className={cx("font-semibold", decision.blocking ? "text-warn" : "text-fg")}>
                 {decision.blocking ? "Gate: this item waits for your decision" : "A question about this item"}
               </span>
             )}
@@ -317,7 +317,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
           {open && <AnswerForm decision={decision} openInProject={openInProject} />}
 
           {(decision.status === "answered" || dismissed) && (
-            <div className="space-y-2 rule-t border-line pt-2">
+            <div className="space-y-2 border-t border-line pt-2">
               {dismissed ? (
                 <p className="text-sm text-muted" data-testid="dc-dismissed">
                   {DISMISS[decision.dismissed_as === "in_chat" ? "in_chat" : "not_needed"].done}

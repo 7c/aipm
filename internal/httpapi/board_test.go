@@ -51,3 +51,30 @@ func TestTheBoardAcrossProjectsComesInOneRequest(t *testing.T) {
 		t.Fatalf("a project without questions has an empty list")
 	}
 }
+
+func TestTheHeatmapOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, nil)
+	var m struct {
+		StepMinutes int `json:"step_minutes"`
+		Until       string
+		Projects    []struct {
+			Name string
+			Heat struct{ Minutes, Most []int }
+		}
+	}
+	if code := e.do("GET", "/api/v1/heatmap?until=2026-12-27T00:00:00%2B01:00&step_minutes=1440&steps=28", nil, &m, asHuman); code != 200 {
+		t.Fatalf("the heatmap: %d", code)
+	}
+	if m.StepMinutes != 1440 || m.Until != "2026-12-26T23:00:00Z" || len(m.Projects) != 1 || len(m.Projects[0].Heat.Minutes) != 28 || len(m.Projects[0].Heat.Most) != 28 {
+		t.Errorf("steps as asked for: %+v", m)
+	}
+	if code := e.do("GET", "/api/v1/heatmap", nil, &m, asHuman); code != 200 || m.StepMinutes != 60 || len(m.Projects[0].Heat.Minutes) != 24 {
+		t.Errorf("a day by the hour unless asked otherwise: %d %+v", code, m)
+	}
+	for _, q := range []string{"?steps=0", "?steps=900", "?step_minutes=7", "?until=yesterday"} {
+		if code := e.do("GET", "/api/v1/heatmap"+q, nil, nil, asHuman); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}

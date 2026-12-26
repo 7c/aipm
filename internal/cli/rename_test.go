@@ -38,6 +38,7 @@ func TestRenamingAProject(t *testing.T) {
 	}
 
 	// Another project by its handle: this directory's file is not its file.
+	f.acrossProjects()
 	other := filepath.Join(t.TempDir(), "other")
 	os.MkdirAll(filepath.Join(other, ".git"), 0o755)
 	if code, out, errOut = f.runIn(other, "", "project", "--name", "Other"); code != 0 {

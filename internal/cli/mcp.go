@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,8 +103,17 @@ func (m *mcpTools) antigravity(ctx context.Context, req *mcp.CallToolRequest) (s
 		return sid, cwd
 	}
 	if sid != "" {
+		// Asked as the conversation itself: the folder of the plugin is no place it works in.
+		env, getenv := m.env, m.env.Getenv
+		env.NoCwd = true
+		env.Getenv = func(k string) string {
+			if k == "AIPM_SESSION" {
+				return sid
+			}
+			return getenv(k)
+		}
 		var sessions []gen.Session
-		if newApp(m.env).c.Do(ctx, "GET", "/api/v1/sessions", nil, &sessions) == nil {
+		if newApp(env).c.Do(ctx, "GET", "/api/v1/sessions", nil, &sessions) == nil {
 			for _, s := range sessions {
 				if s.Id == sid {
 					cwd = s.Cwd
@@ -235,7 +245,7 @@ func projectFlags(project string) map[string][]string {
 	return flags
 }
 
-const projectHelp = "Project handle such as 0x995. Leave out when working inside the project directory."
+const projectHelp = "Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."
 
 type openIn struct {
 	Name        string   `json:"name,omitempty" jsonschema:"Human name of the project; defaults to the directory name"`
@@ -248,11 +258,11 @@ type openIn struct {
 
 type renameIn struct {
 	Name    string `json:"name" jsonschema:"The new name: what the human would call the project, on one line and at most 80 characters"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type statusIn struct {
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type phaseIn struct {
@@ -276,7 +286,7 @@ type planIn struct {
 	Document string     `json:"document,omitempty" jsonschema:"The full plan as markdown, shown to the human"`
 	Modules  []moduleIn `json:"modules,omitempty" jsonschema:"Ordered modules of the plan"`
 	Revise   string     `json:"revise,omitempty" jsonschema:"Code of an existing plan to update in place, for example PL1. Leave out to create a new plan"`
-	Project  string     `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project  string     `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type itemIn struct {
@@ -284,13 +294,13 @@ type itemIn struct {
 	Status  string `json:"status,omitempty" jsonschema:"todo, in_progress, waiting_decision, blocked, review, done or skipped"`
 	Note    string `json:"note,omitempty" jsonschema:"One line the human reads: what was done, what is blocking, what is next"`
 	Plan    string `json:"plan,omitempty" jsonschema:"Plan code when the project has several plans; defaults to the active plan"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type planArchiveIn struct {
 	Plan    string `json:"plan" jsonschema:"Code of the plan, for example PL1"`
 	Action  string `json:"action" jsonschema:"archive: it is finished and no longer relevant; keep: it is still relevant, ask again in 14 days; restore: bring an archived plan back"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type optionIn struct {
@@ -309,7 +319,7 @@ type askIn struct {
 	NoText    bool       `json:"no_text,omitempty" jsonschema:"Set true to accept only the listed options"`
 	// NonBlocking marks a question the agent can keep working without.
 	NonBlocking bool   `json:"non_blocking,omitempty" jsonschema:"Set true when you can keep working without the answer. With a recommendation, the human's standing answer for the project (if they set one) may answer it for them."`
-	Project     string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project     string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type closeIn struct {
@@ -317,29 +327,29 @@ type closeIn struct {
 	Answer    string `json:"answer,omitempty" jsonschema:"What the human said in the chat, in their words: the label of an option, or their own answer in a sentence"`
 	Option    string `json:"option,omitempty" jsonschema:"Key of the option they chose, when answer carries something they added"`
 	NotNeeded bool   `json:"not_needed,omitempty" jsonschema:"Set true instead of an answer when the question needs none any more"`
-	Project   string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project   string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type waitIn struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait, 1 to 540 seconds; default 240. In Antigravity, which stops a tool after 3 minutes, at most 170; default 150"`
-	Project        string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project        string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type ackIn struct {
 	IDs     []string `json:"ids" jsonschema:"Message ids to acknowledge, as given in the message text"`
 	Reply   string   `json:"reply,omitempty" jsonschema:"One line for the human: what you did with the message, or why not. Shown beside their message on the board."`
-	Project string   `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string   `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type activityIn struct {
 	Text    string `json:"text" jsonschema:"One line on what you are doing right now"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type todoListIn struct {
 	Owner   string `json:"owner,omitempty" jsonschema:"Only todos for this owner: human, ai, system or another name"`
 	All     bool   `json:"all,omitempty" jsonschema:"Also list finished todos"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type todoAddIn struct {
@@ -351,7 +361,7 @@ type todoAddIn struct {
 	Metadata map[string]string `json:"metadata,omitempty" jsonschema:"Free key and value pairs, for example file, link, priority"`
 	Item     string            `json:"item,omitempty" jsonschema:"Path of the module or phase it belongs to, for example M2/P1"`
 	Ref      string            `json:"ref,omitempty" jsonschema:"Your own stable key for it, if you mirror a list"`
-	Project  string            `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project  string            `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type todoUpdateIn struct {
@@ -365,13 +375,13 @@ type todoUpdateIn struct {
 	Due      string            `json:"due,omitempty" jsonschema:"With edit: due date as YYYY-MM-DD"`
 	Note     string            `json:"note,omitempty" jsonschema:"With edit: the new details"`
 	Metadata map[string]string `json:"metadata,omitempty" jsonschema:"With edit: replaces all metadata"`
-	Project  string            `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project  string            `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type todoSyncIn struct {
 	Todos   []gen.TodoSyncEntry `json:"todos,omitempty" jsonschema:"Leave out to mirror the project's TODO.md. Only where AIPM cannot read that file: the whole list, where each entry needs ref (its code such as T5, or your stable key) and title; owner, recurrence, metadata, notes and done are optional"`
 	Prune   bool                `json:"prune,omitempty" jsonschema:"With todos: remove todos you mirrored earlier that are no longer in the list"`
-	Project string              `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string              `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 func metaArgs(meta map[string]string) []string {
@@ -399,7 +409,7 @@ func optArgs(pairs ...string) []string {
 
 type houseRulesIn struct {
 	Action  string `json:"action,omitempty" jsonschema:"show (the default) or sync"`
-	Project string `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type groundIn struct {
@@ -692,7 +702,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ground",
-		Description: "Who else is on a server: the projects whose agents reached it with ssh, scp, sftp or rsync in the last 7 days, the projects that live there, and the open work of any project that names it. Call it before you change something on a server that others may depend on, such as a restart, an upgrade, a firewall rule or a shared configuration. Without a server it lists every server that agents reached."},
+		Description: "Who else is on a server: the projects whose agents reached it with ssh, scp, sftp or rsync in the last 7 days, the projects that live there, and the open work of your project that names it. Call it before you change something on a server that others may depend on, such as a restart, an upgrade, a firewall rule or a shared configuration. Without a server it lists every server that agents reached."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in groundIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				if strings.TrimSpace(in.Server) == "" {
@@ -731,6 +741,8 @@ func MountMCP(mux *http.ServeMux, version string, api func() http.Handler) {
 			// The address the agent reached the server by is the one the human can use too.
 			"AIPM_URL":     scheme + "://" + r.Host,
 			"AIPM_SESSION": r.Header.Get("X-AIPM-Session"),
+			// The project these tools are for, as the human wrote it into their address.
+			"AIPM_PROJECT": cmp.Or(r.URL.Query().Get("project"), r.Header.Get("X-AIPM-Home")),
 		}
 		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			env["AIPM_TOKEN"] = token

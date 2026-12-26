@@ -63,7 +63,7 @@ function useLoginLink() {
 function Frame({ mood, says, children }: { mood: Mood; says: string; children?: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-8" data-testid="sign-in">
-      <div className="sticker space-y-5 rounded-3xl bg-panel p-5">
+      <div className="card space-y-5 rounded-3xl bg-panel p-5">
         <div className="flex items-center gap-3">
           <AgentFace mood={mood} size={48} title="AIPM" />
           <div className="min-w-0">
@@ -92,22 +92,22 @@ function Waiting({
   const now = useNow();
   return (
     <div ref={ref} tabIndex={-1} data-testid="pair-waiting" className="space-y-4">
-      <div className="rounded-2xl edge border-ink bg-warn-soft px-3 py-4 text-center clear:border-0 clear:bg-neutral-fill">
-        <p className="font-display text-sm font-semibold">Your code</p>
+      <div className="rounded-2xl bg-neutral-fill px-3 py-4 text-center">
+        <p className="text-sm font-semibold">Your code</p>
         <PairCode code={asked.code} testId="pair-code" className="mt-1 text-[clamp(1.9rem,11vw,2.75rem)]" />
         <p className="mt-2 text-xs text-muted">
           Works for another{" "}
-          <span data-testid="pair-left" className="font-display font-semibold tabular-nums text-fg">
+          <span data-testid="pair-left" className="font-semibold tabular-nums text-fg">
             {fmtCountdown((asked.until - now) / 1000)}
           </span>
         </p>
-        <p role="status" className="font-display text-xs font-semibold text-warn clear:text-muted">
+        <p role="status" className="text-xs font-semibold text-muted">
           {reconnecting && "Reconnecting…"}
         </p>
       </div>
       <div className="space-y-2 text-sm">
         <p>
-          <span className="font-display font-semibold">Open AIPM in a browser that is signed in.</span> It asks about this one. Approve it there if
+          <span className="font-semibold">Open AIPM in a browser that is signed in.</span> It asks about this one. Approve it there if
           it shows the same code, and this page opens by itself.
         </p>
         <p className="text-muted">
@@ -134,7 +134,7 @@ function TokenForm() {
       }}
     >
       <div className="space-y-1.5">
-        <label htmlFor="sign-in-token" className="font-display text-sm font-semibold">
+        <label htmlFor="sign-in-token" className="text-sm font-semibold">
           Admin token
         </label>
         <input
@@ -144,7 +144,7 @@ function TokenForm() {
           value={token}
           onChange={(e) => setToken(e.target.value)}
           data-testid="sign-in-token"
-          className="min-h-11 w-full rounded-xl edge border-ink bg-bg px-3 py-2 font-mono text-sm text-fg clear:max-md:text-[1rem]"
+          className="min-h-11 w-full rounded-xl border border-ink bg-bg px-3 py-2 font-mono text-sm text-fg max-md:text-[1rem]"
         />
         <p className="text-xs text-muted">
           It is in the file <Code>token</Code> in the server's data directory. On the server, <Command>aipm token</Command> says where.
@@ -203,7 +203,7 @@ export function SignIn() {
   if (link.opening) {
     return (
       <Frame mood="working" says="This server asks who you are.">
-        <p role="status" className="font-display font-semibold">
+        <p role="status" className="font-semibold">
           Signing you in…
         </p>
       </Frame>
@@ -248,7 +248,7 @@ export function SignIn() {
           First browser? On the server run <Command>aipm login</Command> and open the link it prints.
         </p>
       </div>
-      <div className="rule-t border-line pt-4">
+      <div className="border-t border-line pt-4">
         <TokenForm />
       </div>
       <p className="text-xs text-muted">Came to approve a machine? Sign in first, its request waits inside.</p>

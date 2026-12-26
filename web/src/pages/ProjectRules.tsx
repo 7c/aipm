@@ -3,19 +3,18 @@ import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { errorMessage, type ProjectRules as Answer, type RulesStanding } from "../api/client";
 import { useOverview, usePatchProjectRules, useProjectRules, useRuleActions } from "../api/queries";
 import { askConfirm, toast } from "../components/kit";
-import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, SectionTitle, TAP, Titled } from "../components/ui";
+import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Rows, SectionTitle, TAP, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { forWhom, needsSync, unheard } from "../lib/rules";
 import { Ago } from "../lib/time";
 import { useProjectContext } from "./ProjectLayout";
 import { RuleText } from "./Rules";
 
-const LIST = "divide-rows divide-line clear:rounded-none clear:border-x-0 clear:bg-transparent";
-const ROW = "flex items-start gap-3 px-3.5 py-3 clear:px-0";
+const ROW = "flex items-start gap-3 py-3";
 const SMALL = "shrink-0 max-md:min-h-11 max-md:px-3.5";
 const CHOICE =
-  "sticker-sm pressable group flex max-w-full flex-1 basis-72 items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left text-sm text-fg max-md:min-h-11 " +
-  "classic:data-checked:bg-primary classic:data-checked:text-onprimary clear:data-checked:border-accent clear:data-checked:bg-accent-soft";
+  "control pressable group flex max-w-full flex-1 basis-72 items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left text-sm text-fg max-md:min-h-11 " +
+  "data-checked:border-accent data-checked:bg-accent-soft";
 
 const KEPT = [
   { value: "board", label: "On the board only", hint: "AIPM tells the agents. Nothing is written into the project." },
@@ -122,7 +121,7 @@ export function ProjectRules() {
         {here.length === 0 ? (
           <p className="text-sm text-muted">None of your rules is for this project.</p>
         ) : (
-          <Panel className={LIST}>
+          <Rows>
             {here.map(({ rule }) => (
               <div key={rule.code} data-testid={`here-${rule.code}`} className={ROW}>
                 <div className="min-w-0 flex-1">
@@ -145,16 +144,16 @@ export function ProjectRules() {
                 </Button>
               </div>
             ))}
-          </Panel>
+          </Rows>
         )}
       </section>
 
       {others.length > 0 && (
         <section aria-label="Not in this project">
           <SectionTitle count={others.length}>Not in this project</SectionTitle>
-          <Panel className={LIST}>
+          <Rows>
             {others.map(({ rule, left_out }) => (
-              <div key={rule.code} data-testid={`not-here-${rule.code}`} className={cx(ROW, "items-center py-2")}>
+              <div key={rule.code} data-testid={`not-here-${rule.code}`} className={ROW}>
                 <div className="min-w-0 flex-1 text-sm">
                   <Titled title={rule.title} code={rule.code} />
                   <span className="text-muted"> · {left_out ? "you left it out" : `for ${forWhom(rule.scope, names)}`}</span>
@@ -173,7 +172,7 @@ export function ProjectRules() {
                 )}
               </div>
             ))}
-          </Panel>
+          </Rows>
         </section>
       )}
 
@@ -187,7 +186,7 @@ export function ProjectRules() {
         >
           {KEPT.map((k) => (
             <Radio key={k.value} value={k.value} data-testid={`kept-${k.value}`} className={CHOICE}>
-              <span aria-hidden className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full edge border-current">
+              <span aria-hidden className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-current">
                 <span className="size-1.5 rounded-full bg-current opacity-0 group-data-checked:opacity-100" />
               </span>
               <span className="min-w-0">

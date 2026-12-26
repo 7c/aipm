@@ -87,6 +87,9 @@ contains "the version command finds this server and says it fits" "$(AIPM_URL="$
 contains "the binary serves the embedded web UI" "$(curl -fsS "$URL/")" "<title>AIPM</title>"
 contains "the binary serves its API contract" "$(curl -fsS "$URL/api/openapi.yaml" | head -1)" "openapi: 3"
 
+# seen <path>: what the API answers the human. An agent would hear of its own project only.
+seen() { curl -fsS -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/$1"; }
+
 # ---------------------------------------------------------------------------------------
 flows() {
   local label=$1 width=$2 height=$3 n=$4   # n makes refs and codes unique per viewport
@@ -97,7 +100,7 @@ flows() {
   if [ "$n" = 1 ]; then
     eventually "home explains what to do when there are no projects" "$(q empty-state) != null"
     aipm project --name "Shop" --description "Web shop" >/dev/null
-    HANDLE=$(curl -fsS "$URL/api/v1/projects" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/')
+    HANDLE=$(seen "projects" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/')
     eventually "a newly registered project appears without reload" "$(q "project-$HANDLE") != null"
     aipm project rename "Web shop" >/dev/null
     eventually "an agent renames it and the card follows without reload" "$(q "project-$HANDLE")?.textContent.includes('Web shop') === true"
@@ -300,7 +303,7 @@ JSON
   eventually "home goes back to the global theme" "document.documentElement.dataset.palette === '$theme'" 6
   # What is looked at is the paint: the mark beside its name is in the project's colour, not in the
   # one that the app's theme gives to everything else.
-  eventually "the project's card carries its own colour on home" "(c => c?.dataset.themeName === '$own' && (m => m && getComputedStyle(m).backgroundColor !== getComputedStyle($(q nav-home)).color && getComputedStyle(m).backgroundColor === (() => { const p = document.createElement('i'); p.style.color = getComputedStyle(c).getPropertyValue('--scope-mark'); c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; })())(c.querySelector('.bg-mark')))($(q "project-$HANDLE"))" 6
+  eventually "the project's card carries its own colour on home" "(c => c?.dataset.themeName === '$own' && (m => m && getComputedStyle(m).backgroundColor !== getComputedStyle($(q nav-home)).color && getComputedStyle(m).backgroundColor === (() => { const p = document.createElement('i'); p.style.color = getComputedStyle(c).getPropertyValue('--mark'); c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; })())(c.querySelector('.bg-mark')))($(q "project-$HANDLE"))" 6
 
   # --- stack tags from the agent
   if [ "$n" = 1 ]; then
@@ -331,64 +334,32 @@ run flows desktop 1280 900 1
 run flows phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
-# The two looks: clear, and classic as the way back to how AIPM looked before. The look is a
-# setting of the server, so every browser of the human has the same.
-look_flow() {
-  local label=$1 width=$2 height=$3 clear old
-  section "Looks, $label (${width}x${height})"
+# The frame around every page: the projects at the side where there is room, the pages at the
+# bottom of a phone. What is chosen in another browser comes here without taking anything away.
+frame_flow() {
+  local label=$1 width=$2 height=$3
+  section "Frame, $label (${width}x${height})"
   ab set viewport "$width" "$height" >/dev/null 2>&1
-  is_look() { echo "(document.documentElement.dataset.look ?? 'clear') === '$1'"; }
-  kept_look() { curl -fsS "$URL/api/v1/settings" | json look; }
-  card() { js "(c => { const s = getComputedStyle(c); return [s.borderTopWidth, s.borderTopLeftRadius, s.boxShadow === 'none'].join(' '); })($(q "project-$HANDLE"))"; }
 
   go "/"
-  eventually "AIPM starts in the clear look" "$(is_look clear) && $(q "project-$HANDLE") != null"
+  eventually "home is there" "$(q "project-$HANDLE") != null"
   if [ "$width" -ge 1024 ]; then
     eventually "the projects stand at the side" "$(q rail)?.getClientRects().length > 0"
   else
     eventually "the pages are one tap away at the bottom" "[...document.querySelectorAll('nav')].some(n => { const r = n.getBoundingClientRect(); return r.height > 0 && Math.abs(r.bottom - innerHeight) < 2; })"
   fi
-  clear=$(card)
-
-  open_more
-  tap "look"
-  eventually "the picker offers both looks" "$(q look-option-clear) != null && $(q look-option-classic) != null" 5
-  tap "look-option-classic"
-  eventually "the classic look is there at once" "$(is_look classic)" 6
-  contains "a browser that was never here gets the page in it" "$(curl -fsS "$URL/")" 'data-look="classic"'
-  for _ in $(seq 1 30); do [ "$(kept_look)" = classic ] && break; sleep 0.2; done
-  contains "and is kept on the server" "$(kept_look)" "classic"
-  go "/"
-  eventually "it is there right after a reload" "$(is_look classic) && $(q "project-$HANDLE") != null"
-  eventually "without the frame of the clear look" "$(q rail) === null && $(q frame-more) === null"
-  old=$(card)
-  [ "$old" != "$clear" ] && ok "a project's card is drawn as it was ($old)" || ko "a project's card is drawn as it was" "in both looks: $old"
-  for path in "/" "/rounds" "/board" "/p/$HANDLE" "/p/$HANDLE/decisions" "/p/$HANDLE/todos"; do
-    go "$path"
-    eventually "classic $path is ready" "$(is_look classic) && document.querySelector('main')?.innerText.trim().length > 0"
-    no_sideways_scroll "classic $path"
-  done
-  ab screenshot "$ART/$label-look-classic.png" >/dev/null 2>&1
-
-  # Back from the palette, where a small screen of the classic look offers it too.
-  open_palette "the palette opens for the look"
-  pick "look clear" "Look: Clear"
-  eventually "the clear look is back" "$(is_look clear)" 6
-  go "/"
-  eventually "and stays after a reload" "$(is_look clear) && $(q "project-$HANDLE") != null"
-  [ "$(card)" = "$clear" ] && ok "with its cards as they were" || ko "with its cards as they were" "$clear → $(card)"
-  no_sideways_scroll "home in the clear look"
 
   # Chosen in another browser while something is being written here: the words and the keyboard stay.
-  set_look() { curl -fsS -X PATCH "$URL/api/v1/settings" -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' -d "{\"look\":\"$1\"}" >/dev/null; }
+  set_theme() { curl -fsS -X PATCH "$URL/api/v1/settings" -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' -d "{\"theme\":\"$1\"}" >/dev/null; }
+  local before; before=$(seen "settings" | json theme)
   go "/p/$HANDLE"
   tap "note-toggle"
   ab fill '[data-testid="note-text"]' "Half a sentence" >/dev/null 2>&1
-  set_look classic
-  eventually "the look follows another browser" "$(is_look classic)" 6
+  set_theme slate
+  eventually "a setting changed in another browser comes here" "JSON.parse(localStorage.getItem('aipm.palettes') ?? '{}').global?.name === 'slate'" 6
   eventually "what is being written stays, with the keyboard in it" "$(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 5
-  set_look clear
-  eventually "and stays on the way back" "$(is_look clear) && $(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 6
+  set_theme "$before"
+  eventually "and stays when it is changed back" "JSON.parse(localStorage.getItem('aipm.palettes') ?? '{}').global?.name === '$before' && $(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 6
 
   if [ "$width" -ge 1024 ]; then
     js "document.activeElement?.blur(); true" >/dev/null
@@ -397,8 +368,8 @@ look_flow() {
   fi
 }
 
-run look_flow desktop 1280 900
-run look_flow phone 390 844
+run frame_flow desktop 1280 900
+run frame_flow phone 390 844
 
 # ---------------------------------------------------------------------------------------
 # Rounds: see what changed since the human last looked, then go through everything that
@@ -418,7 +389,7 @@ rounds_flow() {
   eventually "after 'I am caught up' nothing is listed as news" "document.querySelectorAll('[data-testid^=catchup-line-]').length === 0"
 
   desk project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   desk plan -f - >/dev/null <<'JSON'
 {"title":"Tidy the desk","items":[{"ref":"M1","title":"Sort the drawers","children":[{"ref":"P1","title":"Empty them"},{"ref":"P2","title":"Label them"}]},
  {"ref":"M2","title":"Cable tray"}]}
@@ -515,7 +486,7 @@ JSON
   tap "round-done"
   eventually "Done goes back home" "location.pathname === '/'"
   if [ "$width" -ge 600 ]; then
-    contains "the snoozed question stays open" "$(curl -fsS "$URL/api/v1/rounds")" '"snoozed":1'
+    contains "the snoozed question stays open" "$(seen "rounds")" '"snoozed":1'
   fi
 }
 
@@ -532,7 +503,7 @@ upnext_flow() {
   local dir="$WORK/queue$n" name="Queue $n"
   mkdir -p "$dir/.git"
   (cd "$dir" && AIPM_SESSION="claude:e2e-q$n" "$BIN" project --name "$name" >/dev/null)
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   agent_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-q$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
   entries() { echo "document.querySelectorAll('[data-testid=up-next-entry]').length"; }
   entry_text() { echo "document.querySelectorAll('[data-testid=up-next-entry]')[$1]?.textContent.includes('$2') === true"; }
@@ -552,7 +523,7 @@ upnext_flow() {
   tap "up-next-add"
   eventually "a second one follows it" "$(entries) === 2 && $(entry_text 1 "Update the docs ($n)")"
   eventually "the header counts what is lined up" "$(q up-next-chip)?.textContent.includes('2 lined up next') === true"
-  contains "nothing goes out while the agent is working" "$(curl -fsS "$URL/api/v1/projects/$handle/messages")" "[]"
+  contains "nothing goes out while the agent is working" "$(seen "projects/$handle/messages")" "[]"
   no_sideways_scroll "sessions tab with Up next"
   [ "$width" -lt 600 ] && eventually "the buttons of an instruction are comfortable tap targets" "[...document.querySelectorAll('[data-testid=up-next-entry] button')].every(b => b.getBoundingClientRect().height >= 44)" 3
 
@@ -631,7 +602,7 @@ todos_flow() {
   chores() { (cd "$dir" && AIPM_SESSION="claude:e2e-chores$n" "$BIN" "$@"); }
   trow() { echo "$(q "todo-$1")"; }
   chores project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
 
   go "/p/$handle/todos"
   eventually "the project has a Todos tab that explains itself when empty" "$(q todos-empty)?.textContent.includes('Nothing to do') === true"
@@ -640,7 +611,7 @@ todos_flow() {
   eventually "both appear without reload, the human's section first" "[...document.querySelectorAll('[data-testid=todo-section]')].map(s => s.dataset.owner).join() === 'human,ai'"
   eventually "its code is as easy to see as its title" "(c => { const t = getComputedStyle(c.previousElementSibling), s = getComputedStyle(c); return c.textContent === 'T1' && s.color === t.color && +s.fontWeight >= 600 && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(s.fontSize) >= 13; })($(trow T1).querySelector('[data-titled] > :last-child'))"
   eventually "a todo shows its rhythm and its metadata" "$(trow T1)?.textContent.includes('every week') === true && $(trow T1)?.textContent.includes('TODO.md') === true"
-  eventually "it says an agent added it" "$(trow T2)?.textContent.includes('added by Claude') === true"
+  eventually "it says an agent added it" "/^added today by Claude/.test($(trow T2)?.querySelector('[data-testid=todo-added]')?.textContent ?? '')"
   eventually "the tab counts what is to be done" "$(q tab-todos)?.textContent.includes('2') === true"
 
   ab fill '[data-testid="todo-title-input"]' "Call the bank ($n)" >/dev/null 2>&1 || ko "type a todo"
@@ -654,18 +625,18 @@ todos_flow() {
   contains "the agent may tick off what is for the human" "$(chores todo done T2 2>&1)" "is done"
   eventually "it leaves the list without reload" "$(trow T2) === null"
   tap "todo-filter-all"
-  eventually "finished todos show under All, saying which agent ticked it off" "$(q todo-done)?.textContent.includes('Hand over the staging key ($n)') === true && $(trow T2)?.textContent.includes('done by Claude') === true"
+  eventually "finished todos show under All, saying which agent ticked it off" "$(q todo-done)?.textContent.includes('Hand over the staging key ($n)') === true && /^done today by Claude/.test($(trow T2)?.querySelector('[data-testid=todo-done-at]')?.textContent ?? '')"
   js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
   eventually "the human can open it again" "$(trow T2)?.dataset.state === 'open'"
   js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
-  eventually "and tick it off themselves" "$(trow T2)?.dataset.state === 'done' && $(trow T2)?.textContent.includes('done by Claude') === false"
+  eventually "and tick it off themselves" "$(trow T2)?.dataset.state === 'done' && /^done today by you$/.test($(trow T2)?.querySelector('[data-testid=todo-done-at]')?.textContent ?? '')"
   contains "what the human ticked off, the agent cannot open again" "$(chores todo reopen T2 2>&1)" "only they can reopen it"
   eventually "it stays done" "$(trow T2)?.dataset.state === 'done'"
   tap "todo-filter-todo"
 
   contains "the agent ticks off its recurring todo" "$(chores todo done T1)" "comes back"
-  eventually "a recurring todo rests instead of disappearing" "$(q todo-resting)?.textContent.includes('Update the dependencies ($n)') === true && $(q todo-resting)?.textContent.includes('back in') === true"
-  eventually "and says which agent ticked off its round" "$(trow T1)?.textContent.includes('done by Claude') === true"
+  eventually "a recurring todo rests instead of disappearing" "$(q todo-resting)?.textContent.includes('Update the dependencies ($n)') === true && /back [A-Z][a-z]{2} \d+(, \d{4})?, in \d+d/.test($(q todo-resting)?.textContent ?? '')"
+  eventually "and says which agent ticked off its round" "/^done today by Claude/.test($(trow T1)?.querySelector('[data-testid=todo-done-at]')?.textContent ?? '')"
   js "$(trow T1).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
   eventually "and can be made due again" "$(trow T1)?.dataset.state === 'open'"
 
@@ -682,6 +653,12 @@ todos_flow() {
   eventually "a todo can be removed" "$(trow T3) === null"
   go "/"
   eventually "the project card does not claim todos for the human any more" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-todos]') === null"
+  contains "a todo can have a day it is due" "$(chores todo add "Renew the parking permit ($n)" --for human --due 2099-03-05)" "for human"
+  contains "the command line says when it is due and when it was added" "$(chores todo)" "due 2099-03-05, in"
+  contains "and on which day it was added" "$(chores todo)" "added $(date +%F)"
+  go "/p/$handle/todos"
+  eventually "its row says when it is due, with the exact time behind it" "(e => /^due Mar 5, 2099, in \d+d/.test(e?.textContent ?? '') && e.title.includes('2099'))(document.querySelector('[data-testid=todo-section][data-owner=human] [data-testid=todo-due]'))"
+  no_sideways_scroll "a todo with its dates"
 }
 
 run todos_flow desktop 1280 900 1
@@ -762,7 +739,7 @@ todo_answers_flow() {
 
   # The todo is done while the human still writes about it on Home: their words stay.
   asked todo add "Choose the new colour ($n)" --for human >/dev/null
-  local id; id=$(curl -fsS "$URL/api/v1/projects/$handle/todos" | tr -d ' \n' | grep -o '"code":"T3"[^{]*"id":"tod_[a-z0-9]*"' | grep -o 'tod_[a-z0-9]*')
+  local id; id=$(seen "projects/$handle/todos" | tr -d ' \n' | grep -o '"code":"T3"[^{]*"id":"tod_[a-z0-9]*"' | grep -o 'tod_[a-z0-9]*')
   js "fetch('/api/v1/todos/$id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply: 'Which ones are there? ($n)' }) }); true" >/dev/null
   eventually "the human asks about a todo" "$(trow T3)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]') != null"
   asked todo reply T3 "The blue one? ($n)" >/dev/null
@@ -967,7 +944,7 @@ identity_flow() {
   local out; out=$(wander "$moved" project)
   contains "registering again moves the project and says from where" "$out" "Moved here from"
   eventually "the page shows the new place without reload" "$(q proj-location)?.textContent.trim().endsWith('/renamed$n') === true"
-  contains "there is still one project of that name" "$(curl -fsS "$URL/api/v1/projects" | grep -o "\"name\":\"$name\"" | wc -l | tr -d ' ')" "1"
+  contains "there is still one project of that name" "$(seen "projects" | grep -o "\"name\":\"$name\"" | wc -l | tr -d ' ')" "1"
   go "/p/$handle/activity"
   eventually "the activity says where it moved from and to" "[...document.querySelectorAll('[data-testid=activity-row]')].some(e => e.textContent.includes('moved from') && e.textContent.includes('renamed$n'))"
   no_sideways_scroll "activity after a move"
@@ -990,7 +967,7 @@ identity_flow() {
   tap "proj-name-save"
   eventually "the page shows the new name" "$(q proj-name-field) === null && $title === 'Home again $n'"
   contains "the agent finds it by its id, under the new name and the same handle" "$(wander "$moved" status)" "Home again $n ($handle)"
-  check "the id in AIPM.conf still names it" test "$(curl -fsS "$URL/api/v1/projects/$id" | json handle)" = "$handle"
+  check "the id in AIPM.conf still names it" test "$(seen "projects/$id" | json handle)" = "$handle"
   go "/"
   eventually "home shows the new name" "$(q "project-$handle")?.textContent.includes('Home again $n') === true"
   go "/p/$handle/activity"
@@ -1064,7 +1041,7 @@ closing_flow() {
   desk() { (cd "$dir" && AIPM_SESSION="claude:e2e-closing$n" "$BIN" "$@"); }
   agent_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-closing$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
   desk project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   card() { echo "document.querySelector('[data-testid=decision-$1][data-project=\"$handle\"]')"; }
   # press <code> <part of the card>: a button of this project's card, as other projects may ask too.
   press() {
@@ -1211,8 +1188,8 @@ JSON
   eventually "waking asks first" "$(q confirm-dialog) != null" 5
   tap "confirm-cancel"
   eventually "cancelled, the question goes away" "$(q confirm-dialog) === null" 5
-  contains "and nothing was woken" "$(curl -fsS "$URL/api/v1/events?project=$E")" '"type":"session.ended"'
-  case "$(curl -fsS "$URL/api/v1/events?project=$E")" in *session.wake*) ko "a cancelled wake starts nothing" ;; *) ok "a cancelled wake starts nothing" ;; esac
+  contains "and nothing was woken" "$(seen "events?project=$E")" '"type":"session.ended"'
+  case "$(seen "events?project=$E")" in *session.wake*) ko "a cancelled wake starts nothing" ;; *) ok "a cancelled wake starts nothing" ;; esac
 
   # One instruction for A and B.
   tap_row "$A" '[role="checkbox"]'
@@ -1236,7 +1213,7 @@ JSON
   contains "the parked agent wakes with exactly what was typed" "$(cat "$WORK/sendoff-wake-$n.out" 2>/dev/null)" "Write the release notes ($n)"
   local out; out=$(so_hook a Stop)
   contains "the working agent gets it when its turn ends" "$out" "Write the release notes ($n)"
-  contains "the send-off is one record in the activity" "$(curl -fsS "$URL/api/v1/events?limit=50")" "Send-off: lined up in 2 projects: Write the release notes ($n)"
+  contains "the send-off is one record in the activity" "$(seen "events?limit=50")" "Send-off: lined up in 2 projects: Write the release notes ($n)"
   [ "$(audit_count '"method":"POST","ms":[0-9]+,"path":"/api/v1/sendoff"')" -ge "$n" ] && ok "the send-off is in the audit log" || ko "the send-off is in the audit log"
 
   tap "sendoff-again"
@@ -1258,7 +1235,7 @@ waiting_flow() {
   site() { (cd "$dir" && AIPM_SESSION="claude:e2e-site$n" "$BIN" "$@"); }
   card() { echo "[...document.querySelectorAll('[data-testid=waiting-item]')].find(c => c.dataset.project === '$handle' && c.dataset.item === '$1')"; }
   site project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   site plan -f - >/dev/null <<JSON
 {"title":"Partner site","items":[{"ref":"M1","title":"Your look through the site ($n)"},{"ref":"M2","title":"Launch day ($n)"}]}
 JSON
@@ -1327,7 +1304,7 @@ copyref_flow() {
   mkdir -p "$dir/.git"
   shop() { (cd "$dir" && AIPM_SESSION="claude:e2e-copyref$n" "$BIN" "$@"); }
   shop project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   shop plan -f - >/dev/null <<JSON
 {"title":"Shop launch ($n)","items":[{"ref":"M1","title":"Payments ($n)","children":[{"ref":"P1","title":"Card form"},{"ref":"P2","title":"Retry logic ($n)"}]},{"ref":"M2","title":"Shipping"}]}
 JSON
@@ -1482,7 +1459,7 @@ palette_act_flow() {
   mkdir -p "$dir/.git"
   agent_cli() { (cd "$dir" && AIPM_SESSION="claude:e2e-act$n" "$BIN" "$@"); }
   agent_cli project --name "$name" >/dev/null
-  local handle; handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  local handle; handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   agent_cli plan -f - >/dev/null <<JSON
 {"title":"Shop launch ($n)","items":[{"ref":"M1","title":"Payments ($n)","children":[{"ref":"P1","title":"Card form"},{"ref":"P2","title":"Retry logic ($n)"}]}]}
 JSON
@@ -1553,10 +1530,10 @@ JSON
   act_on "the phase's actions open again"
   pick "tell" "Tell the agent about it"
   eventually "it offers what the human said before, this project's first" "(r => r?.dataset.kind === 'said' && r.querySelector('[data-title]')?.textContent === 'Act note $n')(document.querySelector('[data-testid=palette-result]'))" 6
-  local before; before=$(curl -fsS "$URL/api/v1/projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)
+  local before; before=$(seen "projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)
   ab press Enter >/dev/null 2>&1
   eventually "picking it puts it in the field" "$(q palette-input)?.value === 'Act note $n' && $(q palette)?.dataset.mode === 'note'" 5
-  check "and sends nothing" test "$(curl -fsS "$URL/api/v1/projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)" = "$before"
+  check "and sends nothing" test "$(seen "projects/$handle/messages" | grep -o '"id":"msg_' | wc -l)" = "$before"
   eventually "the field's words are what Enter sends" "document.querySelector('[data-testid=palette-result] [data-title]')?.textContent === 'Send: Act note $n'" 5
   sleep 0.7 # a second press right after picking is not taken: the human reads it first
   ab press Enter >/dev/null 2>&1
@@ -1573,7 +1550,7 @@ JSON
   pick "Act later $n" "Line it up: Act later $n"
   eventually "the palette closes after lining it up" "$(q palette-input) === null" 6
   # Lined up, or handed over at once when the agent was not working: either way about that phase.
-  local lined; lined=$(curl -fsS "$URL/api/v1/projects/$handle" | node -e '
+  local lined; lined=$(seen "projects/$handle" | node -e '
     let s = ""; process.stdin.on("data", d => (s += d)).on("end", () => {
       const e = (JSON.parse(s).queue?.entries ?? []).find(e => e.body === process.argv[1]);
       process.stdout.write(e ? `${e.item_path} ${e.item_title}` : "");
@@ -1638,7 +1615,7 @@ rules_flow() {
   ruled() { (cd "$dir" && AIPM_SESSION="claude:e2e-ruled$n" "$BIN" "$@"); }
   ruled_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-ruled$n\",\"cwd\":\"$dir\",\"prompt\":\"go on\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
   ruled project --name "$name" --stack go >/dev/null
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"$name\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   ruled_hook SessionStart >/dev/null
 
   go "/"
@@ -1690,7 +1667,7 @@ rules_flow() {
   js "$(q "rule-$code")?.querySelector('[data-testid=rule-edit]')?.click(); true" >/dev/null
   eventually "the rule is open once more" "$(q rule-text)?.value === 'Small commits, with why.'" 5
   ab fill '[data-testid="rule-text"]' "Small commits, one thing each." >/dev/null 2>&1
-  out=$(curl -fsS "$URL/api/v1/rules" | grep -oE '"version":[0-9]+' | tail -1 | cut -d: -f2)
+  out=$(seen "rules" | grep -oE '"version":[0-9]+' | tail -1 | cut -d: -f2)
   curl -fsS -X POST "$URL/api/v1/rules/versions/$((out - 1))/restore" -H "Authorization: Bearer $(cat "$WORK/home/token")" >/dev/null || ko "a change from another browser"
   eventually "the form says what the rule is by now" "$(q rule-changed)?.textContent.includes('Run the tests first') === true"
   eventually "what was typed stays" "$(q rule-text)?.value === 'Small commits, one thing each.' && $(q rule-save).textContent.includes('Replace it with mine')" 5
@@ -1734,6 +1711,104 @@ run rules_flow desktop 1280 900 1
 run rules_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
+# An agent stays in its own project, until the human allows work across projects on the Rules page.
+own_project_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Every agent in its own project, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local mine="$WORK/mine$n" next="$WORK/next$n" handle out
+  mkdir -p "$mine/.git" "$next/.git"
+  (cd "$next" && AIPM_SESSION="claude:e2e-next$n" "$BIN" project --name "Next door $n" >/dev/null)
+  (cd "$mine" && AIPM_SESSION="claude:e2e-mine$n" "$BIN" project --name "Mine $n" >/dev/null)
+  handle=$(sed -n 's/^handle = //p' "$next/AIPM.conf")
+  over() { (cd "$mine" && AIPM_SESSION="claude:e2e-mine$n" "$BIN" "$@" --project "$handle" 2>&1); }
+
+  out=$(over status) && ko "an agent does not read another project" "$out" || contains "an agent does not read another project" "$out" "is another project"
+  contains "and hears whom to ask" "$out" "tell them what you need"
+  over todo add "Put there from outside $n" >/dev/null && ko "nor does it write there" || ok "nor does it write there"
+  out=$(cd "$next" && AIPM_SESSION="claude:e2e-mine$n" "$BIN" status 2>&1) && ko "going into its folder does not help" "$out" || ok "going into its folder does not help"
+  go "/p/$handle/todos"
+  eventually "nothing of it reached the other project" "location.pathname === '/p/$handle/todos' && $(q todo-add) != null && !document.body.textContent.includes('Put there from outside $n')"
+
+  go "/rules"
+  eventually "the Rules page says that every agent stays in its own project" "$(q cross-project)?.textContent.includes('Every agent stays in its own project') === true && $(q cross-project-switch).getAttribute('aria-checked') === 'false'"
+  js "$(q cross-project-switch)?.scrollIntoView({ block: 'center' }); true" >/dev/null
+  [ "$width" -lt 600 ] && eventually "the switch is a comfortable tap target" "(r => r.width >= 44 && r.height >= 44)($(q cross-project-switch).getBoundingClientRect())" 3
+  no_sideways_scroll "the setting for work across projects"
+  ab screenshot "$ART/$label-cross-project.png" >/dev/null 2>&1
+  tap "cross-project-switch"
+  eventually "one press allows it, and the page says what holds now" "$(q cross-project-switch).getAttribute('aria-checked') === 'true' && $(q cross-project).textContent.includes('can read and change every project')"
+  contains "then the agent reads the other project" "$(over status)" "Next door $n"
+  over todo add "Allowed from outside $n" >/dev/null
+  go "/p/$handle/todos"
+  eventually "and writes there" "document.body.textContent.includes('Allowed from outside $n')"
+  go "/rules"
+  eventually "the choice is kept" "$(q cross-project-switch)?.getAttribute('aria-checked') === 'true'"
+  js "$(q cross-project-switch).focus(); true" >/dev/null
+  ab press Space >/dev/null 2>&1
+  eventually "the keyboard takes it back" "$(q cross-project-switch).getAttribute('aria-checked') === 'false'"
+  out=$(over status) && ko "and the agent is refused again" "$out" || contains "and the agent is refused again" "$out" "is another project"
+}
+
+run own_project_flow desktop 1280 900 1
+run own_project_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Who is at work, and when: an agent starts and stops while the human looks at the heatmap.
+heatmap_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Heatmap, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/heat$n" idle="$WORK/idle$n" handle other strip range
+  mkdir -p "$dir/.git" "$idle/.git"
+  (cd "$dir" && AIPM_SESSION="claude:e2e-heat$n" "$BIN" project --name "Warm $n" >/dev/null)
+  (cd "$idle" && AIPM_SESSION="other:e2e-idle$n" "$BIN" project --name "Cold $n" >/dev/null)
+  handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf"); other=$(sed -n 's/^handle = //p' "$idle/AIPM.conf")
+  strip=$(q "heat-strip-$handle")
+  turn() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-heat$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude >/dev/null 2>&1); }
+  faces() { echo "[...($(q "heat-row-$handle")?.querySelectorAll('[data-testid=agent-face]') ?? [])].map(f => f.dataset.mood).join()"; }
+
+  go "/"
+  js "[...document.querySelectorAll('[data-testid=nav-heatmap]')].find(e => e.getClientRects().length > 0)?.click(); true" >/dev/null
+  eventually "the main navigation leads to the heatmap" "location.pathname === '/heatmap' && $(q heat-strip-all) != null"
+  turn SessionStart; turn UserPromptSubmit
+  eventually "an agent that starts to work shows up without reload" "$(faces) === 'working' && $(q heat-now).textContent.includes('at work')"
+  eventually "with 24 steps, one for each hour" "$strip.querySelectorAll('[data-testid=heat-step]').length === 24"
+  no_sideways_scroll "the heatmap"
+  if [ "$width" -lt 600 ]; then
+    eventually "the ranges, the names and the rows are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=heat-range-], [data-testid^=heat-row-] a, [data-testid^=heat-strip-]')].every(e => e.getBoundingClientRect().height >= 43.5)" 3
+    eventually "the entries of the navigation fit beside each other" "[...document.querySelectorAll('nav[aria-label=Main] > *')].every(e => e.scrollWidth <= e.clientWidth + 1)" 3
+  fi
+  ab screenshot "$ART/$label-heatmap.png" >/dev/null 2>&1
+
+  js "$strip.scrollIntoView({ block: 'center' }); true" >/dev/null
+  ab click "[data-testid=\"heat-strip-$handle\"] [data-testid=heat-step]:nth-child(3)" >/dev/null 2>&1
+  eventually "a step that is pressed says when it was and that nobody worked" "/no agent at work.*\\d.* to .*\\d/.test($(q heat-tip)?.textContent)"
+  eventually "that fits on the screen" "(r => r.left >= 0 && r.right <= innerWidth)($(q heat-tip).getBoundingClientRect())" 3
+  js "$strip.focus(); true" >/dev/null
+  ab press End >/dev/null 2>&1
+  eventually "the keyboard goes to the hour that is going on" "$(q heat-tip)?.textContent.includes('since') && $strip.getAttribute('aria-valuenow') === '24'"
+  ab press ArrowLeft >/dev/null 2>&1
+  eventually "and back, one hour at a time" "$strip.getAttribute('aria-valuenow') === '23'"
+
+  for range in week month; do
+    tap "heat-range-$range"
+    eventually "the last $range has 28 steps and an address of its own" "location.search === '?range=$range' && $strip?.querySelectorAll('[data-testid=heat-step]').length === 28"
+    no_sideways_scroll "the heatmap of a $range"
+  done
+  go "/heatmap?range=week"
+  eventually "the address opens that range again" "$(q heat-range-week)?.dataset.active === 'true'"
+
+  turn Stop
+  eventually "an agent that ends its turn is at work no more, without reload" "$(faces) !== 'working' && $(faces) !== ''"
+  js "$(q "heat-row-$handle").querySelector('a').click(); true" >/dev/null
+  eventually "a name leads to its project" "location.pathname === '/p/$handle'"
+}
+
+run heatmap_flow desktop 1280 900 1
+run heatmap_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
 # Two projects on one server: the agent that comes second hears of the first, and the page says so.
 servers_flow() {
   local label=$1 width=$2 height=$3 n=$4
@@ -1743,7 +1818,7 @@ servers_flow() {
   mkdir -p "$first/.git" "$second/.git"
   (cd "$first" && AIPM_SESSION="claude:e2e-first$n" "$BIN" project --name "First $n" >/dev/null)
   (cd "$second" && AIPM_SESSION="claude:e2e-second$n" "$BIN" project --name "Second $n" >/dev/null)
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Second $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"Second $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   # before <first|second> <command>: what the hook says before an agent's shell command.
   before() { echo "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"e2e-$1$n\",\"cwd\":\"$WORK/$1$n\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$2\"}}" | (cd "$WORK/$1$n" && "$BIN" hook claude 2>&1); }
 
@@ -1790,7 +1865,7 @@ presence_flow() {
   sign() { echo "{\"hook_event_name\":\"$2\",\"session_id\":\"e2e-$1$n\",\"cwd\":\"$WORK/$1$n\",\"reason\":\"exit\"}" | (cd "$WORK/$1$n" && "$BIN" hook claude 2>&1) >/dev/null; }
   (cd "$at_work" && AIPM_SESSION="claude:e2e-at-work$n" "$BIN" project --name "At work $n" >/dev/null)
   (cd "$left" && AIPM_SESSION="claude:e2e-left$n" "$BIN" project --name "Left $n" >/dev/null)
-  handle_of() { curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
+  handle_of() { seen "projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
   there=$(handle_of "At work $n") gone=$(handle_of "Left $n")
   sign at-work UserPromptSubmit; sign left UserPromptSubmit
 
@@ -1823,7 +1898,7 @@ news_flow() {
   fresh() { (cd "$dir" && AIPM_SESSION="claude:e2e-fresh$n" "$BIN" "$@"); }
   fresh project --name "Fresh $n" >/dev/null
   echo '{"title":"Newsletter","items":[{"ref":"M1","title":"Collect addresses","children":[{"ref":"P1","title":"Sign-up form"},{"ref":"P2","title":"Confirmation letter"}]},{"ref":"M2","title":"First issue"}]}' | fresh plan -f - >/dev/null
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Fresh $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"Fresh $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   curl -fsS -X POST "$URL/api/v1/catchup/mark" -H "Authorization: Bearer $(cat "$WORK/home/token")" >/dev/null || ko "the human is caught up so far"
   fresh item M1/P1 done -m "The form is live" >/dev/null
   fresh item M2 -m "Waits for the pictures" >/dev/null
@@ -1872,7 +1947,7 @@ review_flow() {
   looked() { (cd "$dir" && AIPM_SESSION="claude:e2e-looked$n" "$BIN" "$@"); }
   looked project --name "Looked at $n" >/dev/null
   echo '{"title":"Printed guide","items":[{"ref":"M1","title":"Cover of the guide"},{"ref":"M2","title":"Map of the harbour"},{"ref":"M3","title":"Index of places"}]}' | looked plan -f - >/dev/null
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Looked at $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"Looked at $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   looked item M1 review -m "Blue, as you wished" >/dev/null
   looked item M2 review -m "With the new pier" >/dev/null
   at_stop() { echo "$(q round-stop)?.dataset.kind === 'review' && $(q round-stop).textContent.includes('$1')"; }
@@ -1936,7 +2011,7 @@ alarms_flow() {
   ferry() { (cd "$dir" && AIPM_SESSION="claude:e2e-ferry$n" "$BIN" "$@"); }
   ferry_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-ferry$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
   ferry project --name "Ferry times $n" >/dev/null
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Ferry times $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"Ferry times $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   ferry_hook UserPromptSubmit >/dev/null
   ferry ask "Show the winter timetable from November on?" --option "yes=Show it" --option "no=Wait for December" >/dev/null
   curl -fsS -X POST -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' \
@@ -1995,7 +2070,7 @@ scope_flow() {
   garden() { (cd "$dir" && AIPM_SESSION="claude:e2e-garden$n" "$BIN" "$@"); }
   garden project --name "Garden $n" >/dev/null
   echo '{"title":"Winter garden","items":[{"ref":"M1","title":"Glass roof"},{"ref":"M2","title":"Heated floor"},{"ref":"M3","title":"Lemon trees"}]}' | garden plan -f - >/dev/null
-  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Garden $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  handle=$(seen "projects" | tr '{' '\n' | grep "\"name\":\"Garden $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
   # The plan was made ten days ago.
   node --no-warnings -e '
     const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
@@ -2417,7 +2492,7 @@ kill "$RSERVER" 2>/dev/null; wait "$RSERVER" 2>/dev/null
 start_remote
 eventually "the open page says that the request is lost" "$(q pairing-result)?.textContent.includes('the server was restarted') === true" 45
 machine_done "the one that was waiting is told to ask again" "$WORK/latecomer" 1 "restarted"
-check "the machine that was let in still is" machine "$WORK/stayer" status
+check "the machine that was let in still is" machine "$WORK/stayer" project --name "e2e stayer"
 rgo "/tokens"
 eventually "so is the browser" "[...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('e2e stayer'))" 15
 eventually "the lost request is gone" "$(q pairing-card) === null"

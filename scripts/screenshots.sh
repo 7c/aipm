@@ -70,15 +70,16 @@ hook() {
   curl -fsS -X POST "$URL/api/v1/hooks/$1" -H "Content-Type: application/json" -d \
     "{\"native\":{\"hook_event_name\":\"$3\",\"session_id\":\"$2\",\"cwd\":\"$6\"},\"ctx\":{\"user\":\"$4\",\"host\":\"$5\",\"cwd\":\"$6\",\"root\":\"$6\",\"attended\":true}}" >/dev/null
 }
-handle_of() { curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
-decision_id() { curl -fsS "$URL/api/v1/decisions?project=$1" | tr '{' '\n' | grep "\"code\":\"$2\"" | sed -E 's/.*"id":"(dec_[a-z0-9]+)".*/\1/' | head -1; }
+seen() { curl -fsS -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/$1"; } # as the human
+handle_of() { seen "projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
+decision_id() { seen "decisions?project=$1" | tr '{' '\n' | grep "\"code\":\"$2\"" | sed -E 's/.*"id":"(dec_[a-z0-9]+)".*/\1/' | head -1; }
 
 section "Demo server"
 mkdir -p "$WORK/home" "$OUT"
 (cd "$WORK" && exec "$BIN" serve --addr "127.0.0.1:$PORT" >"$WORK/server.out" 2>&1) &
 SERVER=$!
-for _ in $(seq 1 50); do curl -fsS "$URL/api/v1/health" >/dev/null 2>&1 && break; sleep 0.1; done
-curl -fsS "$URL/api/v1/health" >/dev/null || die "the demo server did not start (see $WORK/server.out)"
+for _ in $(seq 1 50); do seen "health" >/dev/null 2>&1 && break; sleep 0.1; done
+seen "health" >/dev/null || die "the demo server did not start (see $WORK/server.out)"
 echo "  $URL"
 
 # ---------------------------------------------------------------------------------------
@@ -113,7 +114,7 @@ agent "$S1" ask "Run the customer backfill during business hours?" --project "$S
   --option "now=Run it now" --option "night=Wait for tonight" --recommend night >/dev/null
 # The agent parks on the question; the answer is pushed to it the moment the human sends it.
 (agent "$S1" wait --project "$SHOP" --timeout 30 >"$WORK/wait-d1.out" 2>&1) & W1=$!
-for _ in $(seq 1 50); do curl -fsS "$URL/api/v1/sessions?project=$SHOP" | grep -q '"listening":true' && break; sleep 0.1; done
+for _ in $(seq 1 50); do seen "sessions?project=$SHOP" | grep -q '"listening":true' && break; sleep 0.1; done
 human POST "/api/v1/decisions/$(decision_id "$SHOP" D1)/answer" '{"option":"night","text":"After 22:00 please, and post the row counts when it is done."}' >/dev/null
 wait "$W1"
 MSG=$(grep -o 'msg_[a-z0-9]*' "$WORK/wait-d1.out" | head -1)
@@ -199,6 +200,7 @@ agent "$S1" todo add "Check the dependency audit" --project "$SHOP" --every week
 agent "$S1" todo add "Give the agent access to the staging dashboard" --project "$SHOP" --for human --note "Needed to read the refund numbers." >/dev/null
 agent "$S1" todo add "Remove the old checkout feature flag" --project "$SHOP" >/dev/null
 agent "$S1" todo done T3 T5 --project "$SHOP" >/dev/null
+agent "$S1" todo add "Renew the certificate of the payout API" --project "$SHOP" --for human --due "$(date -d '+4 days' +%F 2>/dev/null || date -v+4d +%F)" >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Call the bank about the payout schedule","metadata":{"phone":"555-0100"}}' >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Rotate the webhook signing secret","owner":"system","recurrence":{"every":3,"unit":"month"}}' >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Test the checkout on Safari","owner":"qa"}' >/dev/null
@@ -216,7 +218,7 @@ RULE1='{"title":"Commit after every tested step","text":"Small commits, with a m
 RULES='{"title":"Write in English","text":"Code, comments and commit messages. Talk to me in the language I use."},{"title":"Ask before you delete data"}'
 human PUT "/api/v1/rules" "{\"base_version\":0,\"rules\":[$RULE1,$RULES]}" >/dev/null
 human PATCH "/api/v1/projects/$DATA/rules" '{"kept":"repository"}' >/dev/null
-curl -fsS -X PUT "$URL/api/v1/projects/$DATA/rules/files" -H "Content-Type: application/json" \
+curl -fsS -X PUT "$URL/api/v1/projects/$DATA/rules/files" -H "X-AIPM-Home: $DATA" -H "Content-Type: application/json" \
   -d '{"files":[{"path":"AGENTS.md","version":1,"rules":["R1@1","R2@1","R3@1"]}]}' >/dev/null
 human PUT "/api/v1/rules" '{"base_version":1,"note":"The tests were skipped twice","rules":[
   {"code":"R1","title":"Commit after every tested step","text":"Small commits, with a message that says what changed and why. Run the tests first."},
@@ -257,6 +259,16 @@ shot() { # shot <name> [--full]
 has() { echo "document.querySelector('[data-testid=\"$1\"]') !== null"; }
 text() { echo "document.body.innerText.includes('$1')"; }
 
+# Everything above was written a moment ago. The todos have been there for a while in the pictures.
+node --no-warnings -e '
+  const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+  const todos = db.prepare("SELECT id FROM todos ORDER BY created_at DESC").all();
+  const set = db.prepare("UPDATE todos SET created_at = ? WHERE id = ?");
+  todos.forEach((t, i) => set.run(new Date(Date.now() - (i * 1.7 + 0.3) * 86400e3).toISOString(), t.id));
+' "$WORK/home/aipm.db"
+# Agents worked there before, too: the heatmap shows four weeks of it.
+node --no-warnings "$ROOT/scripts/worklog.cjs" "$WORK/home/aipm.db" >/dev/null
+
 # --- desktop, light
 view 1280 800 2
 go "/?theme=light"
@@ -288,6 +300,10 @@ shot board
 go "/board"
 settle "$(text 'Sync engine') && $(text 'Refund flow')"
 shot board-all
+
+go "/heatmap?range=week"
+settle "$(has "heat-strip-$SHOP") && $(text 'at work')"
+shot heatmap
 
 go "/p/$SHOP/decisions"
 settle "$(text 'Keep the v1 webhooks') && $(text 'business hours')"
@@ -361,13 +377,6 @@ go "/p/$APP"
 settle "$(text 'Sync engine')"
 shot roadmap-dark
 human PATCH "/api/v1/settings" '{"theme":"sunny"}' >/dev/null
-
-# --- the look of the versions up to 0.8
-human PATCH "/api/v1/settings" '{"look":"classic"}' >/dev/null
-go "/?theme=light"
-settle "$(has "project-$SHOP") && $(has decision-D2) && document.documentElement.dataset.look === 'classic'"
-shot home-classic
-human PATCH "/api/v1/settings" '{"look":"clear"}' >/dev/null
 
 # --- phone, light
 view 390 844 3

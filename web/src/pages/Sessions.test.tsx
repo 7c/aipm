@@ -42,7 +42,6 @@ const inOrder = (first: Element, second: Element) => (first.compareDocumentPosit
 
 describe("the sessions tab", () => {
   afterEach(() => {
-    delete document.documentElement.dataset.look;
     vi.restoreAllMocks();
   });
 
@@ -119,14 +118,4 @@ describe("the sessions tab", () => {
     expect(screen.getByTestId("wake-session").className).toContain("bg-panel");
   });
 
-  it("is in the order it always had in the classic look", async () => {
-    document.documentElement.dataset.look = "classic";
-    await open();
-    expect(screen.getByRole("region", { name: "Agent sessions" }).contains(screen.getByTestId("copy-prompt-box"))).toBe(false);
-    expect(inOrder(screen.getByTestId("up-next"), screen.getByTestId("copy-prompt-box"))).toBe(true);
-    const row = within(screen.getAllByTestId("session-row")[0]!);
-    expect(inOrder(row.getByText(/Installing/), row.getByText(/Waiting in the terminal/))).toBe(true);
-    expect(screen.getByTestId("wake-session").className).toContain("bg-primary");
-    expect(screen.getAllByTestId("message-row").some((r) => amberIn(r, "classic").includes("bg-warn-fill"))).toBe(true);
-  });
 });

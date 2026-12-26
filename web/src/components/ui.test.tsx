@@ -33,7 +33,7 @@ describe("title with ref", () => {
         <Ref>7d3f1c52</Ref>
       </>,
     );
-    const quiet = (code: string) => screen.getByText(code).className.includes("clear:text-muted");
+    const quiet = (code: string) => screen.getByText(code).className.includes("text-muted");
     expect(["T4", "0x78f", "7d3f1c52"].map(quiet)).toEqual([false, true, true]);
   });
 });

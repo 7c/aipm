@@ -63,6 +63,8 @@ A project shows one of: needs you, working, idle, agent offline, done.
 
 **In progress and silent.** The button Group, at the side and on Home, parts the projects by whether an agent uses AIPM there now. In progress means: an agent works, waits at its terminal, is connected, or gave a sign in the last 15 minutes. In the silent ones agents are probably offline. The server decides, and a silent project that needs you is on top of its group.
 
+**When agents are at work.** The page Heatmap has a row for each project and a field for each hour, quarter of a day or day. The stronger its colour, the longer an agent was at work in it: from what starts its turn to the end of that turn, or until 15 minutes after its last sign when it falls silent. Above it stands how many agents are at work now. Point at a field, tap it or use the arrow keys to read it.
+
 ## How your words reach the agent
 
 Every answer and note is a message. AIPM uses the most direct way the agent's session supports and records each attempt.
@@ -106,9 +108,15 @@ They stay on the board. On the **Rules** tab of a project you can keep them in i
 
 Only you change the rules. **Make this a house rule** under a note or an answer starts one from what you said.
 
+## Every agent in its own project
+
+An agent reads and changes what belongs to its own project and nothing of the others. Its own is the first one its session works in; going into another folder does not change that. When it asks for something of another project, AIPM refuses and sends it to you.
+
+You see and steer every project, as always. To let agents work across projects, switch on **Agents may work across projects** on the **Rules** page; only you can.
+
 ## Servers that other projects use too
 
-When an agent's command goes to a server on which another project was in the last half hour, the agent gets one line with the result of that command. It says who, and that `aipm ground` shows what is open there. No command is held back. A project's page names the servers it shares; on its **Sessions** tab you switch the lines off for one server or for all.
+When an agent's command goes to a server on which another project was in the last half hour, the agent gets one line with the result of that command. It says who, and that `aipm ground` shows who else was there. No command is held back. A project's page names the servers it shares; on its **Sessions** tab you switch the lines off for one server or for all.
 
 Only the names of the servers leave the agent's machine, never the command, and they are forgotten after 7 days.
 
@@ -179,16 +187,17 @@ Each project has a todo list in its Todos tab. The main copy is the file `TODO.m
 
 - Every todo is **for someone**: you, the agents, the system, or any other name.
 - A todo can **recur**. Ticking it off lets it rest; it is due again by itself.
+- A row says when the todo was **added**, how long it has been **waiting**, when it is **due** (if it is) and when it was **done**. Point at a date for the exact time.
 - A todo can carry **metadata**: keys and values such as a file, a link or a priority.
 - What you add, tick off or reword here reaches the file when an agent syncs it (`aipm todo sync`). Nothing you change here is undone by the file.
 - Agents keep the file, so they tick off your todos too once they are done. The row says who ticked it off ("done by Claude …"). What you ticked off, only you open again, and a todo you wrote yourself keeps your words: an agent cannot reword or remove it.
 - A todo has more answers than its tick. **Reply** asks back or says more, and the todo stays open ("Send and tick off" does both). **Not needed** closes it for good, a recurring one too, with why if you like. Your words go to the agents as your words, and they answer on the todo: the exchange shows under it as speech bubbles, and the card says when the agent answered. Such a todo is also under "Needs you" on Home and in the rounds until you react to it. In `TODO.md` such a todo is crossed out as `(T5, not needed)`.
 
-## Looks, themes and stacks
+## Themes and stacks
 
 A **theme** is a set of colours; there are seven. One is global, and a project may have its own so you recognise it at a glance. **Mode** is light or dark and belongs to your browser.
 
-There are two **looks**: Clear, where amber means that something needs you and nothing else, and Classic, the cartoon look of earlier versions. The Look picker is at the side, or under … on a small screen; what you choose counts in every browser. Classic has its picker at the top of a wide window; on a phone, press Find and type "Look: Clear".
+Amber is the same in every theme: it means that something needs you, and nothing else.
 
 A project carries one to three **stack** tags (for example `go`, `react`), set by its agent: only what it is mainly built with.
 

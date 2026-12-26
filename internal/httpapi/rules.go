@@ -98,7 +98,7 @@ func (a *api) ReportRulesFiles(ctx context.Context, r gen.ReportRulesFilesReques
 // ---- servers that projects reach ----
 
 func (a *api) ListServers(ctx context.Context, r gen.ListServersRequestObject) (gen.ListServersResponseObject, error) {
-	out, err := a.s.svc.ListServers(ctx, val(r.Params.Name))
+	out, err := a.s.svc.ListServersFor(ctx, coreCaller(ctx), val(r.Params.Name))
 	if err != nil {
 		return nil, err
 	}

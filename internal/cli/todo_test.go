@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/core"
@@ -168,5 +169,29 @@ func TestASessionCalledHumanCannotTouchTheHumansTodos(t *testing.T) {
 	}
 	if code, out, _ := f.run("", "todo", "done", own.Code); code != 0 || !strings.Contains(out, "Call the bank") {
 		t.Fatalf("ticking off the human's todo: %d %q", code, out)
+	}
+}
+
+// The list says when each todo was added, how long it has been waiting and when it is due.
+func TestTodoLineSaysItsDates(t *testing.T) {
+	day := func(at time.Time) string { return at.Local().Format("2006-01-02") }
+	added := time.Now().Add(-100 * time.Hour)
+	due, done, soon := time.Now().Add(75*time.Hour), time.Now().Add(-50*time.Hour), time.Now().Add(-10*time.Second)
+	weekly := &gen.TodoRecurrence{Every: 1, Unit: gen.Week}
+	for name, c := range map[string]struct {
+		todo gen.Todo
+		want string
+	}{
+		"open":          {gen.Todo{State: gen.TodoStateOpen, CreatedAt: added}, "added " + day(added) + ", waiting 4d"},
+		"open with due": {gen.Todo{State: gen.TodoStateOpen, CreatedAt: added, DueAt: &due}, "due " + day(due) + ", in 3d · added " + day(added) + ", waiting 4d"},
+		"just added":    {gen.Todo{State: gen.TodoStateOpen, CreatedAt: soon}, "added " + day(soon)},
+		"done":          {gen.Todo{State: gen.TodoStateDone, CreatedAt: added, DoneAt: &done}, "added " + day(added) + " · done " + day(done)},
+		"resting":       {gen.Todo{State: gen.TodoStateResting, CreatedAt: added, DoneAt: &done, DueAt: &due, Recurrence: weekly}, "every week · back " + day(due) + ", in 3d · added " + day(added) + " · done " + day(done)},
+		"back again":    {gen.Todo{State: gen.TodoStateOpen, CreatedAt: added, DoneAt: &added, DueAt: &done, Recurrence: weekly}, "every week · due " + day(done) + ", 2d overdue · added " + day(added)},
+	} {
+		c.todo.Title, c.todo.Code = "Call", "T1"
+		if got := todoLine(style{}, c.todo); !strings.HasSuffix(got, "Call (T1)  "+c.want) {
+			t.Errorf("%s: got %q\nwant at the end %q", name, got, c.want)
+		}
 	}
 }

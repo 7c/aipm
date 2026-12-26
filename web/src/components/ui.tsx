@@ -14,44 +14,43 @@ export function formatTitled(title: string, code: string): string {
   return `${title} · ${code}`;
 }
 
-/*
- * Bold flat fills keep dark text in both themes; the two quiet tones follow the theme. In the clear
- * look only what needs the human is filled and what is under way has a tint; the rest is a quiet word.
- */
+/** Only what needs the human is filled, and what is under way has a tint; the rest is a quiet word. */
 const PILL_TONE: Record<Tone, string> = {
-  neutral: "bg-neutral-fill text-fg border-ink clear:bg-transparent clear:text-muted",
-  warn: "bg-warn-fill text-onfill border-ink",
-  info: "bg-info-fill text-onfill border-ink clear:bg-info-soft clear:text-info",
-  ok: "bg-ok-fill text-onfill border-ink clear:bg-transparent clear:text-ok",
-  bad: "bg-bad-fill text-onfill border-ink clear:bg-bad-soft clear:text-bad",
-  rev: "bg-rev-fill text-onfill border-ink clear:bg-rev-soft clear:text-rev",
-  faint: "bg-transparent text-muted border-ink border-dashed",
+  neutral: "text-muted",
+  warn: "bg-warn-fill text-onfill",
+  info: "bg-info-soft text-info",
+  ok: "text-ok",
+  bad: "bg-bad-soft text-bad",
+  rev: "bg-rev-soft text-rev",
+  faint: "text-muted",
 };
 
-/** In the clear look a status of this tone is a word without a background, so it can stand at an edge. */
+/** A status of this tone is a word without a background, so it can stand at an edge (`flush`). */
 export function quiet(tone: Tone): boolean {
   return tone === "neutral" || tone === "ok" || tone === "faint";
 }
 
 const DOT_TONE: Record<Tone, string> = {
   neutral: "bg-faint",
-  warn: "bg-warn-fill clear:bg-warn-line",
-  info: "bg-info-fill clear:bg-info",
-  ok: "bg-ok-fill clear:bg-ok",
-  bad: "bg-bad-fill clear:bg-bad",
-  rev: "bg-rev-fill clear:bg-rev",
+  warn: "bg-warn-line",
+  info: "bg-info",
+  ok: "bg-ok",
+  bad: "bg-bad",
+  rev: "bg-rev",
   faint: "bg-panel",
 };
+/** On the dark bar at the side. */
+const DOT_ON_RAIL: Partial<Record<Tone, string>> = { ok: "bg-ok-fill", neutral: "bg-rail-muted", bad: "bg-bad-fill" };
 
-/** A status bead with its own outline, so it reads on any background. */
-export function Dot({ tone, pulse, className }: { tone: Tone; pulse?: boolean; className?: string }) {
+/** A status bead; the faintest one is only an outline. */
+export function Dot({ tone, pulse, onRail, className }: { tone: Tone; pulse?: boolean; onRail?: boolean; className?: string }) {
   return (
     <span
       aria-hidden
       className={cx(
-        "inline-block size-2.5 shrink-0 rounded-full edge-thin border-ink clear:size-2",
-        tone !== "faint" && "clear:border-0",
-        DOT_TONE[tone],
+        "inline-block size-2 shrink-0 rounded-full",
+        tone === "faint" && "border border-ink",
+        (onRail && DOT_ON_RAIL[tone]) || DOT_TONE[tone],
         pulse && "breathe",
         className,
       )}
@@ -62,15 +61,17 @@ export function Dot({ tone, pulse, className }: { tone: Tone; pulse?: boolean; c
 export function Pill({
   tone,
   pulse,
+  flush,
   children,
   className,
   ...rest
-}: HTMLAttributes<HTMLSpanElement> & { tone: Tone; pulse?: boolean }) {
+}: HTMLAttributes<HTMLSpanElement> & { tone: Tone; pulse?: boolean; /** Without room at its sides, for a quiet one that starts a line. */ flush?: boolean }) {
   return (
     <span
       {...rest}
       className={cx(
-        "inline-flex items-center gap-1.5 rounded-pill edge px-2 py-px font-display text-xs font-semibold whitespace-nowrap clear:border-0 clear:font-medium",
+        "inline-flex items-center gap-1.5 rounded-pill py-px text-xs font-medium whitespace-nowrap",
+        !flush && "px-2",
         PILL_TONE[tone],
         className,
       )}
@@ -91,11 +92,8 @@ export function Ref({ children, className, title, strong }: { children: ReactNod
     <span
       title={title}
       className={cx(
-        "rounded-md edge-thin border-ink bg-panel2 px-1 font-mono text-2xs leading-4 font-medium text-fg whitespace-nowrap",
-        "clear:border-0 clear:leading-[inherit]",
-        strong
-          ? "clear:rounded clear:bg-neutral-fill clear:px-[0.35em] clear:py-px clear:text-[0.92em] clear:font-semibold"
-          : "clear:bg-transparent clear:px-0 clear:text-[0.86em] clear:font-normal clear:text-muted",
+        "font-mono leading-[inherit] whitespace-nowrap",
+        strong ? "rounded bg-neutral-fill px-[0.35em] py-px text-[0.92em] font-semibold text-fg" : "text-[0.86em] font-normal text-muted",
         className,
       )}
     >
@@ -118,7 +116,7 @@ export function Titled({
 }) {
   return (
     <span
-      className={cx("inline-flex min-w-0 items-baseline gap-1.5 clear:inline", className)}
+      className={cx("min-w-0", className)}
       data-titled={formatTitled(title, code)}
     >
       {/* A space and no margin: a ref that goes to the next line starts at its edge. */}
@@ -133,16 +131,16 @@ export function Titled({
 export function ProgressBar({
   done,
   total,
-  tone = "ok",
+  thin,
   className,
 }: {
   done: number;
   total: number;
-  tone?: "ok" | "warn" | "info";
+  /** For how far one is in a round, where it says less than the words beside it. */
+  thin?: boolean;
   className?: string;
 }) {
   const pct = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
-  const fill = tone === "warn" ? "bg-warn-fill" : tone === "info" ? "bg-info-fill" : "bg-ok-fill clear:bg-progress";
   return (
     <div
       role="progressbar"
@@ -153,37 +151,37 @@ export function ProgressBar({
       data-testid="progress-bar"
       data-done={done}
       data-total={total}
-      className={cx("h-3 w-full overflow-hidden rounded-full edge border-ink bg-panel clear:h-1.5 clear:border-0 clear:bg-neutral-fill", className)}
+      className={cx("w-full overflow-hidden rounded-full bg-neutral-fill", thin ? "h-1" : "h-1.5", className)}
     >
-      <div
-        className={cx("h-full transition-[width] duration-500", fill, pct > 0 && pct < 100 && "border-ink classic:border-r-2")}
-        style={{ width: `${pct}%` }}
-      />
+      <div className={cx("h-full transition-[width] duration-500", thin ? "bg-accent" : "bg-progress")} style={{ width: `${pct}%` }} />
     </div>
   );
 }
 
-type ButtonKind = "primary" | "answer" | "default" | "ghost" | "danger";
+/** ghost: without an outline until the pointer is on it. quiet: the same for what is seldom chosen. remove: the same for taking something away. */
+type ButtonKind = "primary" | "default" | "ghost" | "quiet" | "remove" | "danger";
 
 const BUTTON_KIND: Record<ButtonKind, string> = {
-  primary: "sticker-sm pressable bg-primary text-onprimary",
-  answer: "sticker-sm pressable bg-warn-fill text-onfill clear:bg-primary clear:text-onprimary",
-  default: "sticker-sm pressable bg-panel text-fg",
-  danger: "sticker-sm pressable bg-bad-fill text-onfill clear:bg-bad clear:text-panel",
-  ghost: "edge border-transparent bg-transparent text-muted hover:bg-neutral-fill hover:text-fg",
+  primary: "control pressable bg-primary text-onprimary",
+  default: "control pressable bg-panel text-fg",
+  danger: "control pressable bg-bad text-panel",
+  ghost: "border border-transparent text-muted hover:bg-neutral-fill hover:text-fg",
+  quiet: "border border-transparent text-muted hover:bg-neutral-fill hover:text-fg",
+  remove: "border border-transparent text-bad hover:bg-bad-soft",
 };
 
 export function buttonClass(kind: ButtonKind = "default", small = false, className?: string): string {
   return cx(
-    "inline-flex items-center justify-center gap-1.5 rounded-xl font-display font-semibold select-none",
+    "inline-flex items-center justify-center gap-1.5 rounded-xl select-none",
     "disabled:opacity-55 data-disabled:opacity-55",
-    small ? "px-2.5 py-0.5 text-xs" : "px-3.5 py-1.5 text-sm",
+    kind === "quiet" ? "font-normal" : "font-semibold",
+    small ? "px-2.5 py-0.5 text-xs" : cx("py-1.5 text-sm", kind === "quiet" ? "px-2.5" : "px-3.5"),
     BUTTON_KIND[kind],
     className,
   );
 }
 
-/** The behaviour library's Button (pending state, announcements) dressed as a sticker. */
+/** The behaviour library's Button (pending state, announcements), drawn as AIPM draws a control. */
 export function Button({
   kind = "default",
   small,
@@ -195,7 +193,16 @@ export function Button({
 
 export function Panel({ children, className, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div {...rest} className={cx("sticker rounded-2xl bg-panel", className)}>
+    <div {...rest} className={cx("card rounded-2xl bg-panel", className)}>
+      {children}
+    </div>
+  );
+}
+
+/** A list to work through: rows with lines between them and no box around, so that they start where the heading does. */
+export function Rows({ children, className, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div {...rest} className={cx("divide-y divide-line border-y border-line", className)}>
       {children}
     </div>
   );
@@ -209,24 +216,25 @@ export function SectionTitle({
 }: {
   children: ReactNode;
   count?: number;
+  /** The human is needed for these. */
   tone?: "warn";
   aside?: ReactNode;
 }) {
   return (
     <div className="mb-2.5 flex flex-wrap items-center gap-2">
-      <h2 className={cx("text-lg leading-none font-semibold", count === undefined && "clear:mr-auto")}>{children}</h2>
+      <h2 className={cx("text-lg leading-none font-semibold", count === undefined && "mr-auto")}>{children}</h2>
       {count !== undefined && (
         <span
           data-testid="section-count"
           className={cx(
-            "rounded-full edge border-ink px-1.5 font-display text-xs leading-4 font-semibold tabular-nums clear:mr-auto clear:border-0 clear:leading-5",
-            tone === "warn" ? "bg-warn-fill text-onfill" : "bg-panel text-fg clear:bg-transparent clear:px-0 clear:font-normal clear:text-muted",
+            "mr-auto text-xs leading-5 tabular-nums",
+            tone === "warn" ? "rounded-full bg-warn-fill px-1.5 font-semibold text-onfill" : "font-normal text-muted",
           )}
         >
           {count}
         </span>
       )}
-      {aside && <div className="ml-auto flex items-center gap-2 clear:ml-0">{aside}</div>}
+      {aside && <div className="flex items-center gap-2">{aside}</div>}
     </div>
   );
 }
@@ -241,12 +249,9 @@ export function Empty({
   doodle?: DoodleKind;
 }) {
   return (
-    <div
-      data-testid="empty-state"
-      className="rounded-2xl edge border-dashed border-ink bg-panel2 px-4 py-7 text-center clear:border-0 clear:bg-transparent"
-    >
+    <div data-testid="empty-state" className="px-4 py-7 text-center">
       <Doodle kind={doodle} />
-      <p className="mt-3 font-display text-base font-semibold text-fg">{title}</p>
+      <p className="mt-3 text-base font-semibold text-fg">{title}</p>
       {children && <div className="mx-auto mt-1.5 max-w-xl text-sm text-muted">{children}</div>}
     </div>
   );
@@ -257,7 +262,7 @@ export function ErrorNote({ children }: { children: ReactNode }) {
     <p
       role="alert"
       data-testid="error-note"
-      className="rounded-xl edge border-ink bg-bad-fill px-3 py-2 text-sm font-medium text-onfill clear:border-0 clear:bg-bad-soft clear:text-bad"
+      className="rounded-xl bg-bad-soft px-3 py-2 text-sm font-medium text-bad"
     >
       {children}
     </p>
@@ -266,7 +271,7 @@ export function ErrorNote({ children }: { children: ReactNode }) {
 
 export function Loading({ label = "Loading…" }: { label?: string }) {
   return (
-    <p data-testid="loading" className="py-8 text-center font-display text-sm text-muted">
+    <p data-testid="loading" className="py-8 text-center text-sm text-muted">
       {label}
     </p>
   );
@@ -274,7 +279,7 @@ export function Loading({ label = "Loading…" }: { label?: string }) {
 
 export function Code({ children }: { children: ReactNode }) {
   return (
-    <code className="rounded-md edge-thin border-line bg-panel px-1 py-px font-mono text-code break-all text-fg clear:border-0 clear:bg-neutral-fill clear:box-decoration-clone">
+    <code className="rounded-md bg-neutral-fill box-decoration-clone px-1 py-px font-mono text-code break-all text-fg">
       {children}
     </code>
   );
@@ -321,7 +326,7 @@ export function StackChips({ stacks, className }: { stacks: string[]; className?
         <span
           key={s}
           data-testid="stack-chip"
-          className="rounded-full edge-thin border-ink bg-accent-soft px-1.5 font-display text-2xs leading-4 font-semibold whitespace-nowrap text-fg clear:rounded-md clear:border-0 clear:bg-neutral-fill clear:leading-5 clear:font-normal clear:text-muted"
+          className="rounded-md bg-neutral-fill px-1.5 text-2xs leading-5 font-normal whitespace-nowrap text-muted"
         >
           {s}
         </span>

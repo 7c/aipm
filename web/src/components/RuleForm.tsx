@@ -8,10 +8,10 @@ import { AGENTS, forWhom, listed, listToSave, reachWords, sameRule, type RuleDra
 import { Button, ErrorNote } from "./ui";
 
 // On a phone 16 px, or iOS zooms into the page when the field gets the focus.
-const FIELD = "w-full rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
+const FIELD = "w-full rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
 const CHOICE =
-  "sticker-sm pressable group inline-flex max-w-full items-center gap-2 rounded-xl bg-panel px-3 py-1 text-left text-sm text-fg max-md:min-h-11 " +
-  "classic:data-checked:bg-primary classic:data-checked:text-onprimary clear:data-checked:border-accent clear:data-checked:bg-accent-soft";
+  "control pressable group inline-flex max-w-full items-center gap-2 rounded-xl bg-panel px-3 py-1 text-left text-sm text-fg max-md:min-h-11 " +
+  "data-checked:border-accent data-checked:bg-accent-soft";
 
 const FOR: { value: RuleScope["to"]; label: string }[] = [
   { value: "everyone", label: "Every project" },
@@ -156,7 +156,7 @@ export function RuleForm({
         <RadioGroup aria-labelledby="rule-for" value={to} onValueChange={(next) => set({ to: next as RuleScope["to"] })} className="flex flex-wrap gap-2">
           {FOR.map((f) => (
             <Radio key={f.value} value={f.value} data-testid={`rule-for-${f.value}`} className={CHOICE}>
-              <span aria-hidden className="grid size-4 shrink-0 place-items-center rounded-full edge border-current">
+              <span aria-hidden className="grid size-4 shrink-0 place-items-center rounded-full border border-current">
                 <span className="size-1.5 rounded-full bg-current opacity-0 group-data-checked:opacity-100" />
               </span>
               {f.label}
@@ -172,7 +172,7 @@ export function RuleForm({
           >
             {choices(to, projects, values).map((o) => (
               <Checkbox key={o.value} value={o.value} aria-label={o.ref ? `${o.label} (${o.ref})` : o.label} className={CHOICE}>
-                <span aria-hidden className="grid size-4 shrink-0 place-items-center rounded-sm edge border-current text-2xs leading-none font-bold">
+                <span aria-hidden className="grid size-4 shrink-0 place-items-center rounded-sm border border-current text-2xs leading-none font-bold">
                   <span className="opacity-0 group-data-checked:opacity-100">✓</span>
                 </span>
                 <span className="min-w-0 truncate">{o.label}</span>
@@ -203,7 +203,7 @@ export function RuleForm({
         {complete && preview.isError && <p className="text-bad">{errorMessage(preview.error)}</p>}
       </div>
       {theirs && (
-        <div role="alert" data-testid="rule-changed" className="space-y-2 rounded-xl edge border-line bg-panel2 px-3 py-2.5 text-sm">
+        <div role="alert" data-testid="rule-changed" className="space-y-2 rounded-xl border border-line bg-panel2 px-3 py-2.5 text-sm">
           <p>
             <span className="font-semibold">This rule was changed meanwhile.</span> It is now:
           </p>
@@ -237,7 +237,7 @@ export function RuleForm({
           Cancel
         </Button>
         {onRemove && (
-          <Button kind="ghost" data-testid="rule-remove" className="ml-auto text-bad hover:text-bad max-md:min-h-11" disabled={saving} onClick={onRemove}>
+          <Button kind="remove" data-testid="rule-remove" className="ml-auto max-md:min-h-11" disabled={saving} onClick={onRemove}>
             Take it out
           </Button>
         )}

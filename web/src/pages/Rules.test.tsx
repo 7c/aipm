@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ConfirmHost } from "../components/kit";
 import { keys } from "../api/queries";
 import { Rules } from "./Rules";
@@ -25,6 +25,7 @@ function server(over: Record<string, unknown> = {}) {
     "GET /api/v1/rules/versions": { json: over.versions ?? [] },
     "GET /api/v1/rules/projects": { json: over.projects ?? [] },
     "GET /api/v1/rules/suggestions": { json: over.suggestions ?? [] },
+    "GET /api/v1/settings": { json: { theme: "sunny", themes: [], cross_project: false } },
     "GET /api/v1/overview": { json: { projects: [makeProject({ stacks: ["go"] }), makeProject({ id: "p2", handle: "0x1ad", name: "Mobile app", stacks: ["react", "go"] })], decisions: [] } },
     ...(over.table as object),
   });
@@ -41,9 +42,40 @@ const show = (route?: Parameters<typeof renderApp>[1]) =>
     route,
   );
 
-describe("House rules", () => {
-  beforeEach(() => document.documentElement.removeAttribute("data-look"));
+describe("Work across projects", () => {
+  it("is off until the human turns it on, and says what holds", async () => {
+    let settings = { theme: "sunny", themes: [], cross_project: false };
+    const calls = server({
+      table: {
+        "GET /api/v1/settings": () => ({ json: settings }),
+        "PATCH /api/v1/settings": (call: Call) => ({ json: (settings = { ...settings, ...(call.body as object) }) }),
+      },
+    });
+    show();
+    const part = await screen.findByTestId("cross-project");
+    const toggle = within(part).getByRole("switch", { name: "Agents may work across projects" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(part.textContent).toContain("Every agent stays in its own project");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ cross_project: true }]);
+    expect(part.textContent).toContain("Every agent can read and change every project");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(amberIn(part)).toEqual([]);
+  });
 
+  it("stays as it was when the server refuses, and says so", async () => {
+    server({ table: { "PATCH /api/v1/settings": { status: 403, json: { error: { code: "forbidden", message: "only the human can do this" } } } } });
+    show();
+    const part = await screen.findByTestId("cross-project");
+    fireEvent.click(within(part).getByRole("switch"));
+    expect(await within(part).findByText(/only the human can do this/)).toBeTruthy();
+    expect(within(part).getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("House rules", () => {
   it("shows every rule with its code and who it is for", async () => {
     server();
     show();

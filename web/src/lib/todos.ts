@@ -47,15 +47,41 @@ export function recurrenceWords(r: Recurrence | null | undefined): string {
   return r.every === 1 ? `every ${r.unit}` : `every ${r.every} ${r.unit}s`;
 }
 
+/** The calendar day of a time on the browser's clock, for a sentence: "today", "Nov 12", "Dec 22, 2025". */
+export function dayWords(iso: string, now: number): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const today = new Date(now);
+  const midnight = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  // Rounded, as a day on which the clocks change has 23 or 25 hours.
+  const away = Math.round((midnight(d) - midnight(today)) / 86_400_000);
+  if (away === 0) return "today";
+  if (away === -1) return "yesterday";
+  if (away === 1) return "tomorrow";
+  const sameYear = d.getFullYear() === today.getFullYear();
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+/**
+ * How long an open todo has been waiting since it was added. One that recurs and was done before
+ * waits since it came back, which its due date says.
+ */
+export function waitingWords(todo: Todo, now: number): string {
+  if (todo.state !== "open" || (todo.recurrence && todo.done_at)) return "";
+  const seconds = Math.floor((now - Date.parse(todo.created_at)) / 1000);
+  return seconds >= 60 ? `waiting ${fmtDuration(seconds)}` : "";
+}
+
 /** When a todo is due, in words, and whether that time has passed. */
 export function dueWords(todo: Todo, now: number): { text: string; late: boolean } | null {
   if (!todo.due_at || todo.state === "done") return null;
   // A recurring todo that was never done is simply due; a date would say nothing.
   if (todo.state === "open" && todo.recurrence && !todo.done_at) return null;
   const seconds = Math.round((Date.parse(todo.due_at) - now) / 1000);
-  if (todo.state === "resting") return { text: `back in ${fmtDuration(Math.max(seconds, 0))}`, late: false };
-  if (seconds < 0) return { text: `${fmtDuration(-seconds)} overdue`, late: true };
-  return { text: seconds < 60 ? "due now" : `due in ${fmtDuration(seconds)}`, late: false };
+  const day = dayWords(todo.due_at, now);
+  if (todo.state === "resting") return { text: `back ${day}, in ${fmtDuration(Math.max(seconds, 0))}`, late: false };
+  if (seconds < 0) return { text: `due ${day}, ${fmtDuration(-seconds)} overdue`, late: true };
+  return { text: seconds < 60 ? "due now" : `due ${day}, in ${fmtDuration(seconds)}`, late: false };
 }
 
 /** The rhythms offered in the form; anything else can be set by an agent or through the API. */

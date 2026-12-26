@@ -1,10 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { onLookChange, pageLook, type Look } from "./themes";
-
-/** The look the page is drawn in, for the few parts that are built differently and not only styled. */
-export function useLook(): Look {
-  return useSyncExternalStore(onLookChange, pageLook);
-}
 
 const WIDE = "(min-width: 1024px)";
 

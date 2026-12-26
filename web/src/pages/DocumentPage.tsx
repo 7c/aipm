@@ -3,7 +3,7 @@ import { ApiError, errorMessage } from "../api/client";
 import { usePlanDocument } from "../api/queries";
 import { Picker } from "../components/kit";
 import { Markdown } from "../components/Markdown";
-import { Code, Empty, ErrorNote, Loading, Panel, Titled } from "../components/ui";
+import { Code, Empty, ErrorNote, Loading, Titled } from "../components/ui";
 import { fmtDateTime } from "../lib/time";
 import { AllPlansArchived, PlanSwitcher, useProjectContext, useSelectedPlan } from "./ProjectLayout";
 
@@ -52,14 +52,14 @@ export function DocumentPage() {
           <ErrorNote>{errorMessage(doc.error)}</ErrorNote>
         )
       ) : (
-        // In the clear look the document stands on the page itself, in a column that can be read.
-        <Panel className="overflow-hidden clear:max-w-3xl clear:overflow-visible clear:rounded-none clear:border-0 clear:bg-transparent">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 edge-b border-ink bg-neutral-fill px-3.5 py-2 clear:justify-between clear:border-line clear:bg-transparent clear:px-0 clear:pt-0 clear:pb-3">
-            <h2 className="min-w-0 text-base font-semibold clear:text-sm">
+        // The document stands on the page itself, in a column that can be read.
+        <div className="max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line pb-3">
+            <h2 className="min-w-0 font-semibold text-sm">
               <Titled title={plan.title} code={plan.code} />
             </h2>
             <div className="flex items-center gap-2 text-xs sm:ml-auto">
-              <span className="text-muted clear:hidden">Version</span>
+              <span className="text-muted hidden">Version</span>
               <Picker
                 small
                 label="Document version"
@@ -76,14 +76,14 @@ export function DocumentPage() {
               />
             </div>
           </div>
-          <div className="px-4 py-4 text-[15px] sm:px-5 clear:px-0 clear:py-6" data-testid="doc-body" data-version={doc.data.version}>
+          <div className="py-6 text-[15px]" data-testid="doc-body" data-version={doc.data.version}>
             {doc.data.document.trim() ? (
               <Markdown className="reading">{doc.data.document}</Markdown>
             ) : (
               <p className="text-sm text-muted">This version is empty.</p>
             )}
           </div>
-        </Panel>
+        </div>
       )}
     </div>
   );

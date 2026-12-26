@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dialog } from "@ui-sdk/react/dialog";
 import { useState } from "react";
@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Overview } from "../api/client";
 import { makeDecision, makeDetail, makeMatch, makeMessage, makeProject } from "../test/fixtures";
 import { mockApi, renderApp } from "../test/harness";
-import { applyPageTheme, themeScope } from "../lib/themes";
+import { themeScope } from "../lib/themes";
 import { matchEntries, Palette, quickEntries, type PalettePrefs } from "./Palette";
 
 /** A style object as React writes it into the style attribute. */
@@ -26,12 +26,13 @@ const overview: Overview = {
 };
 
 describe("palette entries", () => {
-  it("offers every project and the two top pages when nothing is typed", () => {
+  it("offers every project and the three top pages when nothing is typed", () => {
     expect(quickEntries(overview.projects).map((e) => [e.kind, e.title, e.address, e.url])).toEqual([
       ["project", "payments-api", "0x995", "/p/0x995"],
       ["project", "search", "0x7aa", "/p/0x7aa"],
       ["page", "Home: needs you and all projects", undefined, "/"],
       ["page", "Board across all projects", undefined, "/board"],
+      ["page", "Heatmap: which agents are at work, and when", undefined, "/heatmap"],
     ]);
   });
 
@@ -118,8 +119,8 @@ describe("the resolver palette", () => {
 
   it("lists the projects before anything is typed", async () => {
     openPalette();
-    await waitFor(() => expect(results()).toHaveLength(4));
-    expect(results().map((r) => r.getAttribute("data-url"))).toEqual(["/p/0x995", "/p/0x7aa", "/", "/board"]);
+    await waitFor(() => expect(results()).toHaveLength(5));
+    expect(results().map((r) => r.getAttribute("data-url"))).toEqual(["/p/0x995", "/p/0x7aa", "/", "/board", "/heatmap"]);
     expect(results()[0]!.textContent).toContain("payments-api");
     expect(results()[0]!.textContent).toContain("0x995");
   });
@@ -156,7 +157,7 @@ describe("the resolver palette", () => {
 
   it("opens a result on click", async () => {
     const { user, onDone } = openPalette();
-    await waitFor(() => expect(results()).toHaveLength(4));
+    await waitFor(() => expect(results()).toHaveLength(5));
     await user.click(results()[1]!);
     expect(where()).toBe("/p/0x7aa");
     expect(onDone).toHaveBeenCalledTimes(1);
@@ -728,7 +729,7 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     expect(input().value).toBe("m20 p8");
   });
 
-  it("paints the bar in the target's colours, the global ones when it has none of its own, not the page's", async () => {
+  it("gives the bar no mark when the target has no theme of its own, whatever project is open", async () => {
     const themed = { ...overview, projects: [overview.projects[0]!, { ...overview.projects[1]!, theme: "ocean" }] };
     const { user } = openPalette("/p/0x7aa", {
       overview: themed,
@@ -739,24 +740,8 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     // The open project's (themed) match is first; act on the other one.
     await user.keyboard("{ArrowDown}{Tab}");
     await waitFor(() => expect(screen.getByTestId("palette-mode").getAttribute("data-handle")).toBe("0x995"));
-    const style = screen.getByTestId("palette-mode").getAttribute("style") ?? "";
-    expect(style).toContain("--scope-accent");
-    expect(style).toBe(styleOf(themeScope("forest")));
-    // The classic look tints the bar by this name.
-    expect(screen.getByTestId("palette-mode").getAttribute("data-theme-name")).toBe("forest");
-    // A project without a theme of its own has no mark in the clear look, as in the lists.
+    // As in the lists.
     expect(screen.queryByTestId("palette-mark")).toBeNull();
-  });
-
-  it("shows the mark of the project's own theme on the bar, in the clear look only", async () => {
-    const themed = { ...overview, projects: overview.projects.map((p) => ({ ...p, theme: "ocean" })) };
-    const { user } = openPalette("/", { overview: themed });
-    await typeAndWait(user, "m20 p8");
-    await user.keyboard("{Tab}");
-    expect(await screen.findByTestId("palette-mark")).toBeTruthy();
-    act(() => applyPageTheme(null, "classic"));
-    expect(screen.queryByTestId("palette-mark")).toBeNull();
-    act(() => applyPageTheme(null, "clear"));
   });
 
   it("says Tab acts, on a keyboard", async () => {
@@ -764,7 +749,7 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     expect((await screen.findByTestId("palette-tab-hint")).textContent).toContain("act on it");
   });
 
-  it("paints the bar in the target project's own colours when it has them", async () => {
+  it("marks the bar with the target project's own colour when it has one", async () => {
     const themed = { ...overview, projects: [{ ...overview.projects[0]!, theme: "berry" }, { ...overview.projects[1]!, theme: "ocean" }] };
     const { user } = openPalette("/p/0x7aa", {
       overview: themed,
@@ -775,6 +760,7 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     await user.keyboard("{ArrowDown}{Tab}");
     await waitFor(() => expect(screen.getByTestId("palette-mode").getAttribute("data-handle")).toBe("0x995"));
     expect(screen.getByTestId("palette-mode").getAttribute("style")).toBe(styleOf(themeScope("berry")));
+    expect(screen.getByTestId("palette-mark")).toBeTruthy();
   });
 
   it("acts with Tab on the highlighted row after coming back to the list a while later", async () => {

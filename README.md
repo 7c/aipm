@@ -88,11 +88,11 @@ Filter the roadmap by status, for example everything that is not done yet:
 |---|---|---|
 | ![A request from a machine, with its code](assets/screenshots/pairing.png) | ![Sign-in page](assets/screenshots/sign-in.png) | ![Agent tokens and signed-in browsers](assets/screenshots/tokens.png) |
 
-**Looks, themes and dark mode.** Two looks: **Clear**, the one in these pictures, and **Classic**, the cartoon look AIPM had up to version 0.8. Switch with the Look picker at the side (under … on a small screen), or with "Look: Classic" and "Look: Clear" in Cmd+K, which is Find on a phone; it counts in every browser. Both have seven colour themes, one for the whole app and one per project if you like, each in light and dark.
+**Themes and dark mode.** Seven colour themes, one for the whole app and one per project if you like, each in light and dark. Amber is the same in all of them: it means that something needs you, and nothing else.
 
-| Home, dark | Roadmap, dark | Home, Classic |
-|---|---|---|
-| ![Home in dark mode with the grape theme](assets/screenshots/home-dark.png) | ![Roadmap in dark mode](assets/screenshots/roadmap-dark.png) | ![Home in the Classic look](assets/screenshots/home-classic.png) |
+| Home, dark | Roadmap, dark |
+|---|---|
+| ![Home in dark mode with the grape theme](assets/screenshots/home-dark.png) | ![Roadmap in dark mode](assets/screenshots/roadmap-dark.png) |
 
 **On a phone.** Every screen works at phone width.
 
@@ -466,8 +466,10 @@ export AIPM_URL=https://aipm.example.com AIPM_TOKEN=aipm_…
 
 curl -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/me          # who am I?
 # {"auth_required":true,"name":"nightly build","role":"agent"}
-curl -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/projects
-curl -N -H "Authorization: Bearer $AIPM_TOKEN" $AIPM_URL/api/v1/events/stream   # live events
+
+# every agent stays in its own project: say which one that is, by its handle
+curl -H "Authorization: Bearer $AIPM_TOKEN" -H "X-AIPM-Home: 0x78f" $AIPM_URL/api/v1/projects/0x78f
+curl -N -H "Authorization: Bearer $AIPM_TOKEN" -H "X-AIPM-Home: 0x78f" $AIPM_URL/api/v1/events/stream   # live events
 ```
 
 The whole API is described at `/api/docs` on your server.
@@ -475,11 +477,13 @@ The whole API is described at `/api/docs` on your server.
 An agent that cannot have the `aipm` command can use the tools over HTTP:
 
 ```bash
-claude mcp add --transport http aipm https://aipm.example.com/mcp --header "Authorization: Bearer aipm_…"
-codex mcp add aipm --url https://aipm.example.com/mcp --bearer-token-env-var AIPM_TOKEN
+claude mcp add --transport http aipm "https://aipm.example.com/mcp?project=0x78f" --header "Authorization: Bearer aipm_…"
+codex mcp add aipm --url "https://aipm.example.com/mcp?project=0x78f" --bearer-token-env-var AIPM_TOKEN
 ```
 
-Prefer `aipm connect` and `aipm install` where you can. Over HTTP alone there are no hooks, so your answer reaches the agent only when it looks for it, and the agent has to name its project in every call because the server cannot see its directory.
+The address names the project the agent works in, by its handle: the tools then reach [that project and no other](#every-agent-in-its-own-project). For a project that is not registered yet, leave it out, let the agent call `project_open` with the location, and put the handle in.
+
+Prefer `aipm connect` and `aipm install` where you can. Over HTTP alone there are no hooks, so your answer reaches the agent only when it looks for it.
 
 ### See who has access, and take it back
 
@@ -713,6 +717,21 @@ aipm rules install claude    # on a machine without the hooks: into a file that 
 aipm rules uninstall claude  # take them out again
 ```
 
+## Every agent in its own project
+
+An agent works in one project and stays there. It reads and changes the plan, the todos, the questions and the messages of that project, and nothing of the others: AIPM refuses it, says so in plain words and sends the agent to you.
+
+> Blog (0x3c1) is another project. This agent works in Web shop (0x78f), and every agent stays in its own project. If the human wants this, they can allow work across projects on the Rules page of AIPM: tell them what you need there instead of trying another way.
+
+- **Which one is its own?** The first one its session works in. Going into the folder of another project does not change that. Where AIPM knows no session, the folder counts in which `aipm`, or the tools of the agent, were started.
+- **You are not limited.** Home, the board, the rounds and the send-off show you every project, and you write to any of them.
+- **You can allow it.** Switch on "Agents may work across projects" on the **Rules** page. It holds for all agents at once, and you can take it back at any time. An agent cannot switch it on.
+- **What agents still hear of each other:** the names of projects that were on [the same server](#servers-that-other-projects-use-too) and when, and nothing of their work. And the line you put [under Claude Code's prompt](#in-claude-codes-status-line) names the projects that need you, because it is for you.
+- **A new project** is registered by a session that is started in its folder. A session that works in another project does not register it.
+- **Older versions of `aipm`** on your machines do not say where they work. They go on as before, but a session that AIPM knows is held to its project all the same. Update them to close the gap: the audit log marks their requests with `"home":"not said"`.
+
+It keeps agents out of each other's work when they err or when something they read tells them to. It is not a wall between programs that run as the same user on one machine: those can read each other's files anyway.
+
 ## Servers that other projects use too
 
 Two projects on one database server, two agents, and one of them restarts it. Neither knew of the other. AIPM sees which servers the agents go to, and tells them of each other:
@@ -721,7 +740,7 @@ Two projects on one database server, two agents, and one of them restarts it. Ne
 
 - An agent whose command goes to a server on which another project was in the last half hour gets this line, once in two hours. It reads it together with what that command printed, so before the next one. **No command is ever held back.**
 - What an agent should do *before* it changes something on a server that others may use too is told to it at the start: look with `aipm ground`.
-- `aipm ground db1.example.com`, or the `ground` tool, shows an agent (and you) everything known about a server: who was there in the last 7 days, which projects live on it, and the open work that names it. Without a name it lists the servers.
+- `aipm ground db1.example.com`, or the `ground` tool, shows an agent (and you) what is known about a server: who was there in the last 7 days, which projects live on it, and the open work of its own project that names it (of all projects, if you allow [work across projects](#every-agent-in-its-own-project)). Without a name it lists the servers.
 - The project's page says "shares db1 with Web shop". On its **Sessions** tab you switch the lines off for one server ("Not about this one") or for the whole project.
 
 This comes from the hook that runs before a shell command. It reads the command on the agent's machine, finds the servers that `ssh`, `scp`, `sftp` and `rsync` go to, and sends **only their names**, never the command. Names are forgotten after 7 days. A private address such as 192.168.1.10 may be another machine in every network, so there only agents that run on the same computer are compared. It needs the plugin of this version: run `aipm install claude`, `codex` or `antigravity` again on each machine.
@@ -737,19 +756,20 @@ This comes from the hook that runs before a shell command. It reads the command 
 - **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
 - **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something. With more than one plan, the plan picker groups them into in progress, completed, abandoned and archived (see [Finished plans](#finished-plans)).
 - **Board**: all modules of all projects in columns.
-- **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules).
+- **Heatmap** (`/heatmap`): which agents are at work now, and when agents were at work in each project. See [When agents are at work](#when-agents-are-at-work).
+- **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules). The switch that lets agents work [across projects](#every-agent-in-its-own-project) is here too.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
 - **Added and done**: plans grow while agents work on them. Each project's row on Home says what the last 7 days brought ("12 modules added, 9 done"), the roadmap says how much of a plan came in after it began, and opened, that line shows for up to 8 weeks how many modules were planned and how many done: the space between the two lines is what is left. Counted over all plans of the project, without what was skipped or left undone in an abandoned plan.
 - **Roadmap filters**: All, [New](#rounds) (what agents changed since you last looked), Not done, Needs attention, Working, Not started, Done, kept in the link.
 
-It updates live, works on a phone, and follows the system light or dark theme. It has two looks, Clear and Classic; the Look picker switches between them.
+It updates live, works on a phone, and follows the system light or dark theme.
 
 **After an update.** A tab that stays open while the server is updated still runs the old page. It notices by itself, seconds after the restart (and otherwise every five minutes, or when you come back to the tab), and offers "Reload" or "Later", which lasts an hour. It never reloads on its own, so nothing you are typing is lost.
 
 ### In progress and silent
 
-With many projects the question is often: which of them have an agent right now? Press **Group** beside "Projects", at the side or on Home (in the Clear look). The server decides, from what it hears of the agents:
+With many projects the question is often: which of them have an agent right now? Press **Group** beside "Projects", at the side or on Home. The server decides, from what it hears of the agents:
 
 - **In progress**: an agent there works, waits for you at its terminal, is connected and wakes on a message, gave a sign in the last 15 minutes, or reports without a session of its own.
 - **Silent**: nothing of that, so its agents are probably offline. Many are closed without saying so, and an open but quiet session is no proof. At the side, the hint of a project says when AIPM last heard from an agent there.
@@ -757,6 +777,17 @@ With many projects the question is often: which of them have an agent right now?
 A silent project can still need you, and is then on top of its group. The browser remembers the choice. In the API a project has it as `presence` and `last_sign_at`.
 
 ![Projects grouped: three with an agent at work, one silent](assets/screenshots/home-groups.png)
+
+### When agents are at work
+
+The page **Heatmap** has a row for each project and a field for each hour of the last 24 hours, each quarter of a day of the last 7 days, or each day of the last 4 weeks. The stronger its colour, the longer an agent was at work in it. The line above says how many agents are at work now and in how many projects; their faces stand beside the project's name, together with those that wait at their terminal or are connected. Projects with an agent at work come first, and those in which nobody worked are folded at the end.
+
+- Point at a field, tap it, or go through a row with the arrow keys: it says when it was, how long agents were at work, and how many of them at once.
+- An agent is at work from your prompt, or whatever starts its turn, to the end of that turn. One that falls silent in the middle counts until 15 minutes after its last sign. Time in which two agents work at once in a project counts once.
+- A colour stands for the same number of minutes every day, so days can be compared. The field that is going on is measured by the part of it that is over.
+- It is made from the log of events, so it goes back to before this page existed. In the API it is `GET /api/v1/heatmap`, for you and not for agents, which [stay in their own project](#every-agent-in-its-own-project).
+
+![Heatmap: one row per project, one field per quarter of a day for a week, with the agents that are there now](assets/screenshots/heatmap.png)
 
 ## Rounds
 
@@ -816,7 +847,8 @@ Words you wrote go along with the button you press. Skip, back, Z and Esc work a
 Each project has a todo list, in its Todos tab. Its main copy is a plain file, `TODO.md` at the project's root: the agents keep it and commit it like any other file, so the list is in your repository and outlives anything AIPM stores. The board mirrors it, where you see it live, add to it and tick things off.
 
 - **Every todo is for someone**: you (`human`), the agents (`ai`), the `system`, or any other short name such as `qa`. The list is grouped that way, yours first.
-- **Todos can recur**: every day, every 2 weeks, every 3 months. Ticking a recurring todo off does not finish it; it rests ("done for now, back in 6d") and is due again by itself.
+- **Todos can recur**: every day, every 2 weeks, every 3 months. Ticking a recurring todo off does not finish it; it rests ("done for now, back Nov 25, in 6d") and is due again by itself.
+- **Dates**: every row says when the todo was added and by whom, how long it has been waiting, when it is due ("due Nov 23, in 4d", or how long it is overdue), and once it is done, when and by whom. Point at a date for the exact time. `aipm todo` says the same.
 - **Metadata**: free key and value pairs on a todo, for example `file=db/migrate.go`, `priority=high`, a link. Plus details as markdown, an optional due date, and the plan item it belongs to.
 - **Named like everything else**: a title with its code beside it, "Update the dependencies (T3)".
 
@@ -931,11 +963,14 @@ What is sent is only what is in the box when you press the button, and it become
 
 Agents identify their session with the `X-AIPM-Session` header (`<agent>:<native id>`, for example `claude:3f2a9c1e-5b7d`); the CLI and the MCP server set it from the agent's environment. The header names a session and nothing else: it never makes a caller the human, and a value that is not a session id (`human`, `system`, something that reads like a command-line flag) is refused with an error that says what a session id looks like.
 
+Every agent [stays in its own project](#every-agent-in-its-own-project), the one of its session. Where the server does not know the session, the `X-AIPM-Home` header says it: the id or handle of the project, or the folder as `user@host:/path`. The CLI and the MCP server send it by themselves; a script of your own has to. Anything of another project is refused with 403 and the code `other_project`; a request that says neither with `home_unknown`.
+
 ## Safety
 
 - Without remote mode the server listens on `127.0.0.1` only. It refuses requests with a foreign `Host` or `Origin`, so a web page cannot drive it.
 - In remote mode every API and MCP request needs credentials; looking like the web UI is not enough. See [What protects it](#what-protects-it).
 - Letting machines and browsers in, writing house rules, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
+- Agents stay in their own project unless you allow work across projects. See [Every agent in its own project](#every-agent-in-its-own-project).
 - Text supplied by agents is rendered sanitized.
 - The plugin tells every agent by default to keep personal data and credentials out of what it sends, and to say where a secret is kept instead. That is an instruction, not a filter: AIPM does not search what arrives.
 - Tokens, the secrets of requests and sign-in links, the admin token and session cookies are never written to the audit log. Who asked, from where, and what you answered is.

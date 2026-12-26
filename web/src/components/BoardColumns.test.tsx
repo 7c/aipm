@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { makeDecision, makeItem, makePlan } from "../test/fixtures";
 import { BoardColumns, cardsForPlan } from "./BoardColumns";
 
@@ -28,11 +28,7 @@ const card = (ref: string) => screen.getAllByTestId("board-card").find((c) => c.
 /** What comes first in the document: that is the order for the keyboard and for a screen reader. */
 const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-afterEach(() => {
-  delete document.documentElement.dataset.look;
-});
-
-describe("the board in the clear look", () => {
+describe("the board", () => {
   it("starts with what needs the human, for the eye and for the keyboard alike", () => {
     board();
     expect(columns()).toEqual(["Needs you", "Working", "Review", "Planned", "Done"]);
@@ -79,19 +75,5 @@ describe("the board in the clear look", () => {
     board(SHOP);
     expect(card("M2").textContent).toContain("payments-api0x995");
     expect(card("M2").querySelector(".bg-mark")).not.toBeNull();
-  });
-});
-
-describe("the board in the classic look", () => {
-  beforeEach(() => {
-    document.documentElement.dataset.look = "classic";
-  });
-
-  it("is as it was: from planned to done, and a dash for no time", () => {
-    const b = board(SHOP);
-    expect(columns()).toEqual(["Planned", "Working", "Needs you", "Review", "Done"]);
-    expect(b.queryByRole("heading")).toBeNull();
-    expect(within(card("M4")).getByTestId("card-time").textContent).toBe("–");
-    expect(card("M2").querySelector(".bg-mark")).toBeNull();
   });
 });

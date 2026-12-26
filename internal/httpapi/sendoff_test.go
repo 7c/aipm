@@ -29,6 +29,12 @@ func TestOnlyTheHumanSendsOff(t *testing.T) {
 	}
 
 	var so obj
+	if code := e.do("GET", "/api/v1/sendoff", nil, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("the send-off is about all projects, and an agent stays in its own: %d", code)
+	}
+	if code := e.do("PATCH", "/api/v1/settings", obj{"cross_project": true}, nil, asHuman); code != 200 {
+		t.Fatalf("the human allows work across projects: %d", code)
+	}
 	if code := e.do("GET", "/api/v1/sendoff", nil, &so, session("claude:s1")); code != 200 {
 		t.Fatalf("read the send-off: %d", code)
 	}

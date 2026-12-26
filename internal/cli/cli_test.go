@@ -67,8 +67,21 @@ func (f *fixture) run(stdin string, args ...string) (int, string, string) {
 
 func (f *fixture) runIn(cwd, stdin string, args ...string) (int, string, string) {
 	f.t.Helper()
+	return f.runAs(cwd, stdin, nil, args...)
+}
+
+// runEnv is run in cwd with exactly the given environment; nil is that of an agent's session.
+func (f *fixture) runEnv(cwd string, env map[string]string, args ...string) (int, string, string) {
+	f.t.Helper()
+	return f.runAs(cwd, "", env, args...)
+}
+
+func (f *fixture) runAs(cwd, stdin string, env map[string]string, args ...string) (int, string, string) {
+	f.t.Helper()
 	var out, errb bytes.Buffer
-	env := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home}
+	if env == nil {
+		env = map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home}
+	}
 	code := Run(Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Cwd: cwd,
 		Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
 	return code, out.String(), errb.String()

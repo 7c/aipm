@@ -63,7 +63,6 @@ afterEach(() => {
   toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
-  delete document.documentElement.dataset.look;
   localStorage.clear();
   sessionStorage.clear();
 });

@@ -5,6 +5,7 @@ import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas } f
 export const keys = {
   overview: ["overview"] as const,
   board: ["board"] as const,
+  heatmap: ["heatmap"] as const,
   projectAll: ["project"] as const,
   project: (handle: string) => ["project", handle] as const,
   eventsAll: ["events"] as const,
@@ -222,6 +223,17 @@ export function useOverview() {
   });
 }
 
+/** When agents were at work in each project, in steps that end at a moment of this browser's clock. */
+export function useHeatmap(stepMinutes: 60 | 360 | 1440, steps: number, until: string) {
+  return useQuery({
+    queryKey: [...keys.heatmap, stepMinutes, until],
+    queryFn: () => unwrap(api.GET("/api/v1/heatmap", { params: { query: { step_minutes: stepMinutes, steps, until } } })),
+    // The step that is going on fills up without an event.
+    refetchInterval: 60_000,
+    placeholderData: (was) => (was?.step_minutes === stepMinutes ? was : undefined),
+  });
+}
+
 /** Every project's current plan with its open decisions, for the board across projects. */
 export function useBoard() {
   return useQuery({
@@ -244,7 +256,7 @@ export function useProject(handle: string, options: { enabled?: boolean } = {}) 
   return useQuery({ ...projectQuery(handle), enabled: options.enabled ?? true });
 }
 
-/** Settings shared by every browser, such as the global colour theme. */
+/** Settings of the whole board, such as the global colour theme. */
 export function useSettings() {
   return useQuery({
     queryKey: keys.settings,

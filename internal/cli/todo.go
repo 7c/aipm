@@ -138,6 +138,18 @@ func ownerRank(owner string) int {
 	return 3
 }
 
+// day is the calendar day of a time here, as TODO.md writes it.
+func day(t time.Time) string { return t.Local().Format("2006-01-02") }
+
+// waited says how long ago a time is, without "ago": "4d". Under a minute it is nothing yet.
+func waited(since time.Time) string {
+	span, past := strings.CutSuffix(until(since), " overdue")
+	if !past {
+		return ""
+	}
+	return span
+}
+
 func todoLine(st style, t gen.Todo) string {
 	mark := "☐"
 	switch t.State {
@@ -154,9 +166,9 @@ func todoLine(st style, t gen.Todo) string {
 	}
 	switch {
 	case t.State == gen.TodoStateResting && t.DueAt != nil:
-		add("back " + until(*t.DueAt))
+		add("back " + day(*t.DueAt) + ", " + until(*t.DueAt))
 	case t.State == gen.TodoStateOpen && t.DueAt != nil && (t.Recurrence == nil || t.DoneAt != nil):
-		if due := "due " + until(*t.DueAt); time.Until(*t.DueAt) < 0 {
+		if due := "due " + day(*t.DueAt) + ", " + until(*t.DueAt); time.Until(*t.DueAt) < 0 {
 			extra = append(extra, st.warn(due))
 		} else {
 			add(due)
@@ -175,6 +187,21 @@ func todoLine(st style, t gen.Todo) string {
 	}
 	if notNeeded(t) {
 		add("not needed")
+	}
+	if !t.CreatedAt.IsZero() {
+		added := "added " + day(t.CreatedAt)
+		// One that came back waits since then, which its due date says.
+		if span := waited(t.CreatedAt); span != "" && t.State == gen.TodoStateOpen && (t.Recurrence == nil || t.DoneAt == nil) {
+			added += ", waiting " + span
+		}
+		add(added)
+	}
+	if t.DoneAt != nil && t.State != gen.TodoStateOpen {
+		if notNeeded(t) {
+			add("closed " + day(*t.DoneAt))
+		} else {
+			add("done " + day(*t.DoneAt))
+		}
 	}
 	if t.LaterUntil != nil {
 		add("the human put it off, back " + until(*t.LaterUntil))

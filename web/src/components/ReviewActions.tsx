@@ -97,7 +97,7 @@ export function ReviewActions({ item, handle, planCode, onWriting }: { item: Ite
               if (!e.repeat) e.currentTarget.form?.requestSubmit();
             } else if (e.key === "Escape") drop();
           }}
-          className="w-full max-w-prose resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
+          className="w-full max-w-prose resize-y rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
         />
       )}
       {failed && <ErrorNote>{errorMessage(failed)}</ErrorNote>}

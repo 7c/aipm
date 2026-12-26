@@ -34,7 +34,6 @@ describe("an open decision", () => {
     await user.click(screen.getByTestId("option-keep"));
     expect(amberIn(screen.getByTestId("dc-waiting"))).toContain("bg-warn-fill");
     expect(amberIn(screen.getByTestId("answer-form"))).toEqual([]);
-    expect(amberIn(screen.getByTestId("answer-form"), "classic")).toEqual(expect.arrayContaining(["classic:data-checked:bg-warn-fill", "bg-warn-fill"]));
   });
 
   it("says what the human answered before, and fills it in without sending it", async () => {
@@ -300,7 +299,6 @@ describe("an answered decision", () => {
     mockApi({});
     renderApp(<DecisionCard decision={answered} />);
     expect(amberIn(screen.getByTestId("delivery-trail"))).toEqual([]);
-    expect(amberIn(screen.getByTestId("delivery-trail"), "classic")).toEqual(["bg-warn-fill", "text-warn"]);
   });
 
   it("says the answer is queued until an agent picks it up", () => {

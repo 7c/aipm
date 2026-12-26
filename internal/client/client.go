@@ -19,6 +19,7 @@ type Client struct {
 	Base    string // for example http://127.0.0.1:7717
 	Session string // sent as X-AIPM-Session
 	Via     string // sent as X-AIPM-Via, recorded in the audit log
+	Home    string // where the caller works: its project, or a folder as user@host:/path; sent percent-encoded
 	Token   string // admin token, only for acting as the human
 	HTTP    *http.Client
 }
@@ -89,6 +90,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 	}
 	if c.Via != "" {
 		req.Header.Set("X-AIPM-Via", c.Via)
+	}
+	if c.Home != "" {
+		req.Header.Set("X-AIPM-Home", c.Home)
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)

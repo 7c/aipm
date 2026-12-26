@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { Overview, Schemas } from "../api/client";
+import { themeVars } from "../lib/themes";
 import { routes } from "../router";
 import { makeDecision, makeItem, makePlan, makeProject } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
@@ -51,7 +52,7 @@ describe("board across all projects", () => {
     const waiting = makePlan({ id: "plan-a", items: [makeItem({ id: "it-1", ref: "M1", title: "Schema changes", status: "waiting_decision" })] });
     openBoard({ projects: [{ project: shop, plan: waiting, decisions: [makeDecision({ item_id: "it-1" })] }] });
     await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(1));
-    expect(screen.getByTestId("board-card").className).toContain("sticker-warn");
+    expect(screen.getByTestId("board-card").className).toContain("card-warn");
   });
 
   it("says on the card when a question does not block the work", async () => {
@@ -91,8 +92,8 @@ describe("board across all projects", () => {
     await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
     const card = (handle: string) => screen.getAllByTestId("board-card").find((c) => c.getAttribute("data-project") === handle)!;
     expect(card("0x995").getAttribute("data-theme-name")).toBe("berry");
-    expect(card("0x995").style.getPropertyValue("--scope-primary")).toContain("#a61b5e");
+    expect(card("0x995").style.getPropertyValue("--mark")).toBe(themeVars("berry")["--primary"]);
     expect(card("0x7aa").getAttribute("data-theme-name")).toBeNull();
-    expect(card("0x7aa").style.getPropertyValue("--scope-primary")).toBe("");
+    expect(card("0x7aa").style.getPropertyValue("--mark")).toBe("");
   });
 });

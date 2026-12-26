@@ -151,27 +151,15 @@ export function mockChannels() {
   };
 }
 
-/** A class for the size of text or how it stands, which says nothing about its colour. */
-const SIZE = /text-(?:\d*(?:xs|sm|lg|xl)|base|code|left|right|center|wrap|nowrap|balance|pretty|\[[\d.]+(?:rem|px|em)\])$/;
-
 /**
- * The amber an element and all in it are painted with in a look, as class names. In the clear look
- * amber means "you are needed", so what says something else must come out empty there. A class of the
- * other look does not count, nor one that a class of this look replaces.
+ * The amber an element and all in it are painted with, as class names. Amber means "you are
+ * needed", so what says something else must come out empty.
  */
-export function amberIn(root: Element, look: "clear" | "classic" = "clear"): string[] {
-  const other = look === "clear" ? "classic:" : "clear:";
+export function amberIn(root: Element): string[] {
   const found: string[] = [];
   for (const el of [root, ...root.querySelectorAll("*")]) {
-    const classes = [...el.classList].filter((c) => !c.startsWith(other));
     for (const paint of ["fill", "stroke"]) if (/--warn/.test(el.getAttribute(paint) ?? "")) found.push(`${paint}=${el.getAttribute(paint)}`);
-    for (const c of classes) {
-      if (/^(clear:|classic:)?sticker-warn$/.test(c)) found.push(c);
-      const [, own, state = "", kind] = /^(clear:|classic:)?((?:[a-z-]+(?:\[[^\]]*\])?:)*)(bg|text)-warn(?:-fill|-soft)?$/.exec(c) ?? [];
-      if (!kind) continue;
-      const replaced = !own && classes.some((o) => o.startsWith(`${look}:${state}${kind}-`) && !o.includes("-warn") && !SIZE.test(o));
-      if (!replaced) found.push(c);
-    }
+    for (const c of el.classList) if (/(^|:)(bg|text|border|fill|stroke|ring|outline|card)-warn(-fill|-soft|-line)?$/.test(c)) found.push(c);
   }
   return found;
 }

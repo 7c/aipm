@@ -519,7 +519,7 @@ func TestWhoGetsColour(t *testing.T) {
 func TestAnOverdueTodoIsDimToTheEnd(t *testing.T) {
 	st, past := style{on: true}, time.Now().Add(-50*time.Hour)
 	got := todoLine(st, gen.Todo{Title: "Call", Code: "T1", State: gen.TodoStateOpen, DueAt: &past, Metadata: map[string]string{"file": "a.md"}})
-	if want := st.warn("due 2d overdue") + st.dim(" · ") + st.dim("file=a.md"); !strings.HasSuffix(got, want) {
+	if want := st.warn("due "+past.Local().Format("2006-01-02")+", 2d overdue") + st.dim(" · ") + st.dim("file=a.md"); !strings.HasSuffix(got, want) {
 		t.Fatalf("got %q\nwant at the end %q", got, want)
 	}
 }

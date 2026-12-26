@@ -37,10 +37,7 @@ func (s *Service) setting(ctx context.Context, db q, key, def string) (string, e
 	return v, err
 }
 
-// DefaultLook is how the pages are drawn until the human goes back to the classic look.
-const DefaultLook = gen.Clear
-
-// GetSettings returns the settings shared by every browser.
+// GetSettings returns the settings of the whole board.
 func (s *Service) GetSettings(ctx context.Context) (gen.Settings, error) {
 	theme, err := s.setting(ctx, s.db, "theme", string(DefaultTheme))
 	if err != nil {
@@ -49,20 +46,14 @@ func (s *Service) GetSettings(ctx context.Context) (gen.Settings, error) {
 	if !knownTheme(theme) {
 		theme = string(DefaultTheme)
 	}
-	look, err := s.setting(ctx, s.db, "look", string(DefaultLook))
-	if !gen.LookName(look).Valid() {
-		look = string(DefaultLook)
-	}
-	return gen.Settings{Look: gen.LookName(look), Theme: gen.ThemeName(theme), Themes: Themes}, err
+	cross, err := s.crossProject(ctx, s.db)
+	return gen.Settings{Theme: gen.ThemeName(theme), Themes: Themes, CrossProject: cross}, err
 }
 
-// PatchSettings changes shared settings (human action).
+// PatchSettings changes settings of the whole board (human action).
 func (s *Service) PatchSettings(ctx context.Context, in gen.SettingsPatch) (gen.Settings, error) {
 	if in.Theme != nil && !knownTheme(string(*in.Theme)) {
 		return gen.Settings{}, errBad("unknown theme %q; choose one of %s", *in.Theme, themeNames())
-	}
-	if in.Look != nil && !in.Look.Valid() {
-		return gen.Settings{}, errBad("unknown look %q; choose %s or %s", *in.Look, gen.Clear, gen.Classic)
 	}
 	err := s.write(ctx, func(t *txn) error {
 		set := func(key, value, summary string) error {
@@ -72,13 +63,17 @@ func (s *Service) PatchSettings(ctx context.Context, in gen.SettingsPatch) (gen.
 			}
 			return t.emit(ctx, evt{Type: "settings.updated", Actor: "human", Summary: summary, Data: map[string]any{key: value}})
 		}
-		if in.Look != nil {
-			if err := set("look", string(*in.Look), fmt.Sprintf("The look is now %s", *in.Look)); err != nil {
+		if in.Theme != nil {
+			if err := set("theme", string(*in.Theme), fmt.Sprintf("Global theme is now %s", *in.Theme)); err != nil {
 				return err
 			}
 		}
-		if in.Theme != nil {
-			return set("theme", string(*in.Theme), fmt.Sprintf("Global theme is now %s", *in.Theme))
+		if in.CrossProject != nil {
+			value, words := "off", "Every agent stays in its own project"
+			if *in.CrossProject {
+				value, words = "on", "Agents may work across projects"
+			}
+			return set(settingCross, value, words)
 		}
 		return nil
 	})

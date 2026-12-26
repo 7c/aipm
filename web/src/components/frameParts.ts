@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import type { Pairing, Project } from "../api/client";
 import type { NotifyState, ThemeChoice } from "../lib/prefs";
-import type { Look } from "../lib/themes";
 import type { LiveState } from "../live";
 
-/** What the frame of the app shows and does, whichever look it is drawn in. */
+/** What the frame of the app shows and does, at the side or at the top. */
 export interface FrameProps {
   children: ReactNode;
   live: LiveState;
@@ -21,8 +20,6 @@ export interface FrameProps {
   setTheme: (next: string) => void;
   colour: string;
   setColour: (next: string) => void;
-  look: Look;
-  setLook: (next: string) => void;
 }
 
 export const LIVE_META: Record<LiveState, { label: string; tone: "ok" | "warn" | "bad"; title: string }> = {
@@ -51,6 +48,7 @@ export const NOTIFY_META: Record<NotifyState, { label: string; title: string }> 
 export const NAV = [
   { to: "/", label: "Home", testId: "nav-home", icon: "M3 9.5 10 3l7 6.5V17h-4.5v-4.5h-5V17H3z" },
   { to: "/board", label: "Board", testId: "nav-board", icon: "M3 4h4v12H3zM8 4h4v8H8zM13 4h4v5h-4z" },
+  { to: "/heatmap", label: "Heatmap", testId: "nav-heatmap", icon: "M3 3h4v4H3zM8 3h4v4H8zM13 3h4v4h-4zM3 8h4v4H3zM8 8h4v4H8zM13 8h4v4h-4zM3 13h4v4H3zM8 13h4v4H8zM13 13h4v4h-4z" },
   { to: "/rules", label: "Rules", testId: "nav-rules", icon: "M4 3h12v14H4zM7 7.5h6M7 10.5h6M7 13.5h3.5" },
   { to: "/docs", label: "Docs", testId: "nav-docs", icon: "M5 3h7l3 3v11H5zM12 3v3h3M8 10h4M8 13h4" },
 ];

@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Overview, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { askConfirm } from "../components/kit";
@@ -60,11 +60,7 @@ function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = 
   return { calls, router, client, user: userEvent.setup() };
 }
 
-describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
-  beforeEach(() => {
-    document.documentElement.dataset.look = look;
-  });
-
+describe("home", () => {
   it("says on the card of a project whose plans are all archived or abandoned that it has no current plan", async () => {
     open({
       ...overview,
@@ -369,9 +365,8 @@ describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
 
   it("says all clear and explains how projects appear when there is nothing yet", async () => {
     open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 });
-    const empty = await screen.findByTestId("needs-you-empty");
-    if (look === "classic") expect(empty.textContent).toContain("All clear.");
-    else expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nothing needs you");
+    await screen.findByTestId("needs-you-empty");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nothing needs you");
     expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install claude");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install antigravity");
@@ -385,7 +380,7 @@ describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
     expect((await screen.findByTestId("error-note")).textContent).toBe("Database is locked.");
   });
 
-  it.runIf(look === "clear")("says first how much needs the human, with the ways to go through it", async () => {
+  it("says first how much needs the human, with the ways to go through it", async () => {
     open(overview, { "GET /api/v1/rounds": { json: { stops: [{}, {}, {}], snoozed: 0, todos: 5 } } });
     const needs = await screen.findByTestId("needs-you");
     expect(within(needs).getByRole("heading", { level: 1 }).textContent).toBe("3 things need you");
@@ -395,7 +390,7 @@ describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
     expect(needs.compareDocumentPosition(screen.getByTestId("projects")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it.runIf(look === "clear")("puts a project first in which work waits on the human or an agent answered, and says so in its row", async () => {
+  it("puts a project first in which work waits on the human or an agent answered, and says so in its row", async () => {
     const stop = (over: Partial<RoundStop>): RoundStop => ({ id: "item:i1", kind: "waiting", project_handle: "0x0d2", project_name: "docs-site", title: "Look at the site", waiting_seconds: 60, url: "/p/0x0d2", ...over });
     open({ ...overview, decisions: [], waiting: [stop({}), stop({ id: "todo_answered:t1", kind: "todo_answered", todos: [makeTodo()] })] });
     const rows = within(await screen.findByTestId("projects")).getAllByTestId(/^project-/);
@@ -404,13 +399,13 @@ describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
     expect(within(rows[2]!).queryByTestId("waiting-line")).toBeNull();
   });
 
-  it.runIf(look === "clear")("says that a snoozed question comes back, also when there is no news", async () => {
+  it("says that a snoozed question comes back, also when there is no news", async () => {
     open({ ...overview, decisions: [], untracked_sessions: [] }, { "GET /api/v1/rounds": { json: { stops: [], snoozed: 1, todos: 0 } } });
     expect((await screen.findByTestId("snoozed-later")).textContent).toBe("1 snoozed question comes back later.");
     expect(screen.queryByTestId("catchup")).toBeNull();
   });
 
-  it.runIf(look === "clear")("counts the steps to a first project without calling for the human", async () => {
+  it("counts the steps to a first project without calling for the human", async () => {
     open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 }, { "GET /api/v1/me": { json: { role: "human", auth_required: true } }, "GET /api/v1/pairings": { json: [] } });
     const steps = await screen.findByText("On the machine your agent runs on:");
     expect(amberIn(steps.closest("ol")!)).toEqual([]);
@@ -493,25 +488,25 @@ describe("themes and stacks on the home screen", () => {
     expect(within(await screen.findByTestId("project-0x7aa")).queryByTestId("stack-chip")).toBeNull();
   });
 
-  it("colours a project's card and its questions in the project's own theme", async () => {
+  it("marks a project's row and its questions with the colour of the project's own theme", async () => {
     openThemed();
     const card = await screen.findByTestId("project-0x995");
     expect(card.getAttribute("data-theme-name")).toBe("berry");
-    expect(card.style.getPropertyValue("--scope-primary")).toContain("#a61b5e");
-    // Its question in "Needs you" carries the same colours, so it is recognised at a glance.
+    expect(card.style.getPropertyValue("--mark")).toBe(themeVars("berry")["--primary"]);
+    // Its question in "Needs you" carries the same colour, so it is recognised at a glance.
     const question = screen.getByTestId("decision-D4");
     expect(question.getAttribute("data-theme-name")).toBe("berry");
-    expect(question.style.getPropertyValue("--scope-bg")).toContain("#fde8f2");
+    expect(question.style.getPropertyValue("--mark")).toBe(themeVars("berry")["--primary"]);
     // A project without a theme of its own just uses the global one.
     const plain = screen.getByTestId("project-0x7aa");
     expect(plain.getAttribute("data-theme-name")).toBeNull();
-    expect(plain.style.getPropertyValue("--scope-primary")).toBe("");
+    expect(plain.style.getPropertyValue("--mark")).toBe("");
   });
 
   it("puts the global theme on the page and lets the human change it", async () => {
     const { user, calls } = openThemed();
     await waitFor(() => expect(document.documentElement.dataset.palette).toBe("ocean"));
-    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("ocean", "clear")["--bg"]);
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("ocean")["--bg"]);
 
     await user.click(await screen.findByTestId("colour-theme"));
     await user.click(await screen.findByTestId("colour-theme-option-forest"));
@@ -522,8 +517,8 @@ describe("themes and stacks on the home screen", () => {
 
   it("remembers the colours so the next page load paints them at once", async () => {
     openThemed();
-    await waitFor(() => expect(localStorage.getItem("aipm.colours")).toContain("ocean"));
-    const cache = JSON.parse(localStorage.getItem("aipm.colours")!);
+    await waitFor(() => expect(localStorage.getItem("aipm.palettes")).toContain("ocean"));
+    const cache = JSON.parse(localStorage.getItem("aipm.palettes")!);
     expect(cache.global.name).toBe("ocean");
     expect(cache.projects["0x995"].name).toBe("berry");
     expect(cache.projects["0x995"].vars["--bg"]).toContain("light-dark(");
@@ -582,8 +577,7 @@ describe("home, its projects grouped by who is at work", () => {
   };
   const names = (list: HTMLElement) => within(list).getAllByTestId(/^project-0x/).map((l) => l.dataset.testid);
 
-  it("does it with the same button as the side, in the clear look", async () => {
-    document.documentElement.dataset.look = "clear";
+  it("does it with the same button as the side", async () => {
     const { user } = open(seen);
     const projects = await screen.findByTestId("projects");
     await user.click(within(projects).getByRole("button", { name: "Group by who is at work" }));
@@ -593,7 +587,6 @@ describe("home, its projects grouped by who is at work", () => {
   });
 
   it("says nothing about all projects while only some are shown", async () => {
-    document.documentElement.dataset.look = "clear";
     localStorage.setItem("aipm.grouped", "1");
     open({ ...seen, projects: seen.projects.map((p) => ({ ...p, stacks: p.presence === "silent" ? ["swift"] : ["go"] })) }, {}, "/?stack=go");
     const silent = within(await screen.findByTestId("projects")).getByRole("region", { name: "Silent" });
@@ -601,7 +594,6 @@ describe("home, its projects grouped by who is at work", () => {
   });
 
   it("groups also where the browser has no room to keep the choice", async () => {
-    document.documentElement.dataset.look = "clear";
     const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
     });
@@ -618,31 +610,20 @@ describe("home, its projects grouped by who is at work", () => {
     }
   });
 
-  it("leaves the classic look as it was", async () => {
-    document.documentElement.dataset.look = "classic";
-    localStorage.setItem("aipm.grouped", "1");
-    open(seen);
-    const projects = await screen.findByTestId("projects");
-    expect(within(projects).queryByRole("button", { name: "Group by who is at work" })).toBeNull();
-    expect(within(projects).queryByRole("region", { name: "Silent" })).toBeNull();
-  });
 });
 
 describe("home, what an agent did not acknowledge", () => {
   const late = makeMessage({ id: "m7", status: "delivered", delivered_to: "claude:3f9a1c2e-0000", decision_question: "Keep Stripe v1 webhooks?", unheeded: { minutes: 45, turn_ended: false } });
 
-  for (const look of ["clear", "classic"]) {
-    it(`names the session, how long, and which answer (${look})`, async () => {
-      document.documentElement.dataset.look = look;
-      open(overview, { "GET /api/v1/unheeded": { json: [late, makeMessage({ id: "m8", kind: "note", decision_code: null, body: "Mind the backups\nand the logs", status: "delivered", delivered_to: "codex:0199a213", unheeded: { minutes: 31, turn_ended: true } })] } });
-      const section = await screen.findByTestId("unheeded");
-      const [first, second] = within(section).getAllByTestId("unheeded-row");
-      expect(first!.textContent).toContain("payments-api: Claude 3f9a1c2e worked on for 45m without acknowledging your answer toKeep Stripe v1 webhooks? D4");
-      expect(within(first!).getByRole("link").getAttribute("href")).toBe("/p/0x995/decisions?d=D4");
-      expect(second!.textContent).toContain("ended its turn without acknowledging your note“Mind the backups”");
-      if (look === "clear") expect(amberIn(section)).toEqual([]);
-    });
-  }
+  it("names the session, how long, and which answer", async () => {
+    open(overview, { "GET /api/v1/unheeded": { json: [late, makeMessage({ id: "m8", kind: "note", decision_code: null, body: "Mind the backups\nand the logs", status: "delivered", delivered_to: "codex:0199a213", unheeded: { minutes: 31, turn_ended: true } })] } });
+    const section = await screen.findByTestId("unheeded");
+    const [first, second] = within(section).getAllByTestId("unheeded-row");
+    expect(first!.textContent).toContain("payments-api: Claude 3f9a1c2e worked on for 45m without acknowledging your answer toKeep Stripe v1 webhooks? D4");
+    expect(within(first!).getByRole("link").getAttribute("href")).toBe("/p/0x995/decisions?d=D4");
+    expect(second!.textContent).toContain("ended its turn without acknowledging your note“Mind the backups”");
+    expect(amberIn(section)).toEqual([]);
+  });
 
   it("sends it again, or lets it be", async () => {
     let list = [late];
@@ -667,7 +648,6 @@ describe("home, what an agent did not acknowledge", () => {
 
 describe("home, how much came in against how much got done", () => {
   it("stands on the row of a project where something did", async () => {
-    document.documentElement.dataset.look = "clear";
     open({ ...overview, projects: overview.projects.map((p) => (p.handle === "0x995" ? { ...p, week: { added: 12, done: 9 } } : { ...p, week: { added: 0, done: 0 } })) });
     const row = await screen.findByTestId("project-0x995");
     expect(within(row).getByTestId("week-line").textContent).toBe("Last 7 days: 12 modules added, 9 done");

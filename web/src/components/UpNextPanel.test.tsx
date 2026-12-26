@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Queue } from "../api/client";
 import { mockApi, renderApp } from "../test/harness";
 import { NoteBox } from "./NoteBox";
@@ -212,23 +212,14 @@ describe("queueing from the note box", () => {
   });
 });
 
-describe("the Up next panel in the two looks", () => {
-  afterEach(() => {
-    delete document.documentElement.dataset.look;
-  });
+describe("a pause of Up next", () => {
   const paused: Queue = { ...three, paused: true, holding: "Paused. Nothing is handed over until you resume." };
 
   it("has no amber for a pause: the human chose it", () => {
     open(paused);
     expect(screen.getByTestId("up-next-pause").textContent).toBe("Resume");
     expect(screen.getByTestId("up-next-pause").className).not.toContain("warn");
-    expect(screen.getByTestId("up-next-holding").className).toContain("clear:bg-neutral-fill");
+    expect(screen.getByTestId("up-next-holding").className).toContain("bg-neutral-fill");
   });
 
-  it("keeps the buttons of the classic look", () => {
-    document.documentElement.dataset.look = "classic";
-    open(paused);
-    expect(screen.getByTestId("up-next-pause").className).toContain("bg-warn-fill");
-    expect(within(rows()[1]!).getByTestId("up-next-up").className).toContain("sticker-sm");
-  });
 });

@@ -104,7 +104,7 @@ type caller struct {
 // Handler returns the complete HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	strict := gen.NewStrictHandlerWithOptions(&api{s}, []gen.StrictMiddlewareFunc{s.humanGate}, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(&api{s}, []gen.StrictMiddlewareFunc{s.homeGate, s.humanGate}, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeError(w, 400, "bad_request", err.Error())
 		},
@@ -332,6 +332,10 @@ func coreCaller(ctx context.Context) core.Caller {
 	out := core.Caller{Human: c.role == gen.MeRoleHuman}
 	if r := requestOf(ctx); r != nil {
 		out.Session = r.Header.Get(sessionHeader)
+		if said, err := url.PathUnescape(r.Header.Get(homeHeader)); err == nil {
+			out.Home = said
+		}
+		out.Older = olderCommand(r)
 	}
 	return out
 }
@@ -464,8 +468,11 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			// Kept for debugging under another name, so that "session" always is one.
 			fields["session_refused"] = audit.Clip([]byte(sess), 80)
 		}
-		if via := r.Header.Get("X-AIPM-Via"); via != "" {
+		if via := r.Header.Get(viaHeader); via != "" {
 			fields["via"] = audit.Clip([]byte(via), 80)
+		}
+		if home := r.Header.Get(homeHeader); home != "" {
+			fields["home"] = audit.Clip([]byte(home), 300)
 		}
 		if name := callerOf(r.Context()).name; name != "" {
 			fields["token"] = name
@@ -570,14 +577,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		refuseNoCredentials(w)
 		return
 	}
-	projectID := ""
-	if ref := r.URL.Query().Get("project"); ref != "" {
-		id, err := s.svc.ProjectIDForRef(ctx, ref)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		projectID = id
+	projectID, err := s.svc.EventsOf(ctx, coreCaller(ctx), r.URL.Query().Get("project"))
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	after, replay := int64(0), false
 	for _, v := range []string{r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")} {
@@ -719,9 +722,5 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	page := s.shell
-	if now, err := s.svc.GetSettings(r.Context()); err == nil && now.Look != core.DefaultLook {
-		page = bytes.Replace(page, lookOf(core.DefaultLook), lookOf(now.Look), 1)
-	}
-	w.Write(page)
+	w.Write(s.shell)
 }

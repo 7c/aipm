@@ -2,16 +2,15 @@ import { useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { errorMessage, type HouseRule, type RulesStanding, type RulesVersion, type Schemas } from "../api/client";
 import { type RulesToSave, useOverview, useRuleActions, useRuleProjects, useRules, useRuleSuggestions, useRuleVersions } from "../api/queries";
+import { CrossProject } from "../components/CrossProject";
 import { askConfirm, Fold, toast } from "../components/kit";
 import { draftOf, fieldsOf, RuleForm, type RuleFields } from "../components/RuleForm";
-import { Button, Empty, ErrorNote, formatTitled, Loading, Panel, Ref, SectionTitle, TAP, Titled } from "../components/ui";
+import { Button, Empty, ErrorNote, formatTitled, Loading, Panel, Ref, Rows, SectionTitle, TAP, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { forWhom, listToSave, needsSync, projectList, reachWords, sameRule, standingWords, unheard, type RuleDraft } from "../lib/rules";
 import { Ago } from "../lib/time";
 
-/** Rows with lines and no box around them, as the other lists of the clear look have. */
-const LIST = "divide-rows divide-line clear:rounded-none clear:border-x-0 clear:bg-transparent";
-const ROW = "px-3.5 py-3 clear:px-0";
+const ROW = "py-3";
 const SMALL = "max-md:min-h-11 max-md:px-3.5";
 
 /** What another page hands over to be made a rule: words the human said there. */
@@ -75,7 +74,7 @@ function Version({ version, current, names, onRestore }: { version: RulesVersion
   return (
     <div data-testid={`rules-version-${version.version}`} className={cx(ROW, "space-y-2")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-display font-semibold">Version {version.version}</span>
+        <span className="font-semibold">Version {version.version}</span>
         <span className="text-xs text-muted">
           <Ago iso={version.saved_at} />
           {version.restored_from != null && `, version ${version.restored_from} brought back`}
@@ -99,7 +98,7 @@ function Version({ version, current, names, onRestore }: { version: RulesVersion
 
 function Standing({ standing: s }: { standing: RulesStanding }) {
   return (
-    <div data-testid={`standing-${s.project}`} data-state={s.state} className={cx(ROW, "gap-x-4 py-2.5 sm:flex sm:items-baseline")}>
+    <div data-testid={`standing-${s.project}`} data-state={s.state} className={cx(ROW, "gap-x-4 sm:flex sm:items-baseline")}>
       <Link to={`/p/${s.project}/rules`} className={cx("min-w-0 text-sm font-medium hover:underline sm:w-64 sm:shrink-0", TAP)}>
         <Titled title={s.name} code={s.project} />
       </Link>
@@ -130,23 +129,23 @@ function Standings({ all, onTell, telling }: { all: RulesStanding[]; onTell: () 
         Where the projects stand
       </SectionTitle>
       {behind.length > 0 && (
-        <Panel className={cx(LIST, "mb-3")}>
+        <Rows className="mb-3">
           {behind.map((s) => (
             <Standing key={s.project} standing={s} />
           ))}
-        </Panel>
+        </Rows>
       )}
       {fine.length > 0 && (
         <Fold
           testId="standing-fine"
-          triggerClassName={cx("text-sm", TAP)}
+          triggerClassName={TAP}
           summary={`${behind.length === 0 && fine.length > 1 ? "All " : ""}${fine.length} ${fine.length === 1 ? "project is" : "projects are"} up to date`}
         >
-          <Panel className={cx(LIST, "mt-1.5")}>
+          <Rows className="mt-1.5">
             {fine.map((s) => (
               <Standing key={s.project} standing={s} />
             ))}
-          </Panel>
+          </Rows>
         </Fold>
       )}
     </section>
@@ -287,7 +286,7 @@ export function Rules() {
       {(suggestions.data?.length ?? 0) > 0 && (
         <section aria-label="Said in several projects">
           <SectionTitle>You said this in several projects</SectionTitle>
-          <Panel className={LIST}>
+          <Rows>
             {suggestions.data!.map((s) => (
               <div key={s.id} data-testid={`suggestion-${s.id}`} className={cx(ROW, "flex flex-wrap items-start gap-x-4 gap-y-2")}>
                 <div className="min-w-0 flex-1 basis-72">
@@ -310,7 +309,7 @@ export function Rules() {
                 </div>
               </div>
             ))}
-          </Panel>
+          </Rows>
         </section>
       )}
 
@@ -325,7 +324,7 @@ export function Rules() {
         ) : (
           <>
             <SectionTitle count={current.rules.length}>The rules</SectionTitle>
-            <Panel className={LIST}>
+            <Rows>
               {current.rules.map((r) => (
                 <div key={r.code} data-testid={`rule-${r.code}`} className={ROW}>
                   {editing?.opened.code === r.code ? (
@@ -346,28 +345,30 @@ export function Rules() {
                   )}
                 </div>
               ))}
-            </Panel>
+            </Rows>
           </>
         )}
       </section>
+
+      <CrossProject />
 
       <Standings all={standings.data ?? []} onTell={tell} telling={actions.tell.isPending} />
 
       {written && (
         <section aria-label="History">
-          <Fold testId="rules-history-toggle" triggerClassName={cx("text-sm", TAP)} summary="History" onOpenChange={setHistory}>
+          <Fold testId="rules-history-toggle" triggerClassName={TAP} summary="History" onOpenChange={setHistory}>
             {versions.isError ? (
               <ErrorNote>{errorMessage(versions.error)}</ErrorNote>
             ) : (
-              <Panel className={cx(LIST, "mt-1.5")}>
+              <Rows className="mt-1.5">
                 {(versions.data ?? []).map((v) => (
                   <Version key={v.version} version={v} current={v.version === current.version} names={names} onRestore={() => void restore(v.version)} />
                 ))}
-              </Panel>
+              </Rows>
             )}
           </Fold>
           <p className="mt-2 text-xs text-muted">
-            Agents read the rules that hold for them with <Ref className="clear:text-xs">aipm rules</Ref>; only you can change them.
+            Agents read the rules that hold for them with <Ref>aipm rules</Ref>; only you can change them.
           </p>
         </section>
       )}

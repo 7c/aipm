@@ -2,6 +2,19 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.11.0
+
+**Every agent stays in its own project.** An agent reads and changes the project its session works in, and nothing of the others: plans, todos, questions, messages, lists and live events of another project are refused, with words that send the agent to you. The first project a session works in stays its own, wherever it changes directory to. You are not limited, and you can allow work across projects with a switch on the Rules page (`cross_project` in the settings of the API). A session no longer takes over a project that others are at work in, and `aipm status` in a folder that is no project no longer lists the projects there are. See [Every agent in its own project](README.md#every-agent-in-its-own-project).
+
+- **Tools over HTTP need the project in their address now:** `https://aipm.example.com/mcp?project=0x78f`. Your own scripts with an agent token send it as `X-AIPM-Home: 0x78f`. Whoever has the `aipm` command has nothing to change.
+- Versions of `aipm` before this one keep working and are held to their project where AIPM knows their session. Update them on every machine to hold them to it everywhere, and run `aipm install claude`, `codex` or `antigravity` again there.
+
+**Heatmap.** A new page shows which agents are at work now, and when agents were at work in each project: by the hour for the last 24 hours, in quarters of a day for the last 7 days, or by the day for 4 weeks. It is made from the log of events, so it shows the weeks before the update too (`GET /api/v1/heatmap` in the API). See [When agents are at work](README.md#when-agents-are-at-work).
+
+**One look.** The Classic look, the cartoon look of the versions up to 0.8, is gone, with its picker, its two commands in Cmd+K and the setting `look` of the API. The look that has been the default since 0.9.0 stays as it is, themes included. Every page loads less: the style sheet is a third smaller. Version 0.10.0 is the last one with both looks; it can be installed with its number (`go install github.com/7c/aipm/cmd/aipm@v0.10.0`) and runs on the same data.
+
+**Dates on todos.** Every todo says when it was added, how long it has been waiting, when it is due ("due Nov 23, in 4d", or for how long it is overdue) and, once done, on which day. It does so on a project's Todos tab, on the cards of the rounds and in `aipm todo`; pointing at a date shows the exact time.
+
 ## 0.10.0
 
 **Projects in progress and silent.** The server says for every project whether an agent uses AIPM there now (`presence` and `last_sign_at` in the API). The button Group, at the side and on Home in the Clear look, parts the projects by it: in progress, where an agent works, waits at its terminal, is connected or gave a sign in the last 15 minutes; and silent, where agents are probably offline. What needs you stays on top of its group, and the browser remembers the choice.

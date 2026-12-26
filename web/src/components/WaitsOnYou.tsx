@@ -17,7 +17,7 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
   if (todos.length === 0) return null;
   return (
     <div className="space-y-1" data-testid="waits-todos">
-      <p className="font-display text-xs font-semibold text-warn">Yours to do</p>
+      <p className="text-xs font-semibold text-warn">Yours to do</p>
       <ul className="space-y-1">
         {todos.map((todo) => (
           <li key={todo.id} data-testid={`waits-todo-${todo.code}`} className="flex flex-wrap items-center gap-2">
@@ -40,7 +40,7 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
                       },
                     )
               }
-              className="pressable grid size-7 shrink-0 place-items-center rounded-lg edge border-ink bg-panel font-bold text-transparent hover:text-faint max-md:size-11"
+              className="pressable grid size-7 shrink-0 place-items-center rounded-lg border border-ink bg-panel font-bold text-transparent hover:text-faint max-md:size-11"
             >
               ✓
             </button>
@@ -79,7 +79,7 @@ export function WaitsOnYou({
     <div className="space-y-2" data-testid="waits-on-you" data-item={itemPath}>
       <TodoTicks handle={handle} todos={todos} />
       {replying ? (
-        <div className="pop-in rounded-xl edge border-dashed border-line p-2.5" data-testid="waits-reply-box">
+        <div className="pop-in rounded-xl border border-dashed border-line p-2.5" data-testid="waits-reply-box">
           <NoteBox
             handle={handle}
             fixedItem={itemPath}
@@ -94,7 +94,7 @@ export function WaitsOnYou({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Button small kind="answer" className="max-md:min-h-11" data-testid="waits-reply" onClick={() => setReplying(true)}>
+          <Button small kind="primary" className="max-md:min-h-11" data-testid="waits-reply" onClick={() => setReplying(true)}>
             Reply
           </Button>
           {repliedAt ? (

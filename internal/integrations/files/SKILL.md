@@ -14,7 +14,7 @@ AIPM is a local board where one human follows several projects and agent session
 | You join or resume a project | Call `status` to see the plan, what is in progress and what is waiting on the human |
 | You register a project, or it has no stack tags yet | Call `project_open` with `stacks`: the one to three dominant things it is built with (for example `go`, `react`). Only the major ones; a few scripts of another kind do not count |
 | `project_open` wrote `AIPM.conf` | Commit it. It names the project by its id and holds no secrets; it keeps the project found after the folder is moved or renamed |
-| `status` says the directory is not registered, but it is a project that moved | Call `project_open` with `project` set to its handle (from the list `status` shows). Do not register it as a new project |
+| `status` says the directory is not registered, but it is a project that moved | Call `project_open` with `project` set to its handle; ask the human for it if you do not know it. Do not register it as a new project |
 | The directory is a copy that should be a project of its own | Call `project_open` with `new` set to true |
 | The human wants the project called something else | Call `project_rename`, then commit `AIPM.conf`. `project_open` never changes the name of a registered project |
 | You have a multi-step plan | Call `plan_submit` with a title, a goal, the full plan as markdown, and modules with phases |
@@ -24,6 +24,7 @@ AIPM is a local board where one human follows several projects and agent session
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| You need something of another project, or are asked to do something there | Every agent stays in its own project: the tools refuse the others. Tell the human what you need, or do it in a session that is started there. They can allow work across projects on the Rules page; do not look for a way around |
 | You are about to change something on a server: restart, upgrade, firewall, shared configuration | Call `ground` with its name first. See [Servers that other projects use](#servers-that-other-projects-use) |
 | The human asks for the house rules in the repository, or `status` says they are not up to date there | Call `house_rules` with action `sync` and commit the file it names. See [House rules](#house-rules) |
 | You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
@@ -66,8 +67,8 @@ The human writes rules for all their agents in one place, for example "Commit af
 
 Agents of several projects may work on the same server without knowing of each other. When a command of yours goes to a server on which another project was in the last half hour, AIPM tells you who in one line. You read it with the result of that command: the command is never held back, so the line is no substitute for looking first.
 
-- Before you change something there that others may depend on (a restart, an upgrade, a firewall rule, a shared configuration), call `ground` with the server's name (shell: `aipm ground db1.example.com`). It says which projects were there in the last 7 days, which live there, and what open work names it.
-- If your change would get in the way of what another project has open, ask the human with `decision_ask` before you make it.
+- Before you change something there that others may depend on (a restart, an upgrade, a firewall rule, a shared configuration), call `ground` with the server's name (shell: `aipm ground db1.example.com`). It says which projects were there in the last 7 days, which live there, and what open work of your own project names it. What another project works on there it does not say.
+- If another project was there lately and your change could get in its way, ask the human with `decision_ask` before you make it.
 - AIPM learns this from the hook before a shell command. It sends only the names of the servers that `ssh`, `scp`, `sftp` and `rsync` go to, never the command.
 
 ## The todo list is TODO.md

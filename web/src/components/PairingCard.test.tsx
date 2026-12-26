@@ -106,7 +106,7 @@ describe("a machine that asks to be let in", () => {
     expect(c.textContent).toContain("Does its terminal show this code?");
     expect(screen.getByTestId("pairing-code").textContent).toBe("WDJB-MJHT");
     // The card asks for the human, with its outline and the face; the code in it is only there to be compared.
-    expect([...new Set(amberIn(screen.getByTestId("pairing-card")))]).toEqual(["sticker-warn", "fill=var(--warn-fill)"]);
+    expect([...new Set(amberIn(screen.getByTestId("pairing-card")))]).toEqual(["card-warn", "fill=var(--warn-fill)"]);
     expect(c.textContent).toMatch(
       /Asked 2\ds ago from 100\.64\.0\.7\. It can read every project and report work\. It can never answer for you\. You can revoke it any time\./,
     );
@@ -667,7 +667,7 @@ describe("a browser that asks to sign in", () => {
     );
     const yes = screen.getByTestId("confirm-ok");
     expect(yes.textContent).toBe("Yes, this is my browser");
-    expect(yes.className).toContain("bg-bad-fill");
+    expect(yes.className).toContain("bg-bad");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("confirm-cancel")));
     expect(sent()).toEqual([]);
 

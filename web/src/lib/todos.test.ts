@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeTodo } from "../test/fixtures";
-import { dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue } from "./todos";
+import { dayWords, dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue, waitingWords } from "./todos";
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 
@@ -43,15 +43,17 @@ describe("words for rhythm and due time", () => {
   });
 
   it("says when a todo is due or overdue", () => {
-    expect(dueWords(makeTodo({ due_at: "2026-11-21T12:00:00Z" }), NOW)).toEqual({ text: "due in 2d", late: false });
-    expect(dueWords(makeTodo({ due_at: "2026-11-19T09:00:00Z" }), NOW)).toEqual({ text: "3h overdue", late: true });
+    expect(dueWords(makeTodo({ due_at: "2026-11-23T12:00:00Z" }), NOW)).toEqual({ text: "due Nov 23, in 4d", late: false });
+    expect(dueWords(makeTodo({ due_at: "2026-11-15T12:00:00Z" }), NOW)).toEqual({ text: "due Nov 15, 4d overdue", late: true });
+    expect(dueWords(makeTodo({ due_at: "2026-11-19T09:00:00Z" }), NOW)).toEqual({ text: "due today, 3h overdue", late: true });
+    expect(dueWords(makeTodo({ due_at: "2026-11-19T12:00:20Z" }), NOW)).toEqual({ text: "due now", late: false });
     expect(dueWords(makeTodo(), NOW)).toBeNull();
   });
 
   it("says when a resting todo comes back, and nothing for a recurring one that is simply due", () => {
     const weekly = { every: 1, unit: "week" } as const;
     expect(dueWords(makeTodo({ state: "resting", recurrence: weekly, done_at: "2026-11-19T11:00:00Z", due_at: "2026-11-25T12:00:00Z" }), NOW)).toEqual({
-      text: "back in 6d",
+      text: "back Nov 25, in 6d",
       late: false,
     });
     expect(dueWords(makeTodo({ recurrence: weekly, due_at: "2026-11-19T09:00:00Z" }), NOW)).toBeNull();
@@ -59,16 +61,53 @@ describe("words for rhythm and due time", () => {
   });
 });
 
-describe("the due day in the edit form", () => {
-  function inZone(zone: string, check: () => void) {
-    vi.stubEnv("TZ", zone); // Node follows a change of TZ at once
-    try {
-      check();
-    } finally {
-      vi.unstubAllEnvs();
-    }
+function inZone(zone: string, check: () => void) {
+  vi.stubEnv("TZ", zone); // Node follows a change of TZ at once
+  try {
+    check();
+  } finally {
+    vi.unstubAllEnvs();
   }
+}
 
+describe("the dates of a todo", () => {
+  it("names the day, the near ones in words, and the year when it is another one", () => {
+    inZone("UTC", () => {
+      expect(dayWords("2026-11-19T00:10:00Z", NOW)).toBe("today");
+      expect(dayWords("2026-11-18T23:50:00Z", NOW)).toBe("yesterday");
+      expect(dayWords("2026-11-20T00:10:00Z", NOW)).toBe("tomorrow");
+      expect(dayWords("2026-11-12T09:00:00Z", NOW)).toBe("Nov 12");
+      expect(dayWords("2025-12-22T09:00:00Z", NOW)).toBe("Dec 22, 2025");
+      expect(dayWords("2027-01-05T09:00:00Z", NOW)).toBe("Jan 5, 2027");
+      expect(dayWords("nonsense", NOW)).toBe("");
+    });
+  });
+
+  it("takes the day from the browser's clock", () => {
+    inZone("Australia/Sydney", () => expect(dayWords("2026-11-18T14:00:00Z", NOW)).toBe("today"));
+    inZone("UTC", () => expect(dayWords("2026-11-18T14:00:00Z", NOW)).toBe("yesterday"));
+    inZone("UTC", () => expect(dayWords("2026-11-16T14:00:00Z", NOW)).toBe("Nov 16"));
+    inZone("Australia/Sydney", () => expect(dayWords("2026-11-16T14:00:00Z", NOW)).toBe("Nov 17"));
+  });
+
+  it("says how long an open todo has been waiting since it was added", () => {
+    expect(waitingWords(makeTodo({ created_at: "2026-11-15T10:00:00Z" }), NOW)).toBe("waiting 4d 2h");
+    expect(waitingWords(makeTodo({ created_at: "2026-11-19T11:20:00Z" }), NOW)).toBe("waiting 40m");
+    // Seconds would only make the list flicker.
+    expect(waitingWords(makeTodo({ created_at: "2026-11-19T11:59:30Z" }), NOW)).toBe("");
+  });
+
+  it("says nothing about waiting for what is done, rests, or came back with its own due date", () => {
+    const weekly = { every: 1, unit: "week" } as const;
+    const created_at = "2026-10-01T10:00:00Z";
+    expect(waitingWords(makeTodo({ created_at, state: "done", done_at: "2026-11-18T00:00:00Z" }), NOW)).toBe("");
+    expect(waitingWords(makeTodo({ created_at, state: "resting", recurrence: weekly, done_at: "2026-11-18T00:00:00Z", due_at: "2026-11-25T00:00:00Z" }), NOW)).toBe("");
+    expect(waitingWords(makeTodo({ created_at, recurrence: weekly, done_at: "2026-11-10T00:00:00Z", due_at: "2026-11-17T00:00:00Z" }), NOW)).toBe("");
+    expect(waitingWords(makeTodo({ created_at, recurrence: weekly, due_at: created_at }), NOW)).toBe("waiting 49d 2h");
+  });
+});
+
+describe("the due day in the edit form", () => {
   it("shows the day of the browser's clock, not the day in UTC", () => {
     inZone("Australia/Sydney", () => expect(localDay("2026-11-20T22:00:00Z")).toBe("2026-11-21"));
     inZone("America/New_York", () => expect(localDay("2026-11-21T02:00:00Z")).toBe("2026-11-20"));

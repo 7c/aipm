@@ -56,23 +56,14 @@ describe("amberIn", () => {
     expect(amberIn(box("data-checked:bg-warn-soft"))).toEqual(["data-checked:bg-warn-soft"]);
   });
 
-  it("leaves out what the look replaces and what belongs to the other look", () => {
-    expect(amberIn(box("bg-warn-fill clear:bg-accent"))).toEqual([]);
-    expect(amberIn(box("bg-warn-fill clear:bg-accent"), "classic")).toEqual(["bg-warn-fill"]);
-    expect(amberIn(box("classic:data-checked:bg-warn-fill clear:data-checked:bg-accent-soft"))).toEqual([]);
-  });
-
-  it("finds it in what is drawn and in an outline, and takes no size for a colour", () => {
+  it("finds it in what is drawn and in an outline", () => {
     const face = document.createElement("div");
     face.innerHTML = `<svg><circle fill="var(--warn-fill)"></circle><path stroke="var(--draw)"></path></svg>`;
     expect(amberIn(face)).toEqual(["fill=var(--warn-fill)"]);
-    expect(amberIn(box("sticker-warn"))).toEqual(["sticker-warn"]);
-    expect(amberIn(box("text-warn clear:text-xs"))).toEqual(["text-warn"]);
-    expect(amberIn(box("text-warn clear:text-fg"))).toEqual([]);
+    expect(amberIn(box("border border-warn-line"))).toEqual(["border-warn-line"]);
   });
 
-  it("does not take a class of another state or kind for a replacement", () => {
-    expect(amberIn(box("data-checked:bg-warn-fill clear:bg-panel"))).toEqual(["data-checked:bg-warn-fill"]);
-    expect(amberIn(box("text-warn clear:bg-panel"))).toEqual(["text-warn"]);
+  it("finds nothing in the other colours", () => {
+    expect(amberIn(box("bg-panel text-bad border-line hover:bg-panel2"))).toEqual([]);
   });
 });

@@ -52,8 +52,23 @@ func (a *api) GetBoard(ctx context.Context, _ gen.GetBoardRequestObject) (gen.Ge
 	return gen.GetBoard200JSONResponse(out), nil
 }
 
+func (a *api) GetHeatmap(ctx context.Context, r gen.GetHeatmapRequestObject) (gen.GetHeatmapResponseObject, error) {
+	step, steps := 60, 24
+	if r.Params.StepMinutes != nil {
+		step = int(*r.Params.StepMinutes)
+	}
+	if r.Params.Steps != nil {
+		steps = *r.Params.Steps
+	}
+	out, err := a.s.svc.Heatmap(ctx, val(r.Params.Until), step, steps)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetHeatmap200JSONResponse(out), nil
+}
+
 func (a *api) Resolve(ctx context.Context, r gen.ResolveRequestObject) (gen.ResolveResponseObject, error) {
-	out, err := a.s.svc.Resolve(ctx, r.Params.Q, val(r.Params.Project))
+	out, err := a.s.svc.ResolveFor(ctx, coreCaller(ctx), r.Params.Q, val(r.Params.Project))
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +78,7 @@ func (a *api) Resolve(ctx context.Context, r gen.ResolveRequestObject) (gen.Reso
 // ---- projects ----
 
 func (a *api) ListProjects(ctx context.Context, r gen.ListProjectsRequestObject) (gen.ListProjectsResponseObject, error) {
-	out, err := a.s.svc.ListProjects(ctx, val(r.Params.Archived))
+	out, err := a.s.svc.ListProjectsFor(ctx, coreCaller(ctx), val(r.Params.Archived))
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +86,7 @@ func (a *api) ListProjects(ctx context.Context, r gen.ListProjectsRequestObject)
 }
 
 func (a *api) EnsureProject(ctx context.Context, r gen.EnsureProjectRequestObject) (gen.EnsureProjectResponseObject, error) {
-	out, err := a.s.svc.EnsureProject(ctx, val(r.Body), val(r.Params.XAIPMSession))
+	out, err := a.s.svc.EnsureProjectFor(ctx, val(r.Body), coreCaller(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +216,7 @@ func (a *api) ReportActivity(ctx context.Context, r gen.ReportActivityRequestObj
 // ---- decisions ----
 
 func (a *api) ListDecisions(ctx context.Context, r gen.ListDecisionsRequestObject) (gen.ListDecisionsResponseObject, error) {
-	out, err := a.s.svc.ListDecisions(ctx, "", string(val(r.Params.Status)))
+	out, err := a.s.svc.ListDecisionsFor(ctx, coreCaller(ctx), string(val(r.Params.Status)))
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +318,7 @@ func (a *api) CreateNote(ctx context.Context, r gen.CreateNoteRequestObject) (ge
 // ---- sessions, hooks, events ----
 
 func (a *api) ListSessions(ctx context.Context, r gen.ListSessionsRequestObject) (gen.ListSessionsResponseObject, error) {
-	out, err := a.s.svc.ListSessions(ctx, val(r.Params.Project), val(r.Params.IncludeEnded))
+	out, err := a.s.svc.ListSessionsFor(ctx, coreCaller(ctx), val(r.Params.Project), val(r.Params.IncludeEnded))
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +342,7 @@ func (a *api) IngestHook(ctx context.Context, r gen.IngestHookRequestObject) (ge
 }
 
 func (a *api) ListEvents(ctx context.Context, r gen.ListEventsRequestObject) (gen.ListEventsResponseObject, error) {
-	out, err := a.s.svc.ListEvents(ctx, val(r.Params.Project), val(r.Params.Before), val(r.Params.Limit))
+	out, err := a.s.svc.ListEventsFor(ctx, coreCaller(ctx), val(r.Params.Project), val(r.Params.Before), val(r.Params.Limit))
 	if err != nil {
 		return nil, err
 	}

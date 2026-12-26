@@ -118,8 +118,6 @@ function Face({ mood }: { mood: Mood }) {
   );
 }
 
-const MOTION: Partial<Record<Mood, string>> = { working: "bob", asking: "hop" };
-
 /** The agent character, used for session chips, decision bubbles and project cards. */
 export function AgentFace({
   mood,
@@ -131,7 +129,7 @@ export function AgentFace({
   mood: Mood;
   size?: number;
   className?: string;
-  /** Turn the idle animation off, for dense lists. */
+  /** Does not nod along while it works, for dense lists. */
   still?: boolean;
   title?: string;
 }) {
@@ -144,7 +142,7 @@ export function AgentFace({
       aria-label={title ?? `Agent ${MOOD_LABEL[mood]}`}
       data-testid="agent-face"
       data-mood={mood}
-      className={cx("shrink-0 overflow-visible", !still && MOTION[mood], className)}
+      className={cx("shrink-0 overflow-visible", !still && mood === "working" && "bob", className)}
     >
       <Face mood={mood} />
     </svg>

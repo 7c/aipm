@@ -74,7 +74,7 @@ func TestTheAntigravityToolsServeTheConversationThatCalls(t *testing.T) {
 	garden := filepath.Join(t.TempDir(), "garden")
 	os.MkdirAll(filepath.Join(garden, ".git"), 0o755)
 	f.run("", "project", "--name", "Shop")
-	f.runIn(garden, "", "project", "--name", "Garden")
+	f.runEnv(garden, map[string]string{"AIPM_URL": f.url, "USER": "tester"}, "project", "--name", "Garden")
 	start := func(id, cwd string) {
 		t.Helper()
 		if _, err := f.svc.HandleHook(ctx, "antigravity", gen.HookRequest{

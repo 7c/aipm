@@ -10,7 +10,6 @@ import { NoteBox } from "../components/NoteBox";
 import { SessionChip } from "../components/SessionChip";
 import { Button, buttonClass, Empty, ErrorNote, formatTitled, Loading, Panel, Pill, Ref, StackChips, TAP, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
-import { useLook } from "../lib/look";
 import { pickPlan } from "../lib/items";
 import { archivedWords, finishedWords, PLAN_GROUPS, planGroup, planHint, plansInOrder } from "../lib/plans";
 import { sharedWords } from "../lib/servers";
@@ -44,7 +43,7 @@ function PlanMark({ plan }: { plan: Plan }) {
       data-testid="plan-mark"
       data-mark={group === "archived" ? "archived" : mark ? plan.status : "open"}
       className={cx(
-        "grid size-6 shrink-0 place-items-center rounded-full edge text-xs leading-none font-bold",
+        "grid size-6 shrink-0 place-items-center rounded-full border text-xs leading-none font-bold",
         mark === "✔" && group !== "archived" ? "border-ink bg-ok-fill text-onfill" : "border-line text-muted",
         !mark && "border-dashed",
       )}
@@ -64,7 +63,7 @@ export function PlanSwitcher({ detail, selected }: { detail: ProjectDetail; sele
   if (detail.plans.length < 2 && !detail.plans.some((p) => p.finished_at || p.archived_at)) return null;
   return (
     <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2" data-testid="plan-switcher">
-      <span className="shrink-0 font-display text-sm font-medium text-muted">Plan</span>
+      <span className="shrink-0 text-sm font-medium text-muted">Plan</span>
       <Picker
         label="Plan"
         testId="plan-select"
@@ -170,17 +169,11 @@ export function tabOfPath(pathname: string): TabId {
   return (TAB_IDS as readonly string[]).includes(segment ?? "") ? (segment as TabId) : "roadmap";
 }
 
-/** `warn` when the human is asked for; "classic" when only the classic look counts it as that. */
-function Count({ n, warn }: { n: number; warn?: boolean | "classic" }) {
+/** `warn` when the human is asked for. */
+function Count({ n, warn }: { n: number; warn?: boolean }) {
   if (n === 0) return null;
   return (
-    <span
-      className={cx(
-        "rounded-full edge-thin border-ink px-1.5 text-2xs leading-4 font-bold tabular-nums clear:border-0",
-        warn ? "bg-warn-fill text-onfill" : "bg-panel text-fg",
-        warn === true ? "clear:leading-5" : "clear:bg-transparent clear:px-0 clear:font-normal clear:text-muted",
-      )}
-    >
+    <span className={cx("text-2xs tabular-nums", warn ? "rounded-full bg-warn-fill px-1.5 leading-5 font-bold text-onfill" : "leading-4 font-normal text-muted")}>
       {n}
     </span>
   );
@@ -194,7 +187,6 @@ function standingChoices(current: number | null): readonly StandingChoice[] {
 
 function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string }) {
   const navigate = useNavigate();
-  const look = useLook();
   const patch = usePatchProject(handle);
   const remove = useDeleteProject(handle);
   const archived = detail.project.archived;
@@ -265,7 +257,7 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
         </svg>
       </MenuTrigger>
       <MenuContent align="end" sideOffset={6} className="popup min-w-52">
-        <div className="px-2 pt-1 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
+        <div className="px-2 pt-1 pb-0.5 text-2xs font-semibold text-muted">
           Theme of this project
         </div>
         <MenuItem value="theme:" data-testid="proj-theme-global" data-active={ownTheme === "" ? "true" : undefined} className="popup-item">
@@ -282,14 +274,14 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
             <span className="w-4">{ownTheme === t.name ? "✓" : ""}</span>
             <span
               aria-hidden
-              className="size-3.5 shrink-0 rounded-full edge-thin border-ink"
-              style={{ background: `light-dark(${(look === "clear" ? t.clear : t.tokens).primary.join(", ")})` }}
+              className="size-3.5 shrink-0 rounded-full border border-ink"
+              style={{ background: `light-dark(${t.tokens.primary.join(", ")})` }}
             />
             {t.label}
           </MenuItem>
         ))}
-        <div className="my-1 rule-t border-line" />
-        <div className="px-2 pt-1 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
+        <div className="my-1 border-t border-line" />
+        <div className="px-2 pt-1 pb-0.5 text-2xs font-semibold text-muted">
           Standing answer
         </div>
         <p className="max-w-64 px-2 pb-1 text-2xs leading-snug text-muted">
@@ -310,7 +302,7 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
             </MenuItem>
           );
         })}
-        <div className="my-1 rule-t border-line" />
+        <div className="my-1 border-t border-line" />
         <MenuItem value="archive" data-testid="proj-archive" className="popup-item">
           {archived ? "Restore from archive" : "Archive project"}
         </MenuItem>
@@ -387,7 +379,7 @@ function ProjectName({ handle, name }: { handle: string; name: string }) {
           maxLength={80}
           aria-label="Name of the project"
           data-testid="proj-name-field"
-          className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl edge border-ink bg-panel px-2.5 py-1 font-display text-lg font-semibold text-fg"
+          className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl border border-ink bg-panel px-2.5 py-1 text-lg font-semibold text-fg"
         />
         <Button kind="primary" type="submit" data-testid="proj-name-save" className="min-h-11" disabled={!draft.trim() || rename.isPending}>
           Save
@@ -415,7 +407,6 @@ export function ProjectLayout() {
   const location = useLocation();
   const { data: detail, isPending, isError, error } = useProject(handle);
   const [noteOpen, setNoteOpen] = useState(false);
-  const look = useLook();
 
   // The route owns the selected tab; local state lets the tab list answer a press at once.
   const routeTab = tabOfPath(location.pathname);
@@ -424,8 +415,8 @@ export function ProjectLayout() {
   const tabs = useRef<HTMLDivElement>(null);
   const loaded = detail !== undefined;
   useEffect(() => {
-    if (look === "clear" && loaded) centreTab(tabs.current, tab);
-  }, [look, loaded, tab]);
+    if (loaded) centreTab(tabs.current, tab);
+  }, [loaded, tab]);
 
   if (isPending) return <Loading />;
   const deleted = error instanceof ApiError && error.status === 404;
@@ -465,7 +456,7 @@ export function ProjectLayout() {
   const tabCount: Partial<Record<TabId, React.ReactNode>> = {
     decisions: <Count n={openDecisions} warn />,
     sessions: <Count n={liveSessions.length} />,
-    todos: <Count n={project.todos_open ?? 0} warn={(project.todos_human ?? 0) > 0 && "classic"} />,
+    todos: <Count n={project.todos_open ?? 0} />,
   };
 
   return (
@@ -476,7 +467,7 @@ export function ProjectLayout() {
           <div className="min-w-0 flex-1 basis-56">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
               <ProjectName key={project.id} handle={handle} name={project.name} />
-              <Ref className="text-xs">{project.handle}</Ref>
+              <Ref>{project.handle}</Ref>
               <Pill tone={meta.tone} pulse={meta.pulse} data-testid="attention-pill" data-attention={project.attention}>
                 {meta.label}
               </Pill>
@@ -491,17 +482,17 @@ export function ProjectLayout() {
                 </Pill>
               )}
             </div>
-            <div className="clear:mt-1 clear:flex clear:flex-wrap clear:items-center clear:gap-x-3 clear:gap-y-1">
-              <div className="mt-0.5 font-mono text-xs break-all text-muted clear:mt-0" data-testid="proj-location">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="font-mono text-xs break-all text-muted" data-testid="proj-location">
                 {project.location}
               </div>
-              <StackChips stacks={project.stacks} className="mt-1 clear:mt-0" />
-              {project.description && <p className="mt-1 max-w-3xl text-sm text-muted clear:mt-0">{project.description}</p>}
+              <StackChips stacks={project.stacks} />
+              {project.description && <p className="max-w-3xl text-sm text-muted">{project.description}</p>}
             </div>
           </div>
           <div className="flex items-center gap-2 max-sm:w-full">
             <Button
-              kind={noteOpen ? (look === "clear" ? "primary" : "answer") : "default"}
+              kind={noteOpen ? "primary" : "default"}
               onClick={() => setNoteOpen((v) => !v)}
               aria-expanded={noteOpen}
               data-testid="note-toggle"
@@ -516,12 +507,12 @@ export function ProjectLayout() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
           {project.now && (
             <span className="min-w-0" data-testid="now-line">
-              <span className="font-display font-semibold text-info clear:font-normal clear:text-muted">Now: </span>
+              <span className="text-muted">Now: </span>
               {project.now}
             </span>
           )}
           {project.open_decisions > 0 && (
-            <Link to={`${base}/decisions`} className={cx("font-display font-semibold text-warn hover:underline", TAP)}>
+            <Link to={`${base}/decisions`} className={cx("font-semibold text-warn hover:underline", TAP)}>
               <span data-testid="open-decisions-line">
                 {project.open_decisions} {project.open_decisions === 1 ? "decision" : "decisions"} waiting on you
                 {project.waiting_since && (
@@ -538,7 +529,7 @@ export function ProjectLayout() {
               to={`${base}/sessions#up-next`}
               data-testid="up-next-chip"
               title="Instructions you lined up; the agent gets the next one when it finishes"
-              className={cx("font-display font-semibold text-info hover:underline clear:font-normal clear:text-accent", TAP)}
+              className={cx("text-accent hover:underline", TAP)}
             >
               {project.up_next} lined up next
             </Link>
@@ -585,7 +576,7 @@ export function ProjectLayout() {
         <TabsList
           ref={tabs}
           aria-label="Project sections"
-          className="-mx-3 mb-4 flex gap-2 overflow-x-auto px-3 pt-1 pb-2 sm:mx-0 sm:flex-wrap sm:px-0 clear:mb-5 clear:gap-x-5 clear:gap-y-0 clear:border-b clear:border-line clear:py-0"
+          className="-mx-3 mb-5 flex gap-x-5 overflow-x-auto border-b border-line px-3 sm:mx-0 sm:flex-wrap sm:px-0"
         >
           {TAB_IDS.map((id) => (
             <TabsTab
@@ -594,10 +585,9 @@ export function ProjectLayout() {
               render={<Link to={tabHref[id]} />}
               data-testid={`tab-${id}`}
               className={cx(
-                "pressable inline-flex shrink-0 items-center gap-1.5 rounded-xl edge border-ink bg-panel px-3 py-1 font-display text-sm font-semibold whitespace-nowrap text-fg max-md:min-h-11 classic:data-selected:bg-warn-fill classic:data-selected:text-onfill classic:data-selected:lift-tab",
-                // The clear look: words on a line, the chosen one underlined.
-                "clear:rounded-none clear:border-0 clear:bg-transparent clear:px-0 clear:py-2 clear:font-normal clear:text-muted clear:shadow-none clear:hover:text-fg clear:focus-visible:-outline-offset-3",
-                "clear:data-selected:font-semibold clear:data-selected:text-fg clear:data-selected:shadow-[inset_0_-2px_0_var(--accent)]",
+                // Words on a line, the chosen one underlined.
+                "inline-flex shrink-0 items-center gap-1.5 py-2 text-sm whitespace-nowrap text-muted hover:text-fg focus-visible:-outline-offset-3 max-md:min-h-11",
+                "data-selected:font-semibold data-selected:text-fg data-selected:shadow-[inset_0_-2px_0_var(--accent)]",
               )}
             >
               {TAB_LABEL[id]}

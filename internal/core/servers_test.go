@@ -192,7 +192,7 @@ func TestAnAntigravityAgentIsWarnedAtItsNextStep(t *testing.T) {
 func TestTheGroundOfAServer(t *testing.T) {
 	s, clock := newTestService(t)
 	shop, blog := mustProject(t, s, "/opt/shop"), mustProject(t, s, "/opt/blog")
-	if _, err := s.EnsureProject(ctx, gen.ProjectEnsure{Location: ptr("root@db1.example.com:/srv/reports"), Name: ptr("Reports")}, agentA); err != nil {
+	if _, err := s.EnsureProject(ctx, gen.ProjectEnsure{Location: ptr("root@db1.example.com:/srv/reports"), Name: ptr("Reports")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	addTodo(t, s, shop.Handle, gen.TodoCreate{Title: "Move the backups away from db1"}, asAgentA)
@@ -201,10 +201,10 @@ func TestTheGroundOfAServer(t *testing.T) {
 	tickOff(t, s, closed.Id, true, asAgentA)
 	plan := samplePlan()
 	(*plan.Items)[0].Summary = ptr("The new tables on db1.example.com")
-	if _, err := s.CreatePlan(ctx, blog.Handle, plan, agentA); err != nil {
+	if _, err := s.CreatePlan(ctx, blog.Handle, plan, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AskDecision(ctx, blog.Handle, gen.DecisionCreate{Question: "May db1 be restarted tonight?"}, agentA); err != nil {
+	if _, err := s.AskDecision(ctx, blog.Handle, gen.DecisionCreate{Question: "May db1 be restarted tonight?"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	reaches(t, s, "s1", "/opt/shop", server("db1.example.com", "db1"))

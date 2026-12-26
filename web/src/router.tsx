@@ -5,6 +5,7 @@ import { Decisions } from "./pages/Decisions";
 import { DocsApi, DocsConcepts, DocsLayout } from "./pages/Docs";
 import { DocumentPage } from "./pages/DocumentPage";
 import { GlobalBoard } from "./pages/GlobalBoard";
+import { Heatmap } from "./pages/Heatmap";
 import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
 import { ProjectBoard } from "./pages/ProjectBoard";
@@ -32,6 +33,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Home /> },
       { path: "board", element: <GlobalBoard /> },
+      { path: "heatmap", element: <Heatmap /> },
       { path: "rounds", element: <RoundsPage /> },
       { path: "rounds/todos", element: <TodoRounds /> },
       { path: "sendoff", element: <SendoffPage /> },

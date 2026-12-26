@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -115,7 +116,7 @@ func (s *Service) seenSession(ctx context.Context, t *txn, session string, proj 
 			return err
 		}
 		return t.emit(ctx, evt{Type: "session.started", Project: proj, Session: session, Actor: session,
-			Summary: fmt.Sprintf("%s session connected", agent)})
+			Summary: fmt.Sprintf("%s session connected", agent), Data: map[string]any{"state": sessWorking}})
 	}
 	if proj != nil && existing.ProjectID == "" {
 		_, err = t.ExecContext(ctx, `UPDATE sessions SET last_seen = ?, project_id = ? WHERE id = ?`, now, proj.ID, session)
@@ -129,6 +130,12 @@ func (s *Service) seenSession(ctx context.Context, t *txn, session string, proj 
 }
 
 func (s *Service) setSessionState(ctx context.Context, t *txn, sess *sessionRow, proj *projectRow, state, reason string) error {
+	return s.setSessionStateAt(ctx, t, sess, proj, state, reason, time.Time{})
+}
+
+// setSessionStateAt is setSessionState for a state that began earlier than it is noticed: the log
+// says since when.
+func (s *Service) setSessionStateAt(ctx context.Context, t *txn, sess *sessionRow, proj *projectRow, state, reason string, since time.Time) error {
 	if sess.State == state && sess.AttentionReason.String == reason {
 		return nil
 	}
@@ -153,8 +160,11 @@ func (s *Service) setSessionState(ctx context.Context, t *txn, sess *sessionRow,
 	if reason != "" {
 		summary += ": " + clip(reason, 140)
 	}
-	return t.emit(ctx, evt{Type: typ, Project: proj, Session: sess.ID, Actor: sess.ID, Summary: summary,
-		Data: map[string]any{"state": state}})
+	data := map[string]any{"state": state}
+	if !since.IsZero() {
+		data["silent_since"] = ts(since)
+	}
+	return t.emit(ctx, evt{Type: typ, Project: proj, Session: sess.ID, Actor: sess.ID, Summary: summary, Data: data})
 }
 
 // ListSessions lists sessions, optionally of one project.
@@ -618,10 +628,16 @@ func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, 
 		}
 		return sess, proj, nil
 	}
-	if proj == nil && sess.ProjectID != "" {
-		// Keep the earlier association, for example when the agent changed directory.
-		if proj, err = s.projectByRef(ctx, t, sess.ProjectID); err != nil {
-			proj = nil
+	cross, err := s.crossProject(ctx, t)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sess.ProjectID != "" && (proj == nil || proj.ID != sess.ProjectID && !cross) {
+		// The session keeps its home, also when the agent changed directory, and where it works
+		// there: from a folder of another project it is not to be taken for one that works in it.
+		if home, err := s.projectByRef(ctx, t, sess.ProjectID); err == nil {
+			proj = home
+			root = cmp.Or(sess.Root, root)
 		}
 	}
 	var projectID any
@@ -655,7 +671,7 @@ func (s *Service) Reap(ctx context.Context) error {
 			case now.Sub(sess.LastSeen) > 36*time.Hour && !s.Listening(sess.ID):
 				err = s.setSessionState(ctx, t, sess, proj, sessEnded, "")
 			case sess.State == sessWorking:
-				err = s.setSessionState(ctx, t, sess, proj, sessIdle, "")
+				err = s.setSessionStateAt(ctx, t, sess, proj, sessIdle, "", sess.LastSeen.Add(quietAfter))
 			}
 			if err != nil {
 				return err

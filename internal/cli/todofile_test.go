@@ -305,6 +305,7 @@ func TestTodoFileOfTheRightProject(t *testing.T) {
 	f := newTodoFile(t, "- [ ] Make CI faster")
 	other := filepath.Join(t.TempDir(), "blog")
 	os.MkdirAll(filepath.Join(other, ".git"), 0o755)
+	f.acrossProjects()
 	if code, _, errOut := f.runIn(other, "", "project", "--name", "Blog"); code != 0 {
 		t.Fatal(errOut)
 	}

@@ -33,7 +33,7 @@ function windowOf(width: number) {
 }
 
 function open(route = "/board", start: Partial<Schemas["Settings"]> = {}, authRequired = false, seen: Overview = overview) {
-  let settings = { theme: "ocean", look: "clear", themes: [], ...start };
+  let settings = { theme: "ocean", themes: [], ...start };
   const calls = mockApi({
     "GET /api/v1/me": { json: { role: "human", auth_required: authRequired } },
     "GET /api/v1/pairings": { json: [] },
@@ -59,6 +59,16 @@ describe("the frame of the app", () => {
       const { router, user } = open();
       await user.click(await screen.findByTestId("nav-rules"));
       expect(router.state.location.pathname).toBe("/rules");
+      cleanup();
+    }
+  });
+
+  it("leads to the heatmap from the side and from the bar of a phone", async () => {
+    for (const width of [1280, 390]) {
+      windowOf(width);
+      const { router, user } = open();
+      await user.click(await screen.findByTestId("nav-heatmap"));
+      expect(router.state.location.pathname).toBe("/heatmap");
       cleanup();
     }
   });
@@ -94,14 +104,14 @@ describe("the frame of the app", () => {
     expect(amberIn(screen.getByTestId("rail-0x7aa"))).toEqual([]);
   });
 
-  it("gives the keyboard to the page when the menu in which the look was chosen is gone", async () => {
+  it("gives the keyboard back to its button when a theme was chosen in the menu of a phone", async () => {
     windowOf(390);
     const { user } = open("/board");
     await user.click(await screen.findByTestId("frame-more"));
-    await user.click(await screen.findByTestId("look"));
-    await user.click(await screen.findByTestId("look-option-classic"));
-    await waitFor(() => expect(document.documentElement.dataset.look).toBe("classic"));
-    await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"));
+    await user.click(await screen.findByTestId("colour-theme"));
+    await user.click(await screen.findByTestId("colour-theme-option-forest"));
+    await waitFor(() => expect(document.documentElement.dataset.palette).toBe("forest"));
+    expect(screen.getByTestId("frame-menu").contains(document.activeElement)).toBe(true);
   });
 
   it("groups the projects at the side by whether an agent is there, with a button, and remembers it", async () => {
@@ -160,37 +170,12 @@ describe("the frame of the app", () => {
     expect(screen.getByTestId("rail-0x119").getAttribute("aria-current")).toBe("page");
   });
 
-  it("goes back to the classic look with one choice, and forth again", async () => {
-    const { user, calls } = open();
-    await screen.findByTestId("rail");
-    await user.click(screen.getByTestId("look"));
-    await user.click(await screen.findByTestId("look-option-classic"));
-    await waitFor(() => expect(document.documentElement.dataset.look).toBe("classic"));
-    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ look: "classic" });
-    expect(screen.queryByTestId("rail")).toBeNull();
-    expect(screen.getByRole("banner").textContent).toContain("Home");
-    await waitFor(() => expect(JSON.parse(localStorage.getItem("aipm.colours")!).look).toBe("classic"));
-
-    await user.click(screen.getByTestId("palette-open"));
-    await user.type(await screen.findByTestId("palette-input"), "look");
-    expect(screen.queryByText("Look: Classic")).toBeNull();
-    await user.click(await screen.findByText("Look: Clear"));
-    await waitFor(() => expect(document.documentElement.dataset.look).toBe("clear"));
-    expect(await screen.findByTestId("rail")).toBeTruthy();
-  });
-
-  it("starts in the look that the server has", async () => {
-    open("/board", { look: "classic" });
-    await waitFor(() => expect(document.documentElement.dataset.look).toBe("classic"));
-    expect(screen.queryByTestId("rail")).toBeNull();
-  });
-
   it("has a bar at the top where there is no room at the side, with the rest behind one button", async () => {
     windowOf(390);
     const { user } = open("/p/0x7aa", {}, true);
     const bar = await screen.findByRole("banner");
     expect(screen.queryByTestId("rail")).toBeNull();
-    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardRulesDocs");
+    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardHeatmapRulesDocs");
     // The name of the project is in sight however far the page is scrolled.
     await screen.findByTestId("frame-more");
     expect(bar.textContent).not.toContain("search");
@@ -200,6 +185,6 @@ describe("the frame of the app", () => {
     expect(screen.queryByTestId("sign-out")).toBeNull();
     await user.click(within(bar).getByTestId("frame-more"));
     const more = await screen.findByTestId("frame-menu");
-    for (const id of ["mode-toggle", "colour-theme", "look", "account-tokens", "sign-out"]) expect(within(more).getByTestId(id)).toBeTruthy();
+    for (const id of ["mode-toggle", "colour-theme", "account-tokens", "sign-out"]) expect(within(more).getByTestId(id)).toBeTruthy();
   });
 });

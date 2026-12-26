@@ -271,7 +271,14 @@ func TestMCPOverHTTPNeedsAnExplicitProject(t *testing.T) {
 		t.Fatalf("project_open with a location: %v %q", isErr, text)
 	}
 	handle := regexp.MustCompile(`0x[0-9a-f]{3,4}`).FindString(text)
-	if text, isErr = call(t, cs, "status", map[string]any{"project": handle}); isErr || !strings.Contains(text, "Remote") {
+	// From then on it is named in the address of the tools (home_test.go has the rule).
+	named, err := mcp.NewClient(&mcp.Implementation{Name: "remote", Version: "1"}, nil).
+		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp?project=" + handle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer named.Close()
+	if text, isErr = call(t, named, "status", map[string]any{"project": handle}); isErr || !strings.Contains(text, "Remote") {
 		t.Fatalf("status with a handle: %v %q", isErr, text)
 	}
 }

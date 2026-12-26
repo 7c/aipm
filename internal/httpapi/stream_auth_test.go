@@ -23,6 +23,7 @@ func (e *testEnv) openStream(opts ...reqOpt) *openStream {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	e.t.Cleanup(cancel)
 	req, _ := http.NewRequestWithContext(ctx, "GET", e.srv.URL+"/api/v1/events/stream", nil)
+	req.Header.Set("X-AIPM-Via", "cli") // like do
 	for _, o := range opts {
 		o(req)
 	}

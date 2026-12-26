@@ -10,7 +10,7 @@ import { Fold } from "./kit";
 import { Button, buttonClass, ErrorNote, Titled } from "./ui";
 
 function Key() {
-  return <kbd className="hidden rounded-md edge-thin border-current px-1 font-mono text-2xs leading-4 font-medium opacity-80 md:inline clear:font-normal clear:opacity-100">N</kbd>;
+  return <kbd className="hidden rounded-md border border-current px-1 font-mono text-2xs leading-4 md:inline font-normal opacity-100">N</kbd>;
 }
 
 const TAP = "max-md:min-h-11 max-md:px-3.5";
@@ -133,7 +133,7 @@ export function NewsBar({ project, news, planCode }: { project: Project; news: P
       ref={measure}
       data-testid="news-bar"
       data-left={news.items.filter((it) => seen.get(newsKey(it)) !== it.seq).length}
-      className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 mt-4 space-y-2 rounded-2xl edge border-ink bg-panel px-3.5 py-2.5 text-sm shadow-lg sm:bottom-3"
+      className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 mt-4 space-y-2 rounded-2xl border border-ink bg-panel px-3.5 py-2.5 text-sm shadow-lg sm:bottom-3"
     >
       {mark.isError && <ErrorNote>{errorMessage(mark.error)}</ErrorNote>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

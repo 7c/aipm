@@ -107,7 +107,7 @@ export function NoteBox({
         placeholder={placeholder ?? "Tell the agent something: a change of priority, a constraint, a correction…"}
         aria-label="Note for the agent"
         data-testid="note-text"
-        className="max-h-64 w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
+        className="max-h-64 w-full resize-y rounded-xl border border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
       />
       {fixedItem === undefined && (
         <SaidBeforeMenu
@@ -130,7 +130,7 @@ export function NoteBox({
               value={known ? item : WHOLE_PROJECT}
               onChange={setItem}
               options={options}
-              className="max-sm:flex-1 clear:justify-between"
+              className="max-sm:flex-1 justify-between"
             />
           </div>
         )}

@@ -24,8 +24,9 @@ func sharedServer(t *testing.T) (f *fixture, blog string) {
 		t.Fatal(err)
 	}
 	f.run("", "project", "--name", "Shop")
-	f.runIn(blog, "", "project", "--name", "Blog")
-	f.runIn(blog, "", "todo", "add", "Move the database on db1.example.com to the new disk", "--for", "human")
+	ofTheBlog := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "b1", "USER": "tester", "HOME": f.home}
+	f.runEnv(blog, ofTheBlog, "project", "--name", "Blog")
+	f.runEnv(blog, ofTheBlog, "todo", "add", "Move the database on db1.example.com to the new disk", "--for", "human")
 	command := func(dir, session, command string) string {
 		raw, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": dir, "tool_name": "Bash",
 			"tool_input": map[string]any{"command": command}})
@@ -47,6 +48,12 @@ func sharedServer(t *testing.T) (f *fixture, blog string) {
 
 func TestGroundSaysWhoIsOnAServer(t *testing.T) {
 	f, _ := sharedServer(t)
+	// Who was there is for every project to know, what they work on is not.
+	if code, out, _ := f.run("", "ground", "db1.example.com"); code != 0 || !strings.Contains(out, "Blog (0x") || strings.Contains(out, "Move the database") ||
+		!strings.Contains(out, "as far as this project may see") {
+		t.Fatalf("of another project: %d\n%s", code, out)
+	}
+	f.acrossProjects()
 	code, out, errOut := f.run("", "ground", "db1.example.com")
 	if code != 0 || errOut != "" {
 		t.Fatalf("ground: %d %q", code, errOut)
@@ -103,6 +110,7 @@ func TestGroundKnowsTheNamesOfTheSSHConfiguration(t *testing.T) {
 
 func TestTheGroundTool(t *testing.T) {
 	f, _ := sharedServer(t)
+	f.acrossProjects()
 	cs := connectMCP(t, f, f.dir)
 	text, isErr := call(t, cs, "ground", map[string]any{"server": "db1.example.com"})
 	if isErr || !strings.Contains(text, "Blog (0x") || !strings.Contains(text, "(T1)") {

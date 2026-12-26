@@ -1,73 +1,23 @@
 @layer ui-sdk;
 
 @import "tailwindcss";
-@import "./look-clear.css";
-@import "./look-classic.css";
+@import "./look.css";
 
 /*
- * AIPM can be drawn in two looks. The components name what something is (an edge, a rule, a
- * sticker, a pill), and the look says how that is drawn: look-clear.css, the look since 0.9.0, and
- * look-classic.css, the cartoon look before it. <html data-look="classic"> chooses the classic one.
- * It is a setting on the server, so going back takes one click and counts in every browser.
- *
- * Every colour is declared once with light-dark(); the page follows the OS unless
- * <html data-theme> pins it (public/theme.js and the header).
+ * The colours and sizes are in look.css, those of the themes in lib/themes.ts. Every colour is
+ * declared once with light-dark(); the page follows the OS unless <html data-theme> pins it
+ * (public/theme.js and the header).
  */
-@custom-variant classic (&:where(:root[data-look="classic"] *));
-@custom-variant clear (&:where(:root:not([data-look="classic"]) *));
-
 :root {
   color-scheme: light dark;
-  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* What moves comes to rest and does not swing. */
+  --spring: cubic-bezier(0.2, 0, 0, 1);
 }
 :root[data-theme="light"] {
   color-scheme: light;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-}
-
-/* Outlines and lines between rows: how thick and how drawn is the look's business. */
-@utility edge {
-  border-style: var(--tw-border-style);
-  border-width: var(--edge);
-}
-@utility edge-thin {
-  border-style: var(--tw-border-style);
-  border-width: var(--edge-thin);
-}
-@utility edge-thick {
-  border-style: var(--tw-border-style);
-  border-width: var(--edge-thick);
-}
-@utility edge-t {
-  border-top-style: var(--tw-border-style);
-  border-top-width: var(--edge);
-}
-@utility edge-b {
-  border-bottom-style: var(--tw-border-style);
-  border-bottom-width: var(--edge);
-}
-@utility rule-t {
-  border-top-style: var(--rule);
-  border-top-width: var(--edge);
-}
-@utility rule-b {
-  border-bottom-style: var(--rule);
-  border-bottom-width: var(--edge);
-}
-@utility divide-rows {
-  :where(& > :not(:last-child)) {
-    border-bottom-style: var(--rule);
-    border-bottom-width: var(--edge);
-  }
-}
-/* What is chosen among several: a chip of a filter, a tab. */
-@utility lift {
-  box-shadow: var(--lift);
-}
-@utility lift-tab {
-  box-shadow: var(--lift-tab);
 }
 
 @theme inline {
@@ -111,7 +61,6 @@
   --color-progress: var(--progress);
 
   --font-sans: var(--face-sans);
-  --font-display: var(--face-display);
   --font-mono: var(--face-mono);
 
   --text-code: var(--size-code);
@@ -135,6 +84,12 @@ html {
   --bar-bottom: calc(3.5rem + 2px + env(safe-area-inset-bottom));
   /* PairingCard sets --pairing-card to its height while it hangs under the header. */
   scroll-padding-top: calc(var(--bar-top) + var(--pairing-card, 0px) + 0.5rem);
+}
+/* The bar with the projects stands at the side: nothing hangs over the top of the page. */
+@media (width >= 64rem) {
+  html {
+    --bar-top: 0px;
+  }
 }
 @media (width < 40rem) {
   html {
@@ -187,6 +142,10 @@ body {
   outline-offset: 2px;
   border-radius: var(--round-focus);
 }
+/* What opens takes the focus itself for a moment; the entry chosen in it is what is pointed out. */
+.popup:focus-visible {
+  outline: none;
+}
 /* On the dark side bar the accent is as dark as the bar itself. */
 [data-testid="rail"] :focus-visible {
   outline-color: #fff;
@@ -214,7 +173,6 @@ button:disabled,
   h1,
   h2,
   h3 {
-    font-family: var(--font-display);
     letter-spacing: var(--heading-spacing);
   }
 
@@ -241,6 +199,42 @@ button:disabled,
 }
 
 @layer components {
+  .card {
+    border: 1px solid var(--line);
+  }
+  /* A control: its outline has to be seen, a filled one is seen without. */
+  .control {
+    border: 1px solid var(--ink);
+  }
+  .control:is(.bg-primary, .bg-bad) {
+    border-color: transparent;
+  }
+  /* Something needs the human here. */
+  .card-warn {
+    border: 1px solid var(--warn-line);
+  }
+  .card-bad {
+    border: 1px solid var(--bad);
+  }
+
+  /* Whatever its colour is, it gets a little darker under the pointer, or lighter at night. */
+  .pressable {
+    transition: box-shadow 120ms ease;
+  }
+  .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    box-shadow: inset 0 0 0 100vmax light-dark(rgb(27 28 41 / 0.05), rgb(255 255 255 / 0.06));
+  }
+  .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    box-shadow: inset 0 0 0 100vmax light-dark(rgb(27 28 41 / 0.1), rgb(255 255 255 / 0.1));
+  }
+
+  /* What somebody said. */
+  .bubble {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+  }
+
   /*
    * Hangs under the sticky header. Taller than the window allows, it scrolls by itself, and
    * a strip of the page stays visible below it for whatever has the focus there.
@@ -259,7 +253,7 @@ button:disabled,
   /* Popup surfaces from the behaviour library: menus, selects, dialogs. */
   .popup {
     margin: 0;
-    border: var(--edge) solid var(--popup-line);
+    border: 1px solid var(--line);
     border-radius: var(--round-popup);
     background: var(--panel);
     color: var(--fg);
@@ -286,8 +280,8 @@ button:disabled,
     user-select: none;
   }
   .popup-item[data-highlighted] {
-    background: var(--pick);
-    color: var(--on-pick);
+    background: var(--accent-soft);
+    color: var(--fg);
   }
   .popup-item[data-selected] {
     font-weight: 650;
@@ -346,7 +340,7 @@ button:disabled,
   animation: aipm-breathe 2s ease-in-out infinite;
 }
 
-/* A working agent nods along; a waiting one hops for attention. */
+/* A working agent nods along. One that asks is found by its amber, not by hopping. */
 @keyframes aipm-bob {
   0%,
   100% {
@@ -360,23 +354,6 @@ button:disabled,
   animation: aipm-bob 1.6s ease-in-out infinite;
   transform-origin: 50% 80%;
 }
-@keyframes aipm-hop {
-  0%,
-  70%,
-  100% {
-    transform: translateY(0);
-  }
-  80% {
-    transform: translateY(-3px);
-  }
-  90% {
-    transform: translateY(0.5px);
-  }
-}
-.hop {
-  animation: aipm-hop 2.4s var(--spring) infinite;
-}
-
 @keyframes aipm-pop {
   from {
     transform: scale(0.96);
@@ -393,7 +370,7 @@ button:disabled,
 
 @keyframes aipm-flash {
   from {
-    background-color: var(--flash);
+    background-color: var(--accent-soft);
   }
   to {
     background-color: transparent;
@@ -406,7 +383,6 @@ button:disabled,
 @media (prefers-reduced-motion: reduce) {
   .breathe,
   .bob,
-  .hop,
   .pop-in,
   .flash {
     animation: none;
@@ -482,36 +458,30 @@ button:disabled,
   }
 }
 
-/* Rendered markdown from agents (already sanitized). */
+/* Rendered markdown from agents (already sanitized): calm headings, a table of lines, and code that is only tinted. */
+.md :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 1.6em 0 0.4em;
+  text-wrap: balance;
+}
 .md > :first-child {
   margin-top: 0;
 }
 .md > :last-child {
   margin-bottom: 0;
 }
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
-  font-family: var(--font-display);
-  font-weight: 600;
-  line-height: 1.25;
-  margin: 1.4em 0 0.5em;
-}
 .md h1 {
-  font-size: 1.6em;
+  font-size: 1.5em;
 }
 .md h2 {
-  font-size: 1.3em;
-  padding-bottom: 0.2em;
-  border-bottom: var(--edge) var(--rule) var(--line);
+  font-size: 1.25em;
 }
 .md h3 {
   font-size: 1.1em;
 }
 .md h4 {
   font-size: 1em;
-  color: var(--muted);
 }
 .md p,
 .md ul,
@@ -541,32 +511,33 @@ button:disabled,
 .md a {
   color: var(--accent);
   text-decoration: underline;
-  text-decoration-thickness: 2px;
+  text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
 .md code {
   font-family: var(--font-mono);
   font-size: 0.9em;
-  background: var(--panel-2);
-  border: var(--edge-thin) solid var(--line);
+  background: var(--neutral-fill);
   border-radius: var(--radius-md);
   padding: 0.05em 0.35em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .md pre {
   background: var(--panel-2);
-  border: var(--edge) solid var(--block-line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   padding: 0.75em 0.9em;
   overflow-x: auto;
 }
 .md pre code {
   background: none;
-  border: 0;
   padding: 0;
-  font-size: 0.88em;
+  font-size: 0.86em;
+  line-height: 1.55;
 }
 .md blockquote {
-  border-left: 4px solid var(--quote);
+  border-left: 2px solid var(--ink);
   padding-left: 0.9em;
   color: var(--muted);
 }
@@ -578,21 +549,23 @@ button:disabled,
 }
 .md th,
 .md td {
-  border: var(--edge-thin) solid var(--line);
-  padding: 0.3em 0.6em;
+  border-bottom: 1px solid var(--line);
+  padding: 0.5em 1.25em 0.5em 0;
   text-align: left;
   vertical-align: top;
   /* With "anywhere", as on the page, a column may get narrower than its words and cuts them in
      the middle. Here a word stays whole, and a table too wide for it scrolls in its own box. */
   overflow-wrap: break-word;
 }
+.md :is(th, td):last-child {
+  padding-right: 0;
+}
 .md th {
-  background: var(--panel-2);
   font-weight: 600;
 }
 .md hr {
   border: 0;
-  border-top: var(--edge) var(--rule) var(--line);
+  border-top: 1px solid var(--line);
   margin: 1.2em 0;
 }
 .md img {
@@ -600,4 +573,23 @@ button:disabled,
 }
 .md input[type="checkbox"] {
   margin-right: 0.4em;
+}
+
+/* Text to be read from the top: about 70 characters to a line. A table or code may be wider. */
+.reading {
+  max-width: 48rem;
+  font-size: var(--text-base);
+  line-height: 1.6;
+}
+.reading > :not(table, pre) {
+  max-width: 36rem;
+}
+@media (width < 40rem) {
+  .reading {
+    font-size: 1rem;
+  }
+}
+.reading table {
+  font-size: 0.94em;
+  line-height: 1.5;
 }

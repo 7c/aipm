@@ -4,14 +4,13 @@ import type { NotifyState, ThemeChoice } from "./prefs";
 import { nudgePrompt } from "./projects";
 import { agentLabel } from "./status";
 import { STATUS_FILTERS } from "./statusFilter";
-import { LOOKS, THEMES as COLOUR_THEMES, type Look } from "./themes";
+import { THEMES as COLOUR_THEMES } from "./themes";
 
 /** What choosing a palette entry does. */
 export type CommandRun =
   | { type: "go"; url: string }
   | { type: "theme"; value: ThemeChoice }
   | { type: "palette"; scope: "global"; value: string }
-  | { type: "look"; value: Look }
   | { type: "palette"; scope: "project"; handle: string; value: string }
   | { type: "alerts" }
   | { type: "copy"; text: string; done: string }
@@ -119,7 +118,6 @@ export interface CommandContext {
   /** Name of the global colour theme; left out when the host cannot change it. */
   palette?: string;
   /** How the pages are drawn; left out when the host cannot change it. */
-  look?: Look;
 }
 
 const TABS: { title: string; path: string; keywords: string }[] = [
@@ -305,6 +303,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
   out.push(
     { key: "page:home", group: "go", kind: "page", title: "Home: needs you and all projects", keywords: "overview inbox start", run: { type: "go", url: "/" } },
     { key: "page:board", group: "go", kind: "page", title: "Board across all projects", keywords: "kanban columns", run: { type: "go", url: "/board" } },
+    { key: "page:heatmap", group: "go", kind: "page", title: "Heatmap: which agents are at work, and when", keywords: "activity working busy hours days week overview who", run: { type: "go", url: "/heatmap" } },
     { key: "page:rules", group: "go", kind: "page", title: "House rules for every agent", keywords: "instructions system prompt policy conventions always never", quiet: true, run: { type: "go", url: "/rules" } },
   );
   out.push(
@@ -360,20 +359,6 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         keywords: "colours colors palette look global",
         quiet: true,
         run: { type: "palette", scope: "global", value: theme.name },
-      });
-    }
-  }
-  if (ctx.look !== undefined) {
-    for (const look of LOOKS) {
-      if (look.value === ctx.look) continue;
-      out.push({
-        key: `look:${look.value}`,
-        group: "action",
-        kind: "action",
-        title: `Look: ${look.label}`,
-        context: look.hint,
-        keywords: "appearance design style old new back classic cartoon",
-        run: { type: "look", value: look.value },
       });
     }
   }

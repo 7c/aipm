@@ -161,6 +161,10 @@ func currentUser() string {
 // EnsureProject returns the project for an AIPM.conf id or a location, creating it unless
 // create is false. Registering a project by id where it does not live yet moves it there.
 func (s *Service) EnsureProject(ctx context.Context, in gen.ProjectEnsure, session string) (gen.ProjectEnsureResult, error) {
+	return s.ensureProject(ctx, in, session, func(*txn) (reach, error) { return reach{all: true}, nil })
+}
+
+func (s *Service) ensureProject(ctx context.Context, in gen.ProjectEnsure, session string, reachIn func(*txn) (reach, error)) (gen.ProjectEnsureResult, error) {
 	session = agentSession(session) // what is not a session id names nobody
 	var out gen.ProjectEnsureResult
 	var stacks []string
@@ -184,7 +188,7 @@ func (s *Service) EnsureProject(ctx context.Context, in gen.ProjectEnsure, sessi
 		var p *projectRow
 		switch {
 		case ref != "":
-			if p, out.MovedFrom, err = s.projectByID(ctx, t, ref, loc, lookOnly, session); err != nil {
+			if p, err = s.projectByConf(ctx, t, ref); err != nil {
 				return err
 			}
 		case !fresh:
@@ -192,15 +196,32 @@ func (s *Service) EnsureProject(ctx context.Context, in gen.ProjectEnsure, sessi
 				return err
 			}
 		}
-		if p == nil {
-			if lookOnly {
-				out = gen.ProjectEnsureResult{Created: false}
-				return nil
-			}
+		if p == nil && lookOnly {
+			out = gen.ProjectEnsureResult{Created: false}
+			return nil
+		}
+		r, err := reachIn(t)
+		if err != nil {
+			return err
+		}
+		if err := s.mayEnsure(ctx, t, r, in, loc, p); err != nil {
+			return err
+		}
+		switch {
+		case p == nil:
 			if p, err = s.registerProject(ctx, t, loc, in, session); err != nil {
 				return err
 			}
+			if fresh {
+				if err := takeSessionsAt(ctx, t, p); err != nil {
+					return err
+				}
+			}
 			out.Created = true
+		case ref != "" && !lookOnly:
+			if p, out.MovedFrom, err = s.moveHere(ctx, t, p, loc, session); err != nil {
+				return err
+			}
 		}
 		if stacks != nil && !sameStacks(stacks, p.Stacks) {
 			if err := s.storeStacks(ctx, t, p, stacks, actorOf(session), session); err != nil {
@@ -243,15 +264,19 @@ func (s *Service) ensureLocation(ctx context.Context, t *txn, in gen.ProjectEnsu
 	return Location{}, errBad("give a location or a path")
 }
 
-// projectByID finds the project an AIPM.conf names. Unless this is only a lookup, a project
-// registered somewhere else moves to loc; the old location is returned.
-func (s *Service) projectByID(ctx context.Context, t *txn, ref string, loc Location, lookOnly bool, session string) (*projectRow, *string, error) {
+// projectByConf finds the project an AIPM.conf names.
+func (s *Service) projectByConf(ctx context.Context, t *txn, ref string) (*projectRow, error) {
 	p, err := s.projectByRef(ctx, t, ref)
 	if isNotFound(err) {
-		return nil, nil, errNotFound("no project has the id %q: it may be registered on another AIPM server, or removed", ref)
+		return nil, errNotFound("no project has the id %q: it may be registered on another AIPM server, or removed", ref)
 	}
-	if err != nil || lookOnly || loc.Path == "" || (p.Host == loc.Host && p.Path == loc.Path) {
-		return p, nil, err
+	return p, err
+}
+
+// moveHere moves a project that is registered somewhere else to loc; the old location is returned.
+func (s *Service) moveHere(ctx context.Context, t *txn, p *projectRow, loc Location, session string) (*projectRow, *string, error) {
+	if loc.Path == "" || (p.Host == loc.Host && p.Path == loc.Path) {
+		return p, nil, nil
 	}
 	removed, err := s.claimLocation(ctx, t, loc, p.ID)
 	if err != nil {
@@ -307,19 +332,26 @@ func (s *Service) claimLocation(ctx context.Context, t *txn, loc Location, keep 
 	if err != nil {
 		return nil, err
 	}
-	var work int
-	if err := t.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM plans WHERE project_id = ?1)
-		+ (SELECT COUNT(*) FROM decisions WHERE project_id = ?1) + (SELECT COUNT(*) FROM todos WHERE project_id = ?1)
-		+ (SELECT COUNT(*) FROM queue_entries WHERE project_id = ?1) + (SELECT COUNT(*) FROM messages WHERE project_id = ?1)`,
-		in.ID).Scan(&work); err != nil {
+	work, err := hasWork(ctx, t, in.ID)
+	if err != nil {
 		return nil, err
 	}
-	if work > 0 {
+	if work {
 		return nil, errConflict("%s is registered at %s and has work in it; one directory holds one project. "+
 			"Register %s in the directory where it lives now first, or keep it here", in.label(), loc, in.Name)
 	}
 	_, err = t.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, in.ID)
 	return in, err
+}
+
+// hasWork says whether anything was put into a project.
+func hasWork(ctx context.Context, t *txn, projectID string) (bool, error) {
+	var work int
+	err := t.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM plans WHERE project_id = ?1)
+		+ (SELECT COUNT(*) FROM decisions WHERE project_id = ?1) + (SELECT COUNT(*) FROM todos WHERE project_id = ?1)
+		+ (SELECT COUNT(*) FROM queue_entries WHERE project_id = ?1) + (SELECT COUNT(*) FROM messages WHERE project_id = ?1)`,
+		projectID).Scan(&work)
+	return work > 0, err
 }
 
 func removedNote(removed *projectRow) string {

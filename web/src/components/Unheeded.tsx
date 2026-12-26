@@ -60,7 +60,7 @@ export function UnheededList({ projects }: { projects: Project[] }) {
     <section aria-label="Not acknowledged" data-testid="unheeded" data-count={data.length}>
       <SectionTitle count={data.length}>Not acknowledged</SectionTitle>
       <Panel className="overflow-hidden">
-        <ul className="divide-rows divide-line">
+        <ul className="divide-y divide-line">
           {data.map((m) => (
             <Row key={m.id} message={m} project={projects.find((p) => p.handle === m.project_handle)} />
           ))}

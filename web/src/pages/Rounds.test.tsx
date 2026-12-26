@@ -721,11 +721,10 @@ describe("rounds", () => {
   });
 });
 
-describe("the two looks of the rounds", () => {
-  afterEach(() => delete document.documentElement.dataset.look);
+describe("the buttons of a stop", () => {
   const buttons = () => within(stop()).getAllByRole("button").map((b) => b.getAttribute("data-testid"));
 
-  it("in the clear look, puts answering and going on before the other ways to be done with it", async () => {
+  it("puts answering and going on before the other ways to be done with it", async () => {
     start([question(webhooks), question(database)]);
     await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
     const options = ["round-option", "round-option"];
@@ -735,26 +734,22 @@ describe("the two looks of the rounds", () => {
     expect(buttons().slice(3)).toEqual(["round-add-note", "round-back", "round-skip", "round-in-chat", "round-not-needed", "round-snooze"]);
   });
 
-  it("in the clear look, does the same with a todo", async () => {
+  it("says when a todo was added and when it is due", async () => {
+    const todo = makeTodo({ id: "t1", code: "T1", title: "Buy a USB stick", owner: "human", project_handle: "0x995", created_at: "2025-12-22T12:00:00Z", due_at: "2099-03-05T12:00:00Z" });
+    start([{ id: "open:t1", kind: "todo", project_handle: "0x995", project_name: "payments-api", title: todo.title, todos: [todo], url: "/p/0x995/todos", waiting_seconds: 4 * 86400 }]);
+    await screen.findByTestId("round-stop");
+    expect(within(stop()).getByTestId("todo-added").textContent).toBe("added Dec 22, 2025");
+    expect(within(stop()).getByTestId("todo-due").textContent).toMatch(/^due Mar 5, 2099, in/);
+    expect(stop().textContent).toContain("waiting 4d");
+  });
+
+  it("does the same with a todo", async () => {
     const todo = makeTodo({ id: "t1", code: "T1", title: "Buy a USB stick", owner: "human", project_handle: "0x995" });
     start([{ id: "open:t1", kind: "todo", project_handle: "0x995", project_name: "payments-api", title: todo.title, todos: [todo], url: "/p/0x995/todos", waiting_seconds: 60 }]);
     await waitFor(() => expect(stop().textContent).toContain("Buy a USB stick"));
     expect(buttons()).toEqual(["round-todo-go", "round-todo-dont", "round-add-note", "round-todo-done", "round-skip", "round-todo-later", "round-todo-not-needed"]);
   });
 
-  it("keeps the classic look as it was", async () => {
-    document.documentElement.dataset.look = "classic";
-    start([question(webhooks)]);
-    await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
-    expect(buttons()).toEqual(["round-option", "round-option", "round-accept", "round-add-note", "round-in-chat", "round-not-needed", "round-snooze", "round-skip"]);
-    expect(within(stop()).getByTestId("agent-face").getAttribute("class")).toContain("hop");
-  });
-
-  it("does not let the agent hop in the clear look", async () => {
-    start([question(webhooks)]);
-    await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
-    expect(within(stop()).getByTestId("agent-face").getAttribute("class")).not.toContain("hop");
-  });
 });
 
 describe("the round of open todos", () => {

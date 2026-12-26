@@ -9,10 +9,9 @@ import { Markdown } from "../components/Markdown";
 import { Exchange } from "../components/TodoAnswer";
 import { TodoTicks } from "../components/WaitsOnYou";
 import { toast } from "../components/kit";
-import { Button, buttonClass, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, Titled } from "../components/ui";
+import { Button, buttonClass, ErrorNote, Loading, Pill, ProgressBar, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { DISMISS } from "../lib/dismiss";
-import { useLook } from "../lib/look";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { isBack, keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
@@ -20,7 +19,7 @@ import { agentLabel, mechanismLabel } from "../lib/status";
 import { measured } from "../lib/measured";
 import { themeScope } from "../lib/themes";
 import { fmtDuration, useNow } from "../lib/time";
-import { dueWords, recurrenceWords } from "../lib/todos";
+import { dayWords, dueWords, recurrenceWords } from "../lib/todos";
 
 type Result = "answered" | "accepted" | "sent_back" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipped";
 
@@ -81,7 +80,7 @@ const measureBar = measured("--round-bar");
 
 function Key({ children }: { children: string }) {
   return (
-    <kbd className="hidden rounded-md edge-thin border-current px-1 font-mono text-2xs leading-4 font-medium opacity-80 md:inline clear:border-current/35 clear:font-normal clear:opacity-100">
+    <kbd className="hidden rounded-md border px-1 font-mono text-2xs leading-4 font-normal border-current/35 md:inline">
       {children}
     </kbd>
   );
@@ -90,13 +89,13 @@ function Key({ children }: { children: string }) {
 /** The number of an option, which is also its key. */
 function OptionKey({ n }: { n: number }) {
   return (
-    <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md edge border-ink bg-warn-fill font-mono text-xs font-bold text-onfill clear:mt-px clear:size-5 clear:border-line clear:bg-transparent clear:text-2xs clear:font-normal clear:text-muted clear:max-md:hidden">
+    <span className="mt-px grid size-5 shrink-0 place-items-center rounded-md border border-line font-mono text-2xs font-normal text-muted max-md:hidden">
       {n}
     </span>
   );
 }
 
-/** The colour of a project with a theme of its own, as its page has it; the clear look does not paint the card. */
+/** The colour of a project with a theme of its own, as its page has it. */
 function ProjectMark({ theme }: { theme?: string | null }) {
   return theme ? <span aria-hidden className="size-2.5 shrink-0 self-center rounded-[2px] bg-mark" /> : null;
 }
@@ -126,7 +125,6 @@ function deliveryWords(decision: Decision | undefined): string {
  */
 export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs?: number; todos?: boolean }) {
   const navigate = useNavigate();
-  const clear = useLook() === "clear";
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const only = overTodos ? (params.get("project") ?? "") : "";
@@ -574,13 +572,13 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       data-testid="round-undo"
       role="status"
       className={cx(
-        "sticker-sm flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-panel px-3 py-2 text-sm",
+        "control flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-panel px-3 py-2 text-sm",
         // Below a card longer than the window it would not be seen in time.
-        "clear:sticky clear:bottom-4 clear:z-10 clear:max-sm:bottom-[calc(var(--bar-bottom)+var(--round-bar,0px)+0.5rem)]",
+        "sticky bottom-4 z-10 max-sm:bottom-[calc(var(--bar-bottom)+var(--round-bar,0px)+0.5rem)]",
       )}
     >
       <span className="min-w-0 flex-1">
-        Sending <span className="font-display font-semibold">“{undoable.label}”</span> in a moment…
+        Sending <span className="font-semibold">“{undoable.label}”</span> in a moment…
       </span>
       <Button small data-testid="round-undo-button" className="max-md:min-h-11 max-md:px-3.5" onClick={() => act({ type: "undo" })}>
         Take it back <Key>Z</Key>
@@ -600,7 +598,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   if (finished && outcomes.length === 0 && remaining === 0 && !failure) {
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-testid="round-empty">
-        <Panel className="flex flex-col items-center gap-3 px-4 py-8 text-center clear:border-0 clear:bg-transparent clear:sm:py-16">
+        <div className="flex flex-col items-center gap-3 px-4 py-8 text-center sm:py-16">
           <Doodle kind="clear" className="h-24 w-auto" />
           <h1 className="text-xl font-semibold">All clear</h1>
           <p className="text-sm text-muted">
@@ -614,7 +612,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             </Link>
             {goThroughTodos}
           </div>
-        </Panel>
+        </div>
       </div>
     );
   }
@@ -629,10 +627,10 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     const group = (title: string, list: Outcome[], testId: string, line: (o: Outcome) => string) =>
       list.length > 0 && (
         <section data-testid={testId} aria-label={title}>
-          <h2 className="mb-1.5 font-display text-sm font-semibold text-muted clear:mb-1 clear:text-base clear:text-fg">
-            {title} <span className="tabular-nums clear:font-normal clear:text-muted">({list.length})</span>
+          <h2 className="mb-1 text-base font-semibold">
+            {title} <span className="font-normal text-muted tabular-nums">({list.length})</span>
           </h2>
-          <ul className="classic:space-y-1.5 clear:divide-rows clear:divide-line">
+          <ul className="divide-y divide-line">
             {list.map((o) => {
               const named = projectsOf(o.stop);
               // As on the card, a request of several projects has the colours of none of them.
@@ -642,13 +640,13 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                   key={o.id}
                   style={themeScope(theme) as CSSProperties}
                   data-theme-name={theme ?? undefined}
-                  className="rounded-xl bg-bg px-3 py-2 text-sm classic:edge classic:border-ink clear:rounded-none clear:bg-transparent clear:px-0 clear:py-2.5"
+                  className="py-2.5 text-sm"
                 >
                   <div className="flex flex-wrap items-baseline gap-x-2">
                     {named.map((p) => (
                       <span key={p.handle} className="inline-flex min-w-0 items-baseline gap-x-2">
-                        {clear && named.length === 1 && <ProjectMark theme={theme} />}
-                        <span className="min-w-0 font-display font-semibold break-words">{p.name}</span>
+                        {named.length === 1 && <ProjectMark theme={theme} />}
+                        <span className="min-w-0 font-semibold break-words">{p.name}</span>
                         <Ref>{p.handle}</Ref>
                       </span>
                     ))}
@@ -665,11 +663,11 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       );
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-testid="round-summary">
-        <Panel className="space-y-4 px-4 py-4 clear:space-y-7 clear:border-0 clear:bg-transparent clear:px-0 clear:py-0">
+        <div className="space-y-7">
           <div className="flex items-center gap-3">
             <Doodle kind="clear" className="!mx-0 h-16 w-auto shrink-0" />
             <div>
-              <h1 className="text-xl leading-tight font-semibold clear:text-2xl clear:font-bold">{overTodos ? "Round done" : "Rounds done"}</h1>
+              <h1 className="leading-tight text-2xl font-bold">{overTodos ? "Round done" : "Rounds done"}</h1>
               <p className="text-sm text-muted">
                 {(["answered", "accepted", "sent_back", "noted", "ticked"] as const).reduce((n, r) => n + by(r).length, 0)} sent,{" "}
                 {by("dismissed").length > 0 && `${by("dismissed").length} ${overTodos ? "not needed" : "dismissed"}, `}
@@ -707,7 +705,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             )}
             {goThroughTodos}
           </div>
-        </Panel>
+        </div>
       </div>
     );
   }
@@ -744,18 +742,18 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const face = (
     <AgentFace
       mood={d || waits || todo ? "asking" : stop.kind === "review" ? "happy" : "idle"}
-      size={clear ? 32 : 44}
-      still={clear}
+      size={32}
+      still
       title={who}
     />
   );
   const meta = (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted clear:min-w-0 clear:flex-1">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
       {shared ? (
-        <span className="font-display text-sm font-semibold text-fg">{todos.length} projects</span>
+        <span className="text-sm font-semibold text-fg">{todos.length} projects</span>
       ) : (
-        <Link to={stop.url} className="inline-flex items-baseline gap-1.5 font-display text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
-          {clear && <ProjectMark theme={stop.theme} />}
+        <Link to={stop.url} className="inline-flex items-baseline gap-1.5 text-sm font-semibold text-fg hover:underline max-md:min-h-11 max-md:items-center">
+          <ProjectMark theme={stop.theme} />
           {stop.project_name}
           <Ref>{stop.project_handle}</Ref>
         </Link>
@@ -766,18 +764,17 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     </div>
   );
 
-  // What can be done here. The clear look has them in two rows: answering and going on, then the rest.
-  const rest = clear ? "ghost" : "default";
-  const restClass = "max-md:min-h-11 clear:px-2.5 clear:font-normal clear:max-sm:text-xs";
+  // What can be done here, in two rows: answering and going on, then the rest.
+  const restClass = "max-md:min-h-11 max-sm:text-xs";
   const accept = inReview ? (
-    <Button kind={noteOpen ? "default" : clear ? "primary" : "answer"} data-testid="round-review-accept" className="max-md:min-h-11 clear:max-sm:w-full" onClick={() => act({ type: "accept" })}>
+    <Button kind={noteOpen ? "default" : "primary"} data-testid="round-review-accept" className="max-md:min-h-11 max-sm:w-full" onClick={() => act({ type: "accept" })}>
       {noteText.trim() ? "Accept, with this note" : "Accept"} {!noteOpen && <Key>Enter</Key>}
     </Button>
   ) : recommended && (
     <Button
-      kind={clear ? "primary" : "answer"}
+      kind="primary"
       data-testid="round-accept"
-      className="max-md:min-h-11 clear:max-sm:w-full"
+      className="max-md:min-h-11 max-sm:w-full"
       onClick={() => act({ type: "choose", option: recommended.key })}
     >
       Take the recommendation <Key>Enter</Key>
@@ -800,18 +797,18 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     </Button>
   );
   const later = (
-    <Button kind={rest} data-testid="round-todo-later" className={restClass} disabled={chosen === 0} onClick={() => act({ type: "todo", how: "later" })}>
+    <Button kind="quiet" data-testid="round-todo-later" className={restClass} disabled={chosen === 0} onClick={() => act({ type: "todo", how: "later" })}>
       Later, in 1 week <Key>S</Key>
     </Button>
   );
   const notNeeded = (
-    <Button kind={rest} data-testid="round-todo-not-needed" className={restClass} disabled={chosen === 0} onClick={() => act({ type: "todo", how: "not_needed" })}>
+    <Button kind="quiet" data-testid="round-todo-not-needed" className={restClass} disabled={chosen === 0} onClick={() => act({ type: "todo", how: "not_needed" })}>
       Not needed <Key>X</Key>
     </Button>
   );
   const inChat = (
     <Button
-      kind={rest}
+      kind="quiet"
       data-testid="round-in-chat"
       title={DISMISS.in_chat.hint}
       className={restClass}
@@ -822,7 +819,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   );
   const dismiss = (
     <Button
-      kind={rest}
+      kind="quiet"
       data-testid="round-not-needed"
       title={DISMISS.not_needed.hint}
       className={restClass}
@@ -832,7 +829,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     </Button>
   );
   const snooze = (
-    <Button kind={rest} data-testid="round-snooze" className={restClass} onClick={() => act({ type: "snooze" })}>
+    <Button kind="quiet" data-testid="round-snooze" className={restClass} onClick={() => act({ type: "snooze" })}>
       Snooze 1 hour <Key>S</Key>
     </Button>
   );
@@ -851,31 +848,31 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
 
   return (
     <div className="mx-auto max-w-2xl space-y-3">
-      <div className="flex items-center gap-3 clear:flex-wrap clear:gap-y-1.5">
-        <h1 className="text-lg leading-none font-semibold clear:text-base">{overTodos ? "Your todos" : "Rounds"}</h1>
-        <span data-testid="round-progress" className="font-display text-sm font-semibold text-muted tabular-nums clear:font-normal">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h1 className="text-base leading-none font-semibold">{overTodos ? "Your todos" : "Rounds"}</h1>
+        <span data-testid="round-progress" className="text-sm text-muted tabular-nums">
           {at + 1} of {order.length}
         </span>
         {order.length > MAX_DOTS ? (
-          <ProgressBar done={order.filter((id) => handled.has(id) || !liveIds.has(id)).length} total={order.length} className="min-w-0 flex-1 clear:order-last clear:h-1 clear:flex-none clear:[&>div]:bg-accent" />
+          <ProgressBar done={order.filter((id) => handled.has(id) || !liveIds.has(id)).length} total={order.length} thin className="order-last min-w-0 flex-none" />
         ) : (
-          <div aria-hidden className="flex min-w-0 flex-1 flex-wrap gap-1 clear:order-last clear:flex-none clear:basis-full clear:flex-nowrap">
+          <div aria-hidden className="order-last flex min-w-0 flex-none basis-full gap-1">
             {order.map((id, i) => (
               <span
                 key={id}
                 className={cx(
-                  "h-2 w-5 rounded-full edge-thin border-ink clear:h-1 clear:w-auto clear:max-w-16 clear:flex-1 clear:border-0",
+                  "h-1 max-w-16 flex-1 rounded-full",
                   i === at
-                    ? "bg-warn-fill clear:bg-accent"
+                    ? "bg-accent"
                     : handled.has(id) || !liveIds.has(id)
-                      ? "bg-ok-fill clear:bg-accent/45"
-                      : "bg-panel clear:bg-neutral-fill",
+                      ? "bg-accent/45"
+                      : "bg-neutral-fill",
                 )}
               />
             ))}
           </div>
         )}
-        <Button small kind="ghost" data-testid="round-leave" className="max-md:min-h-11 clear:-mr-2.5 clear:ml-auto" onClick={() => act({ type: "leave" })}>
+        <Button small kind="ghost" data-testid="round-leave" className="-mr-2.5 ml-auto max-md:min-h-11" onClick={() => act({ type: "leave" })}>
           Leave <Key>Esc</Key>
         </Button>
       </div>
@@ -899,30 +896,25 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           swipeFrom.current = null;
           setDrag(0);
         }}
-        className={cx("rounded-3xl bg-bg p-3.5 sm:p-5 clear:border-line clear:bg-panel", d || waits || todo ? "sticker-warn" : "sticker")}
+        className={cx("rounded-3xl p-3.5 sm:p-5 border-line bg-panel", d || waits || todo ? "card-warn" : "card")}
       >
-        {clear ? (
-          <div className="flex items-center gap-2.5">
-            {face}
-            {meta}
-          </div>
-        ) : (
-          meta
-        )}
+        <div className="flex items-center gap-2.5">
+          {face}
+          {meta}
+        </div>
 
         {!liveIds.has(stop.id) && (
-          <p data-testid="round-moved-on" role="status" className="mt-2 rounded-xl edge border-dashed border-line px-3 py-1.5 text-sm clear:border-0 clear:bg-neutral-fill">
+          <p data-testid="round-moved-on" role="status" className="mt-2 rounded-xl bg-neutral-fill px-3 py-1.5 text-sm">
             This moved on while you were writing. Your words are kept here: send them anyway, or skip.
           </p>
         )}
 
         <div className="mt-3 flex items-start gap-3">
-          {!clear && face}
           <div className="min-w-0 flex-1 space-y-2">
             <h2 className="text-xl leading-snug font-semibold break-words">
               {stop.title} {!shared && (d ?? todo) && <Ref strong className="align-middle">{(d ?? todo)?.code}</Ref>}
             </h2>
-            {todo && !shared && (todo.item_path || due || todo.recurrence) && (
+            {todo && !shared && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
                 {todo.item_path && (
                   <span>
@@ -930,7 +922,14 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                   </span>
                 )}
                 {todo.recurrence && <Pill tone="info">{recurrenceWords(todo.recurrence)}</Pill>}
-                {due && <Pill tone={due.late ? "warn" : "neutral"}>{due.text}</Pill>}
+                {due && (
+                  <Pill tone={due.late ? "warn" : "neutral"} data-testid="todo-due" title={new Date(todo.due_at!).toLocaleString()}>
+                    {due.text}
+                  </Pill>
+                )}
+                <span className="text-xs" data-testid="todo-added" title={new Date(todo.created_at).toLocaleString()}>
+                  added {dayWords(todo.created_at, now)}
+                </span>
               </p>
             )}
             {d?.item_path && d.item_title && (
@@ -954,16 +953,16 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                 )}
               </p>
             )}
-            {d?.context ? <Markdown className="text-sm text-muted clear:max-w-prose">{d.context}</Markdown> : null}
+            {d?.context ? <Markdown className="text-sm text-muted max-w-prose">{d.context}</Markdown> : null}
             {d && <AskedBefore decision={d} label="Same answer" onSame={(same) => answer(stop, same.option, [same.text, attached, noteText.trim()].filter(Boolean).join(" — "))} />}
             {d && autoAnswerLine(d) && (
               <p className="text-xs font-medium text-info" data-testid="round-auto-at">
                 {autoAnswerLine(d)}
               </p>
             )}
-            {todo && !shared && todo.notes && <Markdown className="text-sm text-muted clear:max-w-prose">{todo.notes}</Markdown>}
+            {todo && !shared && todo.notes && <Markdown className="text-sm text-muted max-w-prose">{todo.notes}</Markdown>}
             {todo && todo.replies.length > 0 && <Exchange replies={todo.replies.slice(-4)} />}
-            {!d && !todo && stop.detail && <p className="text-sm text-muted clear:max-w-prose">{stop.detail}</p>}
+            {!d && !todo && stop.detail && <p className="text-sm text-muted max-w-prose">{stop.detail}</p>}
             {waits && stop.todos && <TodoTicks handle={stop.project_handle} todos={stop.todos} onTick={tick} />}
           </div>
         </div>
@@ -973,7 +972,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             <p className="text-sm font-medium">
               {shared ? "They ask for the same. Your answer goes to each one that is ticked:" : "You took this one out of your answer. Tick it to answer it:"}
             </p>
-            <ul className="classic:space-y-1.5 clear:divide-rows clear:divide-line clear:border-y clear:border-line">
+            <ul className="divide-y divide-line border-y border-line">
               {todos.map((t) => {
                 const on = !isOut(without, stop, t);
                 const project = projectOf(t.project_handle);
@@ -993,25 +992,25 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                           return next;
                         })
                       }
-                      className="flex min-h-11 w-full items-start gap-2.5 rounded-xl edge border-ink bg-panel px-2.5 py-2 text-left text-sm clear:border-0 clear:px-1"
+                      className="flex min-h-11 w-full items-start gap-2.5 rounded-xl px-1 py-2 text-left text-sm"
                     >
                       <span
                         aria-hidden
                         className={cx(
-                          "mt-0.5 grid size-6 shrink-0 place-items-center rounded-md edge border-ink font-bold clear:mt-0 clear:size-5.5 clear:text-xs",
-                          on ? "bg-ok-fill text-onfill clear:border-primary clear:bg-primary clear:text-onprimary" : "bg-panel text-transparent",
+                          "grid size-5.5 shrink-0 place-items-center rounded-md border text-xs font-bold",
+                          on ? "border-primary bg-primary text-onprimary" : "border-ink bg-panel text-transparent",
                         )}
                       >
                         ✓
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="font-display font-semibold">{project?.name ?? t.project_handle}</span> <Ref>{t.project_handle}</Ref>
+                        <span className="font-semibold">{project?.name ?? t.project_handle}</span> <Ref>{t.project_handle}</Ref>
                         <span className="block break-words">
                           <Titled title={t.title} code={t.code} />
                         </span>
                       </span>
                     </button>
-                    {shared && t.notes && <Markdown className="mt-1 px-2.5 text-xs text-muted clear:mt-0 clear:pb-2.5 clear:pl-9">{t.notes}</Markdown>}
+                    {shared && t.notes && <Markdown className="pr-2.5 pb-2.5 pl-9 text-xs text-muted">{t.notes}</Markdown>}
                   </li>
                 );
               })}
@@ -1028,11 +1027,11 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                 data-testid={`round-todo-${o.how}`}
                 disabled={chosen === 0}
                 onClick={() => act({ type: "todo", how: o.how })}
-                className="sticker-sm pressable flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left disabled:opacity-50"
+                className="control pressable flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left disabled:opacity-50"
               >
                 <OptionKey n={i + 1} />
                 <span className="min-w-0 flex-1">
-                  <span className="font-display font-semibold">{o.label}</span>
+                  <span className="font-semibold">{o.label}</span>
                   <span className="mt-0.5 block text-xs text-muted">{o.hint}</span>
                 </span>
               </button>
@@ -1049,13 +1048,13 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                 data-testid="round-option"
                 data-key={o.key}
                 onClick={() => act({ type: "choose", option: o.key })}
-                className={cx("sticker-sm pressable flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-panel px-3 py-2 text-left", !o.description && "clear:items-center")}
+                className={cx("control pressable flex min-h-11 w-full gap-2.5 rounded-xl bg-panel px-3 py-2 text-left", o.description ? "items-start" : "items-center")}
               >
                 <OptionKey n={i + 1} />
                 <span className="min-w-0 flex-1">
-                  <span className="font-display font-semibold">{o.label}</span>
+                  <span className="font-semibold">{o.label}</span>
                   {o.recommended && (
-                    <span className="ml-2 rounded-full edge-thin border-current px-1.5 text-2xs font-medium whitespace-nowrap clear:border-0 clear:px-0 clear:text-xs clear:font-normal clear:text-muted">
+                    <span className="ml-2 text-xs font-normal whitespace-nowrap text-muted">
                       agent recommends
                     </span>
                   )}
@@ -1067,7 +1066,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
         )}
 
         {attached && (
-          <p data-testid="round-attached" className="mt-3 rounded-xl edge border-dashed border-line px-3 py-1.5 text-sm clear:border-0 clear:bg-panel2">
+          <p data-testid="round-attached" className="mt-3 rounded-xl bg-panel2 px-3 py-1.5 text-sm">
             <span className="text-muted">Your note, sent with the option you choose: </span>
             {attached}
           </p>
@@ -1091,55 +1090,31 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                 closeNote();
               }
             }}
-            className="mt-3 w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
+            className="mt-3 w-full resize-y rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
           />
         )}
 
-        {clear ? (
-          <>
-            {/* On a phone answering and going on stay under the thumb, however long the question is. */}
-            <div ref={measureBar} className="mt-5 flex flex-wrap items-center gap-2 max-sm:before:pointer-events-none max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:bottom-full max-sm:before:h-5 max-sm:before:bg-linear-to-t max-sm:before:from-panel max-sm:before:to-transparent max-sm:sticky max-sm:bottom-(--bar-bottom) max-sm:z-10 max-sm:-mx-3.5 max-sm:mt-3 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-3.5 max-sm:py-2.5">
-              {accept}
-              {reply}
-              {todo && tickOff}
-              {onward}
-            </div>
-            {(d || todo) && (
-              <div className="mt-3 -ml-2.5 flex flex-wrap items-center max-sm:mt-1">
-                {todo ? (
-                  <>
-                    {later}
-                    {notNeeded}
-                  </>
-                ) : (
-                  <>
-                    {inChat}
-                    {dismiss}
-                    {snooze}
-                  </>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {accept}
-            {reply}
-            {todo && (
+        {/* On a phone answering and going on stay under the thumb, however long the question is. */}
+        <div ref={measureBar} className="mt-5 flex flex-wrap items-center gap-2 max-sm:before:pointer-events-none max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:bottom-full max-sm:before:h-5 max-sm:before:bg-linear-to-t max-sm:before:from-panel max-sm:before:to-transparent max-sm:sticky max-sm:bottom-(--bar-bottom) max-sm:z-10 max-sm:-mx-3.5 max-sm:mt-3 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-3.5 max-sm:py-2.5">
+          {accept}
+          {reply}
+          {todo && tickOff}
+          {onward}
+        </div>
+        {(d || todo) && (
+          <div className="mt-3 -ml-2.5 flex flex-wrap items-center max-sm:mt-1">
+            {todo ? (
               <>
-                {tickOff}
                 {later}
                 {notNeeded}
               </>
-            )}
-            {d && (
+            ) : (
               <>
                 {inChat}
                 {dismiss}
                 {snooze}
               </>
             )}
-            {onward}
           </div>
         )}
       </div>

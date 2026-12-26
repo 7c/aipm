@@ -24,7 +24,7 @@ export function DismissMenu({
   const entry = "popup-item max-md:min-h-11";
   const words = (title: string, hint: string) => (
     <span className="min-w-0">
-      <span className="block font-display font-semibold">{title}</span>
+      <span className="block font-semibold">{title}</span>
       <span className="block text-xs opacity-85">{hint}</span>
     </span>
   );
@@ -51,7 +51,7 @@ export function DismissMenu({
         ))}
         {several && (
           <>
-            <div className="my-1 rule-t border-line" />
+            <div className="my-1 border-t border-line" />
             <MenuItem value="all" data-testid="dismiss-all" className={entry}>
               {words(`I answered all ${openInProject.length} in the chat`, `Every open question of ${decision.project_name}`)}
             </MenuItem>

@@ -4,12 +4,12 @@ import { DialogTrigger } from "@ui-sdk/react/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { cx } from "../lib/cx";
-import { useScrolled } from "../lib/look";
 import { useGrouped } from "../lib/prefs";
 import { byPresence } from "../lib/projects";
 import { ATTENTION } from "../lib/status";
-import { LOOKS, THEMES as COLOUR_THEMES } from "../lib/themes";
+import { THEMES as COLOUR_THEMES } from "../lib/themes";
 import { fmtAgo, useNow } from "../lib/time";
+import { useScrolled } from "../lib/viewport";
 import { AgentFace, moodOfAttention } from "./Bot";
 import { GroupToggle } from "./GroupToggle";
 import { COMMAND_KEY, FIND_ICON, LIVE_META, NAV, NOTIFY_META, THEMES, type FrameProps } from "./frameParts";
@@ -30,7 +30,7 @@ function Icon({ d, className = "size-5" }: { d: string; className?: string }) {
   );
 }
 
-/** How many things wait on the human. Amber, in the whole look, means this and nothing else. */
+/** How many things wait on the human. Amber means this and nothing else, everywhere. */
 function Needs({ count, className }: { count: number; className?: string }) {
   return (
     <span className={cx("min-w-5 rounded-full bg-warn-fill px-1.5 text-center text-2xs leading-5 font-semibold text-onfill tabular-nums", className)}>
@@ -38,9 +38,6 @@ function Needs({ count, className }: { count: number; className?: string }) {
     </span>
   );
 }
-
-/** On the dark bar the dot is as light as in the dark mode. */
-const RAIL_DOT = { ok: "clear:bg-ok-fill", neutral: "clear:bg-rail-muted", bad: "clear:bg-bad-fill" };
 
 function Live({ live, onRail }: { live: FrameProps["live"]; onRail?: boolean }) {
   const meta = LIVE_META[live];
@@ -54,7 +51,7 @@ function Live({ live, onRail }: { live: FrameProps["live"]; onRail?: boolean }) 
       role="status"
       className={cx("flex items-center gap-1.5 text-xs", onRail ? "text-rail-muted" : "text-muted")}
     >
-      <Dot tone={tone} pulse={live !== "live"} className={onRail ? RAIL_DOT[tone] : undefined} />
+      <Dot tone={tone} pulse={live !== "live"} onRail={onRail} />
       <span className={cx(!onRail && live === "live" && "max-sm:sr-only")}>{meta.label}</span>
     </span>
   );
@@ -103,7 +100,6 @@ export function Rail(p: FrameProps) {
   const rowClass = ({ isActive }: { isActive: boolean }) =>
     cx(row, isActive ? "bg-rail-on font-semibold text-white" : "text-rail-muted hover:bg-rail-on hover:text-white");
   const small = "rounded-lg px-2 py-1 text-xs text-rail-muted hover:bg-rail-on hover:text-white";
-  const picker = "justify-between gap-1 border-rail-on bg-transparent clear:font-normal text-rail-muted hover:text-white";
   return (
     <aside data-testid="rail" className="sticky top-0 flex h-dvh flex-col bg-rail text-white">
       <div className="flex items-center justify-between py-3 pr-4 pl-3">
@@ -177,10 +173,9 @@ export function Rail(p: FrameProps) {
         )}
       </nav>
       <div className="space-y-2 border-t border-rail-on px-3 py-3">
-        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-1.5">
-          <Picker small label="Light or dark" testId="mode-toggle" className={picker} value={p.theme} onChange={p.setTheme} options={THEMES} />
-          <Picker small label="Colour theme" testId="colour-theme" className={picker} value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
-          <Picker small label="Look" testId="look" className={picker} value={p.look} onChange={p.setLook} options={LOOKS} />
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1.5">
+          <Picker small onRail label="Light or dark" testId="mode-toggle" value={p.theme} onChange={p.setTheme} options={THEMES} />
+          <Picker small onRail label="Colour theme" testId="colour-theme" value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
         </div>
         <Account {...p} className={small} />
       </div>
@@ -251,7 +246,7 @@ export function Bar(p: FrameProps) {
         )}
         <nav
           aria-label="Main"
-          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-5 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
+          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-6 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
         >
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"} className={navClass} data-testid={n.testId}>
@@ -279,10 +274,10 @@ export function Bar(p: FrameProps) {
           )}
           <Live live={p.live} />
           <Popover>
-            <PopoverTrigger data-testid="frame-more" aria-label="Look, alerts and account" className="-mr-2 grid size-11 place-items-center rounded-lg text-muted hover:text-fg">
+            <PopoverTrigger data-testid="frame-more" aria-label="Colours, alerts and account" className="-mr-2 grid size-11 place-items-center rounded-lg text-muted hover:text-fg">
               <Icon d="M4 10h.01M10 10h.01M16 10h.01" className="size-6 [stroke-width:3]" />
             </PopoverTrigger>
-            <PopoverContent align="end" sideOffset={4} aria-label="Look, alerts and account" className="popup w-64 space-y-1 p-2" data-testid="frame-menu">
+            <PopoverContent align="end" sideOffset={4} aria-label="Colours, alerts and account" className="popup w-64 space-y-1 p-2" data-testid="frame-menu">
               <div className={row}>
                 Light or dark
                 <Picker label="Light or dark" testId="mode-toggle" value={p.theme} onChange={p.setTheme} options={THEMES} />
@@ -290,10 +285,6 @@ export function Bar(p: FrameProps) {
               <div className={row}>
                 Colour
                 <Picker label="Colour theme" testId="colour-theme" value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
-              </div>
-              <div className={row}>
-                Look
-                <Picker label="Look" testId="look" value={p.look} onChange={p.setLook} options={LOOKS} />
               </div>
               <div className="border-t border-line pt-1">
                 <Account {...p} className={item} />

@@ -102,7 +102,7 @@ function Notice({ onLater, onGone }: NoticeProps) {
       }}
       aria-label="AIPM was updated"
       data-testid="update-notice"
-      className={cx(PLACE, "sticker pop-in space-y-2.5 rounded-2xl bg-info-soft p-3 text-fg")}
+      className={cx(PLACE, "card pop-in space-y-2.5 rounded-2xl bg-info-soft p-3 text-fg")}
     >
       <div className="flex items-center gap-2.5">
         <AgentFace mood="happy" size={34} title="" />

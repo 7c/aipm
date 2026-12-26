@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AIPM API
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Project management between AI agent sessions and one human.
 
@@ -15,6 +15,14 @@ info:
       example `claude:3f2a9c1e-5b7d`). The header names a session and nothing else: it never
       makes a caller the human. A value that is not a session id is refused with 400
       (`bad_session`).
+    - Every agent stays in its own project, unless the human allowed work across projects
+      (`cross_project` in the settings). Its own project is the one of its session, as the server
+      knows it: the first one the session worked in. A caller without such a session says where it
+      works with the `X-AIPM-Home` header: the id or handle of its project, or the place it works
+      in as `user@host:/abs/path` (percent-encoded where needed). What belongs to another project
+      is refused with 403 (`other_project`), and so is a caller that says neither
+      (`home_unknown`). Lists hold what is of its own project; `GET /api/v1/needs` and
+      `GET /api/v1/servers` also name others, but never their work. The human is not limited.
     - Endpoints tagged `human` only accept same-origin browser requests or the admin token
       (`Authorization: Bearer <token>`, token stored in the data directory).
     - In remote mode (`aipm serve --auth`, forced for non-loopback addresses) every request needs
@@ -65,6 +73,29 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Overview" }
+
+  /api/v1/heatmap:
+    get:
+      tags: [system]
+      operationId: getHeatmap
+      summary: When agents were at work in each project, in equal steps of time
+      description: |
+        One row for each project that is not archived, with one number for each step: the minutes
+        in which at least one agent session worked there. A session works from the prompt that
+        starts a turn to the end of that turn; one that falls silent counts until 15 minutes after
+        its last sign. Projects with an agent at work now come first, then those where agents were
+        at work the longest.
+      parameters:
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour" }
+        - { name: step_minutes, in: query, required: false, schema: { type: integer, enum: [60, 360, 1440], default: 60 } }
+        - { name: steps, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 60, default: 24 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Heatmap" }
+        "400": { $ref: "#/components/responses/Error" }
 
   /api/v1/board:
     get:
@@ -461,7 +492,7 @@ paths:
     get:
       tags: [system]
       operationId: getSettings
-      summary: Settings shared by every browser, the look and the global colour theme
+      summary: Settings of the whole board, such as the global colour theme
       responses:
         "200":
           description: OK
@@ -471,7 +502,7 @@ paths:
     patch:
       tags: [system, human]
       operationId: patchSettings
-      summary: Change settings shared by every browser, the look and the global colour theme (human only)
+      summary: Change settings of the whole board, such as the global colour theme (human only)
       requestBody:
         required: true
         content:
@@ -729,7 +760,7 @@ paths:
     get:
       tags: [projects]
       operationId: listProjects
-      summary: All projects, or the archived ones
+      summary: All projects, or the archived ones; for an agent its own
       parameters:
         - { name: archived, in: query, required: false, schema: { type: boolean, default: false } }
       responses:
@@ -2360,27 +2391,26 @@ components:
       description: A colour theme. Status colours (needs you, working, done) are the same in every theme.
       enum: [sunny, ocean, forest, berry, tangerine, grape, slate]
 
-    LookName:
-      type: string
-      description: How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
-      enum: [clear, classic]
-
     Settings:
       type: object
-      required: [theme, themes, look]
+      required: [theme, themes, cross_project]
       properties:
-        look: { $ref: "#/components/schemas/LookName" }
         theme: { $ref: "#/components/schemas/ThemeName" }
         themes:
           type: array
           description: Every theme that can be chosen
           items: { $ref: "#/components/schemas/ThemeName" }
+        cross_project:
+          type: boolean
+          description: |
+            Whether agents may work across projects. Off until the human turns it on: every agent
+            then stays in its own project.
 
     SettingsPatch:
       type: object
       properties:
-        look: { $ref: "#/components/schemas/LookName" }
         theme: { $ref: "#/components/schemas/ThemeName" }
+        cross_project: { type: boolean, description: Whether agents may work across projects }
 
     Health:
       type: object
@@ -3415,6 +3445,48 @@ components:
           description: Live sessions in directories that are not registered as projects
           items: { $ref: "#/components/schemas/Session" }
         last_seq: { type: integer, format: int64 }
+
+    Heatmap:
+      type: object
+      required: [from, until, step_minutes, together, projects]
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time, description: The end of the last step; it may lie ahead }
+        step_minutes: { type: integer }
+        together: { $ref: "#/components/schemas/Heat" }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/HeatmapProject" }
+
+    Heat:
+      type: object
+      required: [minutes, most, total_minutes]
+      properties:
+        minutes:
+          type: array
+          description: For each step, the minutes in which at least one agent was at work
+          items: { type: integer }
+        most:
+          type: array
+          description: For each step, how many agents were at work at the same time at most
+          items: { type: integer }
+        total_minutes: { type: integer, description: The minutes of all steps together }
+
+    HeatmapProject:
+      type: object
+      required: [id, handle, name, presence, sessions, heat]
+      properties:
+        id: { type: string }
+        handle: { type: string }
+        name: { type: string }
+        theme: { type: string, nullable: true }
+        presence: { $ref: "#/components/schemas/Presence" }
+        last_sign_at: { type: string, format: date-time, nullable: true, description: When an agent last gave a sign there }
+        sessions:
+          type: array
+          description: "The agents that are there now: at work, waiting at their terminal, connected, or heard of in the last 15 minutes. Those at work come first"
+          items: { $ref: "#/components/schemas/Session" }
+        heat: { $ref: "#/components/schemas/Heat" }
 
     Board:
       type: object

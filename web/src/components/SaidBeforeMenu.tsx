@@ -39,7 +39,7 @@ export function SaidBeforeMenu({
         onPick(chosen.body);
       }}
     >
-      <MenuTrigger data-testid="said-before" className={buttonClass("ghost", true, "max-md:min-h-11 clear:-ml-2.5")}>
+      <MenuTrigger data-testid="said-before" className={buttonClass("ghost", true, "max-md:min-h-11 -ml-2.5")}>
         You said before <Chevron className="rotate-90" />
       </MenuTrigger>
       <MenuContent

@@ -207,24 +207,6 @@ func (e ItemStatus) Valid() bool {
 	}
 }
 
-// Defines values for LookName.
-const (
-	Classic LookName = "classic"
-	Clear   LookName = "clear"
-)
-
-// Valid indicates whether the value is a known member of the LookName enum.
-func (e LookName) Valid() bool {
-	switch e {
-	case Classic:
-		return true
-	case Clear:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for MeRole.
 const (
 	MeRoleAgent MeRole = "agent"
@@ -768,6 +750,27 @@ func (e UnheededAction) Valid() bool {
 	}
 }
 
+// Defines values for GetHeatmapParamsStepMinutes.
+const (
+	N1440 GetHeatmapParamsStepMinutes = 1440
+	N360  GetHeatmapParamsStepMinutes = 360
+	N60   GetHeatmapParamsStepMinutes = 60
+)
+
+// Valid indicates whether the value is a known member of the GetHeatmapParamsStepMinutes enum.
+func (e GetHeatmapParamsStepMinutes) Valid() bool {
+	switch e {
+	case N1440:
+		return true
+	case N360:
+		return true
+	case N60:
+		return true
+	default:
+		return false
+	}
+}
+
 // ActivityReport defines model for ActivityReport.
 type ActivityReport struct {
 	Text string `json:"text"`
@@ -1069,6 +1072,49 @@ type Health struct {
 	Version string  `json:"version"`
 }
 
+// Heat defines model for Heat.
+type Heat struct {
+	// Minutes For each step, the minutes in which at least one agent was at work
+	Minutes []int `json:"minutes"`
+
+	// Most For each step, how many agents were at work at the same time at most
+	Most []int `json:"most"`
+
+	// TotalMinutes The minutes of all steps together
+	TotalMinutes int `json:"total_minutes"`
+}
+
+// Heatmap defines model for Heatmap.
+type Heatmap struct {
+	From        time.Time        `json:"from"`
+	Projects    []HeatmapProject `json:"projects"`
+	StepMinutes int              `json:"step_minutes"`
+	Together    Heat             `json:"together"`
+
+	// Until The end of the last step; it may lie ahead
+	Until time.Time `json:"until"`
+}
+
+// HeatmapProject defines model for HeatmapProject.
+type HeatmapProject struct {
+	Handle string `json:"handle"`
+	Heat   Heat   `json:"heat"`
+	Id     string `json:"id"`
+
+	// LastSignAt When an agent last gave a sign there
+	LastSignAt *time.Time `json:"last_sign_at,omitempty"`
+	Name       string     `json:"name"`
+
+	// Presence Whether an agent uses AIPM in this project now. `in_progress`: one works, waits at its
+	// terminal, keeps a line open to AIPM, or gave a sign in the last 15 minutes. `silent`:
+	// none did, so there is probably none.
+	Presence Presence `json:"presence"`
+
+	// Sessions The agents that are there now: at work, waiting at their terminal, connected, or heard of in the last 15 minutes. Those at work come first
+	Sessions []Session `json:"sessions"`
+	Theme    *string   `json:"theme,omitempty"`
+}
+
 // HookContext defines model for HookContext.
 type HookContext struct {
 	// Attended False when the session runs headless with nobody at the keyboard
@@ -1304,9 +1350,6 @@ type LoginLink struct {
 type LoginRequest struct {
 	Token string `json:"token"`
 }
-
-// LookName How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
-type LookName string
 
 // Me defines model for Me.
 type Me struct {
@@ -2325,8 +2368,9 @@ type SessionState string
 
 // Settings defines model for Settings.
 type Settings struct {
-	// Look How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
-	Look LookName `json:"look"`
+	// CrossProject Whether agents may work across projects. Off until the human turns it on: every agent
+	// then stays in its own project.
+	CrossProject bool `json:"cross_project"`
 
 	// Theme A colour theme. Status colours (needs you, working, done) are the same in every theme.
 	Theme ThemeName `json:"theme"`
@@ -2337,8 +2381,8 @@ type Settings struct {
 
 // SettingsPatch defines model for SettingsPatch.
 type SettingsPatch struct {
-	// Look How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
-	Look *LookName `json:"look,omitempty"`
+	// CrossProject Whether agents may work across projects
+	CrossProject *bool `json:"cross_project,omitempty"`
 
 	// Theme A colour theme. Status colours (needs you, working, done) are the same in every theme.
 	Theme *ThemeName `json:"theme,omitempty"`
@@ -2658,6 +2702,17 @@ type ListEventsParams struct {
 	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
 	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetHeatmapParams defines parameters for GetHeatmap.
+type GetHeatmapParams struct {
+	// Until The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour
+	Until       *time.Time                   `form:"until,omitempty" json:"until,omitempty"`
+	StepMinutes *GetHeatmapParamsStepMinutes `form:"step_minutes,omitempty" json:"step_minutes,omitempty"`
+	Steps       *int                         `form:"steps,omitempty" json:"steps,omitempty"`
+}
+
+// GetHeatmapParamsStepMinutes defines parameters for GetHeatmap.
+type GetHeatmapParamsStepMinutes int
 
 // PatchItemParams defines parameters for PatchItem.
 type PatchItemParams struct {
@@ -3129,6 +3184,9 @@ type ClientInterface interface {
 
 	// GetHealth request
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetHeatmap request
+	GetHeatmap(ctx context.Context, params *GetHeatmapParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// IngestHookWithBody request with any body
 	IngestHookWithBody(ctx context.Context, agent AgentKind, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3640,6 +3698,18 @@ func (c *Client) ListEvents(ctx context.Context, params *ListEventsParams, reqEd
 
 func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetHealthRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetHeatmap(ctx context.Context, params *GetHeatmapParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHeatmapRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -5527,6 +5597,87 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetHeatmapRequest generates requests for GetHeatmap
+func NewGetHeatmapRequest(server string, params *GetHeatmapParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/heatmap")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Until != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "until", *params.Until, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.StepMinutes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "step_minutes", *params.StepMinutes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Steps != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "steps", *params.Steps, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
 	}
 
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
@@ -8951,6 +9102,9 @@ type ClientWithResponsesInterface interface {
 	// GetHealthWithResponse request
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
 
+	// GetHeatmapWithResponse request
+	GetHeatmapWithResponse(ctx context.Context, params *GetHeatmapParams, reqEditors ...RequestEditorFn) (*GetHeatmapResponse, error)
+
 	// IngestHookWithBodyWithResponse request with any body
 	IngestHookWithBodyWithResponse(ctx context.Context, agent AgentKind, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestHookResponse, error)
 
@@ -9567,6 +9721,29 @@ func (r GetHealthResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetHealthResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetHeatmapResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Heatmap
+	JSON400      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHeatmapResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHeatmapResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -11503,6 +11680,15 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 	return ParseGetHealthResponse(rsp)
 }
 
+// GetHeatmapWithResponse request returning *GetHeatmapResponse
+func (c *ClientWithResponses) GetHeatmapWithResponse(ctx context.Context, params *GetHeatmapParams, reqEditors ...RequestEditorFn) (*GetHeatmapResponse, error) {
+	rsp, err := c.GetHeatmap(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHeatmapResponse(rsp)
+}
+
 // IngestHookWithBodyWithResponse request with arbitrary body returning *IngestHookResponse
 func (c *ClientWithResponses) IngestHookWithBodyWithResponse(ctx context.Context, agent AgentKind, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestHookResponse, error) {
 	rsp, err := c.IngestHookWithBody(ctx, agent, contentType, body, reqEditors...)
@@ -12954,6 +13140,39 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetHeatmapResponse parses an HTTP response from a GetHeatmapWithResponse call
+func ParseGetHeatmapResponse(rsp *http.Response) (*GetHeatmapResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHeatmapResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Heatmap
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	}
 
@@ -15731,6 +15950,9 @@ type ServerInterface interface {
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
+	// When agents were at work in each project, in equal steps of time
+	// (GET /api/v1/heatmap)
+	GetHeatmap(w http.ResponseWriter, r *http.Request, params GetHeatmapParams)
 	// Receive a native agent hook payload and answer in that agent's hook format
 	// (POST /api/v1/hooks/{agent})
 	IngestHook(w http.ResponseWriter, r *http.Request, agent AgentKind)
@@ -15794,7 +16016,7 @@ type ServerInterface interface {
 	// Upsert the item tree by ref; optionally remove items that are no longer listed
 	// (PUT /api/v1/plans/{plan}/items)
 	SyncItems(w http.ResponseWriter, r *http.Request, plan PlanId, params SyncItemsParams)
-	// All projects, or the archived ones
+	// All projects, or the archived ones; for an agent its own
 	// (GET /api/v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
 	// Get or create the project for a location or an AIPM.conf id (idempotent)
@@ -15932,10 +16154,10 @@ type ServerInterface interface {
 	// Resume an ended session headlessly so it picks up pending messages
 	// (POST /api/v1/sessions/{session}/wake)
 	WakeSession(w http.ResponseWriter, r *http.Request, session string)
-	// Settings shared by every browser, the look and the global colour theme
+	// Settings of the whole board, such as the global colour theme
 	// (GET /api/v1/settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
-	// Change settings shared by every browser, the look and the global colour theme (human only)
+	// Change settings of the whole board, such as the global colour theme (human only)
 	// (PATCH /api/v1/settings)
 	PatchSettings(w http.ResponseWriter, r *http.Request)
 	// Remove a todo
@@ -16310,6 +16532,49 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHeatmap operation middleware
+func (siw *ServerInterfaceWrapper) GetHeatmap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetHeatmapParams
+
+	// ------------- Optional query parameter "until" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "until", r.URL.Query(), &params.Until, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "until", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "step_minutes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "step_minutes", r.URL.Query(), &params.StepMinutes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "step_minutes", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "steps" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "steps", r.URL.Query(), &params.Steps, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "steps", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHeatmap(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18568,6 +18833,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/withdraw", wrapper.WithdrawDecision)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/events", wrapper.ListEvents)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/health", wrapper.GetHealth)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/heatmap", wrapper.GetHeatmap)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/hooks/{agent}", wrapper.IngestHook)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/items/{item}", wrapper.PatchItem)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/items/{item}/review", wrapper.ReviewItem)
@@ -19090,6 +19356,32 @@ type GetHealth200JSONResponse Health
 func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetHeatmapRequestObject struct {
+	Params GetHeatmapParams
+}
+
+type GetHeatmapResponseObject interface {
+	VisitGetHeatmapResponse(w http.ResponseWriter) error
+}
+
+type GetHeatmap200JSONResponse Heatmap
+
+func (response GetHeatmap200JSONResponse) VisitGetHeatmapResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetHeatmap400JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetHeatmap400JSONResponse) VisitGetHeatmapResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -21541,6 +21833,9 @@ type StrictServerInterface interface {
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// When agents were at work in each project, in equal steps of time
+	// (GET /api/v1/heatmap)
+	GetHeatmap(ctx context.Context, request GetHeatmapRequestObject) (GetHeatmapResponseObject, error)
 	// Receive a native agent hook payload and answer in that agent's hook format
 	// (POST /api/v1/hooks/{agent})
 	IngestHook(ctx context.Context, request IngestHookRequestObject) (IngestHookResponseObject, error)
@@ -21604,7 +21899,7 @@ type StrictServerInterface interface {
 	// Upsert the item tree by ref; optionally remove items that are no longer listed
 	// (PUT /api/v1/plans/{plan}/items)
 	SyncItems(ctx context.Context, request SyncItemsRequestObject) (SyncItemsResponseObject, error)
-	// All projects, or the archived ones
+	// All projects, or the archived ones; for an agent its own
 	// (GET /api/v1/projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
 	// Get or create the project for a location or an AIPM.conf id (idempotent)
@@ -21742,10 +22037,10 @@ type StrictServerInterface interface {
 	// Resume an ended session headlessly so it picks up pending messages
 	// (POST /api/v1/sessions/{session}/wake)
 	WakeSession(ctx context.Context, request WakeSessionRequestObject) (WakeSessionResponseObject, error)
-	// Settings shared by every browser, the look and the global colour theme
+	// Settings of the whole board, such as the global colour theme
 	// (GET /api/v1/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
-	// Change settings shared by every browser, the look and the global colour theme (human only)
+	// Change settings of the whole board, such as the global colour theme (human only)
 	// (PATCH /api/v1/settings)
 	PatchSettings(ctx context.Context, request PatchSettingsRequestObject) (PatchSettingsResponseObject, error)
 	// Remove a todo
@@ -22185,6 +22480,32 @@ func (sh *strictHandler) GetHealth(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetHealthResponseObject); ok {
 		if err := validResponse.VisitGetHealthResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHeatmap operation middleware
+func (sh *strictHandler) GetHeatmap(w http.ResponseWriter, r *http.Request, params GetHeatmapParams) {
+	var request GetHeatmapRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetHeatmap(ctx, request.(GetHeatmapRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHeatmap")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHeatmapResponseObject); ok {
+		if err := validResponse.VisitGetHeatmapResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

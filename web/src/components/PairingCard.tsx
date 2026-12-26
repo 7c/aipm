@@ -96,7 +96,7 @@ function NameNotes({ request, sameName }: { request: Pairing; sameName: number }
   const taken = request.kind === "agent" && tokens.data?.some((t) => t.name === request.name);
   if (sameName < 2 && !taken) return null;
   return (
-    <div className="space-y-1 rounded-xl edge border-ink bg-warn-soft px-2.5 py-1.5 text-sm clear:border-0">
+    <div className="space-y-1 rounded-xl bg-warn-soft px-2.5 py-1.5 text-sm">
       {sameName > 1 && <p className="font-semibold">{sameName} requests use this name. Approve only the one with your code.</p>}
       {taken && (
         <p>
@@ -219,7 +219,7 @@ function Card({
   const others = waiting.filter((p) => p.id !== request.id).length;
   const count = ended ? (others > 0 ? `${others} more waiting` : "") : others > 0 ? `1 of ${others + 1}` : "";
   const counter = count && (
-    <span data-testid="pairing-count" className="font-display text-xs font-semibold whitespace-nowrap text-muted tabular-nums">
+    <span data-testid="pairing-count" className="text-xs font-semibold whitespace-nowrap text-muted tabular-nums">
       {count}
     </span>
   );
@@ -238,14 +238,14 @@ function Card({
         onBlur={onBlur}
         className={cx(
           "hanging pop-in space-y-3 rounded-2xl p-3.5",
-          outcome ? cx("sticker", OUTCOME_FILL[outcome.mood]) : cx("bg-panel", browser ? "sticker-bad" : "sticker-warn"),
+          outcome ? cx("card", OUTCOME_FILL[outcome.mood]) : cx("bg-panel", browser ? "card-bad" : "card-warn"),
         )}
       >
         {outcome ? (
           <div className="flex items-start gap-3">
             <AgentFace mood={outcome.mood} size={36} title="" />
             <div className="min-w-0 flex-1 space-y-1 self-center">
-              <p ref={result} tabIndex={-1} data-testid="pairing-result" className="font-display text-base leading-snug font-semibold">
+              <p ref={result} tabIndex={-1} data-testid="pairing-result" className="text-base leading-snug font-semibold">
                 {outcome.before}
                 <Who name={request.name} />
                 {outcome.after}
@@ -278,7 +278,7 @@ function Card({
                 {counter}
               </div>
             </div>
-            <div className="rounded-xl edge border-ink bg-warn-soft px-2 py-2.5 text-center clear:border-0 clear:bg-neutral-fill">
+            <div className="rounded-xl bg-neutral-fill px-2 py-2.5 text-center">
               <PairCode code={request.code} testId="pairing-code" className="text-[clamp(1.6rem,9vw,2.1rem)]" />
             </div>
             <p className="text-xs text-muted">

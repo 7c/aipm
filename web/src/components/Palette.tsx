@@ -37,8 +37,7 @@ import {
 import type { NotifyState, ThemeChoice } from "../lib/prefs";
 import { saidBeforeWords } from "../lib/sendoff";
 import { statusWords } from "../lib/status";
-import { useLook } from "../lib/look";
-import { themeScope, type Look } from "../lib/themes";
+import { themeScope } from "../lib/themes";
 import { askConfirm, confirmWake, toast } from "./kit";
 import { Ref } from "./ui";
 
@@ -64,8 +63,6 @@ export interface PalettePrefs {
   palette?: string;
   setPalette?: (next: string) => void;
   /** How the pages are drawn, when the host lets the palette change it. */
-  look?: Look;
-  setLook?: (next: Look) => void;
 }
 
 /** value, once it has stood still for ms; the setter takes one at once, when waiting is wrong. */
@@ -183,23 +180,23 @@ function Item({ e, bare }: { e: Entry; bare?: boolean }) {
       aria-keyshortcuts={e.target ? "Tab" : undefined}
       className="popup-item group items-start max-md:min-h-11"
     >
-      {/* The clear look starts with the title, which is what is looked for, and says at the end what it is. */}
-      <span className="w-16 shrink-0 pt-0.5 font-display text-2xs font-semibold tracking-wide uppercase opacity-75 clear:order-1 clear:w-auto clear:font-normal clear:tracking-normal clear:text-muted clear:normal-case clear:opacity-100">
+      {/* The title comes first, which is what is looked for, and at the end what it is. */}
+      <span className="order-1 shrink-0 pt-0.5 text-2xs text-muted">
         {e.kind}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate font-display font-semibold clear:font-medium" data-title>
+          <span className="truncate font-medium" data-title>
             {e.title}
           </span>
           {e.address && <Ref className="shrink-0">{e.address}</Ref>}
           {e.tag && (
-            <span className="shrink-0 rounded-full edge-thin border-current px-1.5 text-3xs font-semibold whitespace-nowrap clear:border-0 clear:px-0 clear:text-xs clear:font-normal clear:text-muted">
+            <span className="shrink-0 text-xs font-normal whitespace-nowrap text-muted">
               {e.tag}
             </span>
           )}
         </span>
-        {detail && <span className="block truncate text-xs opacity-80 clear:text-muted clear:opacity-100">{detail}</span>}
+        {detail && <span className="block truncate text-xs text-muted">{detail}</span>}
       </span>
       {e.target && (
         // Tab does the same from the keyboard; on a phone this is the way to the actions.
@@ -208,7 +205,7 @@ function Item({ e, bare }: { e: Entry; bare?: boolean }) {
           data-testid="palette-act"
           aria-hidden="true"
           title="What can be done to it (Tab)"
-          className="-my-1 grid size-7 shrink-0 place-items-center self-center rounded-lg edge-thin border-current font-display text-base leading-none font-bold opacity-0 group-hover:opacity-100 group-data-[highlighted]:opacity-100 max-md:size-11 max-md:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11 clear:order-2 clear:border-0 clear:font-normal clear:text-muted clear:hover:bg-neutral-fill clear:hover:text-fg"
+          className="-my-1 grid size-7 shrink-0 place-items-center self-center rounded-lg border-current text-base leading-none opacity-0 group-hover:opacity-100 group-data-[highlighted]:opacity-100 max-md:size-11 max-md:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11 order-2 border-0 font-normal text-muted hover:bg-neutral-fill hover:text-fg"
         >
           ›
         </span>
@@ -329,9 +326,8 @@ function PaletteBody({
         theme: prefs?.theme,
         alerts: prefs?.alerts,
         palette: prefs?.setPalette ? prefs.palette : undefined,
-        look: prefs?.setLook ? prefs.look : undefined,
       }),
-    [overview.data, detail.data, here, prefs?.theme, prefs?.alerts, prefs?.palette, prefs?.setPalette, prefs?.look, prefs?.setLook],
+    [overview.data, detail.data, here, prefs?.theme, prefs?.alerts, prefs?.palette, prefs?.setPalette],
   );
 
   const entries = useMemo<Entry[]>(() => {
@@ -416,10 +412,6 @@ function PaletteBody({
         return;
       case "theme":
         prefs?.setTheme(r.value);
-        onDone();
-        return;
-      case "look":
-        prefs?.setLook?.(r.value);
         onDone();
         return;
       case "alerts":
@@ -613,13 +605,9 @@ function PaletteBody({
       : mode.type === "answer"
         ? `in ${mode.decision.project_name} (${mode.decision.project_handle})`
         : undefined;
-  // The bar wears the colours of the project the words go to, so a slip shows before sending:
-  // its own theme, or else the global one, never those of the page being looked at.
+  // The bar has the mark of the project the words go to, so a slip shows before sending.
   const barHandle = target?.handle ?? (mode.type === "answer" ? mode.decision.project_handle : undefined);
   const ownTheme = overview.data?.projects.find((p) => p.handle === barHandle)?.theme;
-  const barTheme = barHandle ? (ownTheme ?? prefs?.palette ?? "sunny") : undefined;
-  // The clear look tints nothing: there the project's mark says it, as in the lists.
-  const look = useLook();
 
   // With nothing typed the list is shown in its sections; once something is typed it is one ranked list.
   const sections = useMemo(() => {
@@ -672,12 +660,12 @@ function PaletteBody({
         <div
           data-testid="palette-mode"
           data-handle={barHandle}
-          data-theme-name={barTheme}
-          style={barHandle ? themeScope(barTheme) : undefined}
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 rule-b border-line bg-accent-soft px-4 py-1.5 text-xs text-fg clear:bg-panel2"
+          data-theme-name={ownTheme ?? undefined}
+          style={themeScope(ownTheme)}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-1.5 text-xs text-fg bg-panel2"
         >
-          {look === "clear" && ownTheme && <span aria-hidden data-testid="palette-mark" className="size-2.5 shrink-0 rounded-[2px] bg-mark" />}
-          <span className="min-w-0 font-display font-semibold break-words">{barTitle}</span>
+          {ownTheme && <span aria-hidden data-testid="palette-mark" className="size-2.5 shrink-0 rounded-[2px] bg-mark" />}
+          <span className="min-w-0 font-semibold break-words">{barTitle}</span>
           {barDetail && <span className="min-w-0 truncate text-muted">{barDetail}</span>}
           <button
             type="button"
@@ -688,7 +676,7 @@ function PaletteBody({
               popTo(stack.length - 1);
               controller.focus();
             }}
-            className="ml-auto shrink-0 rounded-full edge-thin border-ink bg-panel px-2 font-display font-semibold max-md:min-h-11 max-md:px-3 clear:rounded-lg"
+            className="ml-auto shrink-0 border border-ink bg-panel px-2 font-semibold max-md:min-h-11 max-md:px-3 rounded-lg"
           >
             Back
           </button>
@@ -699,7 +687,7 @@ function PaletteBody({
         placeholder={placeholder}
         data-testid="palette-input"
         onKeyDown={onInputKeyDown}
-        className="w-full edge-b border-ink bg-transparent px-4 py-3 text-[15px] text-fg outline-none placeholder:text-faint clear:border-line clear:text-base clear:caret-accent clear:outline-none! clear:focus-visible:border-accent"
+        className="w-full border-b border-line bg-transparent px-4 py-3 text-base text-fg caret-accent outline-none! placeholder:text-faint focus-visible:border-accent"
       />
       {entries.length === 0 && (
         <CommandEmpty data-testid="palette-empty" className="px-4 py-6 text-center text-sm text-muted">
@@ -714,7 +702,7 @@ function PaletteBody({
         {sections ? (
           sections.map((s) => (
             <CommandGroup key={s.group} data-testid={`palette-group-${s.group}`}>
-              <CommandGroupLabel className="px-2 pt-2 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase clear:px-2.5 clear:pt-3 clear:pb-1 clear:text-xs clear:font-normal">
+              <CommandGroupLabel className="text-muted px-2.5 pt-3 pb-1 text-xs font-normal">
                 {s.group === "here" && hereName ? hereName : GROUP_LABEL[s.group]}
               </CommandGroupLabel>
               {s.items.map((e) => (
@@ -724,7 +712,7 @@ function PaletteBody({
           ))
         ) : saidList ? (
           <CommandGroup data-testid="palette-said">
-            <CommandGroupLabel className="px-2 pt-2 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase clear:px-2.5 clear:pt-3 clear:pb-1 clear:text-xs clear:font-normal">
+            <CommandGroupLabel className="text-muted px-2.5 pt-3 pb-1 text-xs font-normal">
               You said before · Enter puts it in the field
             </CommandGroupLabel>
             {entries.map((e) => (
@@ -757,9 +745,9 @@ function PaletteBody({
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-x-3 rule-t border-line px-4 py-1.5 text-2xs text-muted">
-        <span className="clear:max-md:hidden">↑↓ move</span>
-        <span className="clear:max-md:hidden">↵ choose</span>
+      <div className="flex flex-wrap items-center gap-x-3 border-t border-line px-4 py-1.5 text-2xs text-muted">
+        <span className="max-md:hidden">↑↓ move</span>
+        <span className="max-md:hidden">↵ choose</span>
         {mode.type === "list" ? (
           <>
             <span data-testid="palette-tab-hint" className="max-md:hidden">
@@ -768,9 +756,9 @@ function PaletteBody({
             <span>&gt; actions only</span>
           </>
         ) : (
-          <span className="clear:max-md:hidden">⌫ back</span>
+          <span className="max-md:hidden">⌫ back</span>
         )}
-        <span className="clear:max-md:hidden">esc {mode.type === "list" ? "close" : "back"}</span>
+        <span className="max-md:hidden">esc {mode.type === "list" ? "close" : "back"}</span>
         {waiting && entries.length > 0 && <span className="ml-auto">Searching…</span>}
       </div>
     </Command>

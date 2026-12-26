@@ -12,7 +12,7 @@ import { DecisionCard } from "./DecisionCard";
 import { confirmWake, toast } from "./kit";
 import { Button, ErrorNote, Pill, Ref } from "./ui";
 
-/** A chunky checkbox with a 44 px tap target, drawn as a sticker. */
+/** A checkbox with a 44 px tap target. */
 export function Tick({
   checked,
   onChange,
@@ -34,7 +34,7 @@ export function Tick({
     >
       <span
         aria-hidden
-        className="grid size-7 place-items-center rounded-lg edge-thick border-ink bg-panel lift transition-transform group-active:translate-x-px group-active:translate-y-px group-data-checked:bg-ok-fill"
+        className="grid size-7 place-items-center rounded-lg border-[1.5px] border-ink bg-panel transition-transform group-active:translate-x-px group-active:translate-y-px group-data-checked:bg-ok-fill"
       >
         <CheckboxIndicator className="text-onfill">
           <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -87,7 +87,7 @@ function Fix({ row, ticked, onTick, answering, onAnswer }: RowProps & { answerin
   switch (OUTLOOK[row.outlook].fix) {
     case "answer":
       return row.decision ? (
-        <Button small kind="answer" data-testid="sendoff-answer" aria-expanded={answering} className={FIX_BUTTON} onClick={onAnswer}>
+        <Button small kind="primary" data-testid="sendoff-answer" aria-expanded={answering} className={FIX_BUTTON} onClick={onAnswer}>
           {answering ? "Hide the question" : "Answer it here"}
         </Button>
       ) : null;
@@ -128,7 +128,7 @@ export function SendoffRow({ row, ticked, onTick }: RowProps) {
       style={themeScope(row.theme) as CSSProperties}
       className={cx(
         "rounded-2xl bg-panel py-2 pr-3 pl-1.5 sm:pr-3.5",
-        meta.tone === "warn" ? "sticker-warn" : "sticker",
+        meta.tone === "warn" ? "card-warn" : "card",
         muted && "opacity-70",
         ticked && "outline-3 outline-offset-2 outline-ok",
       )}
@@ -139,7 +139,7 @@ export function SendoffRow({ row, ticked, onTick }: RowProps) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Link
               to={`/p/${row.handle}`}
-              className="inline-flex min-w-0 items-baseline gap-1.5 font-display font-semibold hover:underline max-md:min-h-11 max-md:items-center"
+              className="inline-flex min-w-0 items-baseline gap-1.5 font-semibold hover:underline max-md:min-h-11 max-md:items-center"
             >
               <span className="truncate">{row.name}</span>
               <Ref>{row.handle}</Ref>
@@ -157,7 +157,7 @@ export function SendoffRow({ row, ticked, onTick }: RowProps) {
             {row.line}
           </p>
           {ticked && (
-            <p data-testid="sendoff-preview" className="font-display text-xs font-semibold text-ok">
+            <p data-testid="sendoff-preview" className="text-xs font-semibold text-ok">
               {previewWords(row.next)}
             </p>
           )}
@@ -165,7 +165,7 @@ export function SendoffRow({ row, ticked, onTick }: RowProps) {
         </div>
       </div>
       {answering && row.decision && (
-        <div className="mt-3 pl-1.5 clear:[&_.bubble]:border-0 clear:[&_.bubble]:bg-transparent">
+        <div className="mt-3 pl-1.5 [&_.bubble]:border-0 [&_.bubble]:bg-transparent">
           <DecisionCard decision={row.decision} theme={row.theme} />
         </div>
       )}
