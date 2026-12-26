@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.10.0
+
+Nothing yet.
+
 ## 0.9.0
 
 - A clearer look. What needs you comes first on every page, and amber means that and nothing else. The projects stand at the side, those that need you on top, with the number of things that wait; on a smaller screen they make room for a bar with a … menu, and on a phone the pages are at the bottom. Lines are thin, surfaces calm, text is larger and set in Atkinson Hyperlegible, which keeps 1, I and l and 0 and O apart in refs. The agents keep their faces. Nothing moved out of AIPM: every page, key and address is where it was.
