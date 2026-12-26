@@ -104,6 +104,55 @@ describe("the frame of the app", () => {
     await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"));
   });
 
+  it("groups the projects at the side by whether an agent is there, with a button, and remembers it", async () => {
+    const seen: Overview = {
+      ...overview,
+      projects: [
+        ...quiet.map((p) => ({ ...p, presence: "silent" as const, last_sign_at: "2026-11-01T09:00:00Z" })),
+        makeProject({ id: "p3", handle: "0x7aa", name: "search", attention: "working", presence: "in_progress", open_decisions: 0 }),
+        makeProject({ id: "p1", handle: "0x995", name: "payments-api", attention: "needs_you", presence: "silent", open_decisions: 2 }),
+      ],
+    };
+    const { user } = open("/board", {}, false, seen);
+    const projects = await screen.findByRole("navigation", { name: "Projects" });
+    const button = await within(projects).findByRole("button", { name: "Group by who is at work" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(within(projects).queryByRole("list", { name: "Silent" })).toBeNull();
+    await user.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(names(within(projects).getByRole("list", { name: "In progress" }))).toEqual(["search"]);
+    // What needs the human is on top of its group, however silent the agent is.
+    const silent = within(projects).getByRole("list", { name: "Silent" });
+    expect(names(silent)[0]).toBe("payments-api2need you");
+    expect(within(projects).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["In progress 1", "Silent 21"]);
+    expect(names(projects)).toHaveLength(16);
+    await user.click(within(projects).getByTestId("rail-all"));
+    expect(names(projects)).toHaveLength(22);
+    expect(screen.getByTestId("rail-0x100").title).toMatch(/last sign of an agent \d+d .*ago/);
+    expect(amberIn(button)).toEqual([]);
+
+    cleanup();
+    open("/board", {}, false, seen);
+    expect(await screen.findByRole("list", { name: "Silent" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Group by who is at work" }));
+    expect(screen.queryByRole("list", { name: "Silent" })).toBeNull();
+  });
+
+  it("shows a few of the silent ones however many are in progress", async () => {
+    localStorage.setItem("aipm.grouped", "1");
+    open("/board", {}, false, { ...overview, projects: quiet.concat(quiet.map((p) => ({ ...p, id: `w${p.id}`, handle: `0x2${p.handle.slice(3)}`, presence: "silent" as const }))) });
+    const projects = await screen.findByRole("navigation", { name: "Projects" });
+    await waitFor(() => expect(names(within(projects).getByRole("list", { name: "In progress" }))).toHaveLength(20));
+    expect(names(within(projects).getByRole("list", { name: "Silent" }))).toHaveLength(5);
+  });
+
+  it("says so when no agent is at work anywhere", async () => {
+    localStorage.setItem("aipm.grouped", "1");
+    open("/board", {}, false, { ...overview, projects: quiet.map((p) => ({ ...p, presence: "silent" as const })) });
+    const projects = await screen.findByRole("navigation", { name: "Projects" });
+    await waitFor(() => expect(projects.textContent).toContain("In progress 0No agent is at work."));
+  });
+
   it("always lists the project being looked at", async () => {
     open("/p/0x119");
     const projects = await screen.findByRole("navigation", { name: "Projects" });

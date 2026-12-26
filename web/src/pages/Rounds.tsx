@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, unwrap, type Decision, type RoundStop, type Todo } from "../api/client";
 import { keys, useDecisionsById, useOverview, useRounds, useTodoRounds } from "../api/queries";
+import { AskedBefore } from "../components/AskedBefore";
 import { AgentFace, Doodle } from "../components/Bot";
 import { Markdown } from "../components/Markdown";
 import { Exchange } from "../components/TodoAnswer";
@@ -16,11 +17,12 @@ import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { isBack, keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
 import { agentLabel, mechanismLabel } from "../lib/status";
+import { measured } from "../lib/measured";
 import { themeScope } from "../lib/themes";
 import { fmtDuration, useNow } from "../lib/time";
 import { dueWords, recurrenceWords } from "../lib/todos";
 
-type Result = "answered" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipped";
+type Result = "answered" | "accepted" | "sent_back" | "noted" | "ticked" | "dismissed" | "snoozed" | "skipped";
 
 /** What the human did at one stop. */
 interface Outcome {
@@ -75,22 +77,7 @@ function doneLabel(stop: RoundStop): string {
 }
 const TODO_RESULT: Record<TodoAnswer, Result> = { go: "answered", dont: "answered", done: "ticked", not_needed: "dismissed", later: "snoozed" };
 
-/**
- * Tells the page how high the bar with the answers is, which on a phone stands over the end of a
- * long question: what the keyboard reaches is scrolled clear of it.
- */
-function measureBar(bar: HTMLElement | null) {
-  if (!bar) return;
-  const root = document.documentElement;
-  const measure = () => root.style.setProperty("--round-bar", `${bar.offsetHeight}px`);
-  measure();
-  const observer = new ResizeObserver(measure);
-  observer.observe(bar);
-  return () => {
-    observer.disconnect();
-    root.style.removeProperty("--round-bar");
-  };
-}
+const measureBar = measured("--round-bar");
 
 function Key({ children }: { children: string }) {
   return (
@@ -372,6 +359,27 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     [advance, record, refresh, sendLater, stop, told],
   );
 
+  // Work in review is accepted, with or without a word, or goes back with what is missing.
+  const review = useCallback(
+    (s: RoundStop, accept: boolean, words: string) => {
+      if (!s.item_id) return;
+      const item = s.item_id;
+      record(s, accept ? "accepted" : "sent_back", words);
+      // With the words: should it not go out, they are in what is said about it.
+      sendLater(s.id, [`${accept ? "Accepted" : "Sent back"}: ${s.title}`, words].filter(Boolean).join(" — "), () =>
+        unwrap(
+          api.POST("/api/v1/items/{item}/review", {
+            params: { path: { item } },
+            body: { accept, note: words || undefined },
+            keepalive: true,
+          }),
+        ),
+      );
+      advance();
+    },
+    [advance, record, sendLater],
+  );
+
   const act = useCallback(
     (action: RoundAction) => {
       if (action.type === "undo") {
@@ -399,6 +407,9 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           break;
         case "note":
           setNote({ stop: stop.id, text: "" });
+          break;
+        case "accept":
+          review(stop, true, noteText.trim());
           break;
         case "dismiss": {
           const d = stop.decision;
@@ -451,7 +462,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           break;
       }
     },
-    [advance, answer, at, attached, back, changeTodos, finished, flush, forgetDrafts, isOpen, navigate, noteText, order, outcomes, record, refresh, sendLater, stop, takeBack, told],
+    [advance, answer, at, attached, back, changeTodos, finished, flush, forgetDrafts, isOpen, navigate, noteText, order, outcomes, record, refresh, review, sendLater, stop, takeBack, told],
   );
 
   const submitNote = useCallback(() => {
@@ -472,6 +483,10 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       changeTodos("noted", text, { reply: text });
       return;
     }
+    if (stop.kind === "review") {
+      review(stop, false, text);
+      return;
+    }
     record(stop, "noted", text);
     sendLater(stop.id, text, () =>
       unwrap(
@@ -483,7 +498,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       ),
     );
     advance();
-  }, [advance, answer, changeTodos, closeNote, noteText, record, sendLater, stop]);
+  }, [advance, answer, changeTodos, closeNote, noteText, record, review, sendLater, stop]);
 
   // A todo the item waits on, ticked off: like an answer, it goes out a moment later and Z takes it back.
   const tick = useCallback(
@@ -656,7 +671,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             <div>
               <h1 className="text-xl leading-tight font-semibold clear:text-2xl clear:font-bold">{overTodos ? "Round done" : "Rounds done"}</h1>
               <p className="text-sm text-muted">
-                {by("answered").length + by("noted").length + by("ticked").length} sent,{" "}
+                {(["answered", "accepted", "sent_back", "noted", "ticked"] as const).reduce((n, r) => n + by(r).length, 0)} sent,{" "}
                 {by("dismissed").length > 0 && `${by("dismissed").length} ${overTodos ? "not needed" : "dismissed"}, `}
                 {by("snoozed").length} {overTodos ? "put off" : "snoozed"}, {by("skipped").length} skipped.
               </p>
@@ -667,6 +682,8 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             const d = o.stop.decision ? decisions.get(o.stop.decision.id) : undefined;
             return o.stop.decision ? `You answered: ${o.label} · ${deliveryWords(d)}` : `You answered: ${o.label}`;
           })}
+          {group("Accepted", by("accepted"), "round-summary-accepted", (o) => (o.label ? `You wrote: ${o.label}` : ""))}
+          {group("Sent back", by("sent_back"), "round-summary-sent-back", (o) => `You wrote: ${o.label}`)}
           {group("Notes sent", by("noted"), "round-summary-noted", (o) => `You wrote: ${o.label}`)}
           {group("Ticked off", by("ticked"), "round-summary-ticked", (o) => `You ticked off: ${o.label}`)}
           {group(overTodos ? "Not needed" : "Closed without an answer here", by("dismissed"), "round-summary-dismissed", (o) => o.label)}
@@ -703,6 +720,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   const canNote = !d || d.allow_text;
   // A module or phase that waits on the human without a question: they answer it with a reply.
   const waits = stop.kind === "waiting";
+  const inReview = stop.kind === "review";
   // An open todo of theirs, or the same request of several projects.
   const todos = todosOf(stop);
   const todo = todos[0];
@@ -719,6 +737,8 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       ? "A question back, or what they need to know; Enter sends it, or a button sends it along"
       : waits
       ? `Reply about this: what you decided, did or need; Enter sends it to ${who}`
+      : inReview
+      ? "What is missing or wrong; Enter sends it back"
       : `Tell ${who} what to do next; Enter sends it`;
 
   const face = (
@@ -749,7 +769,11 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
   // What can be done here. The clear look has them in two rows: answering and going on, then the rest.
   const rest = clear ? "ghost" : "default";
   const restClass = "max-md:min-h-11 clear:px-2.5 clear:font-normal clear:max-sm:text-xs";
-  const accept = recommended && (
+  const accept = inReview ? (
+    <Button kind={noteOpen ? "default" : clear ? "primary" : "answer"} data-testid="round-review-accept" className="max-md:min-h-11 clear:max-sm:w-full" onClick={() => act({ type: "accept" })}>
+      {noteText.trim() ? "Accept, with this note" : "Accept"} {!noteOpen && <Key>Enter</Key>}
+    </Button>
+  ) : recommended && (
     <Button
       kind={clear ? "primary" : "answer"}
       data-testid="round-accept"
@@ -763,11 +787,11 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
     canNote &&
     (noteOpen ? (
       <Button kind="primary" data-testid="round-send-note" className="max-md:min-h-11" disabled={!noteText.trim() || (todo !== undefined && chosen === 0)} onClick={submitNote}>
-        {d && d.options.length > 0 ? "Keep this note" : "Send"} <Key>Enter</Key>
+        {d && d.options.length > 0 ? "Keep this note" : inReview ? "Send back" : "Send"} <Key>Enter</Key>
       </Button>
     ) : (
       <Button data-testid="round-add-note" className="max-md:min-h-11" onClick={() => act({ type: "note" })}>
-        {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : waits || todo ? "Reply" : `Tell ${who}`} <Key>N</Key>
+        {d ? (d.options.length > 0 ? "Add a note" : "Write the answer") : waits || todo ? "Reply" : inReview ? "Send back" : `Tell ${who}`} <Key>N</Key>
       </Button>
     ));
   const tickOff = (
@@ -931,6 +955,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
               </p>
             )}
             {d?.context ? <Markdown className="text-sm text-muted clear:max-w-prose">{d.context}</Markdown> : null}
+            {d && <AskedBefore decision={d} label="Same answer" onSame={(same) => answer(stop, same.option, [same.text, attached, noteText.trim()].filter(Boolean).join(" — "))} />}
             {d && autoAnswerLine(d) && (
               <p className="text-xs font-medium text-info" data-testid="round-auto-at">
                 {autoAnswerLine(d)}
@@ -1121,7 +1146,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
 
       {undoBar}
 
-      <p className="text-xs text-muted md:hidden">{recommended ? "Swipe right to take the recommendation, left to skip." : "Swipe left to skip."}</p>
+      <p className="text-xs text-muted md:hidden">{recommended ? "Swipe right to take the recommendation, left to skip." : inReview ? "Swipe right to accept, left to skip." : "Swipe left to skip."}</p>
     </div>
   );
 }

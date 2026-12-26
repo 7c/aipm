@@ -1,12 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Overview, ProjectDetail } from "../api/client";
 import { keys } from "../api/queries";
 import { routes } from "../router";
-import { makeDecision, makeDetail, makeItem, makeMessage, makePlan, makeProject, makeSession } from "../test/fixtures";
+import { makeDecision, makeDetail, makeItem, makeMessage, makeNews, makePlan, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
 import { themeVars } from "../lib/themes";
@@ -479,6 +479,243 @@ describe("an unknown project", () => {
       </QueryClientProvider>,
     );
     expect((await screen.findByTestId("empty-state")).textContent).toContain("No project with handle 0xdead");
+  });
+});
+
+describe("how much came in against how much got done", () => {
+  it("is said at the plan, and only when something came in later", async () => {
+    const grown = { ...detail, project: { ...project, week: { added: 2, done: 1 } }, plans: detail.plans.map((p) => ({ ...p, added: 2 })) };
+    open("/p/0x995", { "GET /api/v1/projects/0x995": { json: grown } });
+    const header = await screen.findByTestId("plan-header");
+    expect(within(header).getByTestId("plan-added").textContent).toBe("2 of 3 came in after the plan began.");
+    expect(within(header).getByTestId("scope-week").textContent).toBe("Last 7 days in this project: 2 modules added, 1 done");
+  });
+
+  it("is left out when the plan is as it was", async () => {
+    open("/p/0x995");
+    const header = await screen.findByTestId("plan-header");
+    expect(within(header).queryByTestId("plan-added")).toBeNull();
+    expect(within(header).queryByTestId("scope-week")).toBeNull();
+  });
+});
+
+describe("work in review on the roadmap", () => {
+  const inReview = (over: object = {}) => makeDetail({ project, plans: [makePlan({ items: [makeItem({ id: "i4", ref: "M4", title: "Checkout page", status: "review", ...over })] })] });
+
+  it("is accepted with one press", async () => {
+    const { calls, user } = open("/p/0x995", { "GET /api/v1/projects/0x995": { json: inReview() }, "POST /api/v1/items/i4/review": { json: {} } });
+    await user.click(await screen.findByTestId("review-accept"));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ accept: true }));
+    expect(await screen.findByText("Accepted: Checkout page")).toBeTruthy();
+  });
+
+  it("goes back with what is missing, and says so until the agent takes it up", async () => {
+    const { calls, user } = open("/p/0x995", { "GET /api/v1/projects/0x995": { json: inReview() }, "POST /api/v1/items/i4/review": { json: {} } });
+    await user.click(await screen.findByTestId("review-back"));
+    expect(screen.getByTestId("review-send").hasAttribute("disabled")).toBe(true);
+    await user.type(screen.getByTestId("review-note"), "The total is wrong{Enter}");
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ accept: false, note: "The total is wrong" }));
+    cleanup();
+    open("/p/0x995", { "GET /api/v1/projects/0x995": { json: inReview({ status: "todo", sent_back: "The total is wrong" }) } });
+    expect((await screen.findByTestId("row-sent-back")).textContent).toBe("You sent it back: The total is wrong");
+    expect(screen.queryByTestId("review-actions")).toBeNull();
+  });
+
+  it("goes back once, however often Enter is pressed", async () => {
+    const { calls, user } = open("/p/0x995", {
+      "GET /api/v1/projects/0x995": { json: inReview() },
+      "POST /api/v1/items/i4/review": async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        return { json: {} };
+      },
+    });
+    await user.click(await screen.findByTestId("review-back"));
+    await user.type(screen.getByTestId("review-note"), "The total is wrong{Enter}{Enter}");
+    expect(await screen.findByText("Sent back: Checkout page")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("keeps the words when the agent goes on with it meanwhile, and sends them as a note", async () => {
+    let there = inReview();
+    const { calls, client, user } = open("/p/0x995", { "GET /api/v1/projects/0x995": () => ({ json: there }), "POST /api/v1/projects/0x995/notes": { status: 201, json: { id: "m1" } } });
+    await user.click(await screen.findByTestId("review-back"));
+    await user.type(screen.getByTestId("review-note"), "The total is wrong");
+    there = inReview({ status: "in_progress" });
+    await act(() => client.invalidateQueries({ queryKey: keys.projectAll }));
+    await waitFor(() => expect(screen.getByTestId("status-pill").dataset.status).toBe("in_progress"));
+    expect((screen.getByTestId("review-note") as HTMLTextAreaElement).value).toBe("The total is wrong");
+    expect(screen.getByTestId("review-moved-on").textContent).toContain("working");
+    await user.click(screen.getByTestId("review-send"));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ body: "The total is wrong", item: "M4", plan: there.plans[0]!.code }));
+    await waitFor(() => expect(screen.queryByTestId("review-actions")).toBeNull());
+  });
+
+  it("gives the keyboard back to the button when the words are dropped", async () => {
+    const { user } = open("/p/0x995", { "GET /api/v1/projects/0x995": { json: inReview() } });
+    for (const leave of [() => user.keyboard("{Escape}"), () => user.click(screen.getByTestId("review-cancel"))]) {
+      await user.click(await screen.findByTestId("review-back"));
+      await leave();
+      expect(document.activeElement).toBe(screen.getByTestId("review-back"));
+    }
+  });
+});
+
+describe("what is new since the human looked", () => {
+  const news = {
+    since: "2026-11-19T08:00:00Z",
+    since_seq: 10,
+    seq: 40,
+    items: [
+      makeNews({ plan_code: plan.code, path: "M6", title: "Webhook handlers", from: "todo", status: "in_progress", note: "Signature check is in.", seq: 31 }),
+      makeNews({ plan_code: plan.code, path: "M6/P2", title: "Retry logic", added: true, status: "in_progress", seq: 32 }),
+      makeNews({ plan_code: "PL9", plan_title: "Old search", path: "M1", title: "Index the names", from: "in_progress", status: "done", seq: 33 }),
+    ],
+    questions: [{ code: "D2", question: "Postgres 16 or 17?", status: "answered" as const }],
+  };
+  const old = makePlan({ id: "plan9", code: "PL9", title: "Old search", status: "done", items: [makeItem({ id: "o1", ref: "M1", title: "Index the names", status: "done" })] });
+  const mobile = { handle: "0x7aa", name: "mobile-app", attention: "working", events: 3, modules_done: [], phases_done: 1, worked_seconds: 0, waited_seconds: 0, questions_asked: 0, questions_open: 0, auto_answered: [] };
+  const answers = (over: object = {}): Parameters<typeof mockApi>[0] => {
+    let there: object = { ...news, ...over };
+    return {
+      "GET /api/v1/projects/0x995": { json: { ...detail, plans: [old, plan] } },
+      "GET /api/v1/projects/0x995/news": () => ({ json: there }),
+      "GET /api/v1/catchup": { json: { since: null, since_seq: 0, seq: 40, quiet: 0, projects: [{ ...mobile, handle: "0x995", name: "payments-api" }, mobile] } },
+      "POST /api/v1/catchup/mark": () => {
+        there = { ...news, items: [], questions: [] };
+        return { json: { since: null, since_seq: 0, seq: 41, quiet: 1, projects: [mobile] } };
+      },
+    };
+  };
+  const shown = () => [...document.querySelectorAll("[data-testid^=item-M]")].map((e) => e.getAttribute("data-testid"));
+
+  it("shows only what agents changed, each with what became of it", async () => {
+    open("/p/0x995?status=new", answers());
+    const bar = await screen.findByTestId("news-bar");
+    await waitFor(() => expect(shown()).toEqual(["item-M6", "item-M6/P2"]));
+    expect(within(screen.getByTestId("item-M6")).getByTestId("row-news").textContent).toBe("New: not started → working, a new note");
+    expect(within(screen.getByTestId("item-M6/P2")).getByTestId("row-news").textContent).toBe("New: new in the plan, working");
+    expect(bar.textContent).toContain("3 changes since you last looked");
+    expect(screen.getByTestId("filter-new").textContent).toBe("New1");
+    // What was asked and belongs to nothing in the plan is named too.
+    expect(within(screen.getByTestId("news-questions")).getByRole("link").getAttribute("href")).toBe("/p/0x995/decisions?d=D2");
+    // Everywhere else the roadmap is as always.
+    cleanup();
+    open("/p/0x995", answers());
+    await waitFor(() => expect(screen.getByTestId("filter-new")).toBeTruthy());
+    expect(screen.queryByTestId("news-bar")).toBeNull();
+    expect(screen.queryByTestId("row-news")).toBeNull();
+  });
+
+  it("goes from one to the next with N, also into another plan, and ends in being caught up", async () => {
+    const { calls, router, user } = open("/p/0x995?status=new", answers());
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    await user.keyboard("n");
+    await waitFor(() => expect(screen.getByTestId("item-M6").dataset.highlighted).toBe("true"));
+    expect(screen.getByTestId("news-bar").textContent).toContain("1 of 3");
+    await user.keyboard("n");
+    await waitFor(() => expect(screen.getByTestId("item-M6/P2").dataset.highlighted).toBe("true"));
+    await user.click(screen.getByTestId("news-next"));
+    await waitFor(() => expect(router.state.location.search).toContain("plan=PL9"));
+    expect(screen.getByTestId("item-M1").dataset.highlighted).toBe("true");
+    expect(screen.getByTestId("news-bar").textContent).toContain("3 of 3 Index the names");
+    expect(screen.getByTestId("news-bar").textContent).toContain("That was everything new in payments-api");
+    expect(screen.queryByTestId("news-next")).toBeNull();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.keyboard("n");
+    await waitFor(() => expect(screen.getByTestId("news-bar").textContent).toContain("You are caught up with payments-api"));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ seq: 40, project: "0x995" });
+    // And on with the next project that has news.
+    expect(screen.getByTestId("news-onward").textContent).toContain("mobile-app");
+    await user.keyboard("n");
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/p/0x7aa?status=new"));
+  });
+
+  it("leaves N to who is writing", async () => {
+    const { user } = open("/p/0x995?status=new", answers());
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    await user.click(screen.getByTestId("note-toggle"));
+    await user.type(await screen.findByTestId("note-text"), "no");
+    expect(screen.getByTestId("item-M6").dataset.highlighted).toBeUndefined();
+  });
+
+  it("opens the plan in which something is new when that is not the current one", async () => {
+    const { router } = open("/p/0x995?status=new", answers({ items: news.items.slice(2) }));
+    await waitFor(() => expect(shown()).toEqual(["item-M1"]));
+    expect(router.state.location.search).toContain("plan=PL9");
+  });
+
+  it("says so when nothing is new, or nothing in the plan", async () => {
+    open("/p/0x995?status=new", { ...answers({ items: [], questions: [] }), "GET /api/v1/catchup": { json: { since: null, since_seq: 0, seq: 40, quiet: 1, projects: [mobile] } } });
+    await waitFor(() => expect(screen.getByTestId("news-bar").textContent).toContain("Nothing is new"));
+    expect(screen.queryByTestId("news-mark")).toBeNull();
+    cleanup();
+    open("/p/0x995?status=new", answers({ items: [] }));
+    await waitFor(() => expect(screen.getByTestId("news-bar").textContent).toContain("No module or phase changed"));
+    expect(screen.getByTestId("news-mark")).toBeTruthy();
+  });
+
+  // A todo that was added, or a new plan document, is in the catch-up and not in the plan.
+  it("is seen with one press when only smaller things happened, also without a plan", async () => {
+    for (const plans of [[plan], []]) {
+      const { calls, router, user } = open("/p/0x995?status=new", { ...answers({ items: [], questions: [] }), "GET /api/v1/projects/0x995": { json: { ...detail, plans } } });
+      await waitFor(() => expect(screen.getByTestId("news-bar").textContent).toContain("Only smaller updates since you last looked"));
+      expect(within(screen.getByTestId("news-bar")).getByRole("link", { name: "Activity" }).getAttribute("href")).toBe("/p/0x995/activity");
+      expect(screen.getByTestId("news-mark")).toBeTruthy();
+      await user.keyboard("n");
+      await waitFor(() => expect(screen.getByTestId("news-bar").textContent).toContain("You are caught up with payments-api"));
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ seq: 40, project: "0x995" });
+      expect(router.state.location.pathname).toBe("/p/0x995");
+      cleanup();
+    }
+  });
+
+  it("is not called nothing while it loads or when it cannot be loaded", async () => {
+    open("/p/0x995?status=new", { ...answers(), "GET /api/v1/projects/0x995/news": () => new Promise(() => {}) });
+    expect(await screen.findByText("Looking for what is new…")).toBeTruthy();
+    expect(screen.queryByTestId("filter-empty")).toBeNull();
+    cleanup();
+    open("/p/0x995?status=new", { ...answers(), "GET /api/v1/projects/0x995/news": { status: 500, json: { error: { code: "internal", message: "database is locked" } } } });
+    expect(await screen.findByText(/database is locked/)).toBeTruthy();
+    expect(screen.queryByTestId("filter-empty")).toBeNull();
+  });
+
+  it("opens the module of the next change also when the human had closed it", async () => {
+    const { user } = open("/p/0x995?status=new", answers({ items: news.items.slice(1, 2) }));
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    await user.click(screen.getByTestId("collapse-all"));
+    await waitFor(() => expect(screen.queryByTestId("item-M6/P2")).toBeNull());
+    await user.keyboard("n");
+    await waitFor(() => expect(screen.getByTestId("item-M6/P2").dataset.highlighted).toBe("true"));
+  });
+
+  it("keeps the keyboard on the next step to the end", async () => {
+    const { user } = open("/p/0x995?status=new", answers({ items: news.items.slice(0, 1), questions: [] }));
+    (await screen.findByTestId("news-next")).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("news-mark")));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("news-onward")));
+  });
+
+  it("names five of many questions and folds the rest", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ code: `D${i + 1}`, question: `Question ${i + 1}?`, status: "answered" as const }));
+    const { user } = open("/p/0x995?status=new", answers({ questions: many }));
+    const asked = await screen.findByTestId("news-questions");
+    const named = () => within(asked).getAllByRole("link").map((a) => a.textContent);
+    expect(named()).toHaveLength(5);
+    expect(named()[0]).toContain("Question 12?"); // the latest first
+    await user.click(within(asked).getByText("7 more"));
+    await waitFor(() => expect(named()).toHaveLength(12));
+  });
+
+  it("is offered on a plan in which nothing is new, and leads to the one where something is", async () => {
+    const { router, user } = open("/p/0x995", answers({ items: news.items.slice(2) }));
+    const button = await screen.findByTestId("filter-new");
+    expect(button.textContent).toBe("New1");
+    await user.click(button);
+    await waitFor(() => expect(router.state.location.search).toContain("plan=PL9"));
+    await waitFor(() => expect(shown()).toEqual(["item-M1"]));
   });
 });
 

@@ -14,7 +14,7 @@ You run several projects with AI agents (Claude Code, Codex, Antigravity). Each 
 | Plan | What an agent intends to do: a title, a goal, the full text as markdown (kept in versions), and a tree of modules and phases. A project can have several plans; a finished one can be archived. |
 | Module, phase | One piece of the plan. The agent keeps its own short ref (`M20`, `P8`) but must give a real title. |
 | Decision | A question from an agent, usually with options and a recommendation. It marks the item it is about as waiting on you. One that is “not blocking” needs your answer too, but the agent goes on with other work. |
-| Message | Your answer or a note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
+| Message | Your answer or a note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged, with the line in which the agent says what it did with it. |
 | Session | One agent session with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and wakes on a message. |
 | House rule | What you want every agent to do, in your words. AIPM tells it to each session it holds for. |
 | Todo | Something to be done later, for you, for the agents, for the system or for anyone else. It can recur. |
@@ -54,12 +54,14 @@ The other way round works too: paste a reference, or type an agent's shorthand, 
 | working | In progress |
 | waiting on you | There is a question for you about it, or a todo of yours it waits for |
 | blocked | Something else holds it up |
-| review | The agent wants you to look at it |
+| review | The agent wants you to look at it: accept it, or send it back with what is missing |
 | done, skipped | Finished, or left out |
 
 A module starts as soon as one of its phases moves and is done when all of them are. For every item AIPM keeps the time spent working and the time spent waiting on you.
 
 A project shows one of: needs you, working, idle, agent offline, done.
+
+**In progress and silent.** The button Group, at the side and on Home, parts the projects by whether an agent uses AIPM there now. In progress means: an agent works, waits at its terminal, is connected, or gave a sign in the last 15 minutes. In the silent ones agents are probably offline. The server decides, and a silent project that needs you is on top of its group.
 
 ## How your words reach the agent
 
@@ -94,6 +96,8 @@ You answer it where you see it, instead of in the chat: under the item on the ro
 
 An item you replied to, with nothing of yours left to tick off, leaves "Needs you" until the agent writes to it again.
 
+**In your status line.** `aipm line` says in one line how much needs you across your projects, with the number of Home. `aipm line install`, once per machine, shows it under Claude Code's prompt; it never replaces a status line of your own, and `aipm line uninstall` takes it out.
+
 ## House rules
 
 What you want every agent to do, said once, under **Rules**: for every project, for projects built with something, for some agents or for some projects. Each session is told those that hold for it when it starts; an open one hears what changed at its next step. Every save is a version, with a history and a way back.
@@ -124,13 +128,15 @@ A tab that was open before goes on with the old page. A note in the corner says 
 
 **Catch-up** is the card on top of the home screen. It lists, per project that changed, what was finished, how long the agent worked and waited on you, and what it asked. "I'm caught up" moves the marker; it is kept on the server, so your phone and desktop agree.
 
+**New since you looked.** A line of the catch-up opens the project's roadmap with only what agents changed and what became of each. N goes from one to the next and ends in "I'm caught up", for this project alone; the others keep their news. In the roadmap it is the filter New.
+
 **Rounds** (press R on home) walks you through everything that needs you, one thing at a time, in this order: questions that block an agent, other questions, work that waits on you without a question, todos on which an agent answered you, agents waiting in a terminal, agents that stopped with an unfinished plan, work marked for review.
 
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
-| Enter | Take the agent's recommendation |
-| N | Add a note, write the answer, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
+| Enter | Take the agent's recommendation; accept work in review |
+| N | Send work in review back and say what is missing; add a note, write the answer, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour |

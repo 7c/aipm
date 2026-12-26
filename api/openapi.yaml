@@ -339,7 +339,7 @@ paths:
     post:
       tags: [rounds, human]
       operationId: markCaughtUp
-      summary: The human is caught up; move the marker (to the given event, or to now)
+      summary: The human is caught up, with every project or with one; move the marker (to the given event, or to now)
       requestBody:
         required: false
         content:
@@ -352,6 +352,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Catchup" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/rounds:
     get:
@@ -911,6 +912,25 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/projects/{project}/news:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    get:
+      tags: [rounds]
+      operationId: getProjectNews
+      summary: Which modules and phases of a project agents changed since the human last looked
+      description: >
+        What the human did themselves is left out, and so is what ended where it began. The current
+        plan comes first, each plan in its own order. Mark with `seq` and `project` when the human
+        has seen it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectNews" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/projects/{project}/activity:
     parameters:
       - { $ref: "#/components/parameters/ProjectRef" }
@@ -1050,6 +1070,90 @@ paths:
               schema: { $ref: "#/components/schemas/Item" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/items/{item}/review:
+    parameters:
+      - { name: item, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [rounds, human]
+      operationId: reviewItem
+      summary: The human accepts a module or phase in review, or sends it back with a note
+      description: >
+        Accepted, it is done. Sent back, it is not started again and `sent_back` says why, until the
+        agent takes it up. The agent gets a message either way. 409 when it is not in review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ItemReview" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/needs:
+    get:
+      tags: [system]
+      operationId: getNeeds
+      summary: How many things need the human, by project
+      description: >
+        The number under "Needs you" on Home, small enough to be asked every minute: open questions,
+        work and todos that wait on the human, and agents that wait in a terminal. `aipm line` shows it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Needs" }
+
+  /api/v1/unheeded:
+    get:
+      tags: [inbox]
+      operationId: listUnheeded
+      summary: What the human said that an agent has not acknowledged, though it went on
+      description: >
+        Messages delivered to a session that worked on for half an hour or more since, or ended its
+        turn, without acknowledging them; across all projects, oldest first. `unheeded` says how long.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Message" }
+
+  /api/v1/messages/{message}/unheeded:
+    parameters:
+      - { name: message, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [inbox, human]
+      operationId: settleUnheeded
+      summary: The human sends an unacknowledged message once more, or lets it be
+      description: >
+        Sent again, it is delivered like a new one. Let be, it is not reported any more and stays
+        unacknowledged. 409 when it is on its way or acknowledged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UnheededSettle" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/decisions:
     get:
@@ -1820,6 +1924,48 @@ components:
       type: object
       properties:
         seq: { type: integer, format: int64, description: The event up to which the human has seen things (the `seq` of the catch-up they looked at) }
+        project: { type: string, description: "Only this project, by handle or id: the others keep their news" }
+
+    ProjectNews:
+      type: object
+      required: [seq, since_seq, items, questions]
+      properties:
+        since: { type: string, format: date-time, nullable: true, description: "When the human last said they were caught up, with this project or with all; absent before the first time" }
+        since_seq: { type: integer, format: int64, description: The last event the human has seen of this project }
+        seq: { type: integer, format: int64, description: The latest event; send it back when marking so nothing newer is skipped }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/NewsItem" }
+        questions:
+          type: array
+          description: Questions agents asked since then, oldest first
+          items: { $ref: "#/components/schemas/NewsQuestion" }
+
+    NewsItem:
+      type: object
+      required: [plan_code, plan_title, path, ref, title, status, added, questions, seq]
+      properties:
+        plan_code: { type: string, example: PL1 }
+        plan_title: { type: string }
+        path: { type: string, example: M20/P8 }
+        ref: { type: string }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/ItemStatus" }
+        from: { $ref: "#/components/schemas/ItemStatus" }
+        added: { type: boolean, description: It was not in the plan when the human last looked }
+        note: { type: string, nullable: true, description: "The agent's latest note, when it was written since" }
+        questions: { type: array, items: { type: string }, description: Codes of the questions asked about it since }
+        seq: { type: integer, format: int64, description: The event that changed it last }
+
+    NewsQuestion:
+      type: object
+      required: [code, question, status]
+      properties:
+        code: { type: string, example: D4 }
+        question: { type: string }
+        status: { $ref: "#/components/schemas/DecisionStatus" }
+        plan_code: { type: string, nullable: true }
+        item_path: { type: string, nullable: true }
 
     CatchupProject:
       type: object
@@ -1896,6 +2042,8 @@ components:
         decision: { $ref: "#/components/schemas/Decision" }
         session: { $ref: "#/components/schemas/Session" }
         item_path: { type: string, nullable: true }
+        item_id: { type: string, nullable: true, description: "Of a stop for review: the item to accept or send back" }
+        since: { type: string, format: date-time, nullable: true, description: "Of a stop for review: when it was put in review. A later time means that it came back" }
         item_ref: { type: string, nullable: true, description: "The item's own short ref, for a stop about a module or phase" }
         plan_code: { type: string, nullable: true, description: "The plan of the item, for a stop about a module or phase" }
         plan_title: { type: string, nullable: true, description: The title of that plan }
@@ -2277,9 +2425,17 @@ components:
       description: Rolled-up state of a project from the human's point of view
       enum: [needs_you, working, idle, offline, done, empty]
 
+    Presence:
+      type: string
+      description: |
+        Whether an agent uses AIPM in this project now. `in_progress`: one works, waits at its
+        terminal, keeps a line open to AIPM, or gave a sign in the last 15 minutes. `silent`:
+        none did, so there is probably none.
+      enum: [in_progress, silent]
+
     Project:
       type: object
-      required: [id, handle, name, location, user, host, path, description, archived, stacks, attention, progress, open_decisions, sessions, created_at, updated_at]
+      required: [id, handle, name, location, user, host, path, description, archived, stacks, attention, presence, progress, open_decisions, sessions, created_at, updated_at]
       properties:
         id: { type: string }
         stacks:
@@ -2299,6 +2455,9 @@ components:
         description: { type: string }
         archived: { type: boolean }
         attention: { $ref: "#/components/schemas/Attention" }
+        presence: { $ref: "#/components/schemas/Presence" }
+        week: { $ref: "#/components/schemas/WorkFlow" }
+        last_sign_at: { type: string, format: date-time, nullable: true, description: When the server last heard from an agent of this project }
         progress: { $ref: "#/components/schemas/Progress" }
         now: { type: string, nullable: true, description: Plain-language line naming the item in progress }
         open_decisions: { type: integer }
@@ -2701,11 +2860,53 @@ components:
         enabled: { type: boolean }
         after_minutes: { type: integer, minimum: 0, maximum: 1440, description: Required when enabled }
 
+    Needs:
+      type: object
+      required: [total, projects]
+      properties:
+        total: { type: integer, description: Also counts agents that wait in a terminal outside of any project }
+        projects:
+          type: array
+          description: Only those where something waits, the one with the most first
+          items: { $ref: "#/components/schemas/ProjectNeeds" }
+
+    ProjectNeeds:
+      type: object
+      required: [id, handle, name, count]
+      properties:
+        id: { type: string }
+        handle: { type: string }
+        name: { type: string }
+        count: { type: integer }
+
+    WorkFlow:
+      type: object
+      description: Modules that came into the plans of a project, and modules that got done, in the last 7 days
+      required: [added, done]
+      properties:
+        added: { type: integer }
+        done: { type: integer }
+
+    ScopeDay:
+      type: object
+      description: How many modules all plans of a project had at a moment, and how many of them were done
+      required: [at, planned, done]
+      properties:
+        at: { type: string, format: date-time }
+        planned: { type: integer }
+        done: { type: integer }
+
     ProjectDetail:
       type: object
       required: [project, plans, decisions, sessions, messages]
       properties:
         project: { $ref: "#/components/schemas/Project" }
+        scope:
+          type: array
+          description: >
+            One entry a day since the first plan, for 8 weeks at most; the last one is now. Without
+            what was skipped, and without what an abandoned plan left undone.
+          items: { $ref: "#/components/schemas/ScopeDay" }
         shared_servers:
           type: array
           items: { $ref: "#/components/schemas/SharedServer" }
@@ -2754,6 +2955,7 @@ components:
         status: { $ref: "#/components/schemas/PlanStatus" }
         doc_version: { type: integer, description: 0 when no document was uploaded }
         progress: { $ref: "#/components/schemas/Progress" }
+        added: { type: integer, description: Modules of `progress.total` that came in later than an hour after the plan was made }
         items:
           type: array
           items: { $ref: "#/components/schemas/Item" }
@@ -2852,6 +3054,7 @@ components:
             it waits on. A todo belongs to it when it was added for the item, or when the item's
             summary or latest note names its code.
           items: { $ref: "#/components/schemas/Todo" }
+        sent_back: { type: string, nullable: true, description: "What the human wrote when they sent it back from review; gone once the agent takes it up again" }
         replied_at:
           type: string
           format: date-time
@@ -2955,6 +3158,7 @@ components:
         via: { type: string, nullable: true }
         session: { type: string, nullable: true }
         at: { type: string, format: date-time, nullable: true }
+        reply: { type: string, nullable: true, description: What the agent said it did with it }
 
     Decision:
       type: object
@@ -2978,6 +3182,7 @@ components:
         item_path: { type: string, nullable: true }
         item_title: { type: string, nullable: true }
         asked_by: { type: string, nullable: true, description: Session that asked }
+        asked_before: { $ref: "#/components/schemas/AskedBefore" }
         answer_option: { type: string, nullable: true }
         answer_text: { type: string, nullable: true }
         answered_at: { type: string, format: date-time, nullable: true }
@@ -3019,10 +3224,17 @@ components:
         option: { type: string }
         text: { type: string }
 
+    ItemReview:
+      type: object
+      required: [accept]
+      properties:
+        accept: { type: boolean, description: "true: it is done; false: it goes back to the agent" }
+        note: { type: string, description: "What is missing or wrong; needed to send it back" }
+
     MessageKind:
       type: string
-      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on"
-      enum: [answer, note, closed, todo]
+      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back"
+      enum: [answer, note, closed, todo, reviewed]
 
     DeliveryAttempt:
       type: object
@@ -3044,6 +3256,7 @@ components:
         kind: { $ref: "#/components/schemas/MessageKind" }
         decision_id: { type: string, nullable: true }
         decision_code: { type: string, nullable: true }
+        decision_question: { type: string, nullable: true }
         item_path: { type: string, nullable: true }
         item_title: { type: string, nullable: true }
         body: { type: string, description: What the human wrote or chose }
@@ -3054,10 +3267,45 @@ components:
         delivered_via: { type: string, nullable: true }
         delivered_to: { type: string, nullable: true }
         acked_at: { type: string, format: date-time, nullable: true }
+        reply: { type: string, nullable: true, description: What the agent said it did with it }
+        unheeded: { $ref: "#/components/schemas/Unheeded" }
         attempts:
           type: array
           items: { $ref: "#/components/schemas/DeliveryAttempt" }
         created_at: { type: string, format: date-time }
+
+    Unheeded:
+      type: object
+      nullable: true
+      description: The agent went on for half an hour or more, or ended its turn, without acknowledging the message
+      required: [minutes, turn_ended]
+      properties:
+        minutes: { type: integer, description: "How long it worked on after it got the message, up to the end of that turn when it ended" }
+        turn_ended: { type: boolean, description: It finished its turn since }
+
+    UnheededAction:
+      type: string
+      enum: [send_again, let_be]
+
+    UnheededSettle:
+      type: object
+      required: [action]
+      properties:
+        action: { $ref: "#/components/schemas/UnheededAction" }
+
+    AskedBefore:
+      type: object
+      nullable: true
+      description: A question of the same project in nearly the same words, and with the same numbers, that the human answered before on the board. What an agent recorded from its chat, or a standing answer gave, does not count
+      required: [id, code, question, answer, answered_at]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        question: { type: string }
+        answer: { type: string, description: The answer in one line }
+        answer_option: { type: string, nullable: true, description: The option of the open question with the same label as the one chosen then }
+        answer_text: { type: string, nullable: true, description: What the human wrote then }
+        answered_at: { type: string, format: date-time }
 
     Inbox:
       type: object
@@ -3075,6 +3323,7 @@ components:
         ids:
           type: array
           items: { type: string }
+        reply: { type: string, description: "One line for the human: what the agent did with the message. Shown in its delivery trail, never sent to another agent" }
 
     NoteCreate:
       type: object

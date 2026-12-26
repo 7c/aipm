@@ -276,7 +276,8 @@ func (a *api) GetInbox(ctx context.Context, r gen.GetInboxRequestObject) (gen.Ge
 }
 
 func (a *api) AckInbox(ctx context.Context, r gen.AckInboxRequestObject) (gen.AckInboxResponseObject, error) {
-	out, err := a.s.svc.AckInbox(ctx, r.Project, val(r.Body).Ids, val(r.Params.XAIPMSession))
+	in := val(r.Body)
+	out, err := a.s.svc.AckInbox(ctx, r.Project, in.Ids, val(in.Reply), val(r.Params.XAIPMSession))
 	if err != nil {
 		return nil, err
 	}
@@ -434,11 +435,59 @@ func (a *api) GetCatchup(ctx context.Context, _ gen.GetCatchupRequestObject) (ge
 }
 
 func (a *api) MarkCaughtUp(ctx context.Context, r gen.MarkCaughtUpRequestObject) (gen.MarkCaughtUpResponseObject, error) {
-	out, err := a.s.svc.MarkCaughtUp(ctx, val(r.Body).Seq)
+	in := val(r.Body)
+	mark := a.s.svc.MarkCaughtUp
+	if in.Project != nil {
+		mark = func(ctx context.Context, seq *int64) (gen.Catchup, error) {
+			return a.s.svc.MarkProjectCaughtUp(ctx, *in.Project, seq)
+		}
+	}
+	out, err := mark(ctx, in.Seq)
 	if err != nil {
 		return nil, err
 	}
 	return gen.MarkCaughtUp200JSONResponse(out), nil
+}
+
+func (a *api) GetProjectNews(ctx context.Context, r gen.GetProjectNewsRequestObject) (gen.GetProjectNewsResponseObject, error) {
+	out, err := a.s.svc.GetProjectNews(ctx, r.Project)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetProjectNews200JSONResponse(out), nil
+}
+
+func (a *api) GetNeeds(ctx context.Context, _ gen.GetNeedsRequestObject) (gen.GetNeedsResponseObject, error) {
+	out, err := a.s.svc.Needs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetNeeds200JSONResponse(out), nil
+}
+
+func (a *api) ListUnheeded(ctx context.Context, _ gen.ListUnheededRequestObject) (gen.ListUnheededResponseObject, error) {
+	out, err := a.s.svc.ListUnheeded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListUnheeded200JSONResponse(out), nil
+}
+
+func (a *api) SettleUnheeded(ctx context.Context, r gen.SettleUnheededRequestObject) (gen.SettleUnheededResponseObject, error) {
+	out, err := a.s.svc.SettleUnheeded(ctx, r.Message, val(r.Body).Action)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SettleUnheeded200JSONResponse(out), nil
+}
+
+func (a *api) ReviewItem(ctx context.Context, r gen.ReviewItemRequestObject) (gen.ReviewItemResponseObject, error) {
+	in := val(r.Body)
+	out, err := a.s.svc.ReviewItem(ctx, r.Item, in.Accept, val(in.Note))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ReviewItem200JSONResponse(out), nil
 }
 
 func (a *api) GetRounds(ctx context.Context, _ gen.GetRoundsRequestObject) (gen.GetRoundsResponseObject, error) {

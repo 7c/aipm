@@ -23,6 +23,7 @@ export function affectedKeys(ev: AipmEvent): Array<readonly unknown[]> {
   // What needs the human and what is news can change with almost any event; both are small.
   if (!ev.type.startsWith("settings.")) out.push(keys.rounds, keys.catchup, keys.sendoff);
   if (ev.type.startsWith("decision.") || ev.type.startsWith("message.")) out.push(keys.decisionAll, keys.ruleSuggestions);
+  if (ev.type.startsWith("message.") || ev.type.startsWith("session.")) out.push(keys.unheeded);
   if (ev.type.startsWith("rules.")) out.push(keys.rules);
   // A session that starts or ends knows the house rules or knows them no more.
   if (ev.type.startsWith("session.")) out.push(keys.ruleProjects, ...(ev.project_handle ? [keys.projectRules(ev.project_handle)] : []));

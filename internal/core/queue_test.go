@@ -556,7 +556,7 @@ func TestUpNextContinuesWhenASessionOpensOrParks(t *testing.T) {
 	for _, m := range msgs {
 		ids = append(ids, m.Id)
 	}
-	if _, err := s.AckInbox(ctx, p.Handle, ids, "claude:s1"); err != nil {
+	if _, err := s.AckInbox(ctx, p.Handle, ids, "", "claude:s1"); err != nil {
 		t.Fatal(err)
 	}
 	agentHook(t, s, "s1", "SessionEnd", "/opt/shop")

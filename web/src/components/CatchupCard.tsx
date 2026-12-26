@@ -93,7 +93,7 @@ export function CatchupCard() {
             {data.projects.map((p) => (
               <li key={p.handle}>
                 <Link
-                  to={`/p/${p.handle}`}
+                  to={`/p/${p.handle}?status=new`}
                   data-testid={`catchup-line-${p.handle}`}
                   data-theme-name={p.theme ?? undefined}
                   style={themeScope(p.theme) as CSSProperties}
@@ -158,7 +158,7 @@ function News({ data, onRead, reading }: { data: Catchup; onRead: () => void; re
         {news.map((p) => (
           <li key={p.handle}>
             <Link
-              to={`/p/${p.handle}`}
+              to={`/p/${p.handle}?status=new`}
               data-testid={`catchup-line-${p.handle}`}
               className="grid gap-x-6 py-2 hover:bg-panel2 md:grid-cols-[14rem_minmax(0,1fr)]"
             >
@@ -176,7 +176,7 @@ function News({ data, onRead, reading }: { data: Catchup; onRead: () => void; re
           Smaller updates in{" "}
           {rest.map((p, i) => (
             <span key={p.handle}>
-              <Link to={`/p/${p.handle}`} data-testid={`catchup-line-${p.handle}`} title={catchupParts(p).join(" · ")} className={cx(name, "text-fg")}>
+              <Link to={`/p/${p.handle}?status=new`} data-testid={`catchup-line-${p.handle}`} title={catchupParts(p).join(" · ")} className={cx(name, "text-fg")}>
                 {p.name}
               </Link>
               {i < rest.length - 2 ? ", " : i === rest.length - 2 ? " and " : "."}

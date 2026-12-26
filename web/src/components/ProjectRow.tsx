@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { Project, RoundStop } from "../api/client";
+import { weekWords } from "../lib/scope";
 import { ATTENTION, PLAN_STATUS } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { Ago, Since } from "../lib/time";
@@ -17,6 +18,7 @@ function many(n: number, one: string, more = `${one}s`): string {
 export function ProjectRow({ project, waiting = [] }: { project: Project; waiting?: RoundStop[] }) {
   const meta = ATTENTION[project.attention];
   const plan = project.active_plan;
+  const week = weekWords(project.week);
   const live = project.sessions.filter((s) => s.state !== "ended");
   const plans = project.plan_count ?? 0;
   const answered = waiting.filter((w) => w.kind === "todo_answered").length;
@@ -66,6 +68,11 @@ export function ProjectRow({ project, waiting = [] }: { project: Project; waitin
                 {plan.progress.done}/{plan.progress.total} modules
               </span>
             </span>
+            {week && (
+              <span className="block text-xs text-muted" data-testid="week-line">
+                Last 7 days: {week}
+              </span>
+            )}
           </>
         ) : (
           <span className="text-muted">

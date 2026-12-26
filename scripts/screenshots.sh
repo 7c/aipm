@@ -263,6 +263,12 @@ go "/?theme=light"
 settle "$(has "project-$SHOP") && $(has decision-D2)"
 shot home --full
 
+js "document.querySelector('[data-testid=home-group]').click()" >/dev/null
+settle "$(has home-in_progress) && $(has home-silent)"
+js "scrollTo(0, document.querySelector('[data-testid=home-in_progress]').getBoundingClientRect().top + scrollY - 130)" >/dev/null
+shot home-groups
+js "document.querySelector('[data-testid=home-group]').click()" >/dev/null
+
 go "/p/$SHOP"
 settle "$(text 'Webhook handlers')"
 shot roadmap --full
@@ -426,7 +432,7 @@ settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySel
 shot pairing
 
 section "Result"
-want=31
+want=32
 if [ "$shots" -eq "$want" ]; then
   echo "  ${G}$shots screenshots written to $OUT${N}"
 else

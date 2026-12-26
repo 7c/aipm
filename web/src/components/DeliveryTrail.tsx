@@ -1,8 +1,10 @@
 import type { Schemas } from "../api/client";
 import { cx } from "../lib/cx";
+import { wentOn } from "../lib/unheeded";
 import { mechanismLabel, sessionIdLabel } from "../lib/status";
 import { fmtDateTime } from "../lib/time";
 import { Fold } from "./kit";
+import { UnheededActions } from "./Unheeded";
 
 type Attempt = Schemas["DeliveryAttempt"];
 type Status = Schemas["DeliveryStatus"];
@@ -16,7 +18,12 @@ interface Props {
   session?: string | null;
   deliveredAt?: string | null;
   ackedAt?: string | null;
+  /** What the agent said it did with it. */
+  reply?: string | null;
   attempts?: Attempt[];
+  /** The message, and how long the agent went on without acknowledging it. */
+  message?: string;
+  unheeded?: Schemas["Unheeded"];
 }
 
 function Step({
@@ -55,7 +62,7 @@ export function deliveryPhrase(via?: string | null, session?: string | null): st
 }
 
 /** What happened to a message after the human sent it: queued, delivered via which rung, acknowledged. */
-export function DeliveryTrail({ startLabel, startAt, status, via, session, deliveredAt, ackedAt, attempts }: Props) {
+export function DeliveryTrail({ startLabel, startAt, status, via, session, deliveredAt, ackedAt, reply, attempts, message, unheeded }: Props) {
   const delivered = status === "delivered" || status === "acked";
   const acked = status === "acked";
   const how = deliveryPhrase(via, session);
@@ -71,9 +78,15 @@ export function DeliveryTrail({ startLabel, startAt, status, via, session, deliv
         {acked ? (
           <Step step="acked" state="done" label="Acknowledged by the agent" at={ackedAt} />
         ) : (
-          <Step step="acked" state="pending" label="Not acknowledged yet" />
+          <Step step="acked" state="pending" label={unheeded ? `Not acknowledged, though it ${wentOn(unheeded)}` : "Not acknowledged yet"} />
         )}
       </ol>
+      {unheeded && message && <UnheededActions id={message} className="mt-2" />}
+      {reply && (
+        <p className="mt-1.5 max-w-prose text-sm break-words" data-testid="trail-reply">
+          <span className="text-muted">{session ? sessionIdLabel(session) : "The agent"}:</span> {reply}
+        </p>
+      )}
       {attempts && attempts.length > 0 && (
         <Fold
           className="mt-1"

@@ -62,7 +62,15 @@ describe("a stop that was answered and is listed again under the same id", () =>
     expect(isBack(listed(t("t1")), listed(t("t1", human, agent("r2"))), null)).toBe(false);
   });
 
-  it("is never so for what is not a todo", () => {
+  it("is the human's again when work they sent back comes to review once more", () => {
+    const review = (since: string): RoundStop => ({ id: "item:i7", kind: "review", project_handle: "0x995", project_name: "shop", title: "Checkout page", waiting_seconds: 9, url: "/", item_id: "i7", since });
+    const then = review("2026-11-19T10:00:00Z");
+    expect(isBack(then, review("2026-11-19T10:20:00Z"), null)).toBe(true);
+    // Still being sent: it is the same review.
+    expect(isBack(then, { ...then, waiting_seconds: 13 }, null)).toBe(false);
+  });
+
+  it("is never so for what is neither a todo nor work in review", () => {
     expect(isBack(question(), question(), null)).toBe(false);
     expect(isBack(idle, idle, "noted")).toBe(false);
   });

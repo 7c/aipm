@@ -19,6 +19,9 @@ export const keys = {
   pairings: ["pairings"] as const,
   browsers: ["browsers"] as const,
   catchup: ["catchup"] as const,
+  // Below "catchup": whatever is news in one is news in the other.
+  unheeded: ["unheeded"] as const,
+  news: (project: string) => ["catchup", "news", project] as const,
   rounds: ["rounds"] as const,
   // Below "rounds", so whatever refreshes the rounds refreshes this too.
   todoRounds: (project: string) => ["rounds", "todos", project] as const,
@@ -381,11 +384,60 @@ export function useCatchup() {
   });
 }
 
-export function useMarkCaughtUp() {
+export function useMarkCaughtUp(project?: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (seq: number | undefined) => unwrap(api.POST("/api/v1/catchup/mark", { body: { seq } })),
-    onSuccess: (data) => qc.setQueryData(keys.catchup, data),
+    mutationFn: (seq: number | undefined) => unwrap(api.POST("/api/v1/catchup/mark", { body: { seq, project } })),
+    onSuccess: (data) => {
+      qc.setQueryData(keys.catchup, data);
+      // The news of each project, that is; the catch-up itself has just come.
+      return qc.invalidateQueries({ queryKey: ["catchup", "news"] });
+    },
+  });
+}
+
+/** What agents changed in one project since the human last said they are caught up with it. */
+export function useProjectNews(project: string) {
+  return useQuery({
+    queryKey: keys.news(project),
+    queryFn: () => unwrap(api.GET("/api/v1/projects/{project}/news", { params: { path: { project } } })),
+    refetchInterval: FALLBACK_POLL,
+    retry: false,
+  });
+}
+
+/** What the human said that an agent has not acknowledged, though it went on. */
+export function useUnheeded() {
+  return useQuery({
+    queryKey: keys.unheeded,
+    queryFn: () => unwrap(api.GET("/api/v1/unheeded")),
+    // Time alone makes a message late, without any event.
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+/** Send such a message once more, or let it be. */
+export function useSettleUnheeded() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "send_again" | "let_be" }) =>
+      unwrap(api.POST("/api/v1/messages/{message}/unheeded", { params: { path: { message: id } }, body: { action } })),
+    onSuccess: () => {
+      for (const key of [keys.unheeded, keys.projectAll, keys.decisionAll]) void qc.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+/** The human's word on work in review: it is done, or it goes back with what is missing. */
+export function useReviewItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, accept, note }: { id: string; accept: boolean; note?: string }) =>
+      unwrap(api.POST("/api/v1/items/{item}/review", { params: { path: { item: id } }, body: { accept, note } })),
+    onSuccess: () => {
+      for (const key of [keys.projectAll, keys.rounds, keys.overview, keys.board]) void qc.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

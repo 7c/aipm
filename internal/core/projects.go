@@ -394,6 +394,12 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 		out.Now = nowLine(items)
 	}
 
+	modules, err := s.modulesOf(ctx, db, p.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Week = ptr(s.week(modules))
+
 	var openCount int
 	var oldest sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM decisions WHERE project_id = ? AND status = 'open'`,
@@ -420,6 +426,9 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 	if err != nil {
 		return out, err
 	}
+	if out.Presence, out.LastSignAt, err = s.presence(ctx, db, p.ID, sessions); err != nil {
+		return out, err
+	}
 	working, attention := false, false
 	for _, sr := range sessions {
 		out.Sessions = append(out.Sessions, s.buildSession(sr, p))
@@ -432,7 +441,7 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 	}
 
 	var last sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT MAX(ts) FROM events WHERE project_id = ?`, p.ID).Scan(&last); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT ts FROM events WHERE project_id = ? ORDER BY seq DESC LIMIT 1`, p.ID).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
 	out.LastActivityAt = parseTSPtr(last)
@@ -452,6 +461,68 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 		out.Attention = gen.AttentionEmpty
 	}
 	return out, nil
+}
+
+// quietAfter is how long an agent may give no sign before it counts as gone: many are closed
+// without a word, and one at work gives a sign with every step.
+const quietAfter = 15 * time.Minute
+
+// presence says whether an agent uses AIPM in the project now, and when the last sign of one
+// was. The sessions are those that did not end. An agent that names no session, or one that is at
+// home elsewhere, is known by what it reports.
+func (s *Service) presence(ctx context.Context, db q, projectID string, open []*sessionRow) (gen.Presence, *time.Time, error) {
+	var seen sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT MAX(last_seen) FROM sessions WHERE project_id = ?`, projectID).Scan(&seen); err != nil {
+		return gen.Silent, nil, err
+	}
+	sign, since := parseTSPtr(seen), s.now().Add(-quietAfter)
+	var before time.Time // a report from before both of them changes nothing
+	if sign != nil {
+		if before = *sign; since.Before(before) {
+			before = since
+		}
+	}
+	report, err := lastReport(ctx, db, projectID, before)
+	if err != nil {
+		return gen.Silent, nil, err
+	}
+	if sign == nil || report != nil && report.After(*sign) {
+		sign = report
+	}
+	if report != nil && report.After(since) {
+		return gen.InProgress, sign, nil
+	}
+	for _, sess := range open {
+		if sess.State == sessAttention || sess.LastSeen.After(since) || s.Listening(sess.ID) {
+			return gen.InProgress, sign, nil
+		}
+	}
+	return gen.Silent, sign, nil
+}
+
+// lastReport is when an agent without a session of its own in the project last did something
+// there, if that was after the given time. The log is read from its end and only as far as needed: it grows for ever, and
+// every look at Home asks this for every project.
+func lastReport(ctx context.Context, db q, projectID string, after time.Time) (*time.Time, error) {
+	rows, err := db.QueryContext(ctx, `SELECT ts, actor NOT IN (?2, ?3) AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.id = events.actor AND sessions.project_id = ?1)
+		FROM events WHERE project_id = ?1 ORDER BY seq DESC`, projectID, ownerHuman, ownerSystem)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at string
+		var unknown bool
+		if err := rows.Scan(&at, &unknown); err != nil {
+			return nil, err
+		}
+		if t := parseTS(at); !t.After(after) {
+			return nil, nil
+		} else if unknown {
+			return &t, nil
+		}
+	}
+	return nil, rows.Err()
 }
 
 // ListProjects returns all projects with their rolled-up state.
@@ -501,6 +572,11 @@ func (s *Service) GetProject(ctx context.Context, ref string) (gen.ProjectDetail
 		}
 		out.Plans = append(out.Plans, pl)
 	}
+	modules, err := s.modulesOf(ctx, s.db, p.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Scope = ptr(s.scope(modules))
 	if out.Decisions, err = s.decisionsWhere(ctx, s.db, `d.project_id = ? ORDER BY d.created_at DESC LIMIT 200`, p.ID); err != nil {
 		return out, err
 	}

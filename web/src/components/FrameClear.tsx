@@ -5,9 +5,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { cx } from "../lib/cx";
 import { useScrolled } from "../lib/look";
+import { useGrouped } from "../lib/prefs";
+import { byPresence } from "../lib/projects";
 import { ATTENTION } from "../lib/status";
 import { LOOKS, THEMES as COLOUR_THEMES } from "../lib/themes";
+import { fmtAgo, useNow } from "../lib/time";
 import { AgentFace, moodOfAttention } from "./Bot";
+import { GroupToggle } from "./GroupToggle";
 import { COMMAND_KEY, FIND_ICON, LIVE_META, NAV, NOTIFY_META, THEMES, type FrameProps } from "./frameParts";
 import { Picker } from "./kit";
 import { PairingCard } from "./PairingCard";
@@ -15,6 +19,8 @@ import { Dot, Ref } from "./ui";
 
 /** So many projects are listed at the side at once; the others are one press away. */
 const SHOWN = 16;
+/** And at least so many of the silent ones, however many are in progress. */
+const SILENT_SHOWN = 5;
 
 function Icon({ d, className = "size-5" }: { d: string; className?: string }) {
   return (
@@ -54,12 +60,45 @@ function Live({ live, onRail }: { live: FrameProps["live"]; onRail?: boolean }) 
   );
 }
 
+type RowClass = (state: { isActive: boolean }) => string;
+
+/** One project at the side: how its agent is doing, and how much of it waits on the human. */
+function RailProject({ project, needs, className }: FrameProps["projects"][number] & { className: RowClass }) {
+  const now = useNow();
+  const heard = project.presence === "silent" && project.last_sign_at ? `, last sign of an agent ${fmtAgo(project.last_sign_at, now)}` : "";
+  return (
+    <li>
+      <NavLink
+        to={`/p/${project.handle}`}
+        data-testid={`rail-${project.handle}`}
+        title={`${project.name} (${project.handle}): ${ATTENTION[project.attention].label}${heard}`}
+        className={className}
+      >
+        <AgentFace mood={moodOfAttention(project.attention)} size={20} still={project.attention !== "working"} title={`Agent ${ATTENTION[project.attention].label}`} />
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {needs > 0 && (
+          <>
+            <Needs count={needs} />
+            <span className="sr-only">need you</span>
+          </>
+        )}
+      </NavLink>
+    </li>
+  );
+}
+
 /** The bar at the side: where to go, every project with what waits in it, and how the page is drawn. */
 export function Rail(p: FrameProps) {
   const here = useMatch("/p/:handle/*")?.params.handle;
   const [all, setAll] = useState(false);
-  // What needs the human and the project being looked at are never behind the button.
-  const listed = p.projects.filter(({ project, needs }, i) => all || i < SHOWN || needs > 0 || project.handle === here);
+  const { grouped } = useGrouped();
+  const groups = grouped ? byPresence(p.projects, (x) => x.project, ({ project, needs }) => needs > 0 || project.attention === "needs_you") : undefined;
+  // What needs the human, the project being looked at, and in the groups where an agent is at
+  // work, are never behind the button; and of the silent ones the first few.
+  const inOrder = groups?.flatMap((g) => g.items) ?? p.projects;
+  const room = groups ? Math.max(SHOWN, groups[0]!.items.length + SILENT_SHOWN) : SHOWN;
+  const listed = inOrder.filter(({ project, needs }, i) => all || i < room || needs > 0 || project.handle === here);
+  const inSight = new Set(listed);
   const row = "flex min-h-8 items-center gap-2.5 rounded-lg px-2 text-sm";
   const rowClass = ({ isActive }: { isActive: boolean }) =>
     cx(row, isActive ? "bg-rail-on font-semibold text-white" : "text-rail-muted hover:bg-rail-on hover:text-white");
@@ -101,28 +140,36 @@ export function Rail(p: FrameProps) {
         ))}
       </nav>
       <nav aria-label="Projects" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-3 [scrollbar-color:var(--rail-on)_transparent] [scrollbar-width:thin]">
-        {p.projects.length > 0 && <h2 className="px-2 pb-1 text-xs font-normal text-rail-muted">Projects</h2>}
-        <ul className="space-y-0.5">
-          {listed.map(({ project, needs }) => (
-            <li key={project.id}>
-              <NavLink
-                to={`/p/${project.handle}`}
-                data-testid={`rail-${project.handle}`}
-                title={`${project.name} (${project.handle}): ${ATTENTION[project.attention].label}`}
-                className={rowClass}
-              >
-                <AgentFace mood={moodOfAttention(project.attention)} size={20} still={project.attention !== "working"} title={`Agent ${ATTENTION[project.attention].label}`} />
-                <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                {needs > 0 && (
-                  <>
-                    <Needs count={needs} />
-                    <span className="sr-only">need you</span>
-                  </>
-                )}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
+        {p.projects.length > 0 && (
+          <div className={cx("flex items-center justify-between pl-2", groups ? "pb-2" : "pb-1")}>
+            <h2 className="text-xs font-normal text-rail-muted">Projects</h2>
+            <GroupToggle testId="rail-group" className={cx(small, "flex items-center gap-1.5 data-pressed:bg-rail-on data-pressed:text-white")} />
+          </div>
+        )}
+        {groups && p.projects.length > 0 ? (
+          groups.map((g) => (
+            <div key={g.presence} data-testid={`rail-${g.presence}`} className="pb-3">
+              <h3 className="px-2 pb-1 text-xs font-semibold text-white">
+                {g.label} <span className="font-normal text-rail-muted tabular-nums">{g.items.length}</span>
+              </h3>
+              {g.items.length === 0 ? (
+                <p className="px-2 text-xs text-rail-muted">{g.none}</p>
+              ) : (
+                <ul aria-label={g.label} className="space-y-0.5">
+                  {g.items.filter((x) => inSight.has(x)).map((x) => (
+                    <RailProject key={x.project.id} {...x} className={rowClass} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))
+        ) : (
+          <ul className="space-y-0.5">
+            {listed.map((x) => (
+              <RailProject key={x.project.id} {...x} className={rowClass} />
+            ))}
+          </ul>
+        )}
         {p.projects.length > SHOWN && (all || listed.length < p.projects.length) && (
           <button type="button" data-testid="rail-all" aria-expanded={all} onClick={() => setAll(!all)} className={cx(small, "mt-1")}>
             {all ? "Show fewer" : `Show all ${p.projects.length}`}

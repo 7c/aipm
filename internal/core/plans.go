@@ -83,7 +83,7 @@ type itemRow struct {
 	Note                                                                sql.NullString
 	Depth, Position                                                     int
 	StartedAt, FinishedAt                                               sql.NullString
-	StatusSince, UpdatedAt                                              time.Time
+	StatusSince, UpdatedAt, CreatedAt                                   time.Time
 	ActiveSeconds, WaitingSeconds                                       int64
 }
 
@@ -95,17 +95,18 @@ var itemCols = itemColumns("")
 // itemColumns lists what scanItem reads, each with the given table prefix such as "i.".
 func itemColumns(t string) string {
 	return strings.NewReplacer("$", t).Replace(`$id, $plan_id, COALESCE($parent_id,''), $ref, $path, $title, $summary, $status, COALESCE($prev_status,''), $note,
-	$depth, $position, $started_at, $finished_at, $status_since, $active_seconds, $waiting_seconds, $updated_at`)
+	$depth, $position, $started_at, $finished_at, $status_since, $active_seconds, $waiting_seconds, $updated_at, $created_at`)
 }
 
-func scanItem(sc scanner) (*itemRow, error) {
+// scanItem reads an item, and into more what a query asks for after it.
+func scanItem(sc scanner, more ...any) (*itemRow, error) {
 	var it itemRow
-	var since, updated string
-	if err := sc.Scan(&it.ID, &it.PlanID, &it.ParentID, &it.Ref, &it.Path, &it.Title, &it.Summary, &it.Status, &it.PrevStatus,
-		&it.Note, &it.Depth, &it.Position, &it.StartedAt, &it.FinishedAt, &since, &it.ActiveSeconds, &it.WaitingSeconds, &updated); err != nil {
+	var since, updated, created string
+	if err := sc.Scan(append([]any{&it.ID, &it.PlanID, &it.ParentID, &it.Ref, &it.Path, &it.Title, &it.Summary, &it.Status, &it.PrevStatus,
+		&it.Note, &it.Depth, &it.Position, &it.StartedAt, &it.FinishedAt, &since, &it.ActiveSeconds, &it.WaitingSeconds, &updated, &created}, more...)...); err != nil {
 		return nil, err
 	}
-	it.StatusSince, it.UpdatedAt = parseTS(since), parseTS(updated)
+	it.StatusSince, it.UpdatedAt, it.CreatedAt = parseTS(since), parseTS(updated), parseTS(created)
 	return &it, nil
 }
 
@@ -370,6 +371,7 @@ func (s *Service) buildPlan(ctx context.Context, db q, p *planRow, proj *project
 		return out, err
 	}
 	out.Progress = planProgress(items)
+	out.Added = ptr(addedLater(items, p.CreatedAt))
 	out.Items = buildItemTree(items, ex, "")
 	return out, nil
 }
@@ -403,6 +405,9 @@ func buildItem(it *itemRow, ex *itemExtras) gen.Item {
 		StartedAt: parseTSPtr(it.StartedAt), FinishedAt: parseTSPtr(it.FinishedAt), StatusSince: it.StatusSince,
 		ActiveSeconds: it.ActiveSeconds, WaitingSeconds: it.WaitingSeconds, OpenDecisions: codes,
 		Children: []gen.Item{}, UpdatedAt: it.UpdatedAt,
+	}
+	if words, ok := ex.sentBack[it.ID]; ok {
+		out.SentBack = &words
 	}
 	if waitsOnHuman(it.Status) {
 		todos := ex.forYou[it.ID]
@@ -596,7 +601,7 @@ func (s *Service) CreatePlan(ctx context.Context, projectRef string, in gen.Plan
 			Summary: fmt.Sprintf("Plan %s submitted with %d modules", plan.label(), len(items))}); err != nil {
 			return err
 		}
-		if err := s.autoPlanStatus(ctx, t, proj, plan); err != nil {
+		if err := s.autoPlanStatus(ctx, t, proj, plan, ""); err != nil {
 			return err
 		}
 		if err := s.touchSession(ctx, t, session, proj); err != nil {
@@ -864,7 +869,7 @@ func (s *Service) SyncItems(ctx context.Context, planID string, in gen.ItemsSync
 			Summary: fmt.Sprintf("Plan %s revised: %d items added, %d removed", plan.label(), len(existing)-before, removed)}); err != nil {
 			return err
 		}
-		if err := s.autoPlanStatus(ctx, t, proj, plan); err != nil {
+		if err := s.autoPlanStatus(ctx, t, proj, plan, ""); err != nil {
 			return err
 		}
 		if err := s.touchSession(ctx, t, session, proj); err != nil {
@@ -930,6 +935,9 @@ func (s *Service) setItemStatus(ctx context.Context, t *txn, proj *projectRow, p
 	e := evt{Type: "item.updated", Project: proj, PlanID: plan.ID, ItemID: it.ID, Session: sessionField(session), Actor: actorOf(session),
 		Summary: it.label() + ": " + it.Note.String,
 		Data:    map[string]any{"path": it.Path, "status": it.Status}}
+	if hasNote {
+		e.Data["note"] = true
+	}
 	if changed {
 		e.Type = "item.status"
 		e.Summary = fmt.Sprintf("%s is now %s", it.label(), statusWords[status])
@@ -955,16 +963,22 @@ func (s *Service) setItemStatus(ctx context.Context, t *txn, proj *projectRow, p
 			return err
 		}
 	}
+	// What follows from it by itself is AIPM's doing; from what the human did, it is the human's,
+	// and no news to them.
+	by := ""
+	if session == ownerHuman {
+		by = ownerHuman
+	}
 	if it.ParentID != "" {
-		if err := s.rollUpParent(ctx, t, proj, plan, it); err != nil {
+		if err := s.rollUpParent(ctx, t, proj, plan, it, by); err != nil {
 			return err
 		}
 	}
-	return s.autoPlanStatus(ctx, t, proj, plan)
+	return s.autoPlanStatus(ctx, t, proj, plan, by)
 }
 
 // rollUpParent keeps a module in step with its phases.
-func (s *Service) rollUpParent(ctx context.Context, t *txn, proj *projectRow, plan *planRow, child *itemRow) error {
+func (s *Service) rollUpParent(ctx context.Context, t *txn, proj *projectRow, plan *planRow, child *itemRow, by string) error {
 	parent, err := s.itemByID(ctx, t, child.ParentID)
 	if err != nil {
 		return err
@@ -995,17 +1009,17 @@ func (s *Service) rollUpParent(ctx context.Context, t *txn, proj *projectRow, pl
 	moved := child.Status != stTodo && child.Status != stSkipped
 	switch {
 	case allClosed && anyDone && (parent.Status == stTodo || parent.Status == stInProgress):
-		return s.setItemStatus(ctx, t, proj, plan, parent, stDone, nil, "")
+		return s.setItemStatus(ctx, t, proj, plan, parent, stDone, nil, by)
 	case child.Status == stInProgress && parent.Status == stDone:
-		return s.setItemStatus(ctx, t, proj, plan, parent, stInProgress, nil, "")
+		return s.setItemStatus(ctx, t, proj, plan, parent, stInProgress, nil, by)
 	case moved && parent.Status == stTodo:
-		return s.setItemStatus(ctx, t, proj, plan, parent, stInProgress, nil, "")
+		return s.setItemStatus(ctx, t, proj, plan, parent, stInProgress, nil, by)
 	}
 	return nil
 }
 
 // autoPlanStatus moves a plan between planned, active and done as its modules progress.
-func (s *Service) autoPlanStatus(ctx context.Context, t *txn, proj *projectRow, plan *planRow) error {
+func (s *Service) autoPlanStatus(ctx context.Context, t *txn, proj *projectRow, plan *planRow, by string) error {
 	rows, err := t.QueryContext(ctx, `SELECT status FROM items WHERE plan_id = ? AND depth = 1`, plan.ID)
 	if err != nil {
 		return err
@@ -1050,7 +1064,7 @@ func (s *Service) autoPlanStatus(ctx context.Context, t *txn, proj *projectRow, 
 	if err := savePlanState(ctx, t, plan); err != nil {
 		return err
 	}
-	return t.emit(ctx, evt{Type: "plan.updated", Project: proj, PlanID: plan.ID,
+	return t.emit(ctx, evt{Type: "plan.updated", Project: proj, PlanID: plan.ID, Actor: by,
 		Summary: fmt.Sprintf("Plan %s is now %s", plan.label(), next), Data: map[string]any{"status": next}})
 }
 

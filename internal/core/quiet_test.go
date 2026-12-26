@@ -235,7 +235,8 @@ func TestATurnThatStartsWithAMessageIsRemindedToo(t *testing.T) {
 		t.Fatalf("the note wakes it: %+v", res)
 	}
 	clock.advance(20 * time.Minute)
-	if out := said(t, s, "PostToolBatch", "s1", "/opt/shop"); out != "" {
+	// That it did not acknowledge the note is another matter.
+	if out := said(t, s, "PostToolBatch", "s1", "/opt/shop"); strings.Contains(out, "No board update") {
 		t.Errorf("after 20 minutes: %q", out)
 	}
 	clock.advance(20 * time.Minute)

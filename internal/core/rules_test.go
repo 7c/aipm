@@ -403,7 +403,7 @@ func ackAll(t *testing.T, s *Service, handle string) {
 	for _, m := range messagesOf(t, s, handle, gen.MessageKindNote) {
 		ids = append(ids, m.Id)
 	}
-	if _, err := s.AckInbox(ctx, handle, ids, "claude:s1"); err != nil {
+	if _, err := s.AckInbox(ctx, handle, ids, "", "claude:s1"); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -57,6 +57,13 @@ describe("status filters", () => {
     expect(outline(filterItems(items, "attention"))).toBe("M3,M5,M7");
   });
 
+  it("New shows what the server says is new, and its module for the context", () => {
+    const isNew = (it: Item) => it.path === "M2/P3" || it.path === "M4";
+    expect(outline(filterItems(items, "new", isNew))).toBe("~M2[P3],M4");
+    expect(filterCounts(items, isNew).new).toBe(2);
+    expect(parseStatusFilter("new")).toBe("new");
+  });
+
   it("an item with an open decision needs attention whatever its status", () => {
     const withGate = [makeItem({ ref: "M9", status: "in_progress", open_decisions: ["D2"] })];
     expect(outline(filterItems(withGate, "attention"))).toBe("M9");
@@ -80,6 +87,6 @@ describe("status filters", () => {
   });
 
   it("counts the modules each filter would show", () => {
-    expect(filterCounts(items)).toEqual({ all: 7, open: 5, attention: 3, working: 1, todo: 3, done: 3 });
+    expect(filterCounts(items)).toEqual({ all: 7, new: 0, open: 5, attention: 3, working: 1, todo: 3, done: 3 });
   });
 });

@@ -628,6 +628,74 @@ func TestTheRoundOfTodosOverREST(t *testing.T) {
 	}
 }
 
+func TestReviewOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens, item obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/plans", obj{"title": "Shop", "items": []obj{{"ref": "M1", "title": "Checkout page"}}}, nil, session("claude:s1"))
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/progress", obj{"item": "M1", "status": "review"}, &item, session("claude:s1")); code != 200 {
+		t.Fatalf("report: %d %v", code, item)
+	}
+	path := "/api/v1/items/" + item["id"].(string) + "/review"
+	// An agent does not accept its own work.
+	if code := e.do("POST", path, obj{"accept": true}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent accepting: %d", code)
+	}
+	if code := e.do("POST", path, obj{"accept": false}, nil, asHuman); code != 400 {
+		t.Fatalf("sent back without a word: %d", code)
+	}
+	if code := e.do("POST", path, obj{"accept": false, "note": "The total is wrong"}, &item, asHuman); code != 200 || item["status"] != "todo" || item["sent_back"] != "The total is wrong" {
+		t.Fatalf("sent back: %d %v", code, item)
+	}
+	if code := e.do("POST", path, obj{"accept": true}, nil, asHuman); code != 409 {
+		t.Fatalf("not in review any more: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/items/itm_none/review", obj{"accept": true}, nil, asHuman); code != 404 {
+		t.Fatalf("no such item: %d", code)
+	}
+}
+
+func TestUnheededOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens, note, m obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/notes", obj{"body": "Mind the backups"}, &note, asHuman); code/100 != 2 {
+		t.Fatalf("note: %d %v", code, note)
+	}
+	var list []any
+	if code := e.do("GET", "/api/v1/unheeded", nil, &list); code != 200 || list == nil || len(list) != 0 {
+		t.Fatalf("nothing is unheeded yet, and that is an empty list: %d %v", code, list)
+	}
+	path := "/api/v1/messages/" + note["id"].(string) + "/unheeded"
+	if code := e.do("POST", path, obj{"action": "send_again"}, nil, asHuman); code != 409 {
+		t.Fatalf("it is still on its way: %d", code)
+	}
+	e.do("GET", "/api/v1/projects/"+handle+"/inbox", nil, nil, session("claude:s1"))
+	if code := e.do("POST", path, obj{"action": "send_again"}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent does not speak for the human: %d", code)
+	}
+	if code := e.do("POST", path, obj{"action": "send_again"}, &m, asHuman); code != 200 || m["status"] != "queued" {
+		t.Fatalf("again: %d %v", code, m)
+	}
+}
+
+func TestNeedsOverREST(t *testing.T) {
+	e := newEnv(t)
+	var n, ens obj
+	if code := e.do("GET", "/api/v1/needs", nil, &n); code != 200 || n["total"] != float64(0) || n["projects"] == nil {
+		t.Fatalf("nothing needs you, and that is an empty list: %d %v", code, n)
+	}
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Ship on Friday?"}, nil, session("claude:s1"))
+	e.do("GET", "/api/v1/needs", nil, &n)
+	if list := n["projects"].([]any); n["total"] != float64(1) || len(list) != 1 || list[0].(obj)["handle"] != handle || list[0].(obj)["count"] != float64(1) {
+		t.Fatalf("one question: %v", n)
+	}
+}
+
 func TestCatchupAndRoundsOverREST(t *testing.T) {
 	e := newEnv(t)
 	var ens, dec, c, r obj
@@ -642,6 +710,23 @@ func TestCatchupAndRoundsOverREST(t *testing.T) {
 	first := c["projects"].([]any)[0].(obj)
 	if first["handle"] != handle || first["questions_asked"] != float64(1) || first["questions_open"] != float64(1) {
 		t.Fatalf("catch-up project: %v", first)
+	}
+	var n obj
+	if code := e.do("GET", "/api/v1/projects/"+handle+"/news", nil, &n); code != 200 || len(n["questions"].([]any)) != 1 || n["seq"] != c["seq"] {
+		t.Fatalf("news: %d %v", code, n)
+	}
+	if code := e.do("GET", "/api/v1/projects/0xfff/news", nil, nil); code != 404 {
+		t.Fatalf("news of no project: %d", code)
+	}
+	// With one project alone, by the human alone.
+	if code := e.do("POST", "/api/v1/catchup/mark", obj{"seq": n["seq"], "project": handle}, nil, session("claude:s1")); code != 403 {
+		t.Fatalf("an agent marking a project as seen: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/catchup/mark", obj{"project": "0xfff"}, nil, asHuman); code != 404 {
+		t.Fatalf("no project: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/catchup/mark", obj{"seq": float64(1), "project": handle}, &c, asHuman); code != 200 || len(c["projects"].([]any)) != 1 || c["since"] != nil {
+		t.Fatalf("mark up to the first event of one project: %d %v", code, c)
 	}
 	// Only the human can say they are caught up.
 	if code := e.do("POST", "/api/v1/catchup/mark", obj{"seq": c["seq"]}, nil, session("claude:s1")); code != 403 {

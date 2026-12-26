@@ -107,7 +107,7 @@ For agents (run inside the project directory)
   aipm close D1 --not-needed                                     take a question back that needs no answer any more
   aipm wait [--timeout SECONDS]                                  block until the human answers or sends a note
   aipm inbox                                                     show messages from the human not yet acknowledged
-  aipm ack <message id>...                                       acknowledge messages you acted on
+  aipm ack <message id>... [-m "what you did"]                   acknowledge messages you acted on; the human reads your line beside theirs
   aipm say "text"                                                one line on what you are doing now
   aipm todo sync                                                 mirror the project's TODO.md, the main copy of its todo list, on the board
   aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
@@ -121,6 +121,8 @@ Integration
   aipm mcp                                                       MCP server on stdio
   aipm install <claude|codex|antigravity> [--print]              install hooks, MCP entry and skill for an agent
   aipm uninstall <claude|codex|antigravity>                      remove them again
+  aipm line [--json]                                             what waits on you across projects, in one line
+  aipm line install|uninstall                                    show that line as Claude Code's status line, or no more
   aipm rules install|uninstall [claude|codex|antigravity]        house rules in the agent's own file of instructions, for work outside of projects
   aipm version [--json]                                          what is installed here and what runs, and whether it fits together
   aipm --version                                                 this command's version only, for scripts
@@ -174,7 +176,7 @@ func Run(e Env) int {
 		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
-		"ground": a.cmdGround, "rules": a.cmdRules,
+		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine,
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -839,6 +841,10 @@ func (a *app) askDecision(flags map[string][]string, in gen.DecisionCreate) erro
 		return nil
 	}
 	a.done("Decision %s asked: %s\nThe human answers at %s\n", st.warn(d.Code), st.bold(d.Question), st.ref(a.uiURL("/p/"+p.Handle+"/decisions?d="+d.Code)))
+	if b := d.AskedBefore; b != nil {
+		fmt.Fprintf(a.Stdout, "The human answered this before, in nearly the same words: %s, on %s: %s\n%s\n", st.warn(b.Code), b.AnsweredAt.Local().Format("2006-01-02 15:04"), st.bold(b.Answer),
+			st.prose("If that answer was meant for this too, close this question with `aipm close <code> --not-needed`. An approval holds only for what it was given for: if this is another case, leave the question open."))
+	}
 	if d.AutoAnswerAt != nil {
 		fmt.Fprintf(a.Stdout, "If the human does not answer within %s, their standing answer takes your recommendation.\n",
 			untilText(time.Until(*d.AutoAnswerAt)))
@@ -952,9 +958,9 @@ func (a *app) cmdWait(args []string) error {
 }
 
 func (a *app) cmdAck(args []string) error {
-	flags, pos := parse(args, "project")
+	flags, pos := parse(args, "project", "m")
 	if len(pos) == 0 {
-		return usageError("aipm ack <message id>...")
+		return usageError(`aipm ack <message id>... [-m "what you did with it"]`)
 	}
 	ctx := context.Background()
 	p, err := a.lookup(ctx, flags)
@@ -962,7 +968,7 @@ func (a *app) cmdAck(args []string) error {
 		return err
 	}
 	var inbox gen.Inbox
-	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/inbox/ack", gen.InboxAck{Ids: pos}, &inbox); err != nil {
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/inbox/ack", gen.InboxAck{Ids: pos, Reply: strOrNil(first(flags, "m"))}, &inbox); err != nil {
 		return err
 	}
 	a.done("Acknowledged %d message(s). %d still pending.\n", len(pos), len(inbox.Messages))

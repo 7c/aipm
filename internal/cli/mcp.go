@@ -62,6 +62,7 @@ var mcpWording = strings.NewReplacer(
 	"(or run: aipm ack ", "(ids: ",
 	"To remove todos on purpose: aipm todo rm <code>...", "To remove todos on purpose, call todo_update with action remove.",
 	"; aipm status lists the open ones", "; the status tool lists the open ones",
+	"with `aipm close <code> --not-needed`", "with decision_close and not_needed",
 	"or close the question with --not-needed", "or close the question with not_needed",
 	"with `aipm todo rm <code>`", "with todo_update (action remove)",
 	"with `aipm todo done <code>`", "with todo_update (action done)",
@@ -326,6 +327,7 @@ type waitIn struct {
 
 type ackIn struct {
 	IDs     []string `json:"ids" jsonschema:"Message ids to acknowledge, as given in the message text"`
+	Reply   string   `json:"reply,omitempty" jsonschema:"One line for the human: what you did with the message, or why not. Shown beside their message on the board."`
 	Project string   `json:"project,omitempty" jsonschema:"Project handle such as 0x995. Leave out when working inside the project directory."`
 }
 
@@ -495,6 +497,7 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "item_update",
 		Description: "Report on one module or phase: set its status and leave a one-line note for the human. Call it when you start (in_progress) and when you finish (done) each module or phase, and when something is blocked. " +
+			"With review the human looks before it counts as done: they accept it or send it back with what is missing, and you are told. " +
 			"An item that waits on the human (waiting_decision) must say what they are to do, so they can do it on the board: name the code of their todo in the note " +
 			"(\"Waiting for your look at the site (T5)\"), or ask with decision_ask and item instead. They can reply about the item or tick the todo off there; you are told." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, any, error) {
@@ -587,9 +590,11 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "inbox_ack",
-		Description: "Acknowledge messages from the human once you have acted on them, so the human sees they were received and handled."},
+		Description: "Acknowledge messages from the human once you have acted on them, so the human sees they were received and handled. Say in reply, in one line, what you did with it: it is shown beside their message." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ackIn) (*mcp.CallToolResult, any, error) {
-			return m.run(ctx, req, func(a *app) error { return a.cmdAck(append(append([]string{}, in.IDs...), flagArgs(in.Project)...)) })
+			return m.run(ctx, req, func(a *app) error {
+				return a.cmdAck(append(append(append([]string{}, in.IDs...), optArgs("-m", in.Reply)...), flagArgs(in.Project)...))
+			})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "activity",

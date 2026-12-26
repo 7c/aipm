@@ -273,6 +273,11 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "item", "M2/P1", "in_progress", "-m", "started")
 	run(0, "item", "M2/P1", "-m", "a note only")
 	run(0, "ground") // no server yet
+	run(0, "line")
+	run(0, "line", "install")
+	run(0, "line", "install") // there already
+	run(0, "line", "uninstall")
+	run(0, "line", "uninstall") // not there
 	if _, err := f.svc.HandleHook(context.Background(), "claude", gen.HookRequest{Native: map[string]any{"hook_event_name": "PreToolUse", "session_id": "abc", "cwd": f.dir},
 		Ctx: gen.HookContext{Cwd: f.dir, Root: &f.dir, Servers: &[]gen.ServerReached{{Name: "db1.example.com"}}}}); err != nil {
 		t.Fatal(err)

@@ -2,19 +2,25 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { Link, useSearchParams } from "react-router-dom";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import type { Decision, Item, Plan } from "../api/client";
+import { errorMessage, type Decision, type Item, type NewsItem, type Plan } from "../api/client";
+import { useProjectNews } from "../api/queries";
 import { CopyRef } from "../components/CopyRef";
 import { DecisionCard } from "../components/DecisionCard";
+import { ScopeCourse } from "../components/ScopeCourse";
+import { NewsBar, NewsQuestions } from "../components/NewsBar";
+import { ReviewActions } from "../components/ReviewActions";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Chevron } from "../components/kit";
-import { Button, Code, Empty, Panel, Pill, ProgressBar, quiet, Titled } from "../components/ui";
+import { Button, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, quiet, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { ancestorPaths, childProgress, decisionsByItem, flatten, hasLiveWork, isHere, itemReference } from "../lib/items";
+import { newsWords } from "../lib/news";
 import { isWaiting, ITEM_STATUS, PLAN_STATUS } from "../lib/status";
 import {
   filterCounts,
   filterItems,
   filterLabel,
+  NEW_FILTER,
   parseStatusFilter,
   STATUS_FILTERS,
   type FilteredItem,
@@ -38,6 +44,8 @@ interface TreeState {
   filtered: boolean;
   highlight: string | null;
   gates: Map<string, Decision[]>;
+  /** What became of each since the human looked, by path; only under the filter New. */
+  news?: Map<string, NewsItem>;
   planCode: string;
   isOpen: (item: Item) => boolean;
   setOpen: (item: Item, open: boolean) => void;
@@ -52,8 +60,10 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
   const running = item.status === "in_progress";
   const waiting = isWaiting(item.status);
   const forYou = item.todos_for_you ?? [];
+  const news = tree.news?.get(item.path);
   // A question about it is answered in its card; otherwise the human answers the item itself.
   const answerable = waiting && (gates.length === 0 || forYou.length > 0);
+  const [writing, setWriting] = useState(false);
 
   useEffect(() => {
     if (highlighted) ref.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -83,7 +93,17 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
             <div className="min-w-0 flex-1">{title}</div>
             <CopyRef text={itemReference(tree.items, item, tree.handle, tree.planCode)} name={`${item.title} (${item.ref})`} />
           </div>
+          {news && (
+            <p className="mt-0.5 pl-6 text-xs font-semibold text-accent" data-testid="row-news">
+              New: {newsWords(news)}
+            </p>
+          )}
           {item.summary && <p className="mt-0.5 pl-6 text-xs text-muted">{item.summary}</p>}
+          {item.sent_back && (
+            <p className="mt-0.5 pl-6 text-xs whitespace-pre-line text-muted" data-testid="row-sent-back">
+              <span className="font-medium text-fg">You sent it back:</span> {item.sent_back}
+            </p>
+          )}
           {item.note && (
             <p className="mt-0.5 pl-6 text-xs text-muted" data-testid="row-note">
               <span className="font-medium text-fg">Latest note:</span> {item.note}
@@ -119,6 +139,11 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
           {gates.map((d) => (
             <DecisionCard key={d.id} decision={d} gate planCode={tree.planCode} />
           ))}
+        </div>
+      )}
+      {(item.status === "review" || writing) && (
+        <div className={cx("px-3 pt-1 pb-3", "pl-[calc(var(--depth)*14px+0.75rem)] md:pl-[calc(var(--depth)*22px+2.25rem)]")}>
+          <ReviewActions item={item} handle={tree.handle} planCode={tree.planCode} onWriting={setWriting} />
         </div>
       )}
       {answerable && (
@@ -221,6 +246,7 @@ function Tree({
   filtered,
   highlight,
   gates,
+  news,
 }: {
   handle: string;
   plan: Plan;
@@ -228,10 +254,17 @@ function Tree({
   filtered: boolean;
   highlight: string | null;
   gates: Map<string, Decision[]>;
+  news?: Map<string, NewsItem>;
 }) {
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const forced = useMemo(() => new Set(highlight ? ancestorPaths(highlight) : []), [highlight]);
   const parents = useMemo(() => flatten(items).filter((it) => it.children.length > 0), [items]);
+  // What is pointed out next is in view, also in a module the human had closed.
+  const [pointed, setPointed] = useState(highlight);
+  if (highlight !== pointed) {
+    setPointed(highlight);
+    setOverrides((o) => Object.fromEntries(Object.entries(o).filter(([path]) => !forced.has(path))));
+  }
 
   const tree: TreeState = {
     handle,
@@ -239,6 +272,7 @@ function Tree({
     filtered,
     highlight,
     gates,
+    news,
     planCode: plan.code,
     // Under a filter everything is open, so what matched is in view.
     isOpen: (item) => overrides[item.path] ?? (filtered || forced.has(item.path) || hasLiveWork(item)),
@@ -302,12 +336,22 @@ function StatusFilterBar({
   items,
   value,
   onChange,
+  news,
+  newInAll,
 }: {
   items: Item[];
   value: StatusFilter;
   onChange: (next: StatusFilter) => void;
+  news: Map<string, NewsItem>;
+  /** How much is new in all plans: chosen where nothing is, the filter leads to the plan with it. */
+  newInAll: number;
 }) {
-  const counts = useMemo(() => filterCounts(items), [items]);
+  const counts = useMemo(() => {
+    const here = filterCounts(items, (it) => news.has(it.path));
+    return here.new === 0 && value !== "new" ? { ...here, new: newInAll } : here;
+  }, [items, news, newInAll, value]);
+  const [all, ...rest] = STATUS_FILTERS;
+  const filters = counts.new > 0 || value === "new" ? [all!, NEW_FILTER, ...rest] : STATUS_FILTERS;
   return (
     <div className="mb-3 flex min-w-0 items-center gap-2">
       <span className="shrink-0 font-display text-sm font-medium text-muted max-sm:sr-only">Show</span>
@@ -319,7 +363,7 @@ function StatusFilterBar({
         data-value={value}
         className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-1"
       >
-        {STATUS_FILTERS.map((f) => (
+        {filters.map((f) => (
           <SegmentedControlItem
             key={f.key}
             value={f.key}
@@ -354,16 +398,50 @@ export function Roadmap() {
     setParams(q, { replace: true });
   };
 
+  const fresh = useProjectNews(handle);
+  const news = fresh.data;
+  const planCode = plan?.code;
+  const newHere = useMemo(() => new Map((news?.items ?? []).filter((it) => it.plan_code === planCode).map((it) => [it.path, it])), [news, planCode]);
+  // What is new may be in another plan than the current one: that one is shown then.
+  const elsewhere = filter === "new" && !params.get("plan") && newHere.size === 0 ? news?.items[0]?.plan_code : undefined;
+  useEffect(() => {
+    if (!elsewhere) return;
+    setParams(
+      (prev) => {
+        const q = new URLSearchParams(prev);
+        q.set("plan", elsewhere);
+        return q;
+      },
+      { replace: true },
+    );
+  }, [elsewhere, setParams]);
+
   const openDecisions = useMemo(() => detail.decisions.filter((d) => d.status === "open"), [detail.decisions]);
   const gates = useMemo(() => decisionsByItem(openDecisions), [openDecisions]);
 
+  const newsBar = filter === "new" && news && <NewsBar key={handle} project={detail.project} news={news} planCode={plan?.code ?? ""} />;
+  const noNews =
+    filter !== "new" || news ? null : fresh.isError ? (
+      <ErrorNote>What is new cannot be loaded: {errorMessage(fresh.error)}</ErrorNote>
+    ) : (
+      <Loading label="Looking for what is new…" />
+    );
+
   if (!plan) {
-    if (detail.plans.length > 0) return <AllPlansArchived detail={detail} />;
     return (
-      <Empty title="No plan yet" doodle="plan">
-        The roadmap appears when the agent uploads its plan with the <Code>plan_submit</Code> tool: a title, a goal, and
-        modules with phases, each with a human title. Ask the agent in this project to “submit the plan to AIPM”.
-      </Empty>
+      <div>
+        {detail.plans.length > 0 ? (
+          <AllPlansArchived detail={detail} />
+        ) : (
+          <Empty title="No plan yet" doodle="plan">
+            The roadmap appears when the agent uploads its plan with the <Code>plan_submit</Code> tool: a title, a goal, and
+            modules with phases, each with a human title. Ask the agent in this project to “submit the plan to AIPM”.
+          </Empty>
+        )}
+        {filter === "new" && news && <NewsQuestions handle={handle} questions={news.questions} />}
+        {noNews}
+        {newsBar}
+      </div>
     );
   }
 
@@ -374,7 +452,7 @@ export function Roadmap() {
   );
   const meta = PLAN_STATUS[plan.status];
   const missing = highlight !== null && !all.some((it) => it.path === highlight);
-  const shown = filterItems(plan.items, filter);
+  const shown = filterItems(plan.items, filter, (it) => newHere.has(it.path));
   const hiddenByFilter =
     highlight !== null && !missing && filter !== "all" && !flatten(shown).some((it) => it.path === highlight);
   const showAll = (
@@ -412,6 +490,12 @@ export function Roadmap() {
             {plan.progress.done}/{plan.progress.total} modules done
           </span>
         </div>
+        {(plan.added ?? 0) > 0 && (
+          <p className="mt-1.5 text-xs text-muted" data-testid="plan-added">
+            {plan.added} of {plan.progress.total} came in after the plan began.
+          </p>
+        )}
+        <ScopeCourse week={detail.project.week} days={detail.scope} />
       </Panel>
 
       {loose.length > 0 && (
@@ -428,13 +512,14 @@ export function Roadmap() {
         </Empty>
       ) : (
         <>
-          <StatusFilterBar items={plan.items} value={filter} onChange={setFilter} />
+          <StatusFilterBar items={plan.items} value={filter} onChange={setFilter} news={newHere} newInAll={news?.items.length ?? 0} />
+          {filter === "new" && news && <NewsQuestions handle={handle} questions={news.questions} />}
           {hiddenByFilter && (
             <p className="mb-2 flex flex-wrap items-center gap-1 text-xs text-muted" data-testid="filter-hides-item">
               The linked item <Code>{highlight}</Code> is hidden by the “{filterLabel(filter)}” filter. {showAll}
             </p>
           )}
-          {shown.length === 0 ? (
+          {noNews ?? (shown.length === 0 ? (
             <Panel className="flex flex-wrap items-center gap-2 p-4 text-sm" data-testid="filter-empty">
               <span>
                 Nothing in this plan is <b>{filterLabel(filter).toLowerCase()}</b> right now.
@@ -450,10 +535,12 @@ export function Roadmap() {
               filtered={filter !== "all"}
               highlight={hiddenByFilter ? null : highlight}
               gates={gates}
+              news={filter === "new" ? newHere : undefined}
             />
-          )}
+          ))}
         </>
       )}
+      {newsBar}
 
       {missing && (
         <p className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted" data-testid="missing-item">

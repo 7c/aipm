@@ -24,7 +24,7 @@ More in [Quick start](#quick-start). Agents on several machines, or AIPM on your
 
 The pictures show a demo with four made-up projects. They are taken from the real binary in a real browser by `make screenshots`.
 
-**Home.** What needs you comes first: questions from all agents, answered right there. Under it, what changed in each project since you last looked, and one row per project that says what is being worked on, how far the plan is, and whether it waits on you. The projects also stand at the side of every page, those that need you on top. Amber means "you are needed" and nothing else.
+**Home.** What needs you comes first: questions from all agents, answered right there. Under it, what changed in each project since you last looked, and one row per project that says what is being worked on, how far the plan is, and whether it waits on you. The projects also stand at the side of every page, those that need you on top. **Group** parts them, there and on Home, into those in progress, where an agent uses AIPM now, and those that are silent, where agents are probably offline. Amber means "you are needed" and nothing else.
 
 **Rounds.** One run through everything that needs you, one thing at a time: press a number to choose an option, Enter to take the agent's recommendation, N to add a note, C when you answered in the chat already, S to snooze for an hour. It ends with a summary that says whether each answer has reached its agent. Start it with R on the home screen.
 
@@ -48,7 +48,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 |---|---|
 | ![Board of one project](assets/screenshots/board.png) | ![Board across all projects](assets/screenshots/board-all.png) |
 
-**Decisions.** Every question with the agent's options and recommendation. After you answer, the trail shows when the answer was delivered into the agent's session and when the agent acknowledged it. You said it in the chat with the agent instead? **Dismiss** closes the question, or all of the project's at once; see [Questions you answered in the chat](#questions-you-answered-in-the-chat).
+**Decisions.** Every question with the agent's options and recommendation. After you answer, the trail shows when the answer was delivered into the agent's session, when the agent acknowledged it and, in one line of its own, what it did with it. You said it in the chat with the agent instead? **Dismiss** closes the question, or all of the project's at once; see [Questions you answered in the chat](#questions-you-answered-in-the-chat).
 
 ![Decisions: one waiting, one answered with its delivery trail](assets/screenshots/decisions.png)
 
@@ -562,7 +562,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | Plan | What an agent intends to do: a title, a goal, the full text as markdown (versioned), and a tree of modules and phases. A project can have several plans; a finished one can be [archived](#finished-plans). |
 | Module, phase | The agent keeps its own short ref (`M20`, `P8`) but must give a real title. Statuses: not started (agents report it as `todo`), working, waiting on you, blocked, in review, done, skipped. One that waits on you says what for: a question, or a todo of yours. Time spent working and time spent waiting on you are tracked per item. |
 | Decision | A question from an agent with options. It marks the item it is about as waiting on you. With one that is "not blocking" the agent goes on with other work meanwhile. |
-| Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged. |
+| Message | Your answer or a free note to the agent. It has a delivery trail: queued, delivered (and how), acknowledged, with the line in which the agent says what it did with it. |
 | Session | One agent session, with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and will wake on a message. |
 | House rule | What you want every agent to do, in your words, told to each session. See [House rules](#house-rules). |
 
@@ -651,6 +651,25 @@ A todo belongs to an item when the agent added it for the item, or when the item
 
 When an agent sets an item to wait on you without saying what for, `aipm item` and the `item_update` tool tell it to ask a question or to name your todo. The agents on each machine get these instructions with `aipm install claude` or `aipm install codex`.
 
+### In Claude Code's status line
+
+`aipm line` says in one line what needs you across all projects, with the number that stands on Home:
+
+```
+AIPM 7 need you · here 1 · Corner shop 3 · Field notes 2 · +1
+```
+
+`here` is the project you are in and comes first; then the projects with the most, and `+1` is one more project. In terminals that know links, the number opens Home and a name its project. When nothing needs you it says so, and when the server does not answer within 2 seconds it says "AIPM not reachable".
+
+To have it under Claude Code's prompt, run this once on that machine:
+
+```bash
+aipm line install      # writes "statusLine" into ~/.claude/settings.json, and nothing else there changes
+aipm line uninstall    # takes it out again
+```
+
+It is brought up to date after each message and once a minute. `aipm install claude` does not switch it on: Claude Code has one status line, and it is yours. If you have one already, `aipm line install` leaves it alone and says how to have both: let your script print what `aipm line` prints, and hand it the text that the script itself got on stdin, so that it knows where `here` is. It fits other prompts too, and `aipm line --json` is there for scripts.
+
 ## Finished plans
 
 A project collects plans over time. What is finished should not stand in the way of what is going on, and should not get lost either.
@@ -709,7 +728,7 @@ This comes from the hook that runs before a shell command. It reads the command 
 
 ## The web UI
 
-- **Home**: "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; what changed since you last looked (one line per project, with "I'm caught up"); every project, live.
+- **Home**: "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; what changed since you last looked (one line per project, with "I'm caught up"); every project, live, as one list or grouped into [in progress and silent](#in-progress-and-silent).
 - **The side** (from 1024 px wide): search, the pages, and every project with the number of things in it that need you. On a smaller screen this is a bar at the top with a … menu, on a phone with the pages at the bottom.
 - **Rounds** (`/rounds`, or R on home): everything that needs you in one keyboard-driven run. See [Rounds](#rounds).
 - **Your todos** (`/rounds/todos`, or T on home): every open todo for you, in all projects, one at a time. See [Your open todos, one at a time](#your-open-todos-one-at-a-time).
@@ -721,17 +740,31 @@ This comes from the hook that runs before a shell command. It reads the command 
 - **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules).
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
-- **Roadmap filters**: All, Not done, Needs attention, Working, Not started, Done, kept in the link.
+- **Added and done**: plans grow while agents work on them. Each project's row on Home says what the last 7 days brought ("12 modules added, 9 done"), the roadmap says how much of a plan came in after it began, and opened, that line shows for up to 8 weeks how many modules were planned and how many done: the space between the two lines is what is left. Counted over all plans of the project, without what was skipped or left undone in an abandoned plan.
+- **Roadmap filters**: All, [New](#rounds) (what agents changed since you last looked), Not done, Needs attention, Working, Not started, Done, kept in the link.
 
 It updates live, works on a phone, and follows the system light or dark theme. It has two looks, Clear and Classic; the Look picker switches between them.
 
 **After an update.** A tab that stays open while the server is updated still runs the old page. It notices by itself, seconds after the restart (and otherwise every five minutes, or when you come back to the tab), and offers "Reload" or "Later", which lasts an hour. It never reloads on its own, so nothing you are typing is lost.
+
+### In progress and silent
+
+With many projects the question is often: which of them have an agent right now? Press **Group** beside "Projects", at the side or on Home (in the Clear look). The server decides, from what it hears of the agents:
+
+- **In progress**: an agent there works, waits for you at its terminal, is connected and wakes on a message, gave a sign in the last 15 minutes, or reports without a session of its own.
+- **Silent**: nothing of that, so its agents are probably offline. Many are closed without saying so, and an open but quiet session is no proof. At the side, the hint of a project says when AIPM last heard from an agent there.
+
+A silent project can still need you, and is then on top of its group. The browser remembers the choice. In the API a project has it as `presence` and `last_sign_at`.
+
+![Projects grouped: three with an agent at work, one silent](assets/screenshots/home-groups.png)
 
 ## Rounds
 
 Rounds is for coming back to several projects after a break. It has two parts.
 
 **Catch-up.** The card on top of the home screen lists, per project that changed, the modules and phases finished, how long the agent worked and how long it waited on you, and the questions it asked. Projects where nothing happened are only counted. "I'm caught up" moves the marker; it is kept on the server, so your phone and your desktop agree.
+
+**New since you looked.** A line of the catch-up opens the roadmap of that project with only what agents changed, each with what became of it: "not started → done, a new note", "new in the plan", "asked D3". **N**, or the button in the bar at the bottom, goes from one to the next, also into another plan of the project. What an agent changes while you look comes once more. After the last one N says "I'm caught up", for this project alone (the others keep their news), and goes on to the next project with something new. What you did yourself is no news. In the roadmap this is the filter **New**, and in the API `GET /api/v1/projects/{project}/news`.
 
 **The round.** Everything that needs you, in this order: questions that block an agent (oldest first), questions that do not block, [work that waits on you](#work-that-waits-on-you) without a question, [todos on which an agent answered you](#todos), agents waiting for you in a terminal, agents that stopped with an unfinished plan, and work marked for review.
 
@@ -740,8 +773,8 @@ A todo an agent answered takes the keys of [the round of todos](#your-open-todos
 | Key | Does |
 |---|---|
 | 1 to 9 | Choose that option |
-| Enter | Take the agent's recommendation |
-| N | Add a note to the answer, write the answer when there are no options, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
+| Enter | Take the agent's recommendation; accept work in review |
+| N | Send work in review back and say what is missing; add a note to the answer, write the answer when there are no options, reply about work that waits on you or to an agent that answered on a todo, or tell a stopped agent what to do |
 | C | Close the question: you answered it in the chat |
 | X | Close the question: it needs no answer any more |
 | S | Snooze the question for an hour; it comes back by itself |
@@ -749,9 +782,15 @@ A todo an agent answered takes the keys of [the round of todos](#your-open-todos
 | Z | Take the last answer back before it is sent |
 | Esc | Leave; you get the summary if you did anything |
 
-On a phone, swipe right to take the recommendation and left to skip; every key also has a button.
+On a phone, swipe right to take the recommendation or accept, and left to skip; every key also has a button.
 
 An answer goes straight into an agent's session, so it is not sent the instant you press the key: it waits four seconds, during which Z takes it back. Going on to the next answer, finishing or leaving sends it at once.
+
+**Work in review.** A module or phase that an agent sets to `review` waits for your word. Accept it and it is done, with a note if you like. Send it back with what is missing, and it is not started again (nobody works on it until the agent takes it up), with your words on it until then. The agent gets either as a message. The same two buttons stand on its row in the roadmap. An agent cannot accept its own work this way; it can still set the status itself.
+
+**Asked before.** When an agent asks what you answered before in the same project, in nearly the same words and with the same numbers, the question says so: which one, when, and what you said. "Same answer" (in the rounds) sends it again, with the four seconds to take it back; "Use it again" (on the card) fills it in, after what you have written already. Only what you answered on the board counts, not what an agent wrote down from its chat or what a standing answer said. The agent is told as well when it asks: if your answer was meant for this too, it closes the question itself. Nothing is answered for you.
+
+**Not acknowledged.** An agent acknowledges what you said once it has acted on it. If it does not, it gets one reminder after 15 minutes. If it then works on for half an hour or more since your words arrived, or has ended its turn by then, Home lists it under "Not acknowledged", and so does the delivery trail: **Send again** delivers your words once more, **Let it be** takes it off the list.
 
 **Standing answers.** For a project whose routine questions you would answer with the agent's recommendation anyway, set a standing answer in the project menu (⋯): at once, or after 10 or 30 minutes, 1 or 4 hours. A question that does not block work and has exactly one recommended option then gets that option if you have not answered in time. Questions that block work, questions you snoozed and questions without a recommendation always wait for you. An open question says when the rule will take it; every such answer is marked "answered by your standing answer" on the question, in the catch-up and in the audit log, and the agent is told you did not type it. Only you can set or change the rule.
 

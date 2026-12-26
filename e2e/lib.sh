@@ -45,7 +45,16 @@ case "$BROWSER" in
     # Chrome refuses to start its sandbox as root on Linux.
     [ "$(uname)" = Linux ] && [ "$(id -u)" = 0 ] && export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox}"
     [ -n "${AIPM_E2E_HEADED:-}" ] && export AGENT_BROWSER_HEADED=1
-    ab() { "$AB_BIN" --session "$SESSION" "$@"; }
+    # fill empties the field and types. A field that the page draws anew in between keeps its old
+    # words, and the new ones are put behind them: so look, and do it again.
+    ab() {
+      local _
+      if [ "$1" != fill ]; then "$AB_BIN" --session "$SESSION" "$@"; return; fi
+      for _ in 1 2 3; do
+        "$AB_BIN" --session "$SESSION" "$@" || return
+        [ "$("$AB_BIN" --session "$SESSION" eval "document.querySelector($(json "$2"))?.value === $(json "$3")" 2>/dev/null | tail -1)" = false ] || return 0
+      done
+    }
     ;;
   firefox | safari)
     ab() { node "$ROOT/e2e/wd.mjs" --session "$SESSION" "$@"; }
@@ -53,6 +62,9 @@ case "$BROWSER" in
     ;;
   *) echo "${R}AIPM_E2E_BROWSER must be chrome, firefox or safari, not $BROWSER${N}"; exit 2 ;;
 esac
+
+# json <text>: the text as a string of JavaScript.
+json() { node -p 'JSON.stringify(process.argv[1])' -- "$1"; }
 
 ok() { pass=$((pass + 1)); printf "  ${G}✔${N} %s\n" "$1"; }
 ko() { fail=$((fail + 1)); failed+=("$1"); printf "  ${R}✘ %s${N}\n" "$1"; [ -n "${2:-}" ] && printf "      ${D}%s${N}\n" "$2"; }
@@ -110,6 +122,14 @@ tap() {
   done
   ko "tap $1" "$(tail -1 <<<"$now")"
   return 1
+}
+# tap_until <testid> <boolean js expression>: taps, and once more when the tap went beside it, as it
+# may while the page glides to the question of its link. Only for what may be pressed twice.
+tap_until() {
+  local _
+  tap "$1" || return 1
+  for _ in 1 2 3 4 5; do [ "$(js "$2")" = true ] && return 0; sleep 0.3; done
+  tap "$1"
 }
 go() { ab open "$URL$1" >/dev/null 2>&1; }
 q() { echo "document.querySelector('[data-testid=\"$1\"]')"; }

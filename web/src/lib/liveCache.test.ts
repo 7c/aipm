@@ -24,6 +24,7 @@ describe("affectedKeys", () => {
       keys.rounds,
       keys.catchup,
       keys.sendoff,
+      keys.unheeded,
       keys.ruleProjects,
     ]);
   });

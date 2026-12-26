@@ -160,6 +160,15 @@ html:has([data-testid="update-notice"]) {
     scroll-padding-bottom: calc(var(--bar-bottom) + var(--notice) + 1rem);
   }
 }
+/* NewsBar stands over the end of a roadmap and sets --news-bar to its height. */
+html:has([data-testid="news-bar"]) {
+  scroll-padding-bottom: calc(var(--news-bar, 0px) + 1.5rem);
+}
+@media (width < 40rem) {
+  html:has([data-testid="news-bar"]) {
+    scroll-padding-bottom: calc(var(--bar-bottom) + var(--news-bar, 0px) + 1.25rem);
+  }
+}
 body {
   margin: 0;
   background: var(--bg);

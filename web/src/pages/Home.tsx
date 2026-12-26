@@ -7,6 +7,8 @@ import { AgentFace, Doodle, moodOfAttention } from "../components/Bot";
 import { CatchupCard, RoundsButtons } from "../components/CatchupCard";
 import { ConnectCommand } from "../components/ConnectCommand";
 import { DecisionCard } from "../components/DecisionCard";
+import { UnheededList } from "../components/Unheeded";
+import { GroupToggle } from "../components/GroupToggle";
 import { Fold } from "../components/kit";
 import { ProjectRow } from "../components/ProjectRow";
 import { SessionChip } from "../components/SessionChip";
@@ -16,7 +18,8 @@ import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, Prog
 import { cx } from "../lib/cx";
 import { useLook } from "../lib/look";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
-import { sortProjects, stackCounts, needsFirst, needsOf } from "../lib/projects";
+import { useGrouped } from "../lib/prefs";
+import { byPresence, sortProjects, stackCounts, needsFirst, needsOf } from "../lib/projects";
 import { agentLabel, ATTENTION, PLAN_STATUS } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { Ago, fmtDuration, Since } from "../lib/time";
@@ -443,6 +446,7 @@ export function Home() {
   const { data, isPending, isError, error } = useOverview();
   const rounds = useRounds();
   const look = useLook();
+  const { grouped } = useGrouped();
 
   const projects = useMemo(() => sortProjects(data?.projects ?? []), [data]);
   const [params, setParams] = useSearchParams();
@@ -551,6 +555,15 @@ export function Home() {
   if (look === "clear") {
     const nothing = needs === 0 && answered.kept.length === 0;
     const snoozed = rounds.data?.snoozed ?? 0;
+    const inNeed = needsOf(data);
+    const listed = needsFirst(shownProjects, inNeed);
+    const rows = (some: Project[]) => (
+      <Panel className="divide-rows divide-line overflow-hidden">
+        {some.map((p) => (
+          <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} />
+        ))}
+      </Panel>
+    );
     return (
       <div className="space-y-10">
         <section key="needs-you" aria-label="Needs you" data-testid="needs-you" data-count={needs}>
@@ -576,19 +589,38 @@ export function Home() {
             </p>
           )}
         </section>
+        <UnheededList key="unheeded" projects={projects} />
         <CatchupCard key="catchup" />
         <section key="projects" aria-label="Projects" data-testid="projects">
-          <SectionTitle count={projects.length}>Projects</SectionTitle>
+          <SectionTitle
+            count={projects.length}
+            aside={
+              projects.length > 0 && (
+                <GroupToggle testId="home-group" className={buttonClass("ghost", true, "max-md:min-h-11 max-md:px-3.5 data-pressed:bg-accent-soft data-pressed:text-accent")} />
+              )
+            }
+          >
+            Projects
+          </SectionTitle>
           {projects.length === 0 ? (
             <GettingStarted />
           ) : (
             <>
               <StackFilter projects={projects} value={stack} onChange={setStack} />
-              <Panel className="divide-rows divide-line overflow-hidden">
-                {needsFirst(shownProjects, needsOf(data)).map((p) => (
-                  <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} />
-                ))}
-              </Panel>
+              {grouped ? (
+                <div className="space-y-6">
+                  {byPresence(listed, (p) => p, (p) => p.attention === "needs_you" || inNeed.has(p.handle)).map((g) => (
+                    <section key={g.presence} aria-label={g.label} data-testid={`home-${g.presence}`}>
+                      <h3 className="mb-2 text-sm font-semibold">
+                        {g.label} <span className="font-normal text-muted tabular-nums">{g.items.length}</span>
+                      </h3>
+                      {g.items.length === 0 ? <p className="text-sm text-muted">{listed.length < projects.length ? "None of those shown." : g.none}</p> : rows(g.items)}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                rows(listed)
+              )}
             </>
           )}
         </section>
@@ -618,6 +650,8 @@ export function Home() {
           needsList
         )}
       </section>
+
+      <UnheededList key="unheeded" projects={projects} />
 
       <section key="projects" aria-label="Projects" data-testid="projects">
         <SectionTitle count={projects.length} aside={projects.length > 0 && <HeadingOut />}>

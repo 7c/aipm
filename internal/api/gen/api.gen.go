@@ -248,10 +248,11 @@ func (e MeRole) Valid() bool {
 
 // Defines values for MessageKind.
 const (
-	MessageKindAnswer MessageKind = "answer"
-	MessageKindClosed MessageKind = "closed"
-	MessageKindNote   MessageKind = "note"
-	MessageKindTodo   MessageKind = "todo"
+	MessageKindAnswer   MessageKind = "answer"
+	MessageKindClosed   MessageKind = "closed"
+	MessageKindNote     MessageKind = "note"
+	MessageKindReviewed MessageKind = "reviewed"
+	MessageKindTodo     MessageKind = "todo"
 )
 
 // Valid indicates whether the value is a known member of the MessageKind enum.
@@ -262,6 +263,8 @@ func (e MessageKind) Valid() bool {
 	case MessageKindClosed:
 		return true
 	case MessageKindNote:
+		return true
+	case MessageKindReviewed:
 		return true
 	case MessageKindTodo:
 		return true
@@ -339,6 +342,24 @@ func (e PlanStatus) Valid() bool {
 	case Planned:
 		return true
 	case Planning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Presence.
+const (
+	InProgress Presence = "in_progress"
+	Silent     Presence = "silent"
+)
+
+// Valid indicates whether the value is a known member of the Presence enum.
+func (e Presence) Valid() bool {
+	switch e {
+	case InProgress:
+		return true
+	case Silent:
 		return true
 	default:
 		return false
@@ -729,6 +750,24 @@ func (e TodoState) Valid() bool {
 	}
 }
 
+// Defines values for UnheededAction.
+const (
+	LetBe     UnheededAction = "let_be"
+	SendAgain UnheededAction = "send_again"
+)
+
+// Valid indicates whether the value is a known member of the UnheededAction enum.
+func (e UnheededAction) Valid() bool {
+	switch e {
+	case LetBe:
+		return true
+	case SendAgain:
+		return true
+	default:
+		return false
+	}
+}
+
 // ActivityReport defines model for ActivityReport.
 type ActivityReport struct {
 	Text string `json:"text"`
@@ -748,6 +787,22 @@ type AgentToken struct {
 
 	// Token The token value; only present in the answer to its creation
 	Token *string `json:"token,omitempty"`
+}
+
+// AskedBefore A question of the same project in nearly the same words, and with the same numbers, that the human answered before on the board. What an agent recorded from its chat, or a standing answer gave, does not count
+type AskedBefore struct {
+	// Answer The answer in one line
+	Answer string `json:"answer"`
+
+	// AnswerOption The option of the open question with the same label as the one chosen then
+	AnswerOption *string `json:"answer_option,omitempty"`
+
+	// AnswerText What the human wrote then
+	AnswerText *string   `json:"answer_text,omitempty"`
+	AnsweredAt time.Time `json:"answered_at"`
+	Code       string    `json:"code"`
+	Id         string    `json:"id"`
+	Question   string    `json:"question"`
 }
 
 // Attention Rolled-up state of a project from the human's point of view
@@ -804,6 +859,9 @@ type CatchupItem struct {
 
 // CatchupMark defines model for CatchupMark.
 type CatchupMark struct {
+	// Project Only this project, by handle or id: the others keep their news
+	Project *string `json:"project,omitempty"`
+
 	// Seq The event up to which the human has seen things (the `seq` of the catch-up they looked at)
 	Seq *int64 `json:"seq,omitempty"`
 }
@@ -851,6 +909,9 @@ type Decision struct {
 
 	// AnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
 	AnsweredBy *DecisionAnsweredBy `json:"answered_by,omitempty"`
+
+	// AskedBefore A question of the same project in nearly the same words, and with the same numbers, that the human answered before on the board. What an agent recorded from its chat, or a standing answer gave, does not count
+	AskedBefore *AskedBefore `json:"asked_before,omitempty"`
 
 	// AskedBy Session that asked
 	AskedBy *string `json:"asked_by,omitempty"`
@@ -940,11 +1001,14 @@ type DecisionStatus string
 
 // Delivery defines model for Delivery.
 type Delivery struct {
-	At        *time.Time     `json:"at,omitempty"`
-	MessageId string         `json:"message_id"`
-	Session   *string        `json:"session,omitempty"`
-	Status    DeliveryStatus `json:"status"`
-	Via       *string        `json:"via,omitempty"`
+	At        *time.Time `json:"at,omitempty"`
+	MessageId string     `json:"message_id"`
+
+	// Reply What the agent said it did with it
+	Reply   *string        `json:"reply,omitempty"`
+	Session *string        `json:"session,omitempty"`
+	Status  DeliveryStatus `json:"status"`
+	Via     *string        `json:"via,omitempty"`
 }
 
 // DeliveryAttempt defines model for DeliveryAttempt.
@@ -1131,6 +1195,9 @@ type Inbox struct {
 // InboxAck defines model for InboxAck.
 type InboxAck struct {
 	Ids []string `json:"ids"`
+
+	// Reply One line for the human: what the agent did with the message. Shown in its delivery trail, never sent to another agent
+	Reply *string `json:"reply,omitempty"`
 }
 
 // Item defines model for Item.
@@ -1159,7 +1226,10 @@ type Item struct {
 	Ref string `json:"ref"`
 
 	// RepliedAt Only for an item that waits on the human or is blocked: when the human last sent a note about it, or ticked off one of its todos, since it began waiting
-	RepliedAt   *time.Time `json:"replied_at,omitempty"`
+	RepliedAt *time.Time `json:"replied_at,omitempty"`
+
+	// SentBack What the human wrote when they sent it back from review; gone once the agent takes it up again
+	SentBack    *string    `json:"sent_back,omitempty"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	Status      ItemStatus `json:"status"`
 	StatusSince time.Time  `json:"status_since"`
@@ -1201,6 +1271,15 @@ type ItemPatch struct {
 	Status  *ItemStatus `json:"status,omitempty"`
 	Summary *string     `json:"summary,omitempty"`
 	Title   *string     `json:"title,omitempty"`
+}
+
+// ItemReview defines model for ItemReview.
+type ItemReview struct {
+	// Accept true: it is done; false: it goes back to the agent
+	Accept bool `json:"accept"`
+
+	// Note What is missing or wrong; needed to send it back
+	Note *string `json:"note,omitempty"`
 }
 
 // ItemStatus defines model for ItemStatus.
@@ -1250,30 +1329,79 @@ type Message struct {
 	Attempts []DeliveryAttempt `json:"attempts"`
 
 	// Body What the human wrote or chose
-	Body         string     `json:"body"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DecisionCode *string    `json:"decision_code,omitempty"`
-	DecisionId   *string    `json:"decision_id,omitempty"`
-	DeliveredAt  *time.Time `json:"delivered_at,omitempty"`
-	DeliveredTo  *string    `json:"delivered_to,omitempty"`
-	DeliveredVia *string    `json:"delivered_via,omitempty"`
-	Id           string     `json:"id"`
-	ItemPath     *string    `json:"item_path,omitempty"`
-	ItemTitle    *string    `json:"item_title,omitempty"`
+	Body             string     `json:"body"`
+	CreatedAt        time.Time  `json:"created_at"`
+	DecisionCode     *string    `json:"decision_code,omitempty"`
+	DecisionId       *string    `json:"decision_id,omitempty"`
+	DecisionQuestion *string    `json:"decision_question,omitempty"`
+	DeliveredAt      *time.Time `json:"delivered_at,omitempty"`
+	DeliveredTo      *string    `json:"delivered_to,omitempty"`
+	DeliveredVia     *string    `json:"delivered_via,omitempty"`
+	Id               string     `json:"id"`
+	ItemPath         *string    `json:"item_path,omitempty"`
+	ItemTitle        *string    `json:"item_title,omitempty"`
 
-	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
-	Kind          MessageKind    `json:"kind"`
-	ProjectHandle string         `json:"project_handle"`
-	ProjectId     string         `json:"project_id"`
+	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
+	Kind          MessageKind `json:"kind"`
+	ProjectHandle string      `json:"project_handle"`
+	ProjectId     string      `json:"project_id"`
+
+	// Reply What the agent said it did with it
+	Reply         *string        `json:"reply,omitempty"`
 	Status        DeliveryStatus `json:"status"`
 	TargetSession *string        `json:"target_session,omitempty"`
 
 	// Text Full text as presented to the agent
 	Text string `json:"text"`
+
+	// Unheeded The agent went on for half an hour or more, or ended its turn, without acknowledging the message
+	Unheeded *Unheeded `json:"unheeded,omitempty"`
 }
 
-// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
+// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
 type MessageKind string
+
+// Needs defines model for Needs.
+type Needs struct {
+	// Projects Only those where something waits, the one with the most first
+	Projects []ProjectNeeds `json:"projects"`
+
+	// Total Also counts agents that wait in a terminal outside of any project
+	Total int `json:"total"`
+}
+
+// NewsItem defines model for NewsItem.
+type NewsItem struct {
+	// Added It was not in the plan when the human last looked
+	Added bool        `json:"added"`
+	From  *ItemStatus `json:"from,omitempty"`
+
+	// Note The agent's latest note, when it was written since
+	Note      *string `json:"note,omitempty"`
+	Path      string  `json:"path"`
+	PlanCode  string  `json:"plan_code"`
+	PlanTitle string  `json:"plan_title"`
+
+	// Questions Codes of the questions asked about it since
+	Questions []string `json:"questions"`
+	Ref       string   `json:"ref"`
+
+	// Seq The event that changed it last
+	Seq    int64      `json:"seq"`
+	Status ItemStatus `json:"status"`
+	Title  string     `json:"title"`
+}
+
+// NewsQuestion defines model for NewsQuestion.
+type NewsQuestion struct {
+	Code     string  `json:"code"`
+	ItemPath *string `json:"item_path,omitempty"`
+	PlanCode *string `json:"plan_code,omitempty"`
+	Question string  `json:"question"`
+
+	// Status `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
+	Status DecisionStatus `json:"status"`
+}
 
 // NoteCreate defines model for NoteCreate.
 type NoteCreate struct {
@@ -1379,6 +1507,9 @@ type PairingState string
 
 // Plan defines model for Plan.
 type Plan struct {
+	// Added Modules of `progress.total` that came in later than an hour after the plan was made
+	Added *int `json:"added,omitempty"`
+
 	// ArchivedAt When it was archived; null when it is not. Only a finished plan is archived, and one that is opened again is not archived any more
 	ArchivedAt *time.Time `json:"archived_at"`
 
@@ -1463,6 +1594,11 @@ type PlanSummary struct {
 	Title    string     `json:"title"`
 }
 
+// Presence Whether an agent uses AIPM in this project now. `in_progress`: one works, waits at its
+// terminal, keeps a line open to AIPM, or gave a sign in the last 15 minutes. `silent`:
+// none did, so there is probably none.
+type Presence string
+
 // Progress defines model for Progress.
 type Progress struct {
 	Done  int `json:"done"`
@@ -1493,15 +1629,23 @@ type Project struct {
 	Host           string     `json:"host"`
 	Id             string     `json:"id"`
 	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
-	Location       string     `json:"location"`
-	Name           string     `json:"name"`
+
+	// LastSignAt When the server last heard from an agent of this project
+	LastSignAt *time.Time `json:"last_sign_at,omitempty"`
+	Location   string     `json:"location"`
+	Name       string     `json:"name"`
 
 	// Now Plain-language line naming the item in progress
-	Now           *string  `json:"now,omitempty"`
-	OpenDecisions int      `json:"open_decisions"`
-	Path          string   `json:"path"`
-	PlanCount     *int     `json:"plan_count,omitempty"`
-	Progress      Progress `json:"progress"`
+	Now           *string `json:"now,omitempty"`
+	OpenDecisions int     `json:"open_decisions"`
+	Path          string  `json:"path"`
+	PlanCount     *int    `json:"plan_count,omitempty"`
+
+	// Presence Whether an agent uses AIPM in this project now. `in_progress`: one works, waits at its
+	// terminal, keeps a line open to AIPM, or gave a sign in the last 15 minutes. `silent`:
+	// none did, so there is probably none.
+	Presence Presence `json:"presence"`
+	Progress Progress `json:"progress"`
 
 	// Servers Whether the project's agents are warned when another project works on the same server
 	Servers  *ServerWatch `json:"servers,omitempty"`
@@ -1533,6 +1677,9 @@ type Project struct {
 
 	// WaitingSince When the oldest open decision was asked
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+
+	// Week Modules that came into the plans of a project, and modules that got done, in the last 7 days
+	Week *WorkFlow `json:"week,omitempty"`
 }
 
 // ProjectDetail defines model for ProjectDetail.
@@ -1543,7 +1690,10 @@ type ProjectDetail struct {
 	Project   Project    `json:"project"`
 
 	// Queue Up next: what the human lined up for a project, handed to the agent one at a time
-	Queue         *Queue          `json:"queue,omitempty"`
+	Queue *Queue `json:"queue,omitempty"`
+
+	// Scope One entry a day since the first plan, for 8 weeks at most; the last one is now. Without what was skipped, and without what an abandoned plan left undone.
+	Scope         *[]ScopeDay     `json:"scope,omitempty"`
 	Sessions      []Session       `json:"sessions"`
 	SharedServers *[]SharedServer `json:"shared_servers,omitempty"`
 	Todos         *[]Todo         `json:"todos,omitempty"`
@@ -1592,6 +1742,31 @@ type ProjectEnsureResult struct {
 type ProjectName struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
+}
+
+// ProjectNeeds defines model for ProjectNeeds.
+type ProjectNeeds struct {
+	Count  int    `json:"count"`
+	Handle string `json:"handle"`
+	Id     string `json:"id"`
+	Name   string `json:"name"`
+}
+
+// ProjectNews defines model for ProjectNews.
+type ProjectNews struct {
+	Items []NewsItem `json:"items"`
+
+	// Questions Questions agents asked since then, oldest first
+	Questions []NewsQuestion `json:"questions"`
+
+	// Seq The latest event; send it back when marking so nothing newer is skipped
+	Seq int64 `json:"seq"`
+
+	// Since When the human last said they were caught up, with this project or with all; absent before the first time
+	Since *time.Time `json:"since,omitempty"`
+
+	// SinceSeq The last event the human has seen of this project
+	SinceSeq int64 `json:"since_seq"`
 }
 
 // ProjectPatch defines model for ProjectPatch.
@@ -1742,7 +1917,10 @@ type RoundStop struct {
 	Decision *Decision `json:"decision,omitempty"`
 	Detail   *string   `json:"detail,omitempty"`
 	Id       string    `json:"id"`
-	ItemPath *string   `json:"item_path,omitempty"`
+
+	// ItemId Of a stop for review: the item to accept or send back
+	ItemId   *string `json:"item_id,omitempty"`
+	ItemPath *string `json:"item_path,omitempty"`
 
 	// ItemRef The item's own short ref, for a stop about a module or phase
 	ItemRef *string `json:"item_ref,omitempty"`
@@ -1758,8 +1936,11 @@ type RoundStop struct {
 	ProjectHandle string   `json:"project_handle"`
 	ProjectName   string   `json:"project_name"`
 	Session       *Session `json:"session,omitempty"`
-	Theme         *string  `json:"theme,omitempty"`
-	Title         string   `json:"title"`
+
+	// Since Of a stop for review: when it was put in review. A later time means that it came back
+	Since *time.Time `json:"since,omitempty"`
+	Theme *string    `json:"theme,omitempty"`
+	Title string     `json:"title"`
 
 	// Todos `waiting`: the open todos for the human that the item waits on; `todo_answered`: the todo, with its exchange; `todo`: the todo, or the todos of several projects that ask for the same
 	Todos *[]Todo `json:"todos,omitempty"`
@@ -1933,6 +2114,13 @@ type SaidBefore struct {
 
 	// Times How often they sent it or lined it up
 	Times int `json:"times"`
+}
+
+// ScopeDay How many modules all plans of a project had at a moment, and how many of them were done
+type ScopeDay struct {
+	At      time.Time `json:"at"`
+	Done    int       `json:"done"`
+	Planned int       `json:"planned"`
 }
 
 // Sendoff defines model for Sendoff.
@@ -2398,10 +2586,33 @@ type TokenCreate struct {
 	Name string `json:"name"`
 }
 
+// Unheeded The agent went on for half an hour or more, or ended its turn, without acknowledging the message
+type Unheeded struct {
+	// Minutes How long it worked on after it got the message, up to the end of that turn when it ended
+	Minutes int `json:"minutes"`
+
+	// TurnEnded It finished its turn since
+	TurnEnded bool `json:"turn_ended"`
+}
+
+// UnheededAction defines model for UnheededAction.
+type UnheededAction string
+
+// UnheededSettle defines model for UnheededSettle.
+type UnheededSettle struct {
+	Action UnheededAction `json:"action"`
+}
+
 // WakeResult defines model for WakeResult.
 type WakeResult struct {
 	Command string `json:"command"`
 	Started bool   `json:"started"`
+}
+
+// WorkFlow Modules that came into the plans of a project, and modules that got done, in the last 7 days
+type WorkFlow struct {
+	Added int `json:"added"`
+	Done  int `json:"done"`
 }
 
 // DecisionId defines model for DecisionId.
@@ -2701,8 +2912,14 @@ type IngestHookJSONRequestBody = HookRequest
 // PatchItemJSONRequestBody defines body for PatchItem for application/json ContentType.
 type PatchItemJSONRequestBody = ItemPatch
 
+// ReviewItemJSONRequestBody defines body for ReviewItem for application/json ContentType.
+type ReviewItemJSONRequestBody = ItemReview
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
+
+// SettleUnheededJSONRequestBody defines body for SettleUnheeded for application/json ContentType.
+type SettleUnheededJSONRequestBody = UnheededSettle
 
 // CreatePairingJSONRequestBody defines body for CreatePairing for application/json ContentType.
 type CreatePairingJSONRequestBody = PairingCreate
@@ -2923,6 +3140,11 @@ type ClientInterface interface {
 
 	PatchItem(ctx context.Context, item string, params *PatchItemParams, body PatchItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ReviewItemWithBody request with any body
+	ReviewItemWithBody(ctx context.Context, item string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReviewItem(ctx context.Context, item string, body ReviewItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// LoginWithBody request with any body
 	LoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2936,6 +3158,14 @@ type ClientInterface interface {
 
 	// GetMe request
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SettleUnheededWithBody request with any body
+	SettleUnheededWithBody(ctx context.Context, message string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SettleUnheeded(ctx context.Context, message string, body SettleUnheededJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetNeeds request
+	GetNeeds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOverview request
 	GetOverview(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3030,6 +3260,9 @@ type ClientInterface interface {
 
 	// ListMessages request
 	ListMessages(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetProjectNews request
+	GetProjectNews(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateNoteWithBody request with any body
 	CreateNoteWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3184,6 +3417,9 @@ type ClientInterface interface {
 
 	// RevokeToken request
 	RevokeToken(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListUnheeded request
+	ListUnheeded(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) GetBoard(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3462,6 +3698,30 @@ func (c *Client) PatchItem(ctx context.Context, item string, params *PatchItemPa
 	return c.Client.Do(req)
 }
 
+func (c *Client) ReviewItemWithBody(ctx context.Context, item string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReviewItemRequestWithBody(c.Server, item, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReviewItem(ctx context.Context, item string, body ReviewItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReviewItemRequest(c.Server, item, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) LoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewLoginRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -3512,6 +3772,42 @@ func (c *Client) Logout(ctx context.Context, reqEditors ...RequestEditorFn) (*ht
 
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SettleUnheededWithBody(ctx context.Context, message string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSettleUnheededRequestWithBody(c.Server, message, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SettleUnheeded(ctx context.Context, message string, body SettleUnheededJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSettleUnheededRequest(c.Server, message, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetNeeds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetNeedsRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -3932,6 +4228,18 @@ func (c *Client) AckInbox(ctx context.Context, project ProjectRef, params *AckIn
 
 func (c *Client) ListMessages(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListMessagesRequest(c.Server, project)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetProjectNews(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectNewsRequest(c.Server, project)
 	if err != nil {
 		return nil, err
 	}
@@ -4616,6 +4924,18 @@ func (c *Client) CreateToken(ctx context.Context, body CreateTokenJSONRequestBod
 
 func (c *Client) RevokeToken(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeTokenRequest(c.Server, token)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListUnheeded(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListUnheededRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -5326,6 +5646,53 @@ func NewPatchItemRequestWithBody(server string, item string, params *PatchItemPa
 	return req, nil
 }
 
+// NewReviewItemRequest calls the generic ReviewItem builder with application/json body
+func NewReviewItemRequest(server string, item string, body ReviewItemJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReviewItemRequestWithBody(server, item, "application/json", bodyReader)
+}
+
+// NewReviewItemRequestWithBody generates requests for ReviewItem with any type of body
+func NewReviewItemRequestWithBody(server string, item string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "item", item, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/items/%s/review", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewLoginRequest calls the generic Login builder with application/json body
 func NewLoginRequest(server string, body LoginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -5430,6 +5797,80 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/me")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSettleUnheededRequest calls the generic SettleUnheeded builder with application/json body
+func NewSettleUnheededRequest(server string, message string, body SettleUnheededJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSettleUnheededRequestWithBody(server, message, "application/json", bodyReader)
+}
+
+// NewSettleUnheededRequestWithBody generates requests for SettleUnheeded with any type of body
+func NewSettleUnheededRequestWithBody(server string, message string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "message", message, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/messages/%s/unheeded", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetNeedsRequest generates requests for GetNeeds
+func NewGetNeedsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/needs")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -6564,6 +7005,40 @@ func NewListMessagesRequest(server string, project ProjectRef) (*http.Request, e
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/projects/%s/messages", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetProjectNewsRequest generates requests for GetProjectNews
+func NewGetProjectNewsRequest(server string, project ProjectRef) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/news", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -8354,6 +8829,33 @@ func NewRevokeTokenRequest(server string, token string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListUnheededRequest generates requests for ListUnheeded
+func NewListUnheededRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/unheeded")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -8459,6 +8961,11 @@ type ClientWithResponsesInterface interface {
 
 	PatchItemWithResponse(ctx context.Context, item string, params *PatchItemParams, body PatchItemJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchItemResponse, error)
 
+	// ReviewItemWithBodyWithResponse request with any body
+	ReviewItemWithBodyWithResponse(ctx context.Context, item string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReviewItemResponse, error)
+
+	ReviewItemWithResponse(ctx context.Context, item string, body ReviewItemJSONRequestBody, reqEditors ...RequestEditorFn) (*ReviewItemResponse, error)
+
 	// LoginWithBodyWithResponse request with any body
 	LoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LoginResponse, error)
 
@@ -8472,6 +8979,14 @@ type ClientWithResponsesInterface interface {
 
 	// GetMeWithResponse request
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// SettleUnheededWithBodyWithResponse request with any body
+	SettleUnheededWithBodyWithResponse(ctx context.Context, message string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SettleUnheededResponse, error)
+
+	SettleUnheededWithResponse(ctx context.Context, message string, body SettleUnheededJSONRequestBody, reqEditors ...RequestEditorFn) (*SettleUnheededResponse, error)
+
+	// GetNeedsWithResponse request
+	GetNeedsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetNeedsResponse, error)
 
 	// GetOverviewWithResponse request
 	GetOverviewWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOverviewResponse, error)
@@ -8566,6 +9081,9 @@ type ClientWithResponsesInterface interface {
 
 	// ListMessagesWithResponse request
 	ListMessagesWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*ListMessagesResponse, error)
+
+	// GetProjectNewsWithResponse request
+	GetProjectNewsWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectNewsResponse, error)
 
 	// CreateNoteWithBodyWithResponse request with any body
 	CreateNoteWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNoteResponse, error)
@@ -8720,6 +9238,9 @@ type ClientWithResponsesInterface interface {
 
 	// RevokeTokenWithResponse request
 	RevokeTokenWithResponse(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*RevokeTokenResponse, error)
+
+	// ListUnheededWithResponse request
+	ListUnheededWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListUnheededResponse, error)
 }
 
 type GetBoardResponse struct {
@@ -8817,6 +9338,7 @@ type MarkCaughtUpResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Catchup
 	JSON403      *Error
+	JSON404      *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -9098,6 +9620,32 @@ func (r PatchItemResponse) StatusCode() int {
 	return 0
 }
 
+type ReviewItemResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Item
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ReviewItemResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReviewItemResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type LoginResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9182,6 +9730,54 @@ func (r GetMeResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetMeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SettleUnheededResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Message
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r SettleUnheededResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SettleUnheededResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetNeedsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Needs
+}
+
+// Status returns HTTPResponse.Status
+func (r GetNeedsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetNeedsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9745,6 +10341,29 @@ func (r ListMessagesResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListMessagesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetProjectNewsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ProjectNews
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectNewsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectNewsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -10696,6 +11315,28 @@ func (r RevokeTokenResponse) StatusCode() int {
 	return 0
 }
 
+type ListUnheededResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]Message
+}
+
+// Status returns HTTPResponse.Status
+func (r ListUnheededResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListUnheededResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBoardWithResponse request returning *GetBoardResponse
 func (c *ClientWithResponses) GetBoardWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBoardResponse, error) {
 	rsp, err := c.GetBoard(ctx, reqEditors...)
@@ -10896,6 +11537,23 @@ func (c *ClientWithResponses) PatchItemWithResponse(ctx context.Context, item st
 	return ParsePatchItemResponse(rsp)
 }
 
+// ReviewItemWithBodyWithResponse request with arbitrary body returning *ReviewItemResponse
+func (c *ClientWithResponses) ReviewItemWithBodyWithResponse(ctx context.Context, item string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReviewItemResponse, error) {
+	rsp, err := c.ReviewItemWithBody(ctx, item, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReviewItemResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReviewItemWithResponse(ctx context.Context, item string, body ReviewItemJSONRequestBody, reqEditors ...RequestEditorFn) (*ReviewItemResponse, error) {
+	rsp, err := c.ReviewItem(ctx, item, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReviewItemResponse(rsp)
+}
+
 // LoginWithBodyWithResponse request with arbitrary body returning *LoginResponse
 func (c *ClientWithResponses) LoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LoginResponse, error) {
 	rsp, err := c.LoginWithBody(ctx, contentType, body, reqEditors...)
@@ -10938,6 +11596,32 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// SettleUnheededWithBodyWithResponse request with arbitrary body returning *SettleUnheededResponse
+func (c *ClientWithResponses) SettleUnheededWithBodyWithResponse(ctx context.Context, message string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SettleUnheededResponse, error) {
+	rsp, err := c.SettleUnheededWithBody(ctx, message, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSettleUnheededResponse(rsp)
+}
+
+func (c *ClientWithResponses) SettleUnheededWithResponse(ctx context.Context, message string, body SettleUnheededJSONRequestBody, reqEditors ...RequestEditorFn) (*SettleUnheededResponse, error) {
+	rsp, err := c.SettleUnheeded(ctx, message, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSettleUnheededResponse(rsp)
+}
+
+// GetNeedsWithResponse request returning *GetNeedsResponse
+func (c *ClientWithResponses) GetNeedsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetNeedsResponse, error) {
+	rsp, err := c.GetNeeds(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetNeedsResponse(rsp)
 }
 
 // GetOverviewWithResponse request returning *GetOverviewResponse
@@ -11242,6 +11926,15 @@ func (c *ClientWithResponses) ListMessagesWithResponse(ctx context.Context, proj
 		return nil, err
 	}
 	return ParseListMessagesResponse(rsp)
+}
+
+// GetProjectNewsWithResponse request returning *GetProjectNewsResponse
+func (c *ClientWithResponses) GetProjectNewsWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectNewsResponse, error) {
+	rsp, err := c.GetProjectNews(ctx, project, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectNewsResponse(rsp)
 }
 
 // CreateNoteWithBodyWithResponse request with arbitrary body returning *CreateNoteResponse
@@ -11740,6 +12433,15 @@ func (c *ClientWithResponses) RevokeTokenWithResponse(ctx context.Context, token
 	return ParseRevokeTokenResponse(rsp)
 }
 
+// ListUnheededWithResponse request returning *ListUnheededResponse
+func (c *ClientWithResponses) ListUnheededWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListUnheededResponse, error) {
+	rsp, err := c.ListUnheeded(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListUnheededResponse(rsp)
+}
+
 // ParseGetBoardResponse parses an HTTP response from a GetBoardWithResponse call
 func ParseGetBoardResponse(rsp *http.Response) (*GetBoardResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11885,6 +12587,13 @@ func ParseMarkCaughtUpResponse(rsp *http.Response) (*MarkCaughtUpResponse, error
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -12324,6 +13033,60 @@ func ParsePatchItemResponse(rsp *http.Response) (*PatchItemResponse, error) {
 	return response, nil
 }
 
+// ParseReviewItemResponse parses an HTTP response from a ReviewItemWithResponse call
+func ParseReviewItemResponse(rsp *http.Response) (*ReviewItemResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReviewItemResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Item
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseLoginResponse parses an HTTP response from a LoginWithResponse call
 func ParseLoginResponse(rsp *http.Response) (*LoginResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12429,6 +13192,86 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSettleUnheededResponse parses an HTTP response from a SettleUnheededWithResponse call
+func ParseSettleUnheededResponse(rsp *http.Response) (*SettleUnheededResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SettleUnheededResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Message
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetNeedsResponse parses an HTTP response from a GetNeedsWithResponse call
+func ParseGetNeedsResponse(rsp *http.Response) (*GetNeedsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetNeedsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Needs
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -13291,6 +14134,39 @@ func ParseListMessagesResponse(rsp *http.Response) (*ListMessagesResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest []Message
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetProjectNewsResponse parses an HTTP response from a GetProjectNewsWithResponse call
+func ParseGetProjectNewsResponse(rsp *http.Response) (*GetProjectNewsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectNewsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectNews
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -14785,6 +15661,32 @@ func ParseRevokeTokenResponse(rsp *http.Response) (*RevokeTokenResponse, error) 
 	return response, nil
 }
 
+// ParseListUnheededResponse parses an HTTP response from a ListUnheededWithResponse call
+func ParseListUnheededResponse(rsp *http.Response) (*ListUnheededResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListUnheededResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Message
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -14799,7 +15701,7 @@ type ServerInterface interface {
 	// What changed in each project since the human last said they were caught up
 	// (GET /api/v1/catchup)
 	GetCatchup(w http.ResponseWriter, r *http.Request)
-	// The human is caught up; move the marker (to the given event, or to now)
+	// The human is caught up, with every project or with one; move the marker (to the given event, or to now)
 	// (POST /api/v1/catchup/mark)
 	MarkCaughtUp(w http.ResponseWriter, r *http.Request)
 	// Decisions across all projects
@@ -14835,6 +15737,9 @@ type ServerInterface interface {
 	// Change one module or phase: title, summary, status or note
 	// (PATCH /api/v1/items/{item})
 	PatchItem(w http.ResponseWriter, r *http.Request, item string, params PatchItemParams)
+	// The human accepts a module or phase in review, or sends it back with a note
+	// (POST /api/v1/items/{item}/review)
+	ReviewItem(w http.ResponseWriter, r *http.Request, item string)
 	// Sign the human in with the admin token; sets a session cookie
 	// (POST /api/v1/login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -14847,6 +15752,12 @@ type ServerInterface interface {
 	// Who the caller is, and whether this server asks for credentials
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// The human sends an unacknowledged message once more, or lets it be
+	// (POST /api/v1/messages/{message}/unheeded)
+	SettleUnheeded(w http.ResponseWriter, r *http.Request, message string)
+	// How many things need the human, by project
+	// (GET /api/v1/needs)
+	GetNeeds(w http.ResponseWriter, r *http.Request)
 	// Everything the home screen needs in one call
 	// (GET /api/v1/overview)
 	GetOverview(w http.ResponseWriter, r *http.Request)
@@ -14919,6 +15830,9 @@ type ServerInterface interface {
 	// All messages for a project with their delivery trail (read-only, does not mark delivered)
 	// (GET /api/v1/projects/{project}/messages)
 	ListMessages(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Which modules and phases of a project agents changed since the human last looked
+	// (GET /api/v1/projects/{project}/news)
+	GetProjectNews(w http.ResponseWriter, r *http.Request, project ProjectRef)
 	// Send a note from the human to the project's agents
 	// (POST /api/v1/projects/{project}/notes)
 	CreateNote(w http.ResponseWriter, r *http.Request, project ProjectRef)
@@ -15039,6 +15953,9 @@ type ServerInterface interface {
 	// Revoke an agent token; whoever holds it is refused from now on
 	// (DELETE /api/v1/tokens/{token})
 	RevokeToken(w http.ResponseWriter, r *http.Request, token string)
+	// What the human said that an agent has not acknowledged, though it went on
+	// (GET /api/v1/unheeded)
+	ListUnheeded(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -15476,6 +16393,31 @@ func (siw *ServerInterfaceWrapper) PatchItem(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ReviewItem operation middleware
+func (siw *ServerInterfaceWrapper) ReviewItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "item" -------------
+	var item string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "item", r.PathValue("item"), &item, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "item", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviewItem(w, r, item)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Login operation middleware
 func (siw *ServerInterfaceWrapper) Login(w http.ResponseWriter, r *http.Request) {
 
@@ -15523,6 +16465,45 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SettleUnheeded operation middleware
+func (siw *ServerInterfaceWrapper) SettleUnheeded(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "message" -------------
+	var message string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "message", r.PathValue("message"), &message, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "message", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SettleUnheeded(w, r, message)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNeeds operation middleware
+func (siw *ServerInterfaceWrapper) GetNeeds(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNeeds(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -16291,6 +17272,31 @@ func (siw *ServerInterfaceWrapper) ListMessages(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListMessages(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectNews operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectNews(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectNews(w, r, project)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -17414,6 +18420,20 @@ func (siw *ServerInterfaceWrapper) RevokeToken(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListUnheeded operation middleware
+func (siw *ServerInterfaceWrapper) ListUnheeded(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUnheeded(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -17550,10 +18570,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/health", wrapper.GetHealth)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/hooks/{agent}", wrapper.IngestHook)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/items/{item}", wrapper.PatchItem)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/items/{item}/review", wrapper.ReviewItem)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/login", wrapper.Login)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/login-links", wrapper.CreateLoginLink)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/logout", wrapper.Logout)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/messages/{message}/unheeded", wrapper.SettleUnheeded)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/needs", wrapper.GetNeeds)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/pairings", wrapper.ListPairings)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/pairings", wrapper.CreatePairing)
@@ -17578,6 +18601,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/inbox", wrapper.GetInbox)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/inbox/ack", wrapper.AckInbox)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/messages", wrapper.ListMessages)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/news", wrapper.GetProjectNews)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/notes", wrapper.CreateNote)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/plans", wrapper.ListPlans)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/plans", wrapper.CreatePlan)
@@ -17618,6 +18642,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/tokens", wrapper.ListTokens)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/tokens", wrapper.CreateToken)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/tokens/{token}", wrapper.RevokeToken)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/unheeded", wrapper.ListUnheeded)
 
 	return m
 }
@@ -17737,6 +18762,15 @@ type MarkCaughtUp403JSONResponse struct{ ErrorJSONResponse }
 func (response MarkCaughtUp403JSONResponse) VisitMarkCaughtUpResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type MarkCaughtUp404JSONResponse Error
+
+func (response MarkCaughtUp404JSONResponse) VisitMarkCaughtUpResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -18124,6 +19158,60 @@ func (response PatchItem404JSONResponse) VisitPatchItemResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ReviewItemRequestObject struct {
+	Item string `json:"item"`
+	Body *ReviewItemJSONRequestBody
+}
+
+type ReviewItemResponseObject interface {
+	VisitReviewItemResponse(w http.ResponseWriter) error
+}
+
+type ReviewItem200JSONResponse Item
+
+func (response ReviewItem200JSONResponse) VisitReviewItemResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviewItem400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ReviewItem400JSONResponse) VisitReviewItemResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviewItem403JSONResponse Error
+
+func (response ReviewItem403JSONResponse) VisitReviewItemResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviewItem404JSONResponse Error
+
+func (response ReviewItem404JSONResponse) VisitReviewItemResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviewItem409JSONResponse Error
+
+func (response ReviewItem409JSONResponse) VisitReviewItemResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type LoginRequestObject struct {
 	Body *LoginJSONRequestBody
 }
@@ -18223,6 +19311,76 @@ type GetMeResponseObject interface {
 type GetMe200JSONResponse Me
 
 func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SettleUnheededRequestObject struct {
+	Message string `json:"message"`
+	Body    *SettleUnheededJSONRequestBody
+}
+
+type SettleUnheededResponseObject interface {
+	VisitSettleUnheededResponse(w http.ResponseWriter) error
+}
+
+type SettleUnheeded200JSONResponse Message
+
+func (response SettleUnheeded200JSONResponse) VisitSettleUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SettleUnheeded400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SettleUnheeded400JSONResponse) VisitSettleUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SettleUnheeded403JSONResponse Error
+
+func (response SettleUnheeded403JSONResponse) VisitSettleUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SettleUnheeded404JSONResponse Error
+
+func (response SettleUnheeded404JSONResponse) VisitSettleUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SettleUnheeded409JSONResponse Error
+
+func (response SettleUnheeded409JSONResponse) VisitSettleUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetNeedsRequestObject struct {
+}
+
+type GetNeedsResponseObject interface {
+	VisitGetNeedsResponse(w http.ResponseWriter) error
+}
+
+type GetNeeds200JSONResponse Needs
+
+func (response GetNeeds200JSONResponse) VisitGetNeedsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 
@@ -19009,6 +20167,32 @@ func (response ListMessages200JSONResponse) VisitListMessagesResponse(w http.Res
 type ListMessages404JSONResponse struct{ ErrorJSONResponse }
 
 func (response ListMessages404JSONResponse) VisitListMessagesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectNewsRequestObject struct {
+	Project ProjectRef `json:"project"`
+}
+
+type GetProjectNewsResponseObject interface {
+	VisitGetProjectNewsResponse(w http.ResponseWriter) error
+}
+
+type GetProjectNews200JSONResponse ProjectNews
+
+func (response GetProjectNews200JSONResponse) VisitGetProjectNewsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectNews404JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetProjectNews404JSONResponse) VisitGetProjectNewsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
 
@@ -20297,6 +21481,22 @@ func (response RevokeToken404JSONResponse) VisitRevokeTokenResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListUnheededRequestObject struct {
+}
+
+type ListUnheededResponseObject interface {
+	VisitListUnheededResponse(w http.ResponseWriter) error
+}
+
+type ListUnheeded200JSONResponse []Message
+
+func (response ListUnheeded200JSONResponse) VisitListUnheededResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -20311,7 +21511,7 @@ type StrictServerInterface interface {
 	// What changed in each project since the human last said they were caught up
 	// (GET /api/v1/catchup)
 	GetCatchup(ctx context.Context, request GetCatchupRequestObject) (GetCatchupResponseObject, error)
-	// The human is caught up; move the marker (to the given event, or to now)
+	// The human is caught up, with every project or with one; move the marker (to the given event, or to now)
 	// (POST /api/v1/catchup/mark)
 	MarkCaughtUp(ctx context.Context, request MarkCaughtUpRequestObject) (MarkCaughtUpResponseObject, error)
 	// Decisions across all projects
@@ -20347,6 +21547,9 @@ type StrictServerInterface interface {
 	// Change one module or phase: title, summary, status or note
 	// (PATCH /api/v1/items/{item})
 	PatchItem(ctx context.Context, request PatchItemRequestObject) (PatchItemResponseObject, error)
+	// The human accepts a module or phase in review, or sends it back with a note
+	// (POST /api/v1/items/{item}/review)
+	ReviewItem(ctx context.Context, request ReviewItemRequestObject) (ReviewItemResponseObject, error)
 	// Sign the human in with the admin token; sets a session cookie
 	// (POST /api/v1/login)
 	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
@@ -20359,6 +21562,12 @@ type StrictServerInterface interface {
 	// Who the caller is, and whether this server asks for credentials
 	// (GET /api/v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// The human sends an unacknowledged message once more, or lets it be
+	// (POST /api/v1/messages/{message}/unheeded)
+	SettleUnheeded(ctx context.Context, request SettleUnheededRequestObject) (SettleUnheededResponseObject, error)
+	// How many things need the human, by project
+	// (GET /api/v1/needs)
+	GetNeeds(ctx context.Context, request GetNeedsRequestObject) (GetNeedsResponseObject, error)
 	// Everything the home screen needs in one call
 	// (GET /api/v1/overview)
 	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
@@ -20431,6 +21640,9 @@ type StrictServerInterface interface {
 	// All messages for a project with their delivery trail (read-only, does not mark delivered)
 	// (GET /api/v1/projects/{project}/messages)
 	ListMessages(ctx context.Context, request ListMessagesRequestObject) (ListMessagesResponseObject, error)
+	// Which modules and phases of a project agents changed since the human last looked
+	// (GET /api/v1/projects/{project}/news)
+	GetProjectNews(ctx context.Context, request GetProjectNewsRequestObject) (GetProjectNewsResponseObject, error)
 	// Send a note from the human to the project's agents
 	// (POST /api/v1/projects/{project}/notes)
 	CreateNote(ctx context.Context, request CreateNoteRequestObject) (CreateNoteResponseObject, error)
@@ -20551,6 +21763,9 @@ type StrictServerInterface interface {
 	// Revoke an agent token; whoever holds it is refused from now on
 	// (DELETE /api/v1/tokens/{token})
 	RevokeToken(ctx context.Context, request RevokeTokenRequestObject) (RevokeTokenResponseObject, error)
+	// What the human said that an agent has not acknowledged, though it went on
+	// (GET /api/v1/unheeded)
+	ListUnheeded(ctx context.Context, request ListUnheededRequestObject) (ListUnheededResponseObject, error)
 }
 
 type StrictHandlerFunc = strictnethttp.StrictHTTPHandlerFunc
@@ -21044,6 +22259,39 @@ func (sh *strictHandler) PatchItem(w http.ResponseWriter, r *http.Request, item 
 	}
 }
 
+// ReviewItem operation middleware
+func (sh *strictHandler) ReviewItem(w http.ResponseWriter, r *http.Request, item string) {
+	var request ReviewItemRequestObject
+
+	request.Item = item
+
+	var body ReviewItemJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReviewItem(ctx, request.(ReviewItemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReviewItem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReviewItemResponseObject); ok {
+		if err := validResponse.VisitReviewItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Login operation middleware
 func (sh *strictHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var request LoginRequestObject
@@ -21140,6 +22388,63 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SettleUnheeded operation middleware
+func (sh *strictHandler) SettleUnheeded(w http.ResponseWriter, r *http.Request, message string) {
+	var request SettleUnheededRequestObject
+
+	request.Message = message
+
+	var body SettleUnheededJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SettleUnheeded(ctx, request.(SettleUnheededRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SettleUnheeded")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SettleUnheededResponseObject); ok {
+		if err := validResponse.VisitSettleUnheededResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNeeds operation middleware
+func (sh *strictHandler) GetNeeds(w http.ResponseWriter, r *http.Request) {
+	var request GetNeedsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNeeds(ctx, request.(GetNeedsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNeeds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNeedsResponseObject); ok {
+		if err := validResponse.VisitGetNeedsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -21840,6 +23145,32 @@ func (sh *strictHandler) ListMessages(w http.ResponseWriter, r *http.Request, pr
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListMessagesResponseObject); ok {
 		if err := validResponse.VisitListMessagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProjectNews operation middleware
+func (sh *strictHandler) GetProjectNews(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request GetProjectNewsRequestObject
+
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProjectNews(ctx, request.(GetProjectNewsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProjectNews")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectNewsResponseObject); ok {
+		if err := validResponse.VisitGetProjectNewsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -22984,6 +24315,30 @@ func (sh *strictHandler) RevokeToken(w http.ResponseWriter, r *http.Request, tok
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeTokenResponseObject); ok {
 		if err := validResponse.VisitRevokeTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUnheeded operation middleware
+func (sh *strictHandler) ListUnheeded(w http.ResponseWriter, r *http.Request) {
+	var request ListUnheededRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListUnheeded(ctx, request.(ListUnheededRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUnheeded")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUnheededResponseObject); ok {
+		if err := validResponse.VisitListUnheededResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

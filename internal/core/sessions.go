@@ -22,16 +22,17 @@ type sessionRow struct {
 	StateSince, LastSeen, StartedAt                              time.Time
 	EndedAt, Activity, AttentionReason, Model, Transcript        sql.NullString
 	Attended                                                     sql.NullBool
+	TurnEndedAt                                                  sql.NullString
 }
 
 const sessionCols = `id, agent, native_id, COALESCE(project_id,''), cwd, root, host, user, state, state_since, last_seen, started_at,
-	ended_at, activity, attention_reason, model, transcript, attended`
+	ended_at, activity, attention_reason, model, transcript, attended, turn_ended_at`
 
 func scanSession(sc scanner) (*sessionRow, error) {
 	var r sessionRow
 	var since, seen, started string
 	if err := sc.Scan(&r.ID, &r.Agent, &r.NativeID, &r.ProjectID, &r.Cwd, &r.Root, &r.Host, &r.User, &r.State, &since, &seen, &started,
-		&r.EndedAt, &r.Activity, &r.AttentionReason, &r.Model, &r.Transcript, &r.Attended); err != nil {
+		&r.EndedAt, &r.Activity, &r.AttentionReason, &r.Model, &r.Transcript, &r.Attended, &r.TurnEndedAt); err != nil {
 		return nil, err
 	}
 	r.StateSince, r.LastSeen, r.StartedAt = parseTS(since), parseTS(seen), parseTS(started)
@@ -461,6 +462,11 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 				return err
 			}
 			rules = strings.TrimSpace(strings.TrimSpace(rules+"\n"+unlessAsked(ask, msgs)) + "\n\n" + later)
+			late, err := s.remindOfUnheeded(ctx, t, proj, sid)
+			if err != nil {
+				return err
+			}
+			reminder = strings.TrimSpace(late + "\n\n" + reminder)
 			trail := ""
 			if event == "UserPromptSubmit" {
 				if trail, err = s.openQuestions(ctx, t, proj, sid); err != nil {
@@ -500,7 +506,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 					return s.setSessionState(ctx, t, sess, proj, sessWorking, "")
 				}
 			}
-			if _, err := t.ExecContext(ctx, `UPDATE sessions SET turn_at = NULL WHERE id = ?`, sid); err != nil {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET turn_at = NULL, turn_ended_at = ? WHERE id = ?`, ts(s.now()), sid); err != nil {
 				return err // the turn is over: what its helpers still do counts for nobody
 			}
 			return s.setSessionState(ctx, t, sess, proj, sessIdle, "")
@@ -636,7 +642,7 @@ func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, 
 func (s *Service) Reap(ctx context.Context) error {
 	now := s.now()
 	return s.write(ctx, func(t *txn) error {
-		rows, err := s.sessionsWhere(ctx, t, `state != 'ended' AND last_seen < ?`, ts(now.Add(-15*time.Minute)))
+		rows, err := s.sessionsWhere(ctx, t, `state != 'ended' AND last_seen < ?`, ts(now.Add(-quietAfter)))
 		if err != nil {
 			return err
 		}

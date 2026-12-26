@@ -10,8 +10,8 @@ import (
 	"github.com/7c/aipm/internal/api/gen"
 )
 
-const messageSelect = `SELECT m.id, m.project_id, m.kind, m.decision_id, d.code, i.path, i.title, m.body, m.text, m.target_session, m.status,
-	m.delivered_at, m.delivered_via, m.delivered_to, m.acked_at, m.created_at
+const messageSelect = `SELECT m.id, m.project_id, m.kind, m.decision_id, d.code, d.question, i.path, i.title, m.body, m.text, m.target_session, m.status,
+	m.delivered_at, m.delivered_via, m.delivered_to, m.acked_at, m.reply, m.created_at
 	FROM messages m
 	LEFT JOIN decisions d ON d.id = m.decision_id
 	LEFT JOIN items i ON i.id = m.item_id`
@@ -28,10 +28,11 @@ func (s *Service) messagesWhere(ctx context.Context, db q, proj *projectRow, whe
 		var (
 			m                                                                  gen.Message
 			decision, code, path, title, target, deliveredAt, via, to, ackedAt sql.NullString
+			reply, question                                                    sql.NullString
 			created                                                            string
 		)
-		if err := rows.Scan(&m.Id, &m.ProjectId, &m.Kind, &decision, &code, &path, &title, &m.Body, &m.Text, &target, &m.Status,
-			&deliveredAt, &via, &to, &ackedAt, &created); err != nil {
+		if err := rows.Scan(&m.Id, &m.ProjectId, &m.Kind, &decision, &code, &question, &path, &title, &m.Body, &m.Text, &target, &m.Status,
+			&deliveredAt, &via, &to, &ackedAt, &reply, &created); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -39,6 +40,7 @@ func (s *Service) messagesWhere(ctx context.Context, db q, proj *projectRow, whe
 		m.DecisionId, m.DecisionCode, m.ItemPath, m.TargetSession = strPtr(decision), strPtr(code), strPtr(path), strPtr(target)
 		m.ItemTitle = strPtr(title)
 		m.DeliveredAt, m.DeliveredVia, m.DeliveredTo, m.AckedAt = parseTSPtr(deliveredAt), strPtr(via), strPtr(to), parseTSPtr(ackedAt)
+		m.Reply, m.DecisionQuestion = strPtr(reply), strPtr(question)
 		m.CreatedAt = parseTS(created)
 		m.Attempts = []gen.DeliveryAttempt{}
 		index[m.Id] = len(out)
@@ -70,7 +72,11 @@ func (s *Service) messagesWhere(ctx context.Context, db q, proj *projectRow, whe
 		a.At, a.Session, a.Detail = parseTS(at), strPtr(session), strPtr(detail)
 		out[index[id]].Attempts = append(out[index[id]].Attempts, a)
 	}
-	return out, arows.Err()
+	if err := arows.Err(); err != nil {
+		return nil, err
+	}
+	arows.Close()
+	return out, s.markUnheeded(ctx, db, out)
 }
 
 // createMessage queues a message from the human for the project's agents.
@@ -93,6 +99,8 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 		summary = "Answer queued for the agent: " + clip(body, 120)
 	case kindClosed:
 		summary = "The agent will be told about a closed question: " + clip(body, 120)
+	case kindReview:
+		summary = "The agent will be told what you said to work in review: " + clip(body, 120)
 	case kindTodo:
 		summary = "The agent will be told what you did with a todo: " + clip(body, 120)
 	}
@@ -194,6 +202,8 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 				what = "Answer to " + deref(m.DecisionCode, "decision")
 			case gen.MessageKindClosed:
 				what = "The end of " + deref(m.DecisionCode, "decision")
+			case gen.MessageKindReviewed:
+				what = "What you said to work in review"
 			case gen.MessageKindTodo:
 				what = "What you did with a todo"
 			}
@@ -293,9 +303,31 @@ func (s *Service) ackTx(ctx context.Context, t *txn, proj *projectRow, id, sessi
 		Data:    map[string]any{"message_id": id}})
 }
 
-// AckInbox marks messages as acted on and returns what is still pending.
-func (s *Service) AckInbox(ctx context.Context, projectRef string, ids []string, session string) (gen.Inbox, error) {
+// maxReply is how long an agent's reply to a message may be: one line in the delivery trail.
+const maxReply = 400
+
+// replyTx keeps what an agent said it did with a message, also when the message was acknowledged
+// before, as it is when the agent moves on the item it is about.
+func (s *Service) replyTx(ctx context.Context, t *txn, proj *projectRow, id, reply, session string) error {
+	res, err := t.ExecContext(ctx, `UPDATE messages SET reply = ? WHERE id = ? AND project_id = ? AND COALESCE(reply, '') != ?`, reply, id, proj.ID, reply)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	return t.emit(ctx, evt{Type: "message.replied", Project: proj, Session: sessionField(session), Actor: actorOf(session),
+		Summary: fmt.Sprintf("%s says what became of a message: %s", actorOf(session), reply), Data: map[string]any{"message_id": id}})
+}
+
+// AckInbox marks messages as acted on, with a line on what the agent did if it gives one, and
+// returns what is still pending.
+func (s *Service) AckInbox(ctx context.Context, projectRef string, ids []string, reply, session string) (gen.Inbox, error) {
 	session = agentSession(session) // what is not a session id names nobody
+	reply = strings.Join(strings.Fields(reply), " ")
+	if n := len([]rune(reply)); n > maxReply {
+		return gen.Inbox{}, errBad("the reply is one line for the human, at most %d characters; this has %d", maxReply, n)
+	}
 	out := gen.Inbox{Messages: []gen.Message{}}
 	proj, err := s.projectByRef(ctx, s.db, projectRef)
 	if err != nil {
@@ -303,7 +335,14 @@ func (s *Service) AckInbox(ctx context.Context, projectRef string, ids []string,
 	}
 	err = s.write(ctx, func(t *txn) error {
 		for _, id := range ids {
-			if err := s.ackTx(ctx, t, proj, strings.TrimSpace(id), session); err != nil {
+			id = strings.TrimSpace(id)
+			if err := s.ackTx(ctx, t, proj, id, session); err != nil {
+				return err
+			}
+			if reply == "" {
+				continue
+			}
+			if err := s.replyTx(ctx, t, proj, id, reply, session); err != nil {
 				return err
 			}
 		}
@@ -318,10 +357,11 @@ func (s *Service) AckInbox(ctx context.Context, projectRef string, ids []string,
 	return out, err
 }
 
-// ackAnswersForItem acknowledges delivered answers once the agent acts on the item they unblocked.
+// ackAnswersForItem acknowledges delivered answers once the agent acts on the item they unblocked,
+// and what the human said to it in review once the agent moves it on.
 func (s *Service) ackAnswersForItem(ctx context.Context, t *txn, proj *projectRow, it *itemRow, session string) error {
-	rows, err := t.QueryContext(ctx, `SELECT m.id FROM messages m JOIN decisions d ON d.id = m.decision_id
-		WHERE d.item_id = ? AND m.status = 'delivered'`, it.ID)
+	rows, err := t.QueryContext(ctx, `SELECT m.id FROM messages m LEFT JOIN decisions d ON d.id = m.decision_id
+		WHERE m.status = 'delivered' AND (d.item_id = ?1 OR (m.item_id = ?1 AND m.kind = ?2))`, it.ID, kindReview)
 	if err != nil {
 		return err
 	}

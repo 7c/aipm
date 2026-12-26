@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeProject } from "../test/fixtures";
-import { nudgePrompt, sortProjects } from "./projects";
+import { byPresence, nudgePrompt, sortProjects } from "./projects";
 
 describe("sortProjects", () => {
   it("puts what needs the human first, then working, idle, offline, no plan, done", () => {
@@ -42,5 +42,30 @@ describe("sortProjects", () => {
 describe("nudgePrompt", () => {
   it("is the exact line the Copy prompt button copies", () => {
     expect(nudgePrompt("0x995")).toBe("Check AIPM for project 0x995: there are messages waiting for you.");
+  });
+});
+
+describe("byPresence", () => {
+  const at = (name: string, presence: "in_progress" | "silent", last_sign_at: string | null = null) => makeProject({ name, presence, last_sign_at });
+  const names = (projects: ReturnType<typeof at>[], waiting = "") =>
+    byPresence(projects, (p) => p, (p) => waiting.includes(p.name)).map((g) => [g.label, g.items.map((p) => p.name).join("")]);
+
+  it("parts the projects as the server says and keeps their order", () => {
+    expect(names([at("a", "silent"), at("b", "in_progress"), at("c", "silent"), at("d", "in_progress")])).toEqual([
+      ["In progress", "bd"],
+      ["Silent", "ac"],
+    ]);
+  });
+
+  it("has among the silent ones the last that was heard from on top, after those that need the human", () => {
+    const silent = [at("a", "silent", "2026-11-19T09:00:00Z"), at("b", "silent"), at("c", "silent", "2026-11-19T11:00:00Z"), at("d", "silent", "2026-11-18T09:00:00Z")];
+    expect(names(silent, "d")[1]).toEqual(["Silent", "dcab"]);
+  });
+
+  it("names both groups also when one is empty", () => {
+    expect(names([at("a", "silent")])).toEqual([
+      ["In progress", ""],
+      ["Silent", "a"],
+    ]);
   });
 });

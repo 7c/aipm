@@ -29,6 +29,29 @@ export function needsFirst(projects: Project[], needs: Map<string, number>): Pro
   return [...projects.filter(waits), ...projects.filter((p) => !waits(p))];
 }
 
+export interface PresenceGroup<T> {
+  presence: Project["presence"];
+  label: string;
+  /** What stands where the group has no project. */
+  none: string;
+  items: T[];
+}
+
+/**
+ * Parted by whether an agent uses AIPM there now, as the server says. Those in progress stay in the
+ * order they come in; of the silent ones the last that was heard from is on top, after those in
+ * which something waits on the human.
+ */
+export function byPresence<T>(items: T[], projectOf: (item: T) => Project, waits: (item: T) => boolean): PresenceGroup<T>[] {
+  const of = (presence: Project["presence"]) => items.filter((x) => projectOf(x).presence === presence);
+  const heard = (x: T) => Date.parse(projectOf(x).last_sign_at ?? "") || 0;
+  const silent = of("silent").sort((a, b) => Number(waits(b)) - Number(waits(a)) || heard(b) - heard(a));
+  return [
+    { presence: "in_progress", label: "In progress", none: "No agent is at work.", items: of("in_progress") },
+    { presence: "silent", label: "Silent", none: "No project is silent.", items: silent },
+  ];
+}
+
 /** The one-line prompt a human can paste into an agent session to make it check its inbox. */
 export function nudgePrompt(handle: string): string {
   return `Check AIPM for project ${handle}: there are messages waiting for you.`;

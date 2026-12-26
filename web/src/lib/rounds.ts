@@ -39,11 +39,13 @@ export function todosOf(stop: RoundStop | undefined): Schemas["Todo"][] {
 }
 
 /**
- * Whether a stop that was answered is the human's again, though the server calls it the same: all
+ * Whether a stop that was answered is the human's again, though the server calls it the same: work
+ * they accepted or sent back was put in review once more; or, of todos, all
  * that is left of it are todos the answer did not go to, or an agent answered on one that stayed
  * open (`stays`: the human wrote about it, or put it off). `then` is the stop as it was answered.
  */
 export function isBack(then: RoundStop, now: RoundStop, stays: "noted" | "snoozed" | null): boolean {
+  if (now.kind === "review") return Date.parse(now.since ?? "") > Date.parse(then.since ?? "");
   const read = new Map(todosOf(then).map((t) => [t.id, new Set(t.replies.map((r) => r.id))]));
   const todos = todosOf(now);
   const answered = todos.filter((t) => read.has(t.id));
@@ -63,6 +65,7 @@ export function isBack(then: RoundStop, now: RoundStop, stays: "noted" | "snooze
 export type RoundAction =
   | { type: "choose"; option: string }
   | { type: "note" }
+  | { type: "accept" }
   | { type: "dismiss"; reason: DismissReason }
   | { type: "snooze" }
   | { type: "todo"; how: TodoAnswer }
@@ -92,6 +95,7 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
   }
   switch (key.length === 1 ? key.toLowerCase() : key) {
     case "Enter": {
+      if (stop.kind === "review") return { type: "accept" };
       const option = recommendedOption(decision);
       return option ? { type: "choose", option: option.key } : null;
     }
@@ -122,10 +126,11 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
 /** How far a finger must travel sideways before a swipe counts. */
 export const SWIPE_DISTANCE = 80;
 
-/** On a phone: right takes the agent's recommendation, left skips for now. */
+/** On a phone: right takes the agent's recommendation or accepts its work, left skips for now. */
 export function swipeAction(dx: number, stop: RoundStop): RoundAction | null {
   if (dx <= -SWIPE_DISTANCE) return { type: "skip" };
   if (dx >= SWIPE_DISTANCE) {
+    if (stop.kind === "review") return { type: "accept" };
     const option = recommendedOption(stop.kind === "question" ? stop.decision : undefined);
     return option ? { type: "choose", option: option.key } : null;
   }

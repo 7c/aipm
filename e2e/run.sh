@@ -146,8 +146,9 @@ JSON
   go "/p/$HANDLE/decisions?d=$code"
   eventually "the decision page shows the delivery trail as delivered" "$(q "decision-$code")?.querySelector('[data-testid=delivery-trail]')?.dataset.status === 'delivered'"
   local msg; msg=$(grep -o 'msg_[a-z0-9]*' "$WORK/wait-$n.out" | head -1)
-  aipm ack "$msg" >/dev/null
+  aipm ack "$msg" -m "v1 is gone, the three are told ($n)" >/dev/null
   eventually "acknowledging updates the trail without reload" "$(q "decision-$code")?.querySelector('[data-testid=delivery-trail]')?.dataset.status === 'acked'"
+  eventually "and it shows in the agent's words what became of the answer" "$(q "decision-$code")?.querySelector('[data-testid=trail-reply]')?.textContent.includes('v1 is gone, the three are told ($n)') === true"
   no_sideways_scroll "decisions"
 
   # --- roadmap
@@ -492,11 +493,11 @@ JSON
   if [ "$width" -ge 600 ]; then
     ab press n >/dev/null 2>&1
     eventually "N opens a note field" "document.activeElement === $(q round-note)"
-    ab fill '[data-testid="round-note"]' "Tray looks good ($n)" >/dev/null 2>&1 || ko "type a note in rounds"
+    ab fill '[data-testid="round-note"]' "The tray is too short ($n)" >/dev/null 2>&1 || ko "type a note in rounds"
     ab press Enter >/dev/null 2>&1
   else
     tap "round-add-note"
-    ab fill '[data-testid="round-note"]' "Tray looks good ($n)" >/dev/null 2>&1 || ko "type a note in rounds"
+    ab fill '[data-testid="round-note"]' "The tray is too short ($n)" >/dev/null 2>&1 || ko "type a note in rounds"
     tap "round-send-note"
   fi
   for _ in 1 2 3 4 5 6; do
@@ -506,7 +507,7 @@ JSON
   done
   eventually "rounds end with a summary" "$(q round-summary) != null"
   eventually "the summary lists the answer in the human's words" "$(q round-summary-answered)?.textContent.includes('Spaces') === true"
-  eventually "the summary lists the note" "$(q round-summary-noted)?.textContent.includes('Tray looks good ($n)') === true"
+  eventually "the summary lists what went back" "$(q round-summary-sent-back)?.textContent.includes('The tray is too short ($n)') === true"
   for _ in $(seq 1 60); do grep -q "Spaces" "$WORK/rounds-wait-$n.out" 2>/dev/null && break; sleep 0.2; done
   contains "the waiting agent received the answer" "$(cat "$WORK/rounds-wait-$n.out" 2>/dev/null)" "Spaces"
   eventually "the summary says the answer reached the agent" "$(q round-summary-answered)?.textContent.includes('delivered via') === true" 15
@@ -1775,6 +1776,275 @@ servers_flow() {
 
 run servers_flow desktop 1280 900 1
 run servers_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Which projects have an agent at work and which are silent: a button groups them, at the side
+# where there is room for it and on Home everywhere. An agent that leaves moves its project.
+presence_flow() {
+  local label=$1 width=$2 height=$3 n=$4 list=home row=project there gone
+  section "Projects in progress and silent, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  [ "$width" -ge 1024 ] && list=rail row=rail
+  local at_work="$WORK/at-work$n" left="$WORK/left$n"
+  mkdir -p "$at_work/.git" "$left/.git"
+  sign() { echo "{\"hook_event_name\":\"$2\",\"session_id\":\"e2e-$1$n\",\"cwd\":\"$WORK/$1$n\",\"reason\":\"exit\"}" | (cd "$WORK/$1$n" && "$BIN" hook claude 2>&1) >/dev/null; }
+  (cd "$at_work" && AIPM_SESSION="claude:e2e-at-work$n" "$BIN" project --name "At work $n" >/dev/null)
+  (cd "$left" && AIPM_SESSION="claude:e2e-left$n" "$BIN" project --name "Left $n" >/dev/null)
+  handle_of() { curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
+  there=$(handle_of "At work $n") gone=$(handle_of "Left $n")
+  sign at-work UserPromptSubmit; sign left UserPromptSubmit
+
+  go "/"
+  eventually "the projects are one list until the button is pressed" "$(q "$list-group")?.getAttribute('aria-pressed') === 'false' && $(q "$list-silent") === null"
+  tap "$list-group"
+  eventually "both projects with an agent are in progress" "$(q "$list-in_progress")?.querySelector('[data-testid=$row-$there]') != null && $(q "$list-in_progress").querySelector('[data-testid=$row-$gone]') != null" 6
+  sign left SessionEnd
+  eventually "the one whose agent leaves turns silent without reload" "$(q "$list-silent")?.querySelector('[data-testid=$row-$gone]') != null && $(q "$list-in_progress").querySelector('[data-testid=$row-$there]') != null" 8
+  [ "$width" -lt 600 ] && eventually "the button is a comfortable tap target" "$(q "$list-group").getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "the grouped projects"
+  ab screenshot "$ART/$label-presence.png" >/dev/null 2>&1
+  go "/"
+  eventually "the choice is remembered" "$(q "$list-silent")?.querySelector('[data-testid=$row-$gone]') != null"
+  tap "$list-group"
+  eventually "and one press takes it back" "$(q "$list-silent") === null && $(q "$list-group").getAttribute('aria-pressed') === 'false' && document.querySelectorAll('[data-testid^=$row-0x]').length > 1" 5
+}
+
+run presence_flow desktop 1280 900 1
+run presence_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# New since you looked: a line of the catch-up opens the roadmap with what agents changed, N (a
+# button on the phone) goes from one to the next, and at the end the human is caught up with it.
+news_flow() {
+  local label=$1 width=$2 height=$3 n=$4 dir handle
+  section "New since you looked, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  dir="$WORK/fresh$n"; mkdir -p "$dir/.git"
+  fresh() { (cd "$dir" && AIPM_SESSION="claude:e2e-fresh$n" "$BIN" "$@"); }
+  fresh project --name "Fresh $n" >/dev/null
+  echo '{"title":"Newsletter","items":[{"ref":"M1","title":"Collect addresses","children":[{"ref":"P1","title":"Sign-up form"},{"ref":"P2","title":"Confirmation letter"}]},{"ref":"M2","title":"First issue"}]}' | fresh plan -f - >/dev/null
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Fresh $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  curl -fsS -X POST "$URL/api/v1/catchup/mark" -H "Authorization: Bearer $(cat "$WORK/home/token")" >/dev/null || ko "the human is caught up so far"
+  fresh item M1/P1 done -m "The form is live" >/dev/null
+  fresh item M2 -m "Waits for the pictures" >/dev/null
+  # step: the next one, with the key or the button.
+  step() { if [ "$width" -ge 1024 ]; then ab press n >/dev/null 2>&1; else tap "$1"; fi; }
+  marked() { echo "$(q "item-$1")?.dataset.highlighted === 'true'"; }
+
+  go "/"
+  eventually "the catch-up has a line for it" "$(q "catchup-line-$handle") != null"
+  tap "catchup-line-$handle"
+  eventually "that opens the roadmap with what is new" "location.search.includes('status=new') && $(q news-bar)?.dataset.left === '3' && $(q item-M1/P1) != null && $(q item-M1/P2) === null"
+  eventually "each says what became of it" "$(q item-M1/P1).querySelector('[data-testid=row-news]').textContent === 'New: not started → done, a new note'"
+  step news-next
+  eventually "the first is marked" "$(marked M1)" 5
+  step news-next
+  eventually "and in sight, above the bar" "$(marked M1/P1) && (r => r.top >= 0 && r.bottom <= $(q news-bar).getBoundingClientRect().top)($(q item-M1/P1).getBoundingClientRect())" 6
+  no_sideways_scroll "the roadmap with what is new"
+  [ "$width" -lt 600 ] && eventually "its buttons are comfortable tap targets" "[$(q news-next), $(q news-mark)].every(b => b.getBoundingClientRect().height >= 44)" 3
+  # Focus scrolls as it does for the Tab key; what it stops at must not be under the bar.
+  eventually "the bar covers nothing that the keyboard reaches" "(() => { const bar = $(q news-bar), top = () => bar.getBoundingClientRect().top; const all = [...document.querySelectorAll('main a, main button, main input, main textarea')].filter((e) => !bar.contains(e) && e.getClientRects().length > 0 && !e.disabled); return all.length > 8 && all.every((e) => { e.focus({ preventScroll: false }); return e.getBoundingClientRect().bottom <= top() + 1; }) && (document.activeElement.blur(), true); })()" 5
+  ab screenshot "$ART/$label-news.png" >/dev/null 2>&1
+  step news-next
+  eventually "the last one says that it is the last" "$(marked M2) && $(q news-bar).textContent.includes('That was everything new in Fresh $n')" 5
+  fresh item M1/P2 in_progress >/dev/null
+  eventually "what an agent changes meanwhile is one more" "$(q news-next) != null && $(q item-M1/P2) != null" 8
+  step news-next
+  eventually "and comes next" "$(marked M1/P2)" 5
+  eventually "until nothing is left" "$(q news-bar).dataset.left === '0'" 5
+  step news-mark
+  eventually "the human is caught up with it" "$(q news-bar).textContent.includes('You are caught up with Fresh $n')" 6
+  go "/"
+  eventually "and its line is gone" "$(q projects) != null && $(q "catchup-line-$handle") === null"
+}
+
+run news_flow desktop 1280 900 1
+run news_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Work in review: accepted with one key in the rounds, or sent back with what is missing. The agent
+# hears of both, and takes up what came back.
+review_flow() {
+  local label=$1 width=$2 height=$3 n=$4 dir handle inbox
+  section "Work in review, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  dir="$WORK/looked$n"; mkdir -p "$dir/.git"
+  looked() { (cd "$dir" && AIPM_SESSION="claude:e2e-looked$n" "$BIN" "$@"); }
+  looked project --name "Looked at $n" >/dev/null
+  echo '{"title":"Printed guide","items":[{"ref":"M1","title":"Cover of the guide"},{"ref":"M2","title":"Map of the harbour"},{"ref":"M3","title":"Index of places"}]}' | looked plan -f - >/dev/null
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Looked at $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  looked item M1 review -m "Blue, as you wished" >/dev/null
+  looked item M2 review -m "With the new pier" >/dev/null
+  at_stop() { echo "$(q round-stop)?.dataset.kind === 'review' && $(q round-stop).textContent.includes('$1')"; }
+  # to_stop <title>: skips whatever else waits until this is the stop.
+  to_stop() { local _; for _ in $(seq 1 40); do [ "$(js "$(at_stop "$1")")" = true ] && return; tap round-skip; sleep 0.15; done; }
+
+  go "/rounds"
+  eventually "the rounds are there" "$(q round-stop) != null"
+  to_stop "Cover of the guide"
+  eventually "work in review is a stop that can be accepted" "$(at_stop 'Blue, as you wished') && $(q round-review-accept)?.textContent.includes('Accept') === true" 5
+  [ "$width" -lt 600 ] && eventually "Accept and Send back are comfortable tap targets" "[$(q round-review-accept), $(q round-add-note)].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "work in review in the rounds"
+  ab screenshot "$ART/$label-review.png" >/dev/null 2>&1
+  if [ "$width" -ge 1024 ]; then ab press Enter >/dev/null 2>&1; else tap "round-review-accept"; fi
+  eventually "the next is up at once" "$(at_stop 'Map of the harbour')" 5
+  if [ "$width" -ge 1024 ]; then ab press n >/dev/null 2>&1; else tap "round-add-note"; fi
+  eventually "sending back asks for a word" "$(q round-note) != null && $(q round-send-note).textContent.includes('Send back')" 5
+  ab fill '[data-testid="round-note"]' "The lighthouse is missing" >/dev/null 2>&1
+  tap "round-send-note"
+  # With nothing else to do the round ends by itself.
+  eventually "it is sent back" "$(q round-summary) != null || !$(at_stop 'Map of the harbour')" 5
+  [ "$(js "$(q round-leave) != null")" = true ] && tap "round-leave"
+  eventually "the summary says what was accepted and what went back" "$(q round-summary-accepted)?.textContent.includes('Cover of the guide') === true && $(q round-summary-sent-back)?.textContent.includes('The lighthouse is missing') === true" 6
+  for _ in $(seq 1 30); do inbox=$(looked inbox); [[ "$inbox" == *lighthouse* && "$inbox" == *accepted* ]] && break; sleep 0.2; done
+  contains "the agent hears that it was accepted" "$inbox" 'accepted "Cover of the guide" (M1)'
+  contains "and what is missing in the other" "$inbox" "The lighthouse is missing"
+
+  go "/p/$handle"
+  eventually "the roadmap says what was sent back and why" "$(q item-M1)?.dataset.status === 'done' && $(q item-M2)?.dataset.status === 'todo' && $(q item-M2).querySelector('[data-testid=row-sent-back]').textContent.includes('The lighthouse is missing')"
+  looked item M2 in_progress >/dev/null
+  eventually "until the agent takes it up" "$(q item-M2)?.dataset.status === 'in_progress' && $(q item-M2).querySelector('[data-testid=row-sent-back]') === null" 8
+  looked item M3 review >/dev/null
+  eventually "it can be accepted on the roadmap too" "$(q item-M3)?.querySelector('[data-testid=review-accept]') != null" 8
+  tap "review-accept"
+  eventually "and is done then" "$(q item-M3)?.dataset.status === 'done'" 6
+
+  # The agent goes on with it while the human writes what is missing.
+  looked item M2 review >/dev/null
+  eventually "what came back is in review once more" "$(q item-M2)?.querySelector('[data-testid=review-back]') != null" 8
+  tap "review-back"
+  ab fill '[data-testid="review-note"]' "Move the lighthouse north" >/dev/null 2>&1
+  looked item M2 in_progress >/dev/null
+  eventually "the words stay when the agent goes on with it" "$(q item-M2)?.dataset.status === 'in_progress' && $(q review-note)?.value === 'Move the lighthouse north' && $(q review-moved-on) != null" 8
+  tap "review-send"
+  eventually "and the field goes once they are sent" "$(q review-actions) === null" 6
+  for _ in $(seq 1 30); do inbox=$(looked inbox); [[ "$inbox" == *north* ]] && break; sleep 0.2; done
+  contains "to the agent, as a note about it" "$inbox" "Move the lighthouse north"
+}
+
+run review_flow desktop 1280 900 1
+run review_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Smoke alarms: an agent works on without acknowledging an answer, and asks once more what was
+# answered before. The human is told both; so is the agent.
+alarms_flow() {
+  local label=$1 width=$2 height=$3 n=$4 dir handle code id out
+  section "Answers that got no reaction, and questions asked twice, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  dir="$WORK/ferry$n"; mkdir -p "$dir/.git"
+  ferry() { (cd "$dir" && AIPM_SESSION="claude:e2e-ferry$n" "$BIN" "$@"); }
+  ferry_hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"e2e-ferry$n\",\"cwd\":\"$dir\"}" | (cd "$dir" && "$BIN" hook claude 2>&1); }
+  ferry project --name "Ferry times $n" >/dev/null
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Ferry times $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  ferry_hook UserPromptSubmit >/dev/null
+  ferry ask "Show the winter timetable from November on?" --option "yes=Show it" --option "no=Wait for December" >/dev/null
+  curl -fsS -X POST -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' \
+    -d '{"option":"yes","text":"with a note on top"}' "$URL/api/v1/decisions/$handle%2FD1/answer" >/dev/null || ko "answer the question"
+  contains "the answer reaches the agent as it works" "$(ferry_hook PostToolUse)" "with a note on top"
+  id=$(ferry inbox | grep -o 'msg_[a-z0-9]*' | head -1)
+  # Nobody waits an hour here: the answer was given to the agent earlier.
+  node --no-warnings -e '
+    const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+    db.exec("PRAGMA busy_timeout = 5000");
+    const earlier = (s) => new Date(Date.parse(s) - 50 * 60e3).toISOString();
+    const m = db.prepare("SELECT delivered_at FROM messages WHERE id = ?").get(process.argv[2]);
+    db.prepare("UPDATE messages SET delivered_at = ? WHERE id = ?").run(earlier(m.delivered_at), process.argv[2]);
+    db.prepare("UPDATE delivery_attempts SET at = ? WHERE message_id = ?").run(earlier(m.delivered_at), process.argv[2]);
+  ' "$WORK/home/aipm.db" "$id" || ko "make the answer an older one"
+  out=$(ferry_hook PostToolUse)
+  contains "the agent is reminded that it did not acknowledge it" "$out" "sees no acknowledgement of the answer to D1 ($id)"
+  case "$(ferry_hook PostToolUse)" in *"$id"*) ko "it is reminded once" ;; *) ok "it is reminded once" ;; esac
+
+  late() { echo "document.querySelector('[data-testid=unheeded-row][data-message=\"$id\"]')"; }
+  go "/"
+  eventually "the human is told that the agent worked on without a sign" "$(late)?.textContent.includes('worked on for') === true && $(late).textContent.includes('Show the winter timetable from November on?')"
+  [ "$width" -lt 600 ] && eventually "its buttons are comfortable tap targets" "[...$(late).querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "home with an answer that was not acknowledged"
+  ab screenshot "$ART/$label-unheeded.png" >/dev/null 2>&1
+  tap "unheeded-again"
+  eventually "sent again, it is off the list" "$(late) === null" 6
+  contains "and the agent gets the same words once more" "$(ferry_hook PostToolUse)" "with a note on top"
+  ferry ack "$id" -m "It is up, with the note" >/dev/null
+
+  out=$(ferry ask "Show the winter timetable from November on?" --option "yes=Show it" --option "no=Wait for December")
+  contains "an agent that asks again hears what was answered" "$out" "The human answered this before"
+  go "/p/$handle/decisions?d=D2"
+  eventually "the question says that it was answered before" "$(q decision-D2)?.querySelector('[data-testid=asked-before]')?.textContent.includes('Show it — with a note on top') === true"
+  [ "$width" -lt 600 ] && eventually "the button to use it again is a comfortable tap target" "$(q same-answer).getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a question asked twice"
+  ab screenshot "$ART/$label-asked-before.png" >/dev/null 2>&1
+  tap_until "same-answer" "$(q answer-text)?.value !== ''"
+  eventually "one press fills in the answer of then" "$(q option-yes)?.getAttribute('aria-checked') === 'true' && $(q answer-text).value === 'with a note on top' && $(q answer-submit).disabled === false" 5
+  tap "answer-submit"
+  eventually "and it is sent like any other" "$(q decision-D2)?.dataset.status === 'answered'" 6
+  ferry_hook PostToolUse >/dev/null
+  ferry ack "$(ferry inbox | grep -o 'msg_[a-z0-9]*' | head -1)" >/dev/null
+}
+
+run alarms_flow desktop 1280 900 1
+run alarms_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# Scope: what came into a project's plans against what got done, in words and as two lines.
+scope_flow() {
+  local label=$1 width=$2 height=$3 n=$4 dir handle
+  section "Added and done, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  dir="$WORK/garden$n"; mkdir -p "$dir/.git"
+  garden() { (cd "$dir" && AIPM_SESSION="claude:e2e-garden$n" "$BIN" "$@"); }
+  garden project --name "Garden $n" >/dev/null
+  echo '{"title":"Winter garden","items":[{"ref":"M1","title":"Glass roof"},{"ref":"M2","title":"Heated floor"},{"ref":"M3","title":"Lemon trees"}]}' | garden plan -f - >/dev/null
+  handle=$(curl -fsS "$URL/api/v1/projects" | tr '{' '\n' | grep "\"name\":\"Garden $n\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1)
+  # The plan was made ten days ago.
+  node --no-warnings -e '
+    const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+    db.exec("PRAGMA busy_timeout = 5000");
+    const then = new Date(Date.now() - 10 * 24 * 3600e3).toISOString();
+    const plan = db.prepare("SELECT p.id FROM plans p JOIN projects j ON j.id = p.project_id WHERE j.name = ?").get(process.argv[2]).id;
+    db.prepare("UPDATE plans SET created_at = ? WHERE id = ?").run(then, plan);
+    db.prepare("UPDATE items SET created_at = ? WHERE plan_id = ?").run(then, plan);
+  ' "$WORK/home/aipm.db" "Garden $n" || ko "make the plan an older one"
+  echo '{"title":"Winter garden","items":[{"ref":"M1","title":"Glass roof"},{"ref":"M2","title":"Heated floor"},{"ref":"M3","title":"Lemon trees"},{"ref":"M4","title":"A place to sit"},{"ref":"M5","title":"Rain water tank"}]}' \
+    | garden plan -f - --revise PL1 >/dev/null
+  garden item M1 done -m "It holds" >/dev/null
+
+  go "/"
+  [ "$width" -ge 1024 ] && eventually "the row of the project says what came in and what got done" "$(q "project-$handle")?.querySelector('[data-testid=week-line]')?.textContent.includes('2 modules added, 1 done') === true"
+  go "/p/$handle"
+  eventually "the plan says how much of it came in later" "$(q plan-added)?.textContent.includes('2 of 5 came in after the plan began') === true"
+  [ "$width" -lt 600 ] && eventually "the line that opens the course is a comfortable tap target" "$(q scope-week).getBoundingClientRect().height >= 44" 3
+  tap "scope-week"
+  eventually "opened, it says where things stand now" "/Now.*5.*planned.*1.*done.*4.*to do/s.test($(q scope-readout)?.textContent)" 5
+  js "(e => { const b = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: b.left + 2, clientY: b.top + 20, pointerType: 'touch' })); return true })($(q scope-plot).querySelector('svg'))" >/dev/null
+  eventually "and touching its beginning, how it began" "/3.*planned.*0.*done.*3.*to do/s.test($(q scope-readout)?.textContent) && $(q scope-hair) != null" 5
+  no_sideways_scroll "the course of a project"
+  ab screenshot "$ART/$label-scope.png" >/dev/null 2>&1
+}
+
+run scope_flow desktop 1280 900 1
+run scope_flow phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# The line: the number under "Needs you", in Claude Code's status line.
+line_flow() {
+  local label=$1 width=$2 height=$3 n=$4 dir said
+  section "What waits on you in one line, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  dir="$WORK/lighthouse$n"; mkdir -p "$dir/.git"
+  keeper() { (cd "$dir" && AIPM_COLOR=never AIPM_SESSION="claude:e2e-keeper$n" "$BIN" "$@"); }
+  keeper project --name "Lighthouse $n" >/dev/null
+  keeper ask "Paint it red again?" >/dev/null
+  said=$(echo "{\"workspace\":{\"current_dir\":\"$dir\"}}" | (cd / && AIPM_COLOR=never "$BIN" line))
+  contains "the line names the project one works in first" "$said" "· here 1"
+  said=$(grep -oE '[0-9]+ needs? you' <<<"$said" | grep -oE '^[0-9]+')
+  go "/"
+  eventually "and says the number that Home says (${said:-none})" "$(q needs-you)?.dataset.count === '$said'"
+  keeper close D1 --not-needed >/dev/null
+}
+
+run line_flow desktop 1280 900 1
+run line_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.

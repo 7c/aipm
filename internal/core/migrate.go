@@ -117,6 +117,20 @@ var migrations = []string{
 	 ALTER TABLE sessions ADD COLUMN say_next TEXT;
 	 ALTER TABLE projects ADD COLUMN server_watch INTEGER NOT NULL DEFAULT 1;
 	 ALTER TABLE projects ADD COLUMN servers_ignored TEXT NOT NULL DEFAULT '[]';`,
+	// Up to which event the human has seen a project. The marker for all projects is a setting;
+	// the later of the two counts.
+	`CREATE TABLE IF NOT EXISTS project_seen (
+	   project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+	   seq INTEGER NOT NULL,
+	   at TEXT NOT NULL);`,
+	// What an agent said it did with a message; which session was reminded that it did not
+	// acknowledge it; and that the human let that be, as they did with all that is older than this.
+	// When a session last ended a turn, which is not when it was closed or fell silent.
+	`ALTER TABLE messages ADD COLUMN reply TEXT;
+	 ALTER TABLE messages ADD COLUMN reminded_to TEXT;
+	 ALTER TABLE messages ADD COLUMN let_be INTEGER NOT NULL DEFAULT 0;
+	 UPDATE messages SET let_be = 1 WHERE status = 'delivered';
+	 ALTER TABLE sessions ADD COLUMN turn_ended_at TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

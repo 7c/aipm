@@ -4,7 +4,19 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.10.0
 
-Nothing yet.
+**Projects in progress and silent.** The server says for every project whether an agent uses AIPM there now (`presence` and `last_sign_at` in the API). The button Group, at the side and on Home in the Clear look, parts the projects by it: in progress, where an agent works, waits at its terminal, is connected or gave a sign in the last 15 minutes; and silent, where agents are probably offline. What needs you stays on top of its group, and the browser remembers the choice.
+
+**New since you looked.** A line of "Since you last looked" opens the roadmap of that project with what agents changed, each with what became of it ("not started → done, a new note"). N, or the button, goes from one to the next, also into another plan, and ends in "I'm caught up", which now can be said for one project alone: the others keep their news. The roadmap has it as the filter New.
+
+**Accept or send back.** Work that an agent put in review is accepted with Enter in the rounds, or sent back with N and what is missing; the roadmap has the same two buttons. Accepted, it is done. Sent back, it is not started again and says why until the agent takes it up. The agent hears of both.
+
+**Two smoke alarms.** A question that you answered before in nearly the same words says so, with your answer and one press to give it again; the agent that asks is told too. And when an agent works on for half an hour, or ends its turn, without acknowledging what you said, Home and the delivery trail tell you: send it again or let it be. The agent gets one reminder before that.
+
+**Added against done.** Each project says how many modules came into its plans in the last 7 days and how many got done; the roadmap says how much of a plan came in after it began, and draws the course of both for up to 8 weeks (`week` of a project, `added` of a plan, `scope` of a project's page in the API).
+
+**In your status line.** `aipm line` says in one line how much needs you across your projects ("AIPM 7 need you · here 1 · Corner shop 3 · +2"). `aipm line install` puts it under Claude Code's prompt, and only if you have no status line of your own; `aipm line uninstall` takes it out. The same numbers are at `GET /api/v1/needs`. See [In Claude Code's status line](README.md#in-claude-codes-status-line).
+
+**What became of your words.** An agent that acknowledges your answer or note can say in one line what it did with it (`aipm ack msg_… -m "v1 is gone"`, `reply` of the `inbox_ack` tool). The line stands in the delivery trail, under your question or message, and in the activity. It is shown as text and goes to no other session. Run `aipm install claude`, `codex` or `antigravity` again so that your agents learn it.
 
 ## 0.9.0
 

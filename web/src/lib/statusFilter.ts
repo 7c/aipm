@@ -2,7 +2,7 @@ import type { Item } from "../api/client";
 import { childProgress } from "./items";
 
 /** A named way of narrowing the roadmap to what the human wants to look at. */
-export type StatusFilter = "all" | "open" | "attention" | "working" | "todo" | "done";
+export type StatusFilter = "all" | "new" | "open" | "attention" | "working" | "todo" | "done";
 
 export const STATUS_FILTERS: { key: StatusFilter; label: string; hint: string }[] = [
   { key: "all", label: "All", hint: "Every module and phase" },
@@ -13,7 +13,10 @@ export const STATUS_FILTERS: { key: StatusFilter; label: string; hint: string }[
   { key: "done", label: "Done", hint: "Finished or skipped" },
 ];
 
-const KEYS = new Set<string>(STATUS_FILTERS.map((f) => f.key));
+/** Offered while there is something: what agents changed since the human last said they are caught up. */
+export const NEW_FILTER = { key: "new" as const, label: "New", hint: "What agents changed since you last looked" };
+
+const KEYS = new Set<string>([NEW_FILTER.key, ...STATUS_FILTERS.map((f) => f.key)]);
 
 /** Reads `?status=` from a link; anything unknown means everything. */
 export function parseStatusFilter(value: string | null | undefined): StatusFilter {
@@ -22,14 +25,19 @@ export function parseStatusFilter(value: string | null | undefined): StatusFilte
 }
 
 export function filterLabel(filter: StatusFilter): string {
-  return STATUS_FILTERS.find((f) => f.key === filter)?.label ?? "All";
+  return [NEW_FILTER, ...STATUS_FILTERS].find((f) => f.key === filter)?.label ?? "All";
 }
 
-/** Does this item, on its own, belong under the filter? */
-export function matchesFilter(item: Item, filter: StatusFilter): boolean {
+type IsNew = (item: Item) => boolean;
+const nothingNew: IsNew = () => false;
+
+/** Does this item, on its own, belong under the filter? What is new is known to the server. */
+export function matchesFilter(item: Item, filter: StatusFilter, isNew: IsNew = nothingNew): boolean {
   switch (filter) {
     case "all":
       return true;
+    case "new":
+      return isNew(item);
     case "open":
       return item.status !== "done" && item.status !== "skipped";
     case "attention":
@@ -63,12 +71,12 @@ export interface FilteredItem extends Item {
  * Narrows a tree to the items that match. A module stays when it matches or when a phase
  * below it does (then it is marked as context); phases that do not match are left out.
  */
-export function filterItems(items: Item[], filter: StatusFilter): FilteredItem[] {
+export function filterItems(items: Item[], filter: StatusFilter, isNew: IsNew = nothingNew): FilteredItem[] {
   if (filter === "all") return items;
   const out: FilteredItem[] = [];
   for (const item of items) {
-    const children = filterItems(item.children, filter);
-    const self = matchesFilter(item, filter);
+    const children = filterItems(item.children, filter, isNew);
+    const self = matchesFilter(item, filter, isNew);
     if (!self && children.length === 0) continue;
     out.push({
       ...item,
@@ -82,8 +90,8 @@ export function filterItems(items: Item[], filter: StatusFilter): FilteredItem[]
 }
 
 /** How many modules each filter would show, for the numbers on the filter buttons. */
-export function filterCounts(items: Item[]): Record<StatusFilter, number> {
+export function filterCounts(items: Item[], isNew: IsNew = nothingNew): Record<StatusFilter, number> {
   const counts = {} as Record<StatusFilter, number>;
-  for (const f of STATUS_FILTERS) counts[f.key] = filterItems(items, f.key).length;
+  for (const f of [NEW_FILTER, ...STATUS_FILTERS]) counts[f.key] = filterItems(items, f.key, isNew).length;
   return counts;
 }

@@ -34,6 +34,8 @@ type itemExtras struct {
 	open    map[string][]string   // codes of the open questions that block an item
 	forYou  map[string][]gen.Todo // the open todos for the human that a waiting item waits on
 	replied map[string]time.Time  // when the human last answered a waiting item, since it began waiting
+	// What the human wrote about an item they sent back from review, until an agent moves it.
+	sentBack map[string]string
 }
 
 // todoLink is a todo for the human as the rule below needs it.
@@ -124,12 +126,15 @@ func (s *Service) lastReplies(ctx context.Context, db q, projectID string) (map[
 // extrasFor gathers what the items of a plan carry. Plans without anything that waits cost one query.
 // Without a plan it leaves out the open questions.
 func (s *Service) extrasFor(ctx context.Context, db q, planID, projectID string, items []itemRow) (*itemExtras, error) {
-	ex := &itemExtras{open: map[string][]string{}, forYou: map[string][]gen.Todo{}, replied: map[string]time.Time{}}
+	ex := &itemExtras{open: map[string][]string{}, forYou: map[string][]gen.Todo{}, replied: map[string]time.Time{}, sentBack: map[string]string{}}
 	if planID != "" {
 		var err error
 		if ex.open, err = s.openDecisionCodes(ctx, db, planID); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.addSentBack(ctx, db, ex, projectID, items); err != nil {
+		return nil, err
 	}
 	waiting := []*itemRow{}
 	for i := range items {
@@ -198,16 +203,12 @@ func (s *Service) waitingStops(ctx context.Context, projects map[string]*gen.Pro
 	var all []found
 	for rows.Next() {
 		var f found
-		var it itemRow
-		var since, updated string
-		if err := rows.Scan(&it.ID, &it.PlanID, &it.ParentID, &it.Ref, &it.Path, &it.Title, &it.Summary, &it.Status, &it.PrevStatus,
-			&it.Note, &it.Depth, &it.Position, &it.StartedAt, &it.FinishedAt, &since, &it.ActiveSeconds, &it.WaitingSeconds, &updated,
-			&f.planCode, &f.planTitle, &f.project, &f.asked); err != nil {
+		it, err := scanItem(rows, &f.planCode, &f.planTitle, &f.project, &f.asked)
+		if err != nil {
 			rows.Close()
 			return nil, err
 		}
-		it.StatusSince, it.UpdatedAt = parseTS(since), parseTS(updated)
-		f.item = it
+		f.item = *it
 		all = append(all, f)
 	}
 	rows.Close()

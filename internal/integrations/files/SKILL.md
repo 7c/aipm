@@ -28,7 +28,7 @@ AIPM is a local board where one human follows several projects and agent session
 | The human asks for the house rules in the repository, or `status` says they are not up to date there | Call `house_rules` with action `sync` and commit the file it names. See [House rules](#house-rules) |
 | You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
-| The human answers or sends a note | Act on it, then call `inbox_ack` with the message id |
+| The human answers or sends a note | Act on it, then call `inbox_ack` with the message id and, in `reply`, one line on what you did with it: the human reads it beside their words |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
 | The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
@@ -115,9 +115,10 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 3. If you can keep working without the answer, set `non_blocking` (CLI: `--non-blocking`). When the human set a standing answer for the project, such a question with a recommended option gets your recommendation if they do not answer in time. That answer says it came from the rule, not from the human typing it; `status` shows whether the project has a rule.
 4. Keep working on anything that does not depend on the answer.
 5. The answer reaches your session on its own when the AIPM hooks are installed. If they are not, call `inbox_wait`.
-6. When you have acted on the answer, call `inbox_ack`.
-7. The human may answer in the chat instead, as you are talking anyway. Then call `decision_close` with the code and what they said, before you go on, so that the question does not keep waiting for them on the board. Record only what they really said; the board shows it as recorded by you, and they can correct it. Never close a question they have not answered, except with `not_needed` when nobody needs the answer any more.
-8. "They already answered it in the chat" in a message from AIPM means the human closed the question on the board themselves. Find their answer in the conversation, go by it, and record it with `decision_close`. If it is not there, ask.
+6. When you have acted on the answer, call `inbox_ack` and say in `reply`, in one line, what came of it.
+7. If `decision_ask` says that the human answered this before, look whether that answer was meant for this too. If so, close your question with `decision_close` and `not_needed`, and go by it. An approval holds only for what it was given for: another version, server or day is another question, so leave it open.
+8. The human may answer in the chat instead, as you are talking anyway. Then call `decision_close` with the code and what they said, before you go on, so that the question does not keep waiting for them on the board. Record only what they really said; the board shows it as recorded by you, and they can correct it. Never close a question they have not answered, except with `not_needed` when nobody needs the answer any more.
+9. "They already answered it in the chat" in a message from AIPM means the human closed the question on the board themselves. Find their answer in the conversation, go by it, and record it with `decision_close`. If it is not there, ask.
 
 ## Without the tools
 
@@ -138,7 +139,7 @@ aipm close D4 --answer "Drop v1"   # the human said so in the chat
 aipm close D4 --not-needed         # nobody needs the answer any more
 aipm wait                          # blocks until the human answers; run it in the background if you can
 aipm inbox
-aipm ack msg_abc123
+aipm ack msg_abc123 -m "v1 is gone, the partners have the new address"
 aipm rules                         # the house rules that hold here
 aipm rules sync                    # write them into the repository, where the human wants that
 aipm ground db1.example.com        # who else works on this server
@@ -166,3 +167,5 @@ aipm todo reply T5 "the 64 GB machine; it halves the import"   # answer the huma
 ```
 
 Statuses: `todo`, `in_progress`, `waiting_decision`, `blocked`, `review`, `done`, `skipped`.
+
+Set `review` when the human should look before it counts as done, with a note on what to look at. They accept it, and it is done, or send it back with what is missing; either reaches you as a message. Go on with other work meanwhile.

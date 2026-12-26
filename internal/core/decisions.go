@@ -14,7 +14,7 @@ import (
 
 const decisionSelect = `SELECT d.id, d.project_id, p.handle, p.name, d.code, d.question, d.context, d.options, d.allow_text,
 	d.blocking, d.status, d.plan_id, d.item_id, i.path, i.title, d.asked_by, d.answer_option, d.answer_text, d.answered_at, d.created_at,
-	d.snoozed_until, m.id, m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at,
+	d.snoozed_until, m.id, m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at, m.reply,
 	d.answered_by, d.dismissed_as, d.dismissed_at, p.archived, p.standing_after, COALESCE(p.standing_since, '')
 	FROM decisions d
 	JOIN projects p ON p.id = d.project_id
@@ -28,6 +28,7 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 		plan, item, itemPath, itemTitle, askedBy         sql.NullString
 		ansOpt, ansText, answeredAt, snoozed             sql.NullString
 		msgID, msgStatus, msgVia, msgTo, msgAt, msgAcked sql.NullString
+		msgReply                                         sql.NullString
 		answeredBy, dismissedAs, dismissedAt             sql.NullString
 		archived                                         bool
 		standingAfter                                    sql.NullInt64
@@ -35,7 +36,7 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 	)
 	if err := sc.Scan(&d.Id, &d.ProjectId, &d.ProjectHandle, &d.ProjectName, &d.Code, &d.Question, &d.Context, &options,
 		&d.AllowText, &d.Blocking, &d.Status, &plan, &item, &itemPath, &itemTitle, &askedBy, &ansOpt, &ansText, &answeredAt, &created,
-		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &answeredBy, &dismissedAs, &dismissedAt, &archived, &standingAfter, &standingSince); err != nil {
+		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &msgReply, &answeredBy, &dismissedAs, &dismissedAt, &archived, &standingAfter, &standingSince); err != nil {
 		return d, err
 	}
 	d.Options = []gen.DecisionOption{}
@@ -68,7 +69,7 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 			at = parseTSPtr(msgAcked)
 		}
 		d.Delivery = &gen.Delivery{MessageId: msgID.String, Status: gen.DeliveryStatus(msgStatus.String),
-			Via: strPtr(msgVia), Session: strPtr(msgTo), At: at}
+			Via: strPtr(msgVia), Session: strPtr(msgTo), At: at, Reply: strPtr(msgReply)}
 	}
 	return d, nil
 }
@@ -89,7 +90,11 @@ func (s *Service) decisionsWhere(ctx context.Context, db q, where string, args .
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.markAskedBefore(ctx, db, out)
 }
 
 // decisionByRef finds a decision by id, or by `<handle>/<code>` such as `0x995/D4`.
@@ -102,7 +107,12 @@ func (s *Service) decisionByRef(ctx context.Context, db q, ref string) (gen.Deci
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, errNotFound("decision %q not found", ref)
 	}
-	return d, err
+	if err != nil {
+		return d, err
+	}
+	one := []gen.Decision{d}
+	err = s.markAskedBefore(ctx, db, one)
+	return one[0], err
 }
 
 // GetDecision returns one decision.
@@ -207,6 +217,13 @@ func (s *Service) AskDecision(ctx context.Context, projectRef string, in gen.Dec
 		if item != nil {
 			e.ItemID = item.ID
 			e.Summary += questionAbout(item.label(), deref(in.Blocking, true))
+		}
+		if out, err = s.decisionByRef(ctx, t, id); err != nil {
+			return err
+		}
+		if out.AskedBefore != nil {
+			e.Summary += " (asked before as " + out.AskedBefore.Code + ")"
+			e.Data["asked_before"] = out.AskedBefore.Code
 		}
 		if err := t.emit(ctx, e); err != nil {
 			return err

@@ -32,6 +32,12 @@ var newsTypes = map[string]bool{
 	"todo.created": true, "todo.done": true, "todo.replied": true,
 }
 
+// isNews says whether an event counts as something that happened. An answer the human's standing
+// answer gave is news: the human did not give it. So is one that an agent recorded.
+func isNews(typ, actor string, auto bool) bool {
+	return newsTypes[typ] || auto || typ == "decision.answered" && actor != ownerHuman
+}
+
 func (s *Service) caughtUp(ctx context.Context, db q) (int64, *time.Time, error) {
 	seqText, err := s.setting(ctx, db, settingCaughtUpSeq, "0")
 	if err != nil {
@@ -47,6 +53,33 @@ func (s *Service) caughtUp(ctx context.Context, db q) (int64, *time.Time, error)
 	}
 	t := parseTS(at)
 	return seq, &t, nil
+}
+
+// seenMark is up to which event the human has seen things, and when they said so.
+type seenMark struct {
+	seq int64
+	at  *time.Time
+}
+
+// projectsSeen are the projects the human caught up with alone, by id.
+func (s *Service) projectsSeen(ctx context.Context, db q) (map[string]seenMark, error) {
+	rows, err := db.QueryContext(ctx, `SELECT project_id, seq, at FROM project_seen`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]seenMark{}
+	for rows.Next() {
+		var id, at string
+		var m seenMark
+		if err := rows.Scan(&id, &m.seq, &at); err != nil {
+			return nil, err
+		}
+		t := parseTS(at)
+		m.at = &t
+		out[id] = m
+	}
+	return out, rows.Err()
 }
 
 type span struct{ from, to time.Time }
@@ -94,6 +127,10 @@ func (s *Service) GetCatchup(ctx context.Context) (gen.Catchup, error) {
 		return out, err
 	}
 	out.SinceSeq, out.Since = sinceSeq, since
+	seen, err := s.projectsSeen(ctx, s.db)
+	if err != nil {
+		return out, err
+	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&out.Seq); err != nil {
 		return out, err
 	}
@@ -103,8 +140,9 @@ func (s *Service) GetCatchup(ctx context.Context) (gen.Catchup, error) {
 	}
 
 	news := map[string]*projectNews{}
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, type, actor, ts, COALESCE(item_id, ''), COALESCE(decision_id, ''), data
-		FROM events WHERE seq > ? AND project_id IS NOT NULL ORDER BY seq`, sinceSeq)
+	rows, err := s.db.QueryContext(ctx, `SELECT e.project_id, e.type, e.actor, e.ts, COALESCE(e.item_id, ''), COALESCE(e.decision_id, ''), e.data
+		FROM events e LEFT JOIN project_seen ps ON ps.project_id = e.project_id
+		WHERE e.seq > ? AND e.project_id IS NOT NULL AND e.seq > COALESCE(ps.seq, 0) ORDER BY e.seq`, sinceSeq)
 	if err != nil {
 		return out, err
 	}
@@ -114,10 +152,8 @@ func (s *Service) GetCatchup(ctx context.Context) (gen.Catchup, error) {
 			rows.Close()
 			return out, err
 		}
-		// An answer the human's standing answer gave is news: the human did not give it. So is
-		// one that an agent recorded.
 		auto := typ == "decision.answered" && answeredByRule(data)
-		if !newsTypes[typ] && !auto && (typ != "decision.answered" || actor == ownerHuman) {
+		if !isNews(typ, actor, auto) {
 			continue
 		}
 		n := news[projectID]
@@ -194,6 +230,9 @@ func (s *Service) GetCatchup(ctx context.Context) (gen.Catchup, error) {
 		start := n.first
 		if since != nil {
 			start = *since
+		}
+		if m := seen[p.Id]; m.at != nil && m.at.After(start) {
+			start = *m.at
 		}
 		var worked, waited []span
 		for id, it := range items {
@@ -281,22 +320,50 @@ func (s *Service) MarkCaughtUp(ctx context.Context, seq *int64) (gen.Catchup, er
 	return s.GetCatchup(ctx)
 }
 
+// MarkProjectCaughtUp does the same for one project; the others keep their news.
+func (s *Service) MarkProjectCaughtUp(ctx context.Context, project string, seq *int64) (gen.Catchup, error) {
+	err := s.write(ctx, func(t *txn) error {
+		p, err := s.projectByRef(ctx, t, project)
+		if err != nil {
+			return err
+		}
+		target, err := t.markSeen(ctx, evt{Type: "catchup.marked", Project: p, Actor: ownerHuman, Summary: "The human is caught up with " + p.Name}, seq)
+		if err != nil {
+			return err
+		}
+		_, err = t.ExecContext(ctx, `INSERT INTO project_seen (project_id, seq, at) VALUES (?, ?, ?)
+			ON CONFLICT(project_id) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`, p.ID, target, ts(s.now()))
+		return err
+	})
+	if err != nil {
+		return gen.Catchup{}, err
+	}
+	return s.GetCatchup(ctx)
+}
+
+// markSeen writes down that the human has seen things and returns up to which event: the one they
+// were looking at, or everything so far.
+func (t *txn) markSeen(ctx context.Context, e evt, seq *int64) (int64, error) {
+	if err := t.emit(ctx, e); err != nil {
+		return 0, err
+	}
+	latest := t.events[len(t.events)-1].Seq
+	if seq != nil && *seq < latest {
+		return *seq, nil
+	}
+	return latest, nil
+}
+
 func (s *Service) markCaughtUp(ctx context.Context, t *txn, seq *int64) error {
 	current, _, err := s.caughtUp(ctx, t)
 	if err != nil {
 		return err
 	}
-	if err := t.emit(ctx, evt{Type: "catchup.marked", Actor: "human", Summary: "The human is caught up"}); err != nil {
+	target, err := t.markSeen(ctx, evt{Type: "catchup.marked", Actor: ownerHuman, Summary: "The human is caught up"}, seq)
+	if err != nil {
 		return err
 	}
-	latest := t.events[len(t.events)-1].Seq
-	target := latest
-	if seq != nil && *seq < latest {
-		target = *seq
-	}
-	if target < current {
-		target = current
-	}
+	target = max(target, current)
 	for key, value := range map[string]string{settingCaughtUpSeq: strconv.FormatInt(target, 10), settingCaughtUpAt: ts(s.now())} {
 		if _, err := t.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
@@ -501,13 +568,13 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 		if err := rows.Scan(&id, &path, &ref, &title, &since, &note, &projectID, &planCode); err != nil {
 			return out, err
 		}
-		p := byID[projectID]
+		p, at := byID[projectID], parseTS(since)
 		if p == nil {
 			continue
 		}
-		out.Stops = append(out.Stops, gen.RoundStop{Id: "item:" + id, Kind: gen.Review, ProjectHandle: p.Handle, ProjectName: p.Name,
-			Theme: p.Theme, Title: title, Detail: strPtr(note), WaitingSeconds: secondsSince(now, parseTS(since)),
-			Url: "/p/" + p.Handle + "?plan=" + planCode + "&item=" + path, ItemPath: &path, ItemRef: &ref, PlanCode: &planCode})
+		out.Stops = append(out.Stops, gen.RoundStop{Id: "item:" + id, Since: &at, Kind: gen.Review, ProjectHandle: p.Handle, ProjectName: p.Name,
+			Theme: p.Theme, Title: title, Detail: strPtr(note), WaitingSeconds: secondsSince(now, at),
+			Url: "/p/" + p.Handle + "?plan=" + planCode + "&item=" + path, ItemId: &id, ItemPath: &path, ItemRef: &ref, PlanCode: &planCode})
 	}
 	return out, rows.Err()
 }

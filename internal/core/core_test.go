@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -312,7 +314,7 @@ func TestDecisionLifecycle(t *testing.T) {
 	if after.Delivery.Status != gen.Delivered || *after.Delivery.Via != "pull" || *after.Delivery.Session != "claude:s1" {
 		t.Fatalf("delivery trail wrong: %+v", after.Delivery)
 	}
-	left, err := s.AckInbox(ctx, p.Handle, []string{inbox.Messages[0].Id}, "claude:s1")
+	left, err := s.AckInbox(ctx, p.Handle, []string{inbox.Messages[0].Id}, "", "claude:s1")
 	if err != nil || len(left.Messages) != 0 {
 		t.Fatalf("ack should empty the inbox: %+v %v", left, err)
 	}
@@ -1051,6 +1053,15 @@ func TestOlderDatabaseIsMigratedInPlace(t *testing.T) {
 			t.Fatalf("schema version = %d, want %d (%v)", version, len(migrations), err)
 		}
 		s.Close()
+	}
+}
+
+// A database that exists has run the shipped entries already: what is added to one of them, the
+// first schema included, reaches new installations only. (0.9.0 shipped this many.)
+func TestShippedMigrationsStayAsTheyAre(t *testing.T) {
+	const shipped, want = 18, "fe1c4b534b44ce33eebc295dc865df1501c5eb4844ef4fc7508b16fef1db2932"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(migrations[:shipped], "\x00")))); got != want {
+		t.Fatalf("one of the first %d entries of migrations, or schema.sql, was changed: add a new entry instead (%s)", shipped, got)
 	}
 }
 

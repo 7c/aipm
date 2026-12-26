@@ -170,7 +170,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
     <div className="space-y-1.5 px-3.5 py-3 clear:px-0" data-testid="message-row" data-message={message.id} data-status={message.status}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         <Pill tone={clear || message.kind === "closed" ? "neutral" : isAnswer ? "warn" : "info"} className="clear:px-0">
-          {message.kind === "closed" ? "question closed" : message.kind === "todo" ? "about a todo" : message.kind}
+          {message.kind === "closed" ? "question closed" : message.kind === "todo" ? "about a todo" : message.kind === "reviewed" ? "work in review" : message.kind}
         </Pill>
         {message.decision_code && (
           <span className="min-w-0 text-fg">
@@ -204,6 +204,9 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
         session={message.delivered_to}
         deliveredAt={message.delivered_at}
         ackedAt={message.acked_at}
+        reply={message.reply}
+        message={message.id}
+        unheeded={message.unheeded}
         attempts={message.attempts}
       />
       {message.kind === "note" && message.body !== SYNC_ASKED && <MakeRule title={firstLine(message.body)} text={message.body.trim() === firstLine(message.body) ? "" : message.body.trim()} />}

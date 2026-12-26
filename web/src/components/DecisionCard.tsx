@@ -12,8 +12,10 @@ import { agentLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { fmtDateTime, Since } from "../lib/time";
 import { AgentFace, type Mood } from "./Bot";
+import { AskedBefore } from "./AskedBefore";
 import { DeliveryTrail } from "./DeliveryTrail";
 import { MakeRule } from "./MakeRule";
+import { withSaidBefore } from "./SaidBeforeMenu";
 import { DismissMenu } from "./DismissMenu";
 import { Fold, toast } from "./kit";
 import { Markdown } from "./Markdown";
@@ -51,6 +53,15 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
 
   return (
     <div className="space-y-2" data-testid="answer-form">
+      <AskedBefore
+        decision={decision}
+        label="Use it again"
+        onSame={(same) => {
+          setOption(same.option ?? null);
+          // What is written already stays: the words of then come after it, once.
+          setText((prev) => (same.text === "" || prev.includes(same.text) ? prev : withSaidBefore(prev, same.text)));
+        }}
+      />
       {hasOptions && (
         <RadioGroup
           aria-label={`Options for ${decision.code}`}
@@ -323,7 +334,10 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                   session={decision.delivery.session ?? message?.delivered_to}
                   deliveredAt={message?.delivered_at ?? decision.delivery.at}
                   ackedAt={message?.acked_at ?? (decision.delivery.status === "acked" ? decision.delivery.at : null)}
+                  reply={decision.delivery.reply ?? message?.reply}
                   attempts={message?.attempts}
+                  message={message?.id}
+                  unheeded={message?.unheeded}
                 />
               )}
               {decision.status === "answered" && (decision.answered_by ?? "human") === "human" && <MakeRule title={decision.question} text={answerWords(decision)} />}

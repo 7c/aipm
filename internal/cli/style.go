@@ -123,7 +123,8 @@ func (s style) attention(a gen.Attention) string {
 	return s.paint(look.word, look.colour)
 }
 
-var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+// ansiRe is a colour, or an end of a link.
+var ansiRe = regexp.MustCompile("\x1b\\[[0-9;]*m|\x1b\\]8;;[^\x1b]*\x1b\\\\")
 
 func stripANSI(v string) string { return ansiRe.ReplaceAllString(v, "") }
 

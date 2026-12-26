@@ -66,6 +66,7 @@ const review: RoundStop = {
   waiting_seconds: 60,
   url: "/p/0x995?plan=PL1&item=M4",
   item_path: "M4",
+  item_id: "i7",
 };
 
 // Two questions with the same options, as yes-or-no questions often are.
@@ -99,6 +100,10 @@ function start(stops: RoundStop[], undoMs = 30, replies: Parameters<typeof mockA
     "POST /api/v1/decisions/d4/snooze": () => {
       drop("decision:d4");
       return { json: { ...webhooks, snoozed_until: "2026-11-19T12:00:00Z" } };
+    },
+    "POST /api/v1/items/i7/review": () => {
+      drop("item:i7");
+      return { json: {} };
     },
     "POST /api/v1/projects/0x0d2/notes": { status: 201, json: { id: "m1" } },
     "POST /api/v1/projects/0x995/notes": { status: 201, json: { id: "m2" } },
@@ -179,6 +184,14 @@ describe("rounds", () => {
     expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(0);
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1), { timeout: 3000 });
     expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep" });
+  });
+
+  it("gives the answer of the last time again with one press", async () => {
+    const again = { ...webhooks, asked_before: { id: "d1", code: "D1", question: webhooks.question, answer: "Keep both — until May", answer_option: "keep", answer_text: "until May", answered_at: "2026-11-18T09:00:00Z" } };
+    const { user, calls } = start([question(again)]);
+    expect((await screen.findByTestId("asked-before")).textContent).toContain("Keep both — until May");
+    await user.click(screen.getByTestId("same-answer"));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ option: "keep", text: "until May" }]));
   });
 
   it("takes the agent's recommendation with Enter", async () => {
@@ -298,8 +311,8 @@ describe("rounds", () => {
     expect(sent(w, "/api/v1/decisions/d6/answer")[0]!.body).toEqual({ text: "Back at nine" });
   });
 
-  it("sends a note to an agent that stopped, and about work in review", async () => {
-    const w = start([idle, review]);
+  it("sends a note to an agent that stopped", async () => {
+    const w = start([idle]);
     await waitFor(() => expect(stop().textContent).toContain("Claude stopped with the plan unfinished"));
     expect(stop().textContent).toContain("1 of 3 modules");
     expect(stop().getAttribute("data-theme-name")).toBe("forest");
@@ -307,13 +320,88 @@ describe("rounds", () => {
     await w.user.type(await screen.findByTestId("round-note"), "Carry on with the search index{Enter}");
     await waitFor(() => expect(sent(w, "/api/v1/projects/0x0d2/notes")).toHaveLength(1));
     expect(sent(w, "/api/v1/projects/0x0d2/notes")[0]!.body).toEqual({ body: "Carry on with the search index" });
+  });
 
+  it("accepts work in review with Enter, and one press takes it back", async () => {
+    const w = start([review], 5000);
     await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
     expect(stop().textContent).toContain("Ready for a look on staging");
+    await w.user.keyboard("{Enter}");
+    await screen.findByTestId("round-summary");
+    expect(screen.getByTestId("round-summary-accepted").textContent).toContain("Checkout page");
+    // Finishing sent it.
+    await waitFor(() => expect(sent(w, "/api/v1/items/i7/review")).toHaveLength(1));
+    expect(sent(w, "/api/v1/items/i7/review")[0]!.body).toEqual({ accept: true });
+
+    cleanup();
+    const again = start([review, idle], 5000);
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    await again.user.click(screen.getByTestId("round-review-accept"));
+    await waitFor(() => expect(stop().textContent).toContain("Claude stopped"));
+    await again.user.keyboard("z");
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    expect(sent(again, "/api/v1/items/i7/review")).toHaveLength(0);
+  });
+
+  it("sends work in review back with N and what is missing", async () => {
+    const w = start([review]);
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    expect(screen.getByTestId("round-add-note").textContent).toContain("Send back");
     await w.user.keyboard("n");
-    await w.user.type(await screen.findByTestId("round-note"), "Looks good, ship it{Enter}");
-    await waitFor(() => expect(sent(w, "/api/v1/projects/0x995/notes")).toHaveLength(1));
-    expect(sent(w, "/api/v1/projects/0x995/notes")[0]!.body).toEqual({ body: "Looks good, ship it", item: "M4" });
+    // Nothing goes back without a word why.
+    expect((await screen.findByTestId("round-send-note")).hasAttribute("disabled")).toBe(true);
+    await w.user.type(await screen.findByTestId("round-note"), "The total is wrong{Enter}");
+    await waitFor(() => expect(sent(w, "/api/v1/items/i7/review")).toHaveLength(1));
+    expect(sent(w, "/api/v1/items/i7/review")[0]!.body).toEqual({ accept: false, note: "The total is wrong" });
+    expect((await screen.findByTestId("round-summary-sent-back")).textContent).toContain("You wrote: The total is wrong");
+  });
+
+  it("shows work again that was sent back and is in review once more", async () => {
+    const w = start([{ ...review, since: "2026-11-19T10:00:00Z" }, idle]);
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "The total is wrong{Enter}");
+    await waitFor(() => expect(sent(w, "/api/v1/items/i7/review")).toHaveLength(1));
+    w.stops = [idle, { ...review, detail: "The total is right now", since: "2026-11-19T10:20:00Z" }];
+    await act(() => w.client.refetchQueries({ queryKey: keys.rounds }));
+    await w.user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(stop().textContent).toContain("The total is right now"));
+  });
+
+  it("keeps the words of what could not be sent back", async () => {
+    const w = start([review, idle], 0, { "POST /api/v1/items/i7/review": { status: 502, json: { error: { code: "bad_gateway", message: "The server cannot be reached" } } } });
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "The total is wrong{Enter}");
+    expect((await screen.findByText(/cannot be reached/)).textContent).toContain("The total is wrong");
+  });
+
+  it("sends what is being written along with the same answer", async () => {
+    const again = { ...webhooks, asked_before: { id: "d1", code: "D1", question: webhooks.question, answer: "Keep both", answer_option: "keep", answer_text: null, answered_at: "2026-11-18T09:00:00Z" } };
+    const w = start([{ id: "decision:d4", kind: "question", project_handle: "0x995", project_name: "payments-api", title: again.question, waiting_seconds: 3, url: "/", decision: again, agent: "claude" }, idle]);
+    await screen.findByTestId("same-answer");
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "but tell the partners");
+    await w.user.click(screen.getByTestId("same-answer"));
+    await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", text: "but tell the partners" });
+  });
+
+  it("accepts with a word to go along", async () => {
+    const w = start([review]);
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    await w.user.keyboard("n");
+    await w.user.type(await screen.findByTestId("round-note"), "Nice, thank you");
+    await w.user.click(screen.getByTestId("round-review-accept"));
+    await waitFor(() => expect(sent(w, "/api/v1/items/i7/review")).toHaveLength(1));
+    expect(sent(w, "/api/v1/items/i7/review")[0]!.body).toEqual({ accept: true, note: "Nice, thank you" });
+  });
+
+  it("opens the work again when it could not be sent, for example because the agent went on with it", async () => {
+    const w = start([review, idle], 0, { "POST /api/v1/items/i7/review": { status: 409, json: { error: { code: "conflict", message: "Checkout page (M4) is not in review any more: it is in progress" } } } });
+    await waitFor(() => expect(stop().textContent).toContain("Checkout page"));
+    await w.user.keyboard("{Enter}");
+    await screen.findByText(/not in review any more/);
   });
 
   it("answers a module that waits on the human: their todo ticked off in place, or a reply about it", async () => {

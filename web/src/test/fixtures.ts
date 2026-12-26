@@ -4,6 +4,7 @@ import type {
   HouseRule,
   Item,
   Message,
+  NewsItem,
   Pairing,
   Plan,
   Project,
@@ -49,6 +50,8 @@ export function makeProject(over: Partial<Project> = {}): Project {
     description: "",
     archived: false,
     attention: "working",
+    presence: "in_progress",
+    last_sign_at: T0,
     progress: { done: 5, total: 12 },
     now: "Webhook handlers (M6) › Retry logic (P2)",
     open_decisions: 0,
@@ -249,4 +252,9 @@ export function makeRule(over: Partial<HouseRule> = {}): HouseRule {
 
 export function makeStanding(over: Partial<RulesStanding> = {}): RulesStanding {
   return { project: "0x995", name: "payments-api", kept: "board", state: "current", version: 3, rules: 2, sessions: 0, sessions_current: 0, ...over };
+}
+
+export function makeNews(over: Partial<NewsItem> = {}): NewsItem {
+  const path = over.path ?? "M6/P2";
+  return { plan_code: "PL2", plan_title: "Stripe migration", path, ref: path.split("/").at(-1)!, title: "Retry logic", status: "in_progress", added: false, questions: [], seq: 12, ...over };
 }

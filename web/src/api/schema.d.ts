@@ -335,7 +335,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The human is caught up; move the marker (to the given event, or to now) */
+        /** The human is caught up, with every project or with one; move the marker (to the given event, or to now) */
         post: operations["markCaughtUp"];
         delete?: never;
         options?: never;
@@ -808,6 +808,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Which modules and phases of a project agents changed since the human last looked
+         * @description What the human did themselves is left out, and so is what ended where it began. The current plan comes first, each plan in its own order. Mark with `seq` and `project` when the human has seen it.
+         */
+        get: operations["getProjectNews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/activity": {
         parameters: {
             query?: never;
@@ -907,6 +930,90 @@ export interface paths {
         head?: never;
         /** Change one module or phase: title, summary, status or note */
         patch: operations["patchItem"];
+        trace?: never;
+    };
+    "/api/v1/items/{item}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The human accepts a module or phase in review, or sends it back with a note
+         * @description Accepted, it is done. Sent back, it is not started again and `sent_back` says why, until the agent takes it up. The agent gets a message either way. 409 when it is not in review.
+         */
+        post: operations["reviewItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/needs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many things need the human, by project
+         * @description The number under "Needs you" on Home, small enough to be asked every minute: open questions, work and todos that wait on the human, and agents that wait in a terminal. `aipm line` shows it.
+         */
+        get: operations["getNeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unheeded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the human said that an agent has not acknowledged, though it went on
+         * @description Messages delivered to a session that worked on for half an hour or more since, or ended its turn, without acknowledging them; across all projects, oldest first. `unheeded` says how long.
+         */
+        get: operations["listUnheeded"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/messages/{message}/unheeded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The human sends an unacknowledged message once more, or lets it be
+         * @description Sent again, it is delivered like a new one. Let be, it is not reported any more and stays unacknowledged. 409 when it is on its way or acknowledged.
+         */
+        post: operations["settleUnheeded"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/decisions": {
@@ -1496,6 +1603,58 @@ export interface components {
              * @description The event up to which the human has seen things (the `seq` of the catch-up they looked at)
              */
             seq?: number;
+            /** @description Only this project, by handle or id: the others keep their news */
+            project?: string;
+        };
+        ProjectNews: {
+            /**
+             * Format: date-time
+             * @description When the human last said they were caught up, with this project or with all; absent before the first time
+             */
+            since?: string | null;
+            /**
+             * Format: int64
+             * @description The last event the human has seen of this project
+             */
+            since_seq: number;
+            /**
+             * Format: int64
+             * @description The latest event; send it back when marking so nothing newer is skipped
+             */
+            seq: number;
+            items: components["schemas"]["NewsItem"][];
+            /** @description Questions agents asked since then, oldest first */
+            questions: components["schemas"]["NewsQuestion"][];
+        };
+        NewsItem: {
+            /** @example PL1 */
+            plan_code: string;
+            plan_title: string;
+            /** @example M20/P8 */
+            path: string;
+            ref: string;
+            title: string;
+            status: components["schemas"]["ItemStatus"];
+            from?: components["schemas"]["ItemStatus"];
+            /** @description It was not in the plan when the human last looked */
+            added: boolean;
+            /** @description The agent's latest note, when it was written since */
+            note?: string | null;
+            /** @description Codes of the questions asked about it since */
+            questions: string[];
+            /**
+             * Format: int64
+             * @description The event that changed it last
+             */
+            seq: number;
+        };
+        NewsQuestion: {
+            /** @example D4 */
+            code: string;
+            question: string;
+            status: components["schemas"]["DecisionStatus"];
+            plan_code?: string | null;
+            item_path?: string | null;
         };
         CatchupProject: {
             handle: string;
@@ -1564,6 +1723,13 @@ export interface components {
             decision?: components["schemas"]["Decision"];
             session?: components["schemas"]["Session"];
             item_path?: string | null;
+            /** @description Of a stop for review: the item to accept or send back */
+            item_id?: string | null;
+            /**
+             * Format: date-time
+             * @description Of a stop for review: when it was put in review. A later time means that it came back
+             */
+            since?: string | null;
             /** @description The item's own short ref, for a stop about a module or phase */
             item_ref?: string | null;
             /** @description The plan of the item, for a stop about a module or phase */
@@ -1899,6 +2065,13 @@ export interface components {
          * @enum {string}
          */
         Attention: "needs_you" | "working" | "idle" | "offline" | "done" | "empty";
+        /**
+         * @description Whether an agent uses AIPM in this project now. `in_progress`: one works, waits at its
+         *     terminal, keeps a line open to AIPM, or gave a sign in the last 15 minutes. `silent`:
+         *     none did, so there is probably none.
+         * @enum {string}
+         */
+        Presence: "in_progress" | "silent";
         Project: {
             id: string;
             /** @description The one to three dominant stacks the project is built with, as tagged by its agent */
@@ -1916,6 +2089,13 @@ export interface components {
             description: string;
             archived: boolean;
             attention: components["schemas"]["Attention"];
+            presence: components["schemas"]["Presence"];
+            week?: components["schemas"]["WorkFlow"];
+            /**
+             * Format: date-time
+             * @description When the server last heard from an agent of this project
+             */
+            last_sign_at?: string | null;
             progress: components["schemas"]["Progress"];
             /** @description Plain-language line naming the item in progress */
             now?: string | null;
@@ -2268,8 +2448,34 @@ export interface components {
             /** @description Required when enabled */
             after_minutes?: number;
         };
+        Needs: {
+            /** @description Also counts agents that wait in a terminal outside of any project */
+            total: number;
+            /** @description Only those where something waits, the one with the most first */
+            projects: components["schemas"]["ProjectNeeds"][];
+        };
+        ProjectNeeds: {
+            id: string;
+            handle: string;
+            name: string;
+            count: number;
+        };
+        /** @description Modules that came into the plans of a project, and modules that got done, in the last 7 days */
+        WorkFlow: {
+            added: number;
+            done: number;
+        };
+        /** @description How many modules all plans of a project had at a moment, and how many of them were done */
+        ScopeDay: {
+            /** Format: date-time */
+            at: string;
+            planned: number;
+            done: number;
+        };
         ProjectDetail: {
             project: components["schemas"]["Project"];
+            /** @description One entry a day since the first plan, for 8 weeks at most; the last one is now. Without what was skipped, and without what an abandoned plan left undone. */
+            scope?: components["schemas"]["ScopeDay"][];
             shared_servers?: components["schemas"]["SharedServer"][];
             queue?: components["schemas"]["Queue"];
             todos?: components["schemas"]["Todo"][];
@@ -2300,6 +2506,8 @@ export interface components {
             /** @description 0 when no document was uploaded */
             doc_version: number;
             progress: components["schemas"]["Progress"];
+            /** @description Modules of `progress.total` that came in later than an hour after the plan was made */
+            added?: number;
             items: components["schemas"]["Item"][];
             /**
              * Format: date-time
@@ -2400,6 +2608,8 @@ export interface components {
             open_decisions: string[];
             /** @description Only for an item that waits on the human or is blocked: the open todos for the human that it waits on. A todo belongs to it when it was added for the item, or when the item's summary or latest note names its code. */
             todos_for_you?: components["schemas"]["Todo"][];
+            /** @description What the human wrote when they sent it back from review; gone once the agent takes it up again */
+            sent_back?: string | null;
             /**
              * Format: date-time
              * @description Only for an item that waits on the human or is blocked: when the human last sent a note about it, or ticked off one of its todos, since it began waiting
@@ -2476,6 +2686,8 @@ export interface components {
             session?: string | null;
             /** Format: date-time */
             at?: string | null;
+            /** @description What the agent said it did with it */
+            reply?: string | null;
         } | null;
         Decision: {
             id: string;
@@ -2497,6 +2709,7 @@ export interface components {
             item_title?: string | null;
             /** @description Session that asked */
             asked_by?: string | null;
+            asked_before?: components["schemas"]["AskedBefore"];
             answer_option?: string | null;
             answer_text?: string | null;
             /** Format: date-time */
@@ -2542,11 +2755,17 @@ export interface components {
             option?: string;
             text?: string;
         };
+        ItemReview: {
+            /** @description true: it is done; false: it goes back to the agent */
+            accept: boolean;
+            /** @description What is missing or wrong; needed to send it back */
+            note?: string;
+        };
         /**
-         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on
+         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed" | "todo";
+        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -2562,6 +2781,7 @@ export interface components {
             kind: components["schemas"]["MessageKind"];
             decision_id?: string | null;
             decision_code?: string | null;
+            decision_question?: string | null;
             item_path?: string | null;
             item_title?: string | null;
             /** @description What the human wrote or chose */
@@ -2576,10 +2796,39 @@ export interface components {
             delivered_to?: string | null;
             /** Format: date-time */
             acked_at?: string | null;
+            /** @description What the agent said it did with it */
+            reply?: string | null;
+            unheeded?: components["schemas"]["Unheeded"];
             attempts: components["schemas"]["DeliveryAttempt"][];
             /** Format: date-time */
             created_at: string;
         };
+        /** @description The agent went on for half an hour or more, or ended its turn, without acknowledging the message */
+        Unheeded: {
+            /** @description How long it worked on after it got the message, up to the end of that turn when it ended */
+            minutes: number;
+            /** @description It finished its turn since */
+            turn_ended: boolean;
+        } | null;
+        /** @enum {string} */
+        UnheededAction: "send_again" | "let_be";
+        UnheededSettle: {
+            action: components["schemas"]["UnheededAction"];
+        };
+        /** @description A question of the same project in nearly the same words, and with the same numbers, that the human answered before on the board. What an agent recorded from its chat, or a standing answer gave, does not count */
+        AskedBefore: {
+            id: string;
+            code: string;
+            question: string;
+            /** @description The answer in one line */
+            answer: string;
+            /** @description The option of the open question with the same label as the one chosen then */
+            answer_option?: string | null;
+            /** @description What the human wrote then */
+            answer_text?: string | null;
+            /** Format: date-time */
+            answered_at: string;
+        } | null;
         Inbox: {
             messages: components["schemas"]["Message"][];
             /** @description All messages rendered as one block for the agent; empty when there are none */
@@ -2587,6 +2836,8 @@ export interface components {
         };
         InboxAck: {
             ids: string[];
+            /** @description One line for the human: what the agent did with the message. Shown in its delivery trail, never sent to another agent */
+            reply?: string;
         };
         NoteCreate: {
             body: string;
@@ -3236,6 +3487,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     getRounds: {
@@ -4023,6 +4275,30 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    getProjectNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNews"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
     reportActivity: {
         parameters: {
             query?: never;
@@ -4249,6 +4525,106 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    reviewItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemReview"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Item"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getNeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Needs"];
+                };
+            };
+        };
+    };
+    listUnheeded: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"][];
+                };
+            };
+        };
+    };
+    settleUnheeded: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnheededSettle"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listDecisions: {

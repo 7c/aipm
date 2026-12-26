@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overview, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { askConfirm } from "../components/kit";
@@ -48,9 +48,9 @@ const overview: Overview = {
   last_seq: 12,
 };
 
-function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = {}) {
+function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = {}, route = "/") {
   const calls = mockApi({ "GET /api/v1/overview": { json: data }, ...extra });
-  const router = createMemoryRouter(routes, { initialEntries: ["/"] });
+  const router = createMemoryRouter(routes, { initialEntries: [route] });
   const client = newQueryClient();
   render(
     <QueryClientProvider client={client}>
@@ -572,5 +572,105 @@ describe("filtering projects by stack", () => {
     open();
     await screen.findByTestId("projects");
     expect(screen.queryByTestId("stack-filter")).toBeNull();
+  });
+});
+
+describe("home, its projects grouped by who is at work", () => {
+  const seen: Overview = {
+    ...overview,
+    projects: overview.projects.map((p) => ({ ...p, presence: p.handle === "0x7aa" ? ("in_progress" as const) : ("silent" as const) })),
+  };
+  const names = (list: HTMLElement) => within(list).getAllByTestId(/^project-0x/).map((l) => l.dataset.testid);
+
+  it("does it with the same button as the side, in the clear look", async () => {
+    document.documentElement.dataset.look = "clear";
+    const { user } = open(seen);
+    const projects = await screen.findByTestId("projects");
+    await user.click(within(projects).getByRole("button", { name: "Group by who is at work" }));
+    expect(names(within(projects).getByRole("region", { name: "In progress" }))).toEqual(["project-0x7aa"]);
+    expect(names(within(projects).getByRole("region", { name: "Silent" }))).toEqual(["project-0x995", "project-0xb41", "project-0x0d2"]);
+    expect(localStorage.getItem("aipm.grouped")).toBe("1");
+  });
+
+  it("says nothing about all projects while only some are shown", async () => {
+    document.documentElement.dataset.look = "clear";
+    localStorage.setItem("aipm.grouped", "1");
+    open({ ...seen, projects: seen.projects.map((p) => ({ ...p, stacks: p.presence === "silent" ? ["swift"] : ["go"] })) }, {}, "/?stack=go");
+    const silent = within(await screen.findByTestId("projects")).getByRole("region", { name: "Silent" });
+    expect(silent.textContent).toBe("Silent 0None of those shown.");
+  });
+
+  it("groups also where the browser has no room to keep the choice", async () => {
+    document.documentElement.dataset.look = "clear";
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      const { user } = open(seen);
+      const projects = await screen.findByTestId("projects");
+      const button = within(projects).getByRole("button", { name: "Group by who is at work" });
+      await user.click(button);
+      expect(within(projects).getByRole("region", { name: "Silent" })).toBeTruthy();
+      await user.click(button);
+      expect(within(projects).queryByRole("region", { name: "Silent" })).toBeNull();
+    } finally {
+      full.mockRestore();
+    }
+  });
+
+  it("leaves the classic look as it was", async () => {
+    document.documentElement.dataset.look = "classic";
+    localStorage.setItem("aipm.grouped", "1");
+    open(seen);
+    const projects = await screen.findByTestId("projects");
+    expect(within(projects).queryByRole("button", { name: "Group by who is at work" })).toBeNull();
+    expect(within(projects).queryByRole("region", { name: "Silent" })).toBeNull();
+  });
+});
+
+describe("home, what an agent did not acknowledge", () => {
+  const late = makeMessage({ id: "m7", status: "delivered", delivered_to: "claude:3f9a1c2e-0000", decision_question: "Keep Stripe v1 webhooks?", unheeded: { minutes: 45, turn_ended: false } });
+
+  for (const look of ["clear", "classic"]) {
+    it(`names the session, how long, and which answer (${look})`, async () => {
+      document.documentElement.dataset.look = look;
+      open(overview, { "GET /api/v1/unheeded": { json: [late, makeMessage({ id: "m8", kind: "note", decision_code: null, body: "Mind the backups\nand the logs", status: "delivered", delivered_to: "codex:0199a213", unheeded: { minutes: 31, turn_ended: true } })] } });
+      const section = await screen.findByTestId("unheeded");
+      const [first, second] = within(section).getAllByTestId("unheeded-row");
+      expect(first!.textContent).toContain("payments-api: Claude 3f9a1c2e worked on for 45m without acknowledging your answer toKeep Stripe v1 webhooks? D4");
+      expect(within(first!).getByRole("link").getAttribute("href")).toBe("/p/0x995/decisions?d=D4");
+      expect(second!.textContent).toContain("ended its turn without acknowledging your note“Mind the backups”");
+      if (look === "clear") expect(amberIn(section)).toEqual([]);
+    });
+  }
+
+  it("sends it again, or lets it be", async () => {
+    let list = [late];
+    const { calls, user } = open(overview, {
+      "GET /api/v1/unheeded": () => ({ json: list }),
+      "POST /api/v1/messages/m7/unheeded": () => {
+        list = [];
+        return { json: { ...late, status: "queued", unheeded: null } };
+      },
+    });
+    await user.click(await screen.findByTestId("unheeded-again"));
+    await waitFor(() => expect(screen.queryByTestId("unheeded")).toBeNull());
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ action: "send_again" }]);
+  });
+
+  it("is not there when everything was acknowledged", async () => {
+    open(overview, { "GET /api/v1/unheeded": { json: [] } });
+    await screen.findByTestId("projects");
+    expect(screen.queryByTestId("unheeded")).toBeNull();
+  });
+});
+
+describe("home, how much came in against how much got done", () => {
+  it("stands on the row of a project where something did", async () => {
+    document.documentElement.dataset.look = "clear";
+    open({ ...overview, projects: overview.projects.map((p) => (p.handle === "0x995" ? { ...p, week: { added: 12, done: 9 } } : { ...p, week: { added: 0, done: 0 } })) });
+    const row = await screen.findByTestId("project-0x995");
+    expect(within(row).getByTestId("week-line").textContent).toBe("Last 7 days: 12 modules added, 9 done");
+    expect(within(screen.getByTestId("project-0x7aa")).queryByTestId("week-line")).toBeNull();
   });
 });

@@ -198,8 +198,11 @@ func TestAgentWorkflowThroughTheCLI(t *testing.T) {
 	if code, out, _ = f.run("", "inbox"); code != 0 || !strings.Contains(out, "nobody uses v1") {
 		t.Fatalf("inbox should still show the unacknowledged answer: %d %q", code, out)
 	}
-	if code, out, _ = f.run("", "ack", msgID); code != 0 || !strings.Contains(out, "Acknowledged") {
+	if code, out, _ = f.run("", "ack", msgID, "-m", "v1 is gone"); code != 0 || !strings.Contains(out, "Acknowledged") {
 		t.Fatalf("ack: %d %q", code, out)
+	}
+	if msgs, err := f.svc.ListMessages(context.Background(), handle); err != nil || len(msgs) != 1 || msgs[0].Reply == nil || *msgs[0].Reply != "v1 is gone" {
+		t.Fatalf("the human reads what became of it: %+v %v", msgs, err)
 	}
 	if code, out, _ = f.run("", "inbox"); !strings.Contains(out, "No messages") {
 		t.Fatalf("inbox after ack: %d %q", code, out)
@@ -452,5 +455,37 @@ func TestTheHookPipeSendsNoPromptsAndNoOutput(t *testing.T) {
 	}
 	if strings.Contains(got, "private words") {
 		t.Errorf("what was said in the session was sent: %s", got)
+	}
+}
+
+func TestAnAgentThatAsksAgainHearsWhatTheHumanSaid(t *testing.T) {
+	f := newFixture(t)
+	f.run("", "project", "--name", "Shop")
+	ask := func() string {
+		code, out, errOut := f.run("", "ask", "Drop the old orders table?", "--option", "yes=Drop it", "--option", "no=Keep it")
+		if code != 0 {
+			t.Fatalf("ask: %d %q", code, errOut)
+		}
+		return out
+	}
+	if out := ask(); strings.Contains(out, "before") {
+		t.Fatalf("the first time: %q", out)
+	}
+	open, err := f.svc.ListDecisions(context.Background(), "", "open")
+	if err != nil || len(open) != 1 {
+		t.Fatal(open, err)
+	}
+	if _, err := f.svc.AnswerDecision(context.Background(), open[0].Id, gen.DecisionAnswer{Option: ptr("yes")}); err != nil {
+		t.Fatal(err)
+	}
+	out := ask()
+	for _, want := range []string{"D2", "before", "D1", "Drop it", "aipm close <code> --not-needed", "another case"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("should say %q: %q", want, out)
+		}
+	}
+	cs := connectMCP(t, f, f.dir)
+	if text, isErr := call(t, cs, "decision_ask", map[string]any{"question": "Drop the old orders table?"}); isErr || !strings.Contains(text, "decision_close") || strings.Contains(text, "aipm close") {
+		t.Errorf("in the words of the tools: %v %q", isErr, text)
 	}
 }

@@ -37,6 +37,36 @@ describe("an open decision", () => {
     expect(amberIn(screen.getByTestId("answer-form"), "classic")).toEqual(expect.arrayContaining(["classic:data-checked:bg-warn-fill", "bg-warn-fill"]));
   });
 
+  it("says what the human answered before, and fills it in without sending it", async () => {
+    const { user, posts } = setup(
+      makeDecision({ asked_before: { id: "d1", code: "D1", question: "Keep the Stripe v1 webhooks?", answer: "Drop v1 — after May", answer_option: "drop", answer_text: "after May", answered_at: "2026-11-18T09:00:00Z" } }),
+    );
+    const line = screen.getByTestId("asked-before");
+    expect(line.textContent).toContain("You answered this before (D1, ");
+    expect(line.textContent).toContain("Drop v1 — after May");
+    expect(within(line).getByRole("link").getAttribute("href")).toBe("/p/0x995/decisions?d=D1");
+    expect(amberIn(line)).toEqual([]);
+    await user.click(screen.getByTestId("same-answer"));
+    expect(screen.getByTestId("option-drop").getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByTestId("answer-text") as HTMLTextAreaElement).value).toBe("after May");
+    expect(posts()).toHaveLength(0);
+    await user.click(screen.getByTestId("answer-submit"));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({ option: "drop", text: "after May" });
+  });
+
+  it("keeps what is written when the answer of then is used again", async () => {
+    const { user } = setup(
+      makeDecision({ asked_before: { id: "d1", code: "D1", question: "Keep the Stripe v1 webhooks?", answer: "Drop v1 — after May", answer_option: "drop", answer_text: "after May", answered_at: "2026-11-18T09:00:00Z" } }),
+    );
+    const field = () => (screen.getByTestId("answer-text") as HTMLTextAreaElement).value;
+    await user.type(screen.getByTestId("answer-text"), "Tell the partners");
+    await user.click(screen.getByTestId("same-answer"));
+    expect(field()).toBe("Tell the partners\nafter May");
+    await user.click(screen.getByTestId("same-answer")); // once more adds nothing
+    expect(field()).toBe("Tell the partners\nafter May");
+  });
+
   it("cannot be sent until an option is chosen or something is typed", async () => {
     const { user, posts } = setup();
     const submit = screen.getByTestId("answer-submit") as HTMLButtonElement;

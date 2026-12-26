@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+
+/** Where a browser keeps nothing (private mode, no room), a preference holds until the page is closed. */
+const unsaved = new Map<string, string>();
 
 function read(key: string): string | null {
+  const held = unsaved.get(key);
+  if (held !== undefined) return held;
   try {
     return localStorage.getItem(key);
   } catch {
@@ -12,8 +17,10 @@ function write(key: string, value: string | null) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    unsaved.delete(key);
   } catch {
-    /* private mode: the preference just does not persist */
+    if (value === null) unsaved.delete(key);
+    else unsaved.set(key, value);
   }
 }
 
@@ -45,6 +52,30 @@ export function useTheme(): { theme: ThemeChoice; setTheme: (next: ThemeChoice) 
     if (isThemeChoice(next)) setThemeState(next);
   }, []);
   return { theme, setTheme };
+}
+
+/* ---- the projects grouped by who is at work ---- */
+
+const GROUPED_KEY = "aipm.grouped";
+const groupedWatchers = new Set<() => void>();
+
+function watchGrouped(changed: () => void) {
+  groupedWatchers.add(changed);
+  window.addEventListener("storage", changed);
+  return () => {
+    groupedWatchers.delete(changed);
+    window.removeEventListener("storage", changed);
+  };
+}
+
+/** One choice for every list of projects in this browser: the side and Home show the same. */
+export function useGrouped(): { grouped: boolean; setGrouped: (on: boolean) => void } {
+  const grouped = useSyncExternalStore(watchGrouped, () => read(GROUPED_KEY) === "1");
+  const setGrouped = useCallback((on: boolean) => {
+    write(GROUPED_KEY, on ? "1" : null);
+    for (const changed of groupedWatchers) changed();
+  }, []);
+  return { grouped, setGrouped };
 }
 
 /* ---- browser notifications for new decisions ---- */

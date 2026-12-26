@@ -69,7 +69,7 @@ describe("the catch-up card, in the classic look", () => {
     expect(line.textContent).toContain("Finished Schema changes (M1)");
     expect(line.textContent).toContain("worked 50m");
     expect(line.textContent).toContain("waited on you 15m");
-    expect(line.getAttribute("href")).toBe("/p/0x995");
+    expect(line.getAttribute("href")).toBe("/p/0x995?status=new");
     expect(line.getAttribute("data-theme-name")).toBe("ocean");
     expect(screen.getByTestId("catchup-line-0x7aa").textContent).toContain("2 updates");
     expect(screen.getByTestId("catchup-quiet").textContent).toContain("2 other projects");
@@ -131,7 +131,7 @@ describe("the catch-up in the clear look", () => {
     const line = await screen.findByTestId("catchup-line-0x995");
     expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Since you last looked");
     expect(line.textContent).toContain("Finished Schema changes (M1)");
-    expect(line.getAttribute("href")).toBe("/p/0x995");
+    expect(line.getAttribute("href")).toBe("/p/0x995?status=new");
     expect(line.closest("li")).toBeTruthy();
     const small = screen.getByTestId("catchup-line-0x7aa");
     expect(small.closest("p")!.textContent).toBe("Smaller updates in search.");

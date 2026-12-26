@@ -122,8 +122,22 @@ func renderTicked(proj *projectRow, item *itemRow, td gen.Todo) string {
 		"Call todo_sync, so that TODO.md has the todo ticked off too.", td.Title, td.Code, proj.label(), item.label())
 }
 
+// renderReviewed is the text an agent receives when the human looked at work that was in review.
+func renderReviewed(proj *projectRow, item *itemRow, accepted bool, note string) string {
+	if accepted {
+		text := fmt.Sprintf("[AIPM] The human looked at the work in review and accepted %q (%s) for project %s. It is done on the board.", item.Title, item.Ref, proj.label())
+		if note != "" {
+			text += "\nThey add:\n" + note
+		}
+		return text + "\nGo on with what comes next in the plan."
+	}
+	return fmt.Sprintf("[AIPM] The human looked at the work in review and sent %q (%s) back for project %s:\n%s\n"+
+		"On the board it is not started again. Set it in_progress when you take it up, and review when they are to look at it again.",
+		item.Title, item.Ref, proj.label(), note)
+}
+
 func messageFooter(id string) string {
-	return fmt.Sprintf("Message id: %s. Act on it, then acknowledge it with the aipm inbox_ack tool (or run: aipm ack %s).", id, id)
+	return fmt.Sprintf("Message id: %s. Act on it, then acknowledge it with the aipm inbox_ack tool and one line on what you did (or run: aipm ack %s).", id, id)
 }
 
 func inboxText(msgs []gen.Message) string {
