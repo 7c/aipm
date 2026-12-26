@@ -291,21 +291,26 @@ type catchupItem struct {
 }
 
 func (s *Service) catchupItems(ctx context.Context, projectID string) (map[string]catchupItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.path, i.title, i.status, i.depth,
-		NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = i.id), i.created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT i.id, COALESCE(i.parent_id, ''), i.path, i.title, i.status, i.depth, i.created_at
 		FROM items i JOIN plans pl ON pl.id = i.plan_id WHERE pl.project_id = ?`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]catchupItem{}
+	hasParts := map[string]bool{}
 	for rows.Next() {
-		var id, created string
+		var id, parent, created string
 		var it catchupItem
-		if err := rows.Scan(&id, &it.path, &it.title, &it.status, &it.depth, &it.leaf, &created); err != nil {
+		if err := rows.Scan(&id, &parent, &it.path, &it.title, &it.status, &it.depth, &created); err != nil {
 			return nil, err
 		}
 		it.created = parseTS(created)
+		out[id], hasParts[parent] = it, true
+	}
+	// Asked of the database for each item, this took most of the time of the catch-up.
+	for id, it := range out {
+		it.leaf = !hasParts[id]
 		out[id] = it
 	}
 	return out, rows.Err()

@@ -18,6 +18,8 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 **What became of your words.** An agent that acknowledges your answer or note can say in one line what it did with it (`aipm ack msg_… -m "v1 is gone"`, `reply` of the `inbox_ack` tool). The line stands in the delivery trail, under your question or message, and in the activity. It is shown as text and goes to no other session. Run `aipm install claude`, `codex` or `antigravity` again so that your agents learn it.
 
+**Faster with many projects.** "Since you last looked" and Home no longer search the whole log and every item again for each project.
+
 ## 0.9.0
 
 - A clearer look. What needs you comes first on every page, and amber means that and nothing else. The projects stand at the side, those that need you on top, with the number of things that wait; on a smaller screen they make room for a bar with a … menu, and on a phone the pages are at the bottom. Lines are thin, surfaces calm, text is larger and set in Atkinson Hyperlegible, which keeps 1, I and l and 0 and O apart in refs. The agents keep their faces. Nothing moved out of AIPM: every page, key and address is where it was.
