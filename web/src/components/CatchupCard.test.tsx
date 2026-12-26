@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Catchup, Rounds } from "../api/client";
 import { mockApi, renderApp } from "../test/harness";
 import { CatchupCard } from "./CatchupCard";
@@ -56,7 +56,11 @@ function open(catchup: Catchup | undefined, rounds: Rounds | undefined) {
   return { calls, user: userEvent.setup() };
 }
 
-describe("the catch-up card", () => {
+describe("the catch-up card, in the classic look", () => {
+  beforeEach(() => {
+    document.documentElement.dataset.look = "classic";
+  });
+
   it("says what changed in each project since the human last looked", async () => {
     open(news, noStops);
     const line = await screen.findByTestId("catchup-line-0x995");
@@ -118,5 +122,27 @@ describe("the catch-up card", () => {
     const { calls } = open(undefined, undefined);
     await waitFor(() => expect(calls.some((c) => c.path === "/api/v1/catchup")).toBe(true));
     expect(screen.queryByTestId("catchup")).toBeNull();
+  });
+});
+
+describe("the catch-up in the clear look", () => {
+  it("gives what was finished or asked a line, and only names the projects with smaller updates", async () => {
+    open(news, noStops);
+    const line = await screen.findByTestId("catchup-line-0x995");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Since you last looked");
+    expect(line.textContent).toContain("Finished Schema changes (M1)");
+    expect(line.getAttribute("href")).toBe("/p/0x995");
+    expect(line.closest("li")).toBeTruthy();
+    const small = screen.getByTestId("catchup-line-0x7aa");
+    expect(small.closest("p")!.textContent).toBe("Smaller updates in search.");
+    expect(small.getAttribute("title")).toBe("2 updates");
+    expect(screen.getByTestId("catchup-quiet").textContent).toContain("2 other projects");
+  });
+
+  it("moves the marker, and is gone when nothing is new", async () => {
+    const { user, calls } = open(news, threeStops);
+    await user.click(await screen.findByTestId("catchup-mark"));
+    await waitFor(() => expect(screen.queryByTestId("catchup")).toBeNull());
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ seq: 57 });
   });
 });

@@ -15,11 +15,11 @@ function Made({ token, onClose }: { token: AgentToken; onClose: () => void }) {
       <h2 className="text-base font-semibold">
         Token for “{token.name}” <span className="text-sm font-normal text-warn">· shown only now</span>
       </h2>
-      <p className="rounded-xl border-2 border-ink bg-bg px-2.5 py-2 font-mono text-xs break-all" data-testid="token-value">
+      <p className="rounded-xl edge border-ink bg-bg px-2.5 py-2 font-mono text-xs break-all" data-testid="token-value">
         {token.token}
       </p>
       <p className="text-sm text-muted">On the agent's machine, run this once. Every aipm command, hook and tool there then reports to this server:</p>
-      <p className="rounded-xl border-2 border-ink bg-bg px-2.5 py-2 font-mono text-xs break-all" data-testid="token-command">
+      <p className="rounded-xl edge border-ink bg-bg px-2.5 py-2 font-mono text-xs break-all" data-testid="token-command">
         {command}
       </p>
       <p className="text-xs text-muted">Use the address that machine reaches this server by, if it differs from the one in your browser.</p>
@@ -86,7 +86,7 @@ function Browsers() {
       ) : browsers.isError ? (
         <ErrorNote>{errorMessage(browsers.error)}</ErrorNote>
       ) : (
-        <Panel className="divide-y-2 divide-dashed divide-line">
+        <Panel className="divide-rows divide-line">
           {browsers.data.map((b) => (
             <div key={b.id} data-testid="browser-row" data-id={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5">
               <span className="font-display text-sm font-semibold">{b.name}</span>
@@ -161,7 +161,7 @@ export function Tokens() {
             need none.
           </Empty>
         ) : (
-          <Panel className="divide-y-2 divide-dashed divide-line">
+          <Panel className="divide-rows divide-line">
             {tokens.data.map((t) => (
               <div key={t.id} data-testid="token-row" data-id={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5">
                 <span className="font-display text-sm font-semibold">{t.name}</span>
@@ -207,7 +207,7 @@ export function Tokens() {
             placeholder="What is it for? For example: build server claude"
             aria-label="Name of the new token"
             data-testid="token-name"
-            className="min-w-0 flex-1 rounded-xl border-2 border-ink bg-bg px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:min-h-11"
+            className="min-w-0 flex-1 rounded-xl edge border-ink bg-bg px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:min-h-11 clear:max-md:text-[1rem]"
           />
           <Button kind="primary" data-testid="token-create" className="max-md:min-h-11" disabled={!trimmed || actions.create.isPending} onClick={create}>
             {actions.create.isPending ? "Making…" : "Make a token"}

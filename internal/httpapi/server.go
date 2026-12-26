@@ -717,5 +717,9 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(s.shell)
+	page := s.shell
+	if now, err := s.svc.GetSettings(r.Context()); err == nil && now.Look != core.DefaultLook {
+		page = bytes.Replace(page, lookOf(core.DefaultLook), lookOf(now.Look), 1)
+	}
+	w.Write(page)
 }

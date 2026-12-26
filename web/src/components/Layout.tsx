@@ -1,79 +1,22 @@
-import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useMatch, useNavigate } from "react-router-dom";
-import { Dialog, DialogTrigger } from "@ui-sdk/react/dialog";
-import { Toggle } from "@ui-sdk/react/toggle";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Outlet, useMatch, useNavigate } from "react-router-dom";
+import { Dialog } from "@ui-sdk/react/dialog";
 import { isLockedOut, useMe, useOverview, usePairings, usePatchSettings, useSettings, useSignOut } from "../api/queries";
 import { SignIn } from "../pages/SignIn";
 import { dropAsked } from "../lib/askIn";
-import { cx } from "../lib/cx";
 import { takeLoginLink } from "../lib/loginLink";
-import { useNotifyToggle, useTheme, type NotifyState, type ThemeChoice } from "../lib/prefs";
+import { useLook } from "../lib/look";
+import { useNotifyToggle, useTheme, type ThemeChoice } from "../lib/prefs";
+import { needsFirst, needsOf, sortProjects } from "../lib/projects";
+import { focusPage } from "../lib/onTop";
 import { openOtherTabs } from "../lib/tabs";
-import { applyPageTheme, isThemeName, rememberThemes, THEMES as COLOUR_THEMES } from "../lib/themes";
-import { NAVIGATE_EVENT, useLiveState, type LiveState } from "../live";
-import { AgentFace } from "./Bot";
-import { ConfirmHost, Picker, Toasts } from "./kit";
-import { PairingCard } from "./PairingCard";
+import { applyPageTheme, isLook, isThemeName, pageLook, rememberThemes } from "../lib/themes";
+import { NAVIGATE_EVENT, useLiveState } from "../live";
+import { Frame } from "./Frame";
+import type { FrameProps } from "./frameParts";
+import { ConfirmHost, Toasts } from "./kit";
 import { Palette } from "./Palette";
-import { Dot } from "./ui";
 import { UpdateNotice } from "./UpdateNotice";
-
-const LIVE_META: Record<LiveState, { label: string; tone: "ok" | "warn" | "bad"; title: string }> = {
-  live: { label: "live", tone: "ok", title: "Connected: changes appear as they happen" },
-  connecting: { label: "connecting", tone: "warn", title: "Connecting to the live stream…" },
-  offline: {
-    label: "reconnecting",
-    tone: "bad",
-    title: "The live stream dropped. Retrying; data refreshes every 30 seconds meanwhile.",
-  },
-};
-
-const THEMES: Array<{ value: ThemeChoice; label: string; hint: string }> = [
-  { value: "system", label: "Auto", hint: "Follow the system" },
-  { value: "light", label: "Light", hint: "Paper" },
-  { value: "dark", label: "Dark", hint: "Night" },
-];
-
-const NOTIFY_META: Record<NotifyState, { label: string; title: string }> = {
-  on: { label: "Alerts on", title: "Browser notifications are on: for new decisions, and when somebody asks to be let in. Press to turn off." },
-  off: { label: "Alerts off", title: "Get a browser notification when an agent asks for a decision, or somebody asks to be let in." },
-  blocked: { label: "Alerts blocked", title: "Notifications are blocked for this site in the browser settings." },
-  unsupported: { label: "", title: "" },
-};
-
-/*
- * One nav element for both layouts: inline in the top bar from 640px up, and a fixed
- * thumb-reach bar along the bottom edge on phones.
- */
-const NAV_CELL =
-  "flex items-center justify-center font-display font-semibold max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs";
-
-function navClass({ isActive }: { isActive: boolean }) {
-  return cx(
-    NAV_CELL,
-    "sm:rounded-xl sm:border-2 sm:px-3 sm:py-0.5 sm:text-sm",
-    isActive
-      ? "text-fg max-sm:bg-warn-fill max-sm:text-onfill sm:border-ink sm:bg-warn-fill sm:text-onfill"
-      : "text-muted hover:text-fg sm:border-transparent",
-  );
-}
-
-function Icon({ d }: { d: string }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      className="size-5 sm:hidden"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d={d} />
-    </svg>
-  );
-}
 
 /**
  * The frame of the app. When the server asks who the browser is (remote mode) and the human
@@ -124,18 +67,32 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
   const patchSettings = usePatchSettings();
   const here = useMatch("/p/:handle/*")?.params.handle;
   const globalTheme = settings.data?.theme;
+  const chosenLook = settings.data?.look;
+  const look = useLook();
   const projects = overview.data?.projects;
   const projectTheme = projects?.find((p) => p.handle === here)?.theme ?? null;
   useEffect(() => {
-    if (here && isThemeName(projectTheme)) applyPageTheme(projectTheme, here);
-    else if (globalTheme) applyPageTheme(globalTheme);
-  }, [here, projectTheme, globalTheme]);
+    const next = isLook(chosenLook) ? chosenLook : pageLook();
+    if (here && isThemeName(projectTheme)) applyPageTheme(projectTheme, next, here);
+    else if (globalTheme) applyPageTheme(globalTheme, next);
+  }, [here, projectTheme, globalTheme, chosenLook]);
   useEffect(() => {
-    if (globalTheme && projects) rememberThemes(globalTheme, projects);
-  }, [globalTheme, projects]);
+    if (globalTheme && projects) rememberThemes(isLook(chosenLook) ? chosenLook : pageLook(), globalTheme, projects);
+  }, [globalTheme, projects, chosenLook]);
   const setGlobalTheme = (next: string) => {
     if (isThemeName(next)) patchSettings.mutate({ theme: next });
   };
+  const choseLook = useRef(false);
+  const setLook = (next: string) => {
+    if (!isLook(next)) return;
+    choseLook.current = true;
+    patchSettings.mutate({ look: next });
+  };
+  // The bar in which it was chosen is another one now, and the focus went with the old one.
+  useEffect(() => {
+    if (choseLook.current && document.activeElement === document.body) focusPage();
+    choseLook.current = false;
+  }, [look]);
 
   const questions = overview.data?.decisions.length ?? 0;
   const waiting = overview.data?.waiting ?? [];
@@ -146,7 +103,11 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
   const pairings = usePairings(remote && listRequests);
   const wantIn = pairings.data?.filter((p) => p.state === "waiting").length ?? 0;
   const calling = needsYou + wantIn;
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+  const sorted = useMemo(() => {
+    const needs = needsOf(overview.data);
+    return needsFirst(sortProjects(projects ?? []), needs).map((project) => ({ project, needs: needs.get(project.handle) ?? 0 }));
+  }, [overview.data, projects]);
 
   useEffect(() => {
     document.title = calling > 0 ? `(${calling}) AIPM` : "AIPM";
@@ -161,7 +122,32 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
     return () => window.removeEventListener(NAVIGATE_EVENT, onNavigate);
   }, [navigate]);
 
-  const liveMeta = LIVE_META[live];
+  const frame: FrameProps = {
+    children: <Outlet />,
+    live,
+    calling,
+    needsYou: {
+      count: needsYou,
+      words:
+        [
+          questions > 0 && `${questions} open ${questions === 1 ? "decision" : "decisions"}`,
+          waitingItems > 0 && `${waitingItems} ${waitingItems === 1 ? "module or phase" : "modules or phases"}`,
+          answeredTodos > 0 && `${answeredTodos} answered ${answeredTodos === 1 ? "todo" : "todos"}`,
+        ]
+          .filter(Boolean)
+          .join(" and ") + " waiting for you",
+    },
+    projects: sorted,
+    notify,
+    account: remote ? { signOut: () => signOut.mutate(), leaving: signOut.isPending } : undefined,
+    pairings: pairings.data,
+    theme,
+    setTheme: (next) => setTheme(next as ThemeChoice),
+    colour: globalTheme ?? "sunny",
+    setColour: setGlobalTheme,
+    look,
+    setLook,
+  };
 
   return (
     <Dialog
@@ -171,147 +157,7 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
         if (open) setPaletteRun((n) => n + 1);
       }}
     >
-      <div className="flex min-h-screen flex-col">
-        {/* No backdrop filter here: it would trap the phone nav's fixed position inside the header. */}
-        <header className="sticky top-0 z-30 border-b-2 border-ink bg-bg">
-          <div className="mx-auto flex h-13 w-full max-w-[1320px] items-center gap-2 px-3 sm:px-5">
-            <Link
-              to="/"
-              data-testid="nav-logo"
-              aria-label="AIPM home"
-              className="mr-1 flex min-h-11 items-center gap-1.5 font-display text-lg font-bold tracking-tight"
-            >
-              <AgentFace mood={calling > 0 ? "asking" : "working"} size={28} still title="AIPM" />
-              <span>AIPM</span>
-            </Link>
-
-            <nav
-              aria-label="Main"
-              className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-4 max-sm:border-t-2 max-sm:border-ink max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
-            >
-              <NavLink to="/" end className={navClass} data-testid="nav-home">
-                <Icon d="M3 9.5 10 3l7 6.5V17h-4.5v-4.5h-5V17H3z" />
-                Home
-              </NavLink>
-              <NavLink to="/board" className={navClass} data-testid="nav-board">
-                <Icon d="M3 4h4v12H3zM8 4h4v8H8zM13 4h4v5h-4z" />
-                Board
-              </NavLink>
-              <NavLink to="/docs" className={navClass} data-testid="nav-docs">
-                <Icon d="M5 3h7l3 3v11H5zM12 3v3h3M8 10h4M8 13h4" />
-                Docs
-              </NavLink>
-              <DialogTrigger
-                shortcut="mod+k"
-                data-testid="palette-open"
-                aria-label="Quick actions: switch, find or act"
-                className={cx(
-                  NAV_CELL,
-                  "text-muted",
-                  "sm:ml-2 sm:min-w-0 sm:flex-1 sm:justify-start sm:gap-2 sm:rounded-xl sm:border-2 sm:border-ink sm:bg-panel sm:px-3 sm:py-1 sm:text-left sm:font-sans sm:text-sm sm:font-normal md:max-w-xs",
-                )}
-              >
-                <Icon d="M8.5 14a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11zM13 13l4 4" />
-                <span className="sm:hidden">Find</span>
-                <span className="truncate max-sm:hidden">Switch, find or act…</span>
-                <kbd className="ml-auto rounded-md border-[1.5px] border-ink px-1 font-mono text-[10px] whitespace-nowrap text-fg max-lg:hidden">
-                  {isMac ? "⌘K" : "Ctrl K"}
-                </kbd>
-              </DialogTrigger>
-            </nav>
-
-            <div className="ml-auto flex items-center gap-1.5">
-              {needsYou > 0 && (
-                <Link
-                  to="/"
-                  data-testid="needs-you-count"
-                  title={[
-                    questions > 0 && `${questions} open ${questions === 1 ? "decision" : "decisions"}`,
-                    waitingItems > 0 && `${waitingItems} ${waitingItems === 1 ? "module or phase" : "modules or phases"}`,
-                    answeredTodos > 0 && `${answeredTodos} answered ${answeredTodos === 1 ? "todo" : "todos"}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" and ") + " waiting for you"}
-                  className="flex min-h-11 items-center"
-                >
-                  <span className="hop flex items-center gap-1 rounded-full border-2 border-ink bg-warn-fill px-2 font-display text-xs font-bold text-onfill">
-                    <span className="tabular-nums">{needsYou}</span>
-                    <span>need you</span>
-                  </span>
-                </Link>
-              )}
-              <span
-                title={liveMeta.title}
-                data-testid="live-indicator"
-                data-state={live}
-                role="status"
-                className="flex items-center gap-1.5 px-1 font-display text-xs font-medium text-muted"
-              >
-                <Dot tone={liveMeta.tone} pulse={live !== "live"} />
-                <span className="max-[400px]:sr-only">{liveMeta.label}</span>
-              </span>
-              {notify.state !== "unsupported" && (
-                <Toggle
-                  pressed={notify.state === "on"}
-                  onPressedChange={() => void notify.toggle()}
-                  title={NOTIFY_META[notify.state].title}
-                  aria-label="Browser alerts for new decisions"
-                  data-testid="notify-toggle"
-                  data-state={notify.state}
-                  className="rounded-xl border-2 border-transparent px-2 py-0.5 font-display text-xs font-medium text-muted hover:border-ink data-pressed:border-ink data-pressed:bg-ok-fill data-pressed:text-onfill max-md:hidden"
-                >
-                  {NOTIFY_META[notify.state].label}
-                </Toggle>
-              )}
-              {remote && (
-                <>
-                  <Link
-                    to="/tokens"
-                    data-testid="account-tokens"
-                    title="Tokens for agents on other machines"
-                    className="rounded-xl border-2 border-transparent px-2 py-0.5 font-display text-xs font-medium text-muted hover:border-ink max-md:hidden"
-                  >
-                    Tokens
-                  </Link>
-                  <button
-                    type="button"
-                    data-testid="sign-out"
-                    title="Sign out of this server"
-                    disabled={signOut.isPending}
-                    onClick={() => signOut.mutate()}
-                    className="rounded-xl border-2 border-transparent px-2 py-0.5 font-display text-xs font-medium whitespace-nowrap text-muted hover:border-ink max-md:min-h-11"
-                  >
-                    Sign out
-                  </button>
-                </>
-              )}
-              <span className="max-sm:hidden">
-                <Picker
-                  small
-                  label="Colour theme"
-                  testId="colour-theme"
-                  value={globalTheme ?? "sunny"}
-                  onChange={setGlobalTheme}
-                  options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))}
-                />
-              </span>
-              <Picker
-                small
-                label="Light or dark"
-                testId="mode-toggle"
-                value={theme}
-                onChange={(next) => setTheme(next as ThemeChoice)}
-                options={THEMES}
-              />
-            </div>
-          </div>
-          {remote && <PairingCard pairings={pairings.data} />}
-        </header>
-
-        <main className="mx-auto w-full max-w-[1320px] flex-1 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 sm:pb-8">
-          <Outlet />
-        </main>
-      </div>
+      <Frame {...frame} />
 
       <Palette
         key={paletteRun}
@@ -323,6 +169,8 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
           toggleAlerts: notify.toggle,
           palette: globalTheme ?? "sunny",
           setPalette: setGlobalTheme,
+          look,
+          setLook,
         }}
       />
       <UpdateNotice />

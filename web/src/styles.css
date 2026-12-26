@@ -1,51 +1,23 @@
 @layer ui-sdk;
 
 @import "tailwindcss";
+@import "./look-clear.css";
+@import "./look-classic.css";
 
 /*
- * AIPM looks like a sticker sheet: thick outlines, chunky rounded shapes, flat bold fills and
- * hard offset shadows. Every colour is declared once with light-dark(); the page follows the
- * OS unless <html data-theme> pins it (public/theme.js and the header theme picker).
+ * AIPM can be drawn in two looks. The components name what something is (an edge, a rule, a
+ * sticker, a pill), and the look says how that is drawn: look-clear.css, the look since 0.9.0, and
+ * look-classic.css, the cartoon look before it. <html data-look="classic"> chooses the classic one.
+ * It is a setting on the server, so going back takes one click and counts in every browser.
  *
- * --ink is the outline colour (dark on paper, cream on the night theme). Bold fills keep
- * dark text in both themes (--on-fill), so pills read the same everywhere.
+ * Every colour is declared once with light-dark(); the page follows the OS unless
+ * <html data-theme> pins it (public/theme.js and the header).
  */
+@custom-variant classic (&:where(:root[data-look="classic"] *));
+@custom-variant clear (&:where(:root:not([data-look="classic"]) *));
+
 :root {
   color-scheme: light dark;
-
-  --bg: light-dark(#fdf4df, #16162a);
-  --panel: light-dark(#ffffff, #22223b);
-  --panel-2: light-dark(#fff8ea, #2b2b49);
-  --line: light-dark(#e6dcc3, #3a3a5c);
-  --ink: light-dark(#1d1b2e, #f3ecda);
-  --fg: light-dark(#1d1b2e, #f6f1e4);
-  --muted: light-dark(#55516b, #bcb8d1);
-  --faint: light-dark(#6c6884, #9a96b6);
-  --accent: light-dark(#3545d6, #a5b4ff);
-  --accent-soft: light-dark(#e7eaff, #2a2d57);
-  --shadow: light-dark(#1d1b2e, #05050c);
-
-  --on-fill: #1d1b2e;
-  --primary: light-dark(#3b4ce0, #a5b4ff);
-  --on-primary: light-dark(#ffffff, #1d1b2e);
-  --neutral-fill: light-dark(#efe8d6, #34345a);
-
-  --warn: light-dark(#8a4a00, #ffcf5c);
-  --warn-fill: #ffc53d;
-  --warn-soft: light-dark(#fff0c2, #3b3018);
-  --info: light-dark(#1a47b8, #9cc9ff);
-  --info-fill: #8ecbff;
-  --info-soft: light-dark(#e3f1ff, #1e2c4d);
-  --ok: light-dark(#17663a, #8fe3a8);
-  --ok-fill: #8fe3a8;
-  --ok-soft: light-dark(#e2f8e9, #1a3527);
-  --bad: light-dark(#a51d1d, #ffa3a3);
-  --bad-fill: #ff9d9d;
-  --bad-soft: light-dark(#ffe6e6, #40202a);
-  --rev: light-dark(#5a2fc2, #cbb6ff);
-  --rev-fill: #cdb8ff;
-  --rev-soft: light-dark(#efe8ff, #2c2450);
-
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 :root[data-theme="light"] {
@@ -53,6 +25,49 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* Outlines and lines between rows: how thick and how drawn is the look's business. */
+@utility edge {
+  border-style: var(--tw-border-style);
+  border-width: var(--edge);
+}
+@utility edge-thin {
+  border-style: var(--tw-border-style);
+  border-width: var(--edge-thin);
+}
+@utility edge-thick {
+  border-style: var(--tw-border-style);
+  border-width: var(--edge-thick);
+}
+@utility edge-t {
+  border-top-style: var(--tw-border-style);
+  border-top-width: var(--edge);
+}
+@utility edge-b {
+  border-bottom-style: var(--tw-border-style);
+  border-bottom-width: var(--edge);
+}
+@utility rule-t {
+  border-top-style: var(--rule);
+  border-top-width: var(--edge);
+}
+@utility rule-b {
+  border-bottom-style: var(--rule);
+  border-bottom-width: var(--edge);
+}
+@utility divide-rows {
+  :where(& > :not(:last-child)) {
+    border-bottom-style: var(--rule);
+    border-bottom-width: var(--edge);
+  }
+}
+/* What is chosen among several: a chip of a filter, a tab. */
+@utility lift {
+  box-shadow: var(--lift);
+}
+@utility lift-tab {
+  box-shadow: var(--lift-tab);
 }
 
 @theme inline {
@@ -87,9 +102,22 @@
   --color-rev-fill: var(--rev-fill);
   --color-rev-soft: var(--rev-soft);
 
-  --font-sans: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Fredoka Variable", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --color-draw: var(--draw);
+  --color-rail: var(--rail);
+  --color-rail-on: var(--rail-on);
+  --color-rail-muted: var(--rail-muted);
+  --color-mark: var(--mark);
+  --color-warn-line: var(--warn-line);
+  --color-progress: var(--progress);
+
+  --font-sans: var(--face-sans);
+  --font-display: var(--face-display);
+  --font-mono: var(--face-mono);
+
+  --text-code: var(--size-code);
+  --text-2xs: var(--size-2xs);
+  --text-3xs: var(--size-3xs);
+  --radius-pill: var(--round-pill);
 }
 
 html,
@@ -110,7 +138,8 @@ html {
 }
 @media (width < 40rem) {
   html {
-    scroll-padding-bottom: calc(var(--bar-bottom) + 0.5rem);
+    /* Rounds sets --round-bar to the height of its own bar, which stands on that one. */
+    scroll-padding-bottom: calc(var(--bar-bottom) + var(--round-bar, 0px) + 0.5rem);
   }
 }
 /*
@@ -136,7 +165,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--size-body);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -147,7 +176,11 @@ body {
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 8px;
+  border-radius: var(--round-focus);
+}
+/* On the dark side bar the accent is as dark as the bar itself. */
+[data-testid="rail"] :focus-visible {
+  outline-color: #fff;
 }
 /* The page itself takes the focus when what had it was closed; it is no control to point out. */
 main:focus-visible {
@@ -173,7 +206,7 @@ button:disabled,
   h2,
   h3 {
     font-family: var(--font-display);
-    letter-spacing: 0.005em;
+    letter-spacing: var(--heading-spacing);
   }
 
   /*
@@ -199,24 +232,6 @@ button:disabled,
 }
 
 @layer components {
-  /* A sticker: thick outline plus a hard offset shadow. */
-  .sticker {
-    border: 2px solid var(--ink);
-    box-shadow: 3px 3px 0 0 var(--shadow);
-  }
-  .sticker-sm {
-    border: 2px solid var(--ink);
-    box-shadow: 2px 2px 0 0 var(--shadow);
-  }
-  .sticker-warn {
-    border: 2px solid var(--ink);
-    box-shadow: 4px 4px 0 0 var(--warn-fill);
-  }
-  .sticker-bad {
-    border: 2px solid var(--ink);
-    box-shadow: 4px 4px 0 0 var(--bad-fill);
-  }
-
   /*
    * Hangs under the sticky header. Taller than the window allows, it scrolls by itself, and
    * a strip of the page stays visible below it for whatever has the focus there.
@@ -232,62 +247,14 @@ button:disabled,
     }
   }
 
-  /* Lifts on hover and squashes into its shadow when pressed. */
-  .pressable {
-    transition:
-      transform 160ms var(--spring),
-      box-shadow 160ms var(--spring),
-      background-color 120ms ease;
-  }
-  .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
-    transform: translate(-1px, -1px);
-    box-shadow: 4px 4px 0 0 var(--shadow);
-  }
-  .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
-    transform: translate(2px, 2px);
-    box-shadow: 1px 1px 0 0 var(--shadow);
-  }
-
-  /* Speech bubble for what an agent asks. The tail points at the agent beside (or above) it. */
-  .bubble {
-    position: relative;
-    border: 2px solid var(--ink);
-    border-radius: 18px;
-    background: var(--panel);
-  }
-  .bubble::before {
-    content: "";
-    position: absolute;
-    left: -9px;
-    top: 18px;
-    width: 14px;
-    height: 14px;
-    background: var(--panel);
-    border: 2px solid var(--ink);
-    border-top: 0;
-    border-right: 0;
-    border-bottom-left-radius: 4px;
-    transform: rotate(45deg);
-  }
-  @media (max-width: 639px) {
-    .bubble::before {
-      left: 14px;
-      top: -9px;
-      transform: rotate(135deg);
-    }
-  }
-  .bubble-plain::before {
-    display: none;
-  }
-
   /* Popup surfaces from the behaviour library: menus, selects, dialogs. */
   .popup {
     margin: 0;
-    border: 2px solid var(--ink);
-    border-radius: 14px;
+    border: var(--edge) solid var(--popup-line);
+    border-radius: var(--round-popup);
     background: var(--panel);
     color: var(--fg);
-    box-shadow: 4px 4px 0 0 var(--shadow);
+    box-shadow: var(--popup-shadow);
     padding: 6px;
     transform-origin: var(--transform-origin, center);
     transition:
@@ -303,15 +270,15 @@ button:disabled,
     display: flex;
     align-items: center;
     gap: 8px;
-    border-radius: 9px;
+    border-radius: var(--round-item);
     padding: 6px 10px;
-    font-size: 14px;
+    font-size: var(--size-body);
     outline: none;
     user-select: none;
   }
   .popup-item[data-highlighted] {
-    background: var(--warn-fill);
-    color: var(--on-fill);
+    background: var(--pick);
+    color: var(--on-pick);
   }
   .popup-item[data-selected] {
     font-weight: 650;
@@ -417,7 +384,7 @@ button:disabled,
 
 @keyframes aipm-flash {
   from {
-    background-color: var(--warn-soft);
+    background-color: var(--flash);
   }
   to {
     background-color: transparent;
@@ -439,10 +406,6 @@ button:disabled,
   .popup,
   .backdrop {
     transition: none;
-  }
-  .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]),
-  .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
-    transform: none;
   }
 }
 
@@ -532,7 +495,7 @@ button:disabled,
 .md h2 {
   font-size: 1.3em;
   padding-bottom: 0.2em;
-  border-bottom: 2px dashed var(--line);
+  border-bottom: var(--edge) var(--rule) var(--line);
 }
 .md h3 {
   font-size: 1.1em;
@@ -576,14 +539,14 @@ button:disabled,
   font-family: var(--font-mono);
   font-size: 0.9em;
   background: var(--panel-2);
-  border: 1.5px solid var(--line);
-  border-radius: 6px;
+  border: var(--edge-thin) solid var(--line);
+  border-radius: var(--radius-md);
   padding: 0.05em 0.35em;
 }
 .md pre {
   background: var(--panel-2);
-  border: 2px solid var(--ink);
-  border-radius: 12px;
+  border: var(--edge) solid var(--block-line);
+  border-radius: var(--radius-xl);
   padding: 0.75em 0.9em;
   overflow-x: auto;
 }
@@ -594,7 +557,7 @@ button:disabled,
   font-size: 0.88em;
 }
 .md blockquote {
-  border-left: 4px solid var(--warn-fill);
+  border-left: 4px solid var(--quote);
   padding-left: 0.9em;
   color: var(--muted);
 }
@@ -606,7 +569,7 @@ button:disabled,
 }
 .md th,
 .md td {
-  border: 1.5px solid var(--line);
+  border: var(--edge-thin) solid var(--line);
   padding: 0.3em 0.6em;
   text-align: left;
   vertical-align: top;
@@ -620,7 +583,7 @@ button:disabled,
 }
 .md hr {
   border: 0;
-  border-top: 2px dashed var(--line);
+  border-top: var(--edge) var(--rule) var(--line);
   margin: 1.2em 0;
 }
 .md img {

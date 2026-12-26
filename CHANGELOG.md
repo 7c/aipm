@@ -4,7 +4,9 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.9.0
 
-Nothing yet.
+- A clearer look. What needs you comes first on every page, and amber means that and nothing else. The projects stand at the side, those that need you on top, with the number of things that wait; on a smaller screen they make room for a bar with a … menu, and on a phone the pages are at the bottom. Lines are thin, surfaces calm, text is larger and set in Atkinson Hyperlegible, which keeps 1, I and l and 0 and O apart in refs. The agents keep their faces. Nothing moved out of AIPM: every page, key and address is where it was.
+- The look you had is one click away. The **Look** picker at the side (under … on a small screen), or "Look: Classic" in Cmd+K, brings the cartoon look of 0.8 back as it was, in every browser; "Clear" is the new one. The server keeps it as the setting `look` (`PATCH /api/v1/settings`, yours alone). All seven colour themes work in both, light and dark.
+- On a phone, the open tab of a project comes into view when the tabs do not fit side by side.
 
 ## 0.8.0
 

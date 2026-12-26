@@ -223,16 +223,27 @@ settle() {
   while [ "$SECONDS" -lt "$deadline" ]; do [ "$(js "$1")" = "true" ] && break; sleep 0.2; done
   sleep 0.6 # fonts and transitions
 }
+view() { # view <width> <height> <scale>
+  VIEW_WIDTH=$1 VIEW_HEIGHT=$2 VIEW_SCALE=$3
+  ab set viewport "$@" >/dev/null 2>&1
+}
 shot() { # shot <name> [--full]
-  local name=$1; shift
+  local name=$1 tall; shift
+  # The side bar is as high as the window, so for a whole page the window is as high as the page.
+  if [ "${1:-}" = --full ]; then
+    tall=$(js "Math.max(innerHeight, document.documentElement.scrollHeight)")
+    ab set viewport "$VIEW_WIDTH" "$tall" "$VIEW_SCALE" >/dev/null 2>&1
+    sleep 0.3
+  fi
   ab screenshot "$@" "$OUT/$name.png" >/dev/null 2>&1
+  if [ "${1:-}" = --full ]; then ab set viewport "$VIEW_WIDTH" "$VIEW_HEIGHT" "$VIEW_SCALE" >/dev/null 2>&1; fi
   if [ -s "$OUT/$name.png" ]; then shots=$((shots + 1)); printf "  ${G}✔${N} %s\n" "${OUT#"$ROOT"/}/$name.png"; else printf "  ${R}✘ %s${N}\n" "$name"; fi
 }
 has() { echo "document.querySelector('[data-testid=\"$1\"]') !== null"; }
 text() { echo "document.body.innerText.includes('$1')"; }
 
 # --- desktop, light
-ab set viewport 1280 800 2 >/dev/null 2>&1
+view 1280 800 2
 go "/?theme=light"
 settle "$(has "project-$SHOP") && $(has decision-D2)"
 shot home --full
@@ -326,8 +337,15 @@ settle "$(text 'Sync engine')"
 shot roadmap-dark
 human PATCH "/api/v1/settings" '{"theme":"sunny"}' >/dev/null
 
+# --- the look of the versions up to 0.8
+human PATCH "/api/v1/settings" '{"look":"classic"}' >/dev/null
+go "/?theme=light"
+settle "$(has "project-$SHOP") && $(has decision-D2) && document.documentElement.dataset.look === 'classic'"
+shot home-classic
+human PATCH "/api/v1/settings" '{"look":"clear"}' >/dev/null
+
 # --- phone, light
-ab set viewport 390 844 3 >/dev/null 2>&1
+view 390 844 3
 go "/?theme=light"
 settle "$(has "project-$SHOP") && $(has decision-D2)"
 shot phone-home
@@ -372,7 +390,7 @@ let_in() {
 let_in agent "build server" 100.64.0.12
 let_in agent "studio" 100.64.0.5
 let_in browser "" 100.64.0.9 "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-ab set viewport 1280 800 2 >/dev/null 2>&1
+view 1280 800 2
 ab open "$RURL/?theme=light" >/dev/null 2>&1
 settle "$(has sign-in)"
 shot sign-in
@@ -389,7 +407,7 @@ settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySel
 shot pairing
 
 section "Result"
-want=29
+want=30
 if [ "$shots" -eq "$want" ]; then
   echo "  ${G}$shots screenshots written to $OUT${N}"
 else

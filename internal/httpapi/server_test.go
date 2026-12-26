@@ -456,6 +456,37 @@ func TestPagesAndServerNameTheBuildOfTheUI(t *testing.T) {
 	}
 }
 
+// The page says itself which look it is to be drawn in: a browser that was never here before, and
+// one that is not signed in, would else draw the other one first.
+func TestThePageArrivesInTheLookThatWasChosen(t *testing.T) {
+	index, err := os.ReadFile("../../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWith(t, func(o *Options) { o.UI = fstest.MapFS{"index.html": {Data: index}} })
+	says := func(look string) {
+		t.Helper()
+		for _, path := range []string{"/", "/p/0x995", "/index.html"} {
+			res, err := http.Get(e.srv.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if want := `<html lang="en" data-look="` + look + `">`; strings.Count(string(body), want) != 1 || strings.Count(string(body), "data-look") != 1 {
+				t.Errorf("%s should be %s: %.120s", path, look, body)
+			}
+		}
+	}
+	says("clear")
+	if code := e.do("PATCH", "/api/v1/settings", obj{"look": "classic"}, nil, asHuman); code != 200 {
+		t.Fatalf("the look was not set: %d", code)
+	}
+	says("classic")
+	e.do("PATCH", "/api/v1/settings", obj{"look": "clear"}, nil, asHuman)
+	says("clear")
+}
+
 func TestAuditLogRecordsRequestsEventsAndHumanAnswers(t *testing.T) {
 	e := newEnv(t)
 	var ens, dec obj

@@ -91,8 +91,8 @@ describe("board across all projects", () => {
     await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
     const card = (handle: string) => screen.getAllByTestId("board-card").find((c) => c.getAttribute("data-project") === handle)!;
     expect(card("0x995").getAttribute("data-theme-name")).toBe("berry");
-    expect(card("0x995").style.getPropertyValue("--primary")).toContain("#a61b5e");
+    expect(card("0x995").style.getPropertyValue("--scope-primary")).toContain("#a61b5e");
     expect(card("0x7aa").getAttribute("data-theme-name")).toBeNull();
-    expect(card("0x7aa").style.getPropertyValue("--primary")).toBe("");
+    expect(card("0x7aa").style.getPropertyValue("--scope-primary")).toBe("");
   });
 });

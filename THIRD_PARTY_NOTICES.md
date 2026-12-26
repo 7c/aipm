@@ -5,7 +5,203 @@ This file is made by `make notices`.
 
 - **Server and command:** github.com/apapsch/go-jsonmerge/v2 v2.0.0, github.com/dustin/go-humanize v1.0.1, github.com/google/jsonschema-go v0.4.2, github.com/google/uuid v1.6.0, github.com/mattn/go-isatty v0.0.20, github.com/modelcontextprotocol/go-sdk v1.4.0, github.com/ncruces/go-strftime v1.0.0, github.com/oapi-codegen/oapi-codegen/v2 v2.6.0, github.com/oapi-codegen/runtime v1.8.0, github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec, github.com/segmentio/asm v1.1.3, github.com/segmentio/encoding v0.5.3, github.com/yosida95/uritemplate/v3 v3.0.2, golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546, golang.org/x/oauth2 v0.34.0, golang.org/x/sys v0.40.0, modernc.org/libc v1.67.6, modernc.org/mathutil v1.7.1, modernc.org/memory v1.11.0, modernc.org/sqlite v1.46.1, The Go standard library
 
-- **Web UI:** @fontsource-variable/fredoka 5.3.0, @tanstack/query-core 5.108.0, @tanstack/react-query 5.108.0, @ui-sdk/core 0.1.0-beta.12, @ui-sdk/react 0.1.0-beta.12, @ungap/structured-clone 1.4.0, bail 2.0.2, ccount 2.0.1, character-entities 2.0.2, character-entities-html4 2.1.0, character-entities-legacy 3.0.0, character-reference-invalid 2.0.1, comma-separated-tokens 2.0.3, cookie 1.1.1, csstype 3.2.4, debug 4.4.3, decode-named-character-reference 1.3.0, dequal 2.0.3, devlop 1.1.0, escape-string-regexp 5.0.0, estree-util-is-identifier-name 3.0.0, extend 3.0.2, hast-util-sanitize 5.0.2, hast-util-to-jsx-runtime 2.3.7, hast-util-whitespace 3.0.0, html-url-attributes 3.0.1, inline-style-parser 0.2.9, is-alphabetical 2.0.1, is-alphanumerical 2.0.1, is-decimal 2.0.1, is-hexadecimal 2.0.1, is-plain-obj 4.1.0, longest-streak 3.1.0, markdown-table 3.1.0, mdast-util-find-and-replace 3.0.4, mdast-util-from-markdown 2.1.0, mdast-util-gfm 3.1.0, mdast-util-gfm-autolink-literal 2.1.0, mdast-util-gfm-footnote 2.1.0, mdast-util-gfm-strikethrough 2.0.1, mdast-util-gfm-table 2.0.1, mdast-util-gfm-task-list-item 2.0.1, mdast-util-mdx-expression 2.0.1, mdast-util-mdx-jsx 3.2.1, mdast-util-mdxjs-esm 2.0.1, mdast-util-phrasing 4.1.0, mdast-util-to-hast 13.2.2, mdast-util-to-markdown 2.2.3, mdast-util-to-string 4.0.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-extension-gfm 3.0.0, micromark-extension-gfm-autolink-literal 2.1.0, micromark-extension-gfm-footnote 2.1.0, micromark-extension-gfm-strikethrough 2.1.0, micromark-extension-gfm-table 2.1.2, micromark-extension-gfm-tagfilter 2.0.0, micromark-extension-gfm-task-list-item 2.1.0, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-encode 2.0.1, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, micromark-util-symbol 2.0.1, micromark-util-types 2.0.3, ms 2.1.3, openapi-fetch 0.17.0, openapi-typescript-helpers 0.1.0, parse-entities 4.0.2, property-information 7.2.0, react 19.3.1, react-dom 19.3.1, react-markdown 10.1.0, react-router 7.18.6, react-router-dom 7.18.6, rehype-sanitize 6.0.0, remark-gfm 4.0.1, remark-parse 11.0.0, remark-rehype 11.1.2, remark-stringify 11.0.0, rolldown 1.2.19, scheduler 0.28.0, set-cookie-parser 2.7.3, space-separated-tokens 2.0.2, stringify-entities 4.0.4, style-to-object 2.0.2, tailwindcss 4.3.5, trim-lines 3.0.1, trough 2.2.0, unified 11.0.5, unist-util-is 6.0.1, unist-util-position 5.0.0, unist-util-stringify-position 4.0.0, unist-util-visit 5.2.0, unist-util-visit-parents 6.1.0, vfile 6.0.3, vfile-message 4.0.4, vite 8.3.8, zwitch 2.0.4
+- **Web UI:** @fontsource-variable/atkinson-hyperlegible-mono 5.3.1, @fontsource-variable/atkinson-hyperlegible-next 5.3.1, @fontsource-variable/fredoka 5.3.0, @tanstack/query-core 5.108.0, @tanstack/react-query 5.108.0, @ui-sdk/core 0.1.0-beta.12, @ui-sdk/react 0.1.0-beta.12, @ungap/structured-clone 1.4.0, bail 2.0.2, ccount 2.0.1, character-entities 2.0.2, character-entities-html4 2.1.0, character-entities-legacy 3.0.0, character-reference-invalid 2.0.1, comma-separated-tokens 2.0.3, cookie 1.1.1, csstype 3.2.4, debug 4.4.3, decode-named-character-reference 1.3.0, dequal 2.0.3, devlop 1.1.0, escape-string-regexp 5.0.0, estree-util-is-identifier-name 3.0.0, extend 3.0.2, hast-util-sanitize 5.0.2, hast-util-to-jsx-runtime 2.3.7, hast-util-whitespace 3.0.0, html-url-attributes 3.0.1, inline-style-parser 0.2.9, is-alphabetical 2.0.1, is-alphanumerical 2.0.1, is-decimal 2.0.1, is-hexadecimal 2.0.1, is-plain-obj 4.1.0, longest-streak 3.1.0, markdown-table 3.1.0, mdast-util-find-and-replace 3.0.4, mdast-util-from-markdown 2.1.0, mdast-util-gfm 3.1.0, mdast-util-gfm-autolink-literal 2.1.0, mdast-util-gfm-footnote 2.1.0, mdast-util-gfm-strikethrough 2.0.1, mdast-util-gfm-table 2.0.1, mdast-util-gfm-task-list-item 2.0.1, mdast-util-mdx-expression 2.0.1, mdast-util-mdx-jsx 3.2.1, mdast-util-mdxjs-esm 2.0.1, mdast-util-phrasing 4.1.0, mdast-util-to-hast 13.2.2, mdast-util-to-markdown 2.2.3, mdast-util-to-string 4.0.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-extension-gfm 3.0.0, micromark-extension-gfm-autolink-literal 2.1.0, micromark-extension-gfm-footnote 2.1.0, micromark-extension-gfm-strikethrough 2.1.0, micromark-extension-gfm-table 2.1.2, micromark-extension-gfm-tagfilter 2.0.0, micromark-extension-gfm-task-list-item 2.1.0, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-encode 2.0.1, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, micromark-util-symbol 2.0.1, micromark-util-types 2.0.3, ms 2.1.3, openapi-fetch 0.17.0, openapi-typescript-helpers 0.1.0, parse-entities 4.0.2, property-information 7.2.0, react 19.3.1, react-dom 19.3.1, react-markdown 10.1.0, react-router 7.18.6, react-router-dom 7.18.6, rehype-sanitize 6.0.0, remark-gfm 4.0.1, remark-parse 11.0.0, remark-rehype 11.1.2, remark-stringify 11.0.0, rolldown 1.2.19, scheduler 0.28.0, set-cookie-parser 2.7.3, space-separated-tokens 2.0.2, stringify-entities 4.0.4, style-to-object 2.0.2, tailwindcss 4.3.5, trim-lines 3.0.1, trough 2.2.0, unified 11.0.5, unist-util-is 6.0.1, unist-util-position 5.0.0, unist-util-stringify-position 4.0.0, unist-util-visit 5.2.0, unist-util-visit-parents 6.1.0, vfile 6.0.3, vfile-message 4.0.4, vite 8.3.8, zwitch 2.0.4
+
+## @fontsource-variable/atkinson-hyperlegible-mono 5.3.1
+
+```text
+Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next-mono) AtkinsonHyperlegibleMono-Italic[wght].ttf: Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next-mono)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## @fontsource-variable/atkinson-hyperlegible-next 5.3.1
+
+```text
+Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next) AtkinsonHyperlegibleNext-Italic[wght].ttf: Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
 
 ## @fontsource-variable/fredoka 5.3.0
 

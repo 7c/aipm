@@ -104,7 +104,7 @@ export function NoteBox({
         placeholder={placeholder ?? "Tell the agent something: a change of priority, a constraint, a correction…"}
         aria-label="Note for the agent"
         data-testid="note-text"
-        className="max-h-64 w-full resize-y rounded-xl border-2 border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint"
+        className="max-h-64 w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
       />
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         {fixedItem === undefined && options.length > 1 && (
@@ -117,7 +117,7 @@ export function NoteBox({
               value={known ? item : WHOLE_PROJECT}
               onChange={setItem}
               options={options}
-              className="max-sm:flex-1"
+              className="max-sm:flex-1 clear:justify-between"
             />
           </div>
         )}

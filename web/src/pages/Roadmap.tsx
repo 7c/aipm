@@ -7,7 +7,7 @@ import { CopyRef } from "../components/CopyRef";
 import { DecisionCard } from "../components/DecisionCard";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Chevron } from "../components/kit";
-import { Button, Code, Empty, Panel, Pill, ProgressBar, Titled } from "../components/ui";
+import { Button, Code, Empty, Panel, Pill, ProgressBar, quiet, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { ancestorPaths, childProgress, decisionsByItem, flatten, hasLiveWork, isHere, itemReference } from "../lib/items";
 import { isWaiting, ITEM_STATUS, PLAN_STATUS } from "../lib/status";
@@ -71,7 +71,7 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
       data-context={(item as FilteredItem).context ? "true" : undefined}
       style={{ "--depth": Math.max(0, item.depth - 1) } as CSSProperties}
       className={cx(
-        "border-t-2 border-dashed border-line",
+        "rule-t border-line",
         here && "bg-info-soft",
         (item as FilteredItem).context && "opacity-75",
         highlighted && "flash outline-3 -outline-offset-3 outline-accent",
@@ -91,11 +91,11 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
           )}
         </div>
         <div className={cx("md:pt-0.5 md:pl-0", "max-md:pl-[calc(var(--depth)*14px+1.5rem)]")}>
-          <Pill tone={meta.tone} pulse={meta.pulse} data-testid="status-pill" data-status={item.status}>
+          <Pill tone={meta.tone} pulse={meta.pulse} className={quiet(meta.tone) ? "clear:max-md:px-0" : undefined} data-testid="status-pill" data-status={item.status}>
             {meta.label}
           </Pill>
         </div>
-        <div className="text-xs tabular-nums md:pt-1 md:text-right md:text-sm" data-testid="row-active">
+        <div className={cx("text-xs tabular-nums md:pt-1 md:text-right md:text-sm", !running && item.active_seconds === 0 && "clear:max-md:hidden")} data-testid="row-active">
           <span className="text-muted md:hidden">active </span>
           <LiveDuration
             className={running ? "font-semibold text-info" : "text-muted"}
@@ -104,10 +104,10 @@ function Row({ item, tree, title }: { item: Item; tree: TreeState; title: ReactN
             running={running}
           />
         </div>
-        <div className="text-xs tabular-nums md:pt-1 md:text-right md:text-sm" data-testid="row-waiting">
+        <div className={cx("text-xs tabular-nums md:pt-1 md:text-right md:text-sm", !waiting && item.waiting_seconds === 0 && "clear:max-md:hidden")} data-testid="row-waiting">
           <span className="text-muted md:hidden">waiting </span>
           <LiveDuration
-            className={waiting ? "font-semibold text-warn" : "text-muted"}
+            className={!waiting ? "text-muted" : item.status === "blocked" ? "font-semibold text-warn clear:text-bad" : "font-semibold text-warn"}
             base={item.waiting_seconds}
             since={item.status_since}
             running={waiting}
@@ -157,7 +157,7 @@ function TitleLine({ item, planCode }: { item: Item; planCode: string }) {
       {here && (
         <span
           data-testid="you-are-here"
-          className="rounded-full border-[1.5px] border-ink bg-info-fill px-1.5 font-display text-[10px] font-bold tracking-wide whitespace-nowrap text-onfill uppercase"
+          className="rounded-full edge-thin border-ink bg-info-fill px-1.5 font-display text-3xs font-bold tracking-wide whitespace-nowrap text-onfill uppercase clear:border-0 clear:bg-transparent clear:px-0 clear:text-xs clear:font-semibold clear:tracking-normal clear:text-info clear:normal-case"
         >
           you are here
         </span>
@@ -248,15 +248,15 @@ function Tree({
 
   return (
     <Panel className="overflow-hidden" data-testid="roadmap">
-      <div className={cx(GRID, "bg-neutral-fill px-3 py-1.5 font-display text-xs font-semibold text-fg")}>
+      <div className={cx(GRID, "bg-neutral-fill px-3 py-1.5 font-display text-xs font-semibold text-fg clear:bg-transparent clear:font-normal clear:text-muted")}>
         <div className="col-span-3 flex flex-wrap items-center gap-x-2 md:col-span-1">
           <span>Modules and phases</span>
           {parents.length > 0 && (
             <span className="flex items-center gap-1">
-              <Button small kind="ghost" className="text-fg" data-testid="expand-all" onClick={() => setAll(true)}>
+              <Button small kind="ghost" className="text-fg clear:font-normal clear:text-muted" data-testid="expand-all" onClick={() => setAll(true)}>
                 expand all
               </Button>
-              <Button small kind="ghost" className="text-fg" data-testid="collapse-all" onClick={() => setAll(false)}>
+              <Button small kind="ghost" className="text-fg clear:font-normal clear:text-muted" data-testid="collapse-all" onClick={() => setAll(false)}>
                 collapse all
               </Button>
             </span>
@@ -327,13 +327,13 @@ function StatusFilterBar({
             data-testid={`filter-${f.key}`}
             data-active={value === f.key ? "true" : undefined}
             className={cx(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-ink px-2.5 py-0.5 font-display text-xs font-semibold whitespace-nowrap max-md:min-h-11 max-md:px-3.5",
-              value === f.key ? "bg-primary text-onprimary shadow-[2px_2px_0_var(--color-ink)]" : "bg-panel text-fg",
-              counts[f.key] === 0 && value !== f.key && "opacity-60",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full edge border-ink px-2.5 py-0.5 font-display text-xs font-semibold whitespace-nowrap max-md:min-h-11 max-md:px-3.5 clear:rounded-lg clear:border-0 clear:py-1 clear:font-medium",
+              value === f.key ? "bg-primary text-onprimary lift clear:bg-accent-soft clear:text-accent" : "bg-panel text-fg clear:bg-transparent clear:text-muted clear:hover:bg-neutral-fill clear:hover:text-fg",
+              counts[f.key] === 0 && value !== f.key && "classic:opacity-60",
             )}
           >
             {f.label}
-            <span className="rounded-full bg-black/10 px-1.5 text-[11px] tabular-nums">{counts[f.key]}</span>
+            <span className="rounded-full bg-black/10 px-1.5 text-2xs tabular-nums clear:bg-transparent clear:px-0 clear:font-normal">{counts[f.key]}</span>
           </SegmentedControlItem>
         ))}
       </SegmentedControl>

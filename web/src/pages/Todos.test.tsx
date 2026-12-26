@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Overview, ProjectDetail, Todo } from "../api/client";
 import { makeTodo } from "../test/fixtures";
 import { routes } from "../router";
@@ -319,5 +319,48 @@ describe("the todos tab", () => {
     expect((await screen.findByTestId("todos-empty")).textContent).toContain("Nothing to do");
     expect(screen.getByTestId("todos-empty").textContent).toContain("aipm todo sync");
     expect(screen.getByTestId("todos-empty").textContent).toContain("TODO.md");
+  });
+});
+
+describe("the todos tab in the clear look", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.look;
+  });
+  const late = (over: Partial<Todo>) => makeTodo({ id: "t7", code: "T7", title: "Renew the certificate", due_at: "2020-01-01T00:00:00Z", ...over });
+  const due = (code: string) => within(row(code)).getByText(/overdue/);
+
+  it("keeps amber for what is overdue for the human; what others are late with is red", async () => {
+    open({}, makeDetail({ project, todos: [todos[0]!, late({ owner: "ai" })] }));
+    await screen.findByTestId("todos-page");
+    expect(due("T1").className).toContain("bg-warn-fill");
+    expect(due("T7").className).not.toContain("warn");
+    expect(due("T7").className).toContain("text-bad");
+  });
+
+  it("has both in amber in the classic look, as it always was", async () => {
+    document.documentElement.dataset.look = "classic";
+    open({}, makeDetail({ project, todos: [todos[0]!, late({ owner: "ai" })] }));
+    await screen.findByTestId("todos-page");
+    expect(due("T1").className).toContain("bg-warn-fill");
+    expect(due("T7").className).toContain("bg-warn-fill");
+  });
+
+  it("reads a todo first and its buttons after it", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    const details = within(row("T2")).getByTestId("todo-notes");
+    const reply = within(row("T2")).getByTestId("todo-reply");
+    expect(details.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("names the fields of the edit form where they can be seen", async () => {
+    const { user } = open();
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T2")).getByTestId("todo-edit"));
+    for (const [field, words] of [["title", "Title"], ["notes", "Details"], ["meta", "Metadata"]] as const) {
+      const control = within(row("T2")).getByTestId(`todo-edit-${field}`);
+      expect(control.closest("label")?.textContent).toContain(words);
+      expect(control.getAttribute("aria-label")).toBe(`${words} of T2`);
+    }
   });
 });

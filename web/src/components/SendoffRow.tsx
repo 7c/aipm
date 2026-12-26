@@ -34,7 +34,7 @@ export function Tick({
     >
       <span
         aria-hidden
-        className="grid size-7 place-items-center rounded-lg border-[2.5px] border-ink bg-panel shadow-[2px_2px_0_var(--color-ink)] transition-transform group-active:translate-x-px group-active:translate-y-px group-data-checked:bg-ok-fill"
+        className="grid size-7 place-items-center rounded-lg edge-thick border-ink bg-panel lift transition-transform group-active:translate-x-px group-active:translate-y-px group-data-checked:bg-ok-fill"
       >
         <CheckboxIndicator className="text-onfill">
           <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -165,7 +165,7 @@ export function SendoffRow({ row, ticked, onTick }: RowProps) {
         </div>
       </div>
       {answering && row.decision && (
-        <div className="mt-3 pl-1.5">
+        <div className="mt-3 pl-1.5 clear:[&_.bubble]:border-0 clear:[&_.bubble]:bg-transparent">
           <DecisionCard decision={row.decision} theme={row.theme} />
         </div>
       )}

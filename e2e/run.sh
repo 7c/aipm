@@ -10,6 +10,8 @@
 #   AIPM_E2E_BROWSER=safari ...       the same in Safari (safaridriver; needs Allow remote automation)
 #   AIPM_E2E_HEADED=1 ...             watch the browser while it runs (Safari always shows it)
 #   AIPM_E2E_KEEP=1 ...               keep the work directory (server output, audit log, screenshots)
+#   AIPM_E2E_VIEWPORT=phone ...       only the flows on a phone, or on a desktop. With a port of its own
+#                                     (AIPM_E2E_PORT) one of each can run at the same time
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -61,8 +63,19 @@ whole_words() {
   }))([...document.querySelectorAll('$1')])"
 }
 
+# run <flow> <desktop|phone> <size...> [n]: a flow on one viewport. n tells the first run from the
+# second, on the same data; where only one viewport is wanted, its run is the first.
+VIEWPORT=${AIPM_E2E_VIEWPORT:-}
+case "$VIEWPORT" in "" | desktop | phone) ;; *) echo "AIPM_E2E_VIEWPORT must be desktop or phone, not $VIEWPORT"; exit 2 ;; esac
+run() {
+  if [ -z "$VIEWPORT" ]; then "$@"; return; fi
+  [ "$2" = "$VIEWPORT" ] || return 0
+  local flow=$1 args=("${@:2}"); [ "${#args[@]}" = 4 ] && args[3]=1
+  "$flow" "${args[@]}"
+}
+
 mkdir -p "$WORK/shop/.git" "$ART"
-rm -f "$ART"/*.png
+rm -f "$ART/fail-"*.png "$ART/${VIEWPORT:-}"*.png
 
 section "Server"
 (cd "$WORK" && exec "$BIN" serve --addr "127.0.0.1:$PORT" >"$WORK/server.out" 2>&1) &
@@ -252,7 +265,7 @@ JSON
   eventually "open decisions are the first thing in the palette" "document.querySelector('[data-testid=palette-result]')?.dataset.kind === 'decision'" 6
   ab press Enter >/dev/null 2>&1
   eventually "the palette shows the options" "$(q palette)?.dataset.mode === 'answer'" 5
-  eventually "the answer bar names the question's project, in its colours" "(b => b?.dataset.handle === '$HANDLE' && b.textContent.includes('($HANDLE)') && (b.getAttribute('style') ?? '').includes('--accent'))($(q palette-mode))" 3
+  eventually "the answer bar names the question's project" "(b => b?.dataset.handle === '$HANDLE' && b.textContent.includes('($HANDLE)'))($(q palette-mode))" 3
   pick "hold" "Hold it"
   eventually "answering from the palette clears Needs you" "$(q needs-you)?.dataset.count === '0'" 8
   for _ in $(seq 1 60); do [ -f "$WORK/wait-p$n.code" ] && break; sleep 0.2; done
@@ -284,7 +297,9 @@ JSON
   no_sideways_scroll "themed project page"
   go "/"
   eventually "home goes back to the global theme" "document.documentElement.dataset.palette === '$theme'" 6
-  eventually "the project's card keeps its own colours on home" "$(q "project-$HANDLE")?.dataset.themeName === '$own' && getComputedStyle($(q "project-$HANDLE")).backgroundColor !== getComputedStyle(document.querySelector('main')).backgroundColor" 6
+  # What is looked at is the paint: the mark beside its name is in the project's colour, not in the
+  # one that the app's theme gives to everything else.
+  eventually "the project's card carries its own colour on home" "(c => c?.dataset.themeName === '$own' && (m => m && getComputedStyle(m).backgroundColor !== getComputedStyle($(q nav-home)).color && getComputedStyle(m).backgroundColor === (() => { const p = document.createElement('i'); p.style.color = getComputedStyle(c).getPropertyValue('--scope-mark'); c.append(p); const v = getComputedStyle(p).color; p.remove(); return v; })())(c.querySelector('.bg-mark')))($(q "project-$HANDLE"))" 6
 
   # --- stack tags from the agent
   if [ "$n" = 1 ]; then
@@ -311,8 +326,78 @@ JSON
   ab screenshot "$ART/$label-roadmap.png" >/dev/null 2>&1
 }
 
-flows desktop 1280 900 1
-flows phone 390 844 2
+run flows desktop 1280 900 1
+run flows phone 390 844 2
+
+# ---------------------------------------------------------------------------------------
+# The two looks: clear, and classic as the way back to how AIPM looked before. The look is a
+# setting of the server, so every browser of the human has the same.
+look_flow() {
+  local label=$1 width=$2 height=$3 clear old
+  section "Looks, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  is_look() { echo "(document.documentElement.dataset.look ?? 'clear') === '$1'"; }
+  kept_look() { curl -fsS "$URL/api/v1/settings" | json look; }
+  card() { js "(c => { const s = getComputedStyle(c); return [s.borderTopWidth, s.borderTopLeftRadius, s.boxShadow === 'none'].join(' '); })($(q "project-$HANDLE"))"; }
+
+  go "/"
+  eventually "AIPM starts in the clear look" "$(is_look clear) && $(q "project-$HANDLE") != null"
+  if [ "$width" -ge 1024 ]; then
+    eventually "the projects stand at the side" "$(q rail)?.getClientRects().length > 0"
+  else
+    eventually "the pages are one tap away at the bottom" "[...document.querySelectorAll('nav')].some(n => { const r = n.getBoundingClientRect(); return r.height > 0 && Math.abs(r.bottom - innerHeight) < 2; })"
+  fi
+  clear=$(card)
+
+  open_more
+  tap "look"
+  eventually "the picker offers both looks" "$(q look-option-clear) != null && $(q look-option-classic) != null" 5
+  tap "look-option-classic"
+  eventually "the classic look is there at once" "$(is_look classic)" 6
+  contains "a browser that was never here gets the page in it" "$(curl -fsS "$URL/")" 'data-look="classic"'
+  for _ in $(seq 1 30); do [ "$(kept_look)" = classic ] && break; sleep 0.2; done
+  contains "and is kept on the server" "$(kept_look)" "classic"
+  go "/"
+  eventually "it is there right after a reload" "$(is_look classic) && $(q "project-$HANDLE") != null"
+  eventually "without the frame of the clear look" "$(q rail) === null && $(q frame-more) === null"
+  old=$(card)
+  [ "$old" != "$clear" ] && ok "a project's card is drawn as it was ($old)" || ko "a project's card is drawn as it was" "in both looks: $old"
+  for path in "/" "/rounds" "/board" "/p/$HANDLE" "/p/$HANDLE/decisions" "/p/$HANDLE/todos"; do
+    go "$path"
+    eventually "classic $path is ready" "$(is_look classic) && document.querySelector('main')?.innerText.trim().length > 0"
+    no_sideways_scroll "classic $path"
+  done
+  ab screenshot "$ART/$label-look-classic.png" >/dev/null 2>&1
+
+  # Back from the palette, where a small screen of the classic look offers it too.
+  open_palette "the palette opens for the look"
+  pick "look clear" "Look: Clear"
+  eventually "the clear look is back" "$(is_look clear)" 6
+  go "/"
+  eventually "and stays after a reload" "$(is_look clear) && $(q "project-$HANDLE") != null"
+  [ "$(card)" = "$clear" ] && ok "with its cards as they were" || ko "with its cards as they were" "$clear → $(card)"
+  no_sideways_scroll "home in the clear look"
+
+  # Chosen in another browser while something is being written here: the words and the keyboard stay.
+  set_look() { curl -fsS -X PATCH "$URL/api/v1/settings" -H "Authorization: Bearer $(cat "$WORK/home/token")" -H 'Content-Type: application/json' -d "{\"look\":\"$1\"}" >/dev/null; }
+  go "/p/$HANDLE"
+  tap "note-toggle"
+  ab fill '[data-testid="note-text"]' "Half a sentence" >/dev/null 2>&1
+  set_look classic
+  eventually "the look follows another browser" "$(is_look classic)" 6
+  eventually "what is being written stays, with the keyboard in it" "$(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 5
+  set_look clear
+  eventually "and stays on the way back" "$(is_look clear) && $(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 6
+
+  if [ "$width" -ge 1024 ]; then
+    js "document.activeElement?.blur(); true" >/dev/null
+    ab press Tab >/dev/null 2>&1; ab press Tab >/dev/null 2>&1
+    eventually "the ring of the keyboard is white on the dark side bar" "$(q rail).contains(document.activeElement) && getComputedStyle(document.activeElement).outlineColor === 'rgb(255, 255, 255)' && getComputedStyle(document.activeElement).outlineStyle === 'solid'" 5
+  fi
+}
+
+run look_flow desktop 1280 900
+run look_flow phone 390 844
 
 # ---------------------------------------------------------------------------------------
 # Rounds: see what changed since the human last looked, then go through everything that
@@ -388,6 +473,10 @@ JSON
     js "(() => { const el = $(q round-stop); const ev = (t, x) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'touch', pointerId: 1, clientX: x, clientY: 300 })); ev('pointerdown', 60); ev('pointermove', 180); ev('pointerup', 300); return true })()" >/dev/null
     eventually "a swipe to the right takes the recommendation" "$(stop_text "Rename the desk ($n)?")"
     eventually "every option is a comfortable tap target" "[...document.querySelectorAll('[data-testid=round-option], [data-testid=round-skip], [data-testid=round-snooze]')].every(e => e.getBoundingClientRect().height >= 44)" 3
+    # On a short screen the bar with the answers stands over the end of a question.
+    ab set viewport "$width" 480 >/dev/null 2>&1
+    eventually "no option the keyboard reaches is hidden under the answers" "[...document.querySelectorAll('[data-testid=round-option]')].every(e => { e.scrollIntoView({ block: 'end' }); const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); })" 5
+    ab set viewport "$width" "$height" >/dev/null 2>&1
     js "document.querySelectorAll('[data-testid=round-option]')[1].click(); true" >/dev/null
     eventually "tapping an option answers" "$(stop_text "Rename the desk ($n)?") === false"
   fi
@@ -429,8 +518,8 @@ JSON
   fi
 }
 
-rounds_flow desktop 1280 900 1
-rounds_flow phone 390 844 2
+run rounds_flow desktop 1280 900 1
+run rounds_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Up next: the human lines up instructions; the agent gets the next one each time its turn
@@ -513,8 +602,8 @@ upnext_flow() {
   eventually "the project card shows no leftover count" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-up-next]') === null"
 }
 
-upnext_flow desktop 1280 900 1
-upnext_flow phone 390 844 2
+run upnext_flow desktop 1280 900 1
+run upnext_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Todos: the agent keeps the list from the command line, the human in the browser. An agent may
@@ -581,8 +670,8 @@ todos_flow() {
   eventually "the project card does not claim todos for the human any more" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-todos]') === null"
 }
 
-todos_flow desktop 1280 900 1
-todos_flow phone 390 844 2
+run todos_flow desktop 1280 900 1
+run todos_flow phone 390 844 2
 
 # The human answers a todo with more than a tick: a reply that asks back, or not needed any more.
 todo_answers_flow() {
@@ -675,8 +764,8 @@ todo_answers_flow() {
   eventually "cancelled, it leaves Needs you" "$card === null"
 }
 
-todo_answers_flow desktop 1280 900 1
-todo_answers_flow phone 390 844 2
+run todo_answers_flow desktop 1280 900 1
+run todo_answers_flow phone 390 844 2
 
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {
@@ -777,8 +866,8 @@ todo_rounds_flow() {
   eventually "the answer comes back into the same round" "$(shows "The large one ($n)") && $(shows "Which size ($n)?")"
   no_sideways_scroll "an answer that came back"
 }
-todo_rounds_flow desktop 1280 900 1
-todo_rounds_flow phone 390 844 2
+run todo_rounds_flow desktop 1280 900 1
+run todo_rounds_flow phone 390 844 2
 
 section "An agent that forgets the board"
 QUIET="$WORK/quiet"
@@ -841,8 +930,8 @@ todo_file_flow() {
   no_sideways_scroll "a board filled from the file"
 }
 
-todo_file_flow desktop 1280 900 1
-todo_file_flow phone 390 844 2
+run todo_file_flow desktop 1280 900 1
+run todo_file_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # A project is its id in AIPM.conf: it survives a move and a rename, and its place follows.
@@ -894,8 +983,8 @@ identity_flow() {
   eventually "the activity says what it was called before" "[...document.querySelectorAll('[data-testid=activity-row]')].some(e => e.textContent.includes('$name') && e.textContent.includes('Home again $n'))"
 }
 
-identity_flow desktop 1280 900 1
-identity_flow phone 390 844 2
+run identity_flow desktop 1280 900 1
+run identity_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Standing answers: the human lets routine questions answer themselves, and every such
@@ -946,8 +1035,8 @@ standing_flow() {
   eventually "switched off, the pill goes" "$(q proj-header) != null && $(q proj-standing) === null"
 }
 
-standing_flow desktop 1280 900 1
-standing_flow phone 390 844 2
+run standing_flow desktop 1280 900 1
+run standing_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Questions that are not answered on the board: the human said it in the chat, or nobody needs
@@ -1040,8 +1129,8 @@ JSON
   eventually "and the question is closed" "$(card D6)?.dataset.status === 'dismissed'"
 }
 
-closing_flow desktop 1280 900 1
-closing_flow phone 360 740 2
+run closing_flow desktop 1280 900 1
+run closing_flow phone 360 740 2
 
 # ---------------------------------------------------------------------------------------
 # Send-off: before leaving, the human sees what will stop each agent, fixes it in place and
@@ -1140,8 +1229,8 @@ JSON
   eventually "send another starts empty" "$(q sendoff-text)?.value === '' && $(q sendoff-result) === null" 5
 }
 
-sendoff_flow desktop 1280 900 1
-sendoff_flow phone 390 844 2
+run sendoff_flow desktop 1280 900 1
+run sendoff_flow phone 390 844 2
 
 # A module that waits on the human without a question says what for, and the human answers it
 # where it waits: on the roadmap, on Home and in the rounds. The agent hears of every answer, and
@@ -1211,8 +1300,8 @@ JSON
   eventually "once the agent moves on, nothing of it waits on the human" "$(card M1) === undefined && $(card M2) === undefined"
 }
 
-waiting_flow desktop 1280 900 1
-waiting_flow phone 390 844 2
+run waiting_flow desktop 1280 900 1
+run waiting_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # A reference to a module or phase, copied from its row of the roadmap, to name it in the chat.
@@ -1287,8 +1376,8 @@ JSON
   esac
 }
 
-copyref_flow desktop 1280 900 1
-copyref_flow phone 390 844 2
+run copyref_flow desktop 1280 900 1
+run copyref_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Finished plans: the plan picker shows at a glance what is completed, abandoned or archived. An
@@ -1365,8 +1454,8 @@ JSON
   eventually "its card on Home says it has no current plan, and why" "$(q "project-$handle")?.textContent.includes('No current plan: its 3 plans are archived or abandoned.') === true"
 }
 
-plans_flow desktop 1280 900 1
-plans_flow phone 390 844 2
+run plans_flow desktop 1280 900 1
+run plans_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Acting on what you find: Tab (the › of a row on a phone) on a module, phase or project in the
@@ -1517,8 +1606,8 @@ JSON
   contains "an agent cannot read what the human said before" "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/v1/said-before" -H "X-AIPM-Session: claude:e2e-act$n")" "403"
 }
 
-palette_act_flow desktop 1280 900 1
-palette_act_flow phone 390 844 2
+run palette_act_flow desktop 1280 900 1
+run palette_act_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Docs: how AIPM works (Concepts) and the API reference rendered from the contract.
@@ -1564,8 +1653,8 @@ docs_flow() {
   fi
 }
 
-docs_flow desktop 1280 900
-docs_flow phone 390 844
+run docs_flow desktop 1280 900
+run docs_flow phone 390 844
 
 # ---------------------------------------------------------------------------------------
 # Tables in what agents write: words stay whole, and a table that is too wide scrolls in its own
@@ -1598,8 +1687,8 @@ JSON
   done
 }
 
-tables_flow desktop 1280
-tables_flow phone 360 430
+run tables_flow desktop 1280
+run tables_flow phone 360 430
 
 # ---------------------------------------------------------------------------------------
 # Remote mode: a second server that asks every caller for credentials. The human signs in
@@ -1622,6 +1711,9 @@ mkdir -p "$WORK/away/.git" "$WORK/onserver/.git"
 contains "an agent without a token is told how to connect" "$(cd "$WORK/away" && env AIPM_URL="$RURL" AIPM_HOME="$WORK/away-home" "$BIN" project --name Nobody 2>&1)" "aipm connect"
 contains "agents on the server's own machine need no setup" "$(cd "$WORK/onserver" && env AIPM_URL="$RURL" AIPM_HOME="$RHOME" AIPM_SESSION=claude:e2e-local "$BIN" project --name "On the server" 2>&1)" "registered"
 ADMIN=$(cat "$RHOME/token")
+
+# in_the_app: past the sign-in page, whatever the page shows first.
+in_the_app() { echo "$(q sign-in) === null && [...document.querySelectorAll('[data-testid=nav-home]')].some(e => e.getClientRects().length > 0)"; }
 
 remote_flow() {
   local label=$1 width=$2 height=$3 n=$4
@@ -1672,14 +1764,14 @@ remote_flow() {
   contains "the agent with the revoked token is refused" "$out" "exit=1."
 
   rgo "/"
-  eventually "the header offers to sign out" "$(q sign-out) != null"
-  tap "sign-out"
+  eventually "the app is open" "$(in_the_app)"
+  sign_out
   eventually "signing out brings the sign-in page back" "$(q sign-in) != null && $(q nav-home) === null"
   no_secrets "the token never reached the audit log" "$WORK/remote-logs" "$value" "$ADMIN"
 }
 
-remote_flow desktop 1280 900 1
-remote_flow phone 390 844 2
+run remote_flow desktop 1280 900 1
+run remote_flow phone 390 844 2
 
 # ---------------------------------------------------------------------------------------
 # Pairing: a machine or a browser asks to be let in, the human compares the code and approves.
@@ -1689,7 +1781,6 @@ IPHONE="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1
 as_human() { curl -s -H "Authorization: Bearer $ADMIN" "$@"; }
 status_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 SHOWS_A_CODE="/^[A-Z]{4}-[A-Z]{4}\$/.test($(q pair-code)?.textContent.trim())"
-in_the_app() { echo "$(q sign-in) === null && [...document.querySelectorAll('[data-testid=nav-home]')].some(e => e.getClientRects().length > 0)"; }
 
 pair_flow() {
   local label=$1 width=$2 height=$3 n=$4 code out secret id top token
@@ -1702,7 +1793,7 @@ pair_flow() {
   ab open "$link" >/dev/null 2>&1
   eventually "the link signs the browser in" "$(in_the_app)" 15
   eventually "the secret is gone from the address" "!location.href.includes('aipm_ask_')"
-  js "document.querySelector('[data-testid=sign-out]').click(); true" >/dev/null
+  sign_out
   eventually "signed out again" "$(q sign-in) != null"
   ab open "about:blank" >/dev/null 2>&1; ab open "$link" >/dev/null 2>&1
   eventually "the link works only once, and the page says so" "$(q login-link-error) != null" 15
@@ -1726,7 +1817,7 @@ pair_flow() {
   eventually "the new tab asks nothing about this very browser" "$(q pairing-card) === null" 1
   ab tab close >/dev/null 2>&1
   eventually "the first tab is in the app too" "$(in_the_app)"
-  js "document.querySelector('[data-testid=sign-out]').click(); true" >/dev/null
+  sign_out
   eventually "and signed out again" "$(q sign-in) != null"
 
   # This browser asks to be let in; the human approves elsewhere.
@@ -1854,15 +1945,15 @@ pair_flow() {
   eventually "the machine leaves the list" "![...document.querySelectorAll('[data-testid=token-row]')].some(r => r.textContent.includes('e2e mac $n'))"
   contains "its commands are refused" "$(machine "$mac" status 2>&1; echo "exit=$?.")" "exit=1."
 
-  js "document.querySelector('[data-testid=sign-out]')?.click(); true" >/dev/null
   rgo "/"
-  js "document.querySelector('[data-testid=sign-out]')?.click(); true" >/dev/null
+  eventually "the app is open for one more thing" "$(in_the_app)"
+  sign_out
   eventually "this browser signs out" "$(q sign-in) != null"
   no_secrets "no secret, link or token of a pairing is in the audit log" "$WORK/remote-logs" 'aipm_ask_[0-9a-f]' "$token" "$ADMIN"
 }
 
-pair_flow desktop 1280 900 1
-pair_flow phone 390 844 2
+run pair_flow desktop 1280 900 1
+run pair_flow phone 390 844 2
 
 # A server that restarts forgets who was asking, not who was let in.
 section "Pairing and a restart of the server"

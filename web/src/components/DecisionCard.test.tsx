@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { makeDecision, makeMessage } from "../test/fixtures";
-import { mockApi, renderApp } from "../test/harness";
+import { amberIn, mockApi, renderApp } from "../test/harness";
 import { DecisionCard } from "./DecisionCard";
 
 const ANSWER = "POST /api/v1/decisions/d4/answer";
@@ -20,13 +20,21 @@ describe("an open decision", () => {
     const card = screen.getByTestId("decision-D4");
     expect(card.getAttribute("data-status")).toBe("open");
     expect(card.getAttribute("data-project")).toBe("0x995");
-    expect(within(card).getByTestId("dc-question").textContent).toBe("Keep Stripe v1 webhooks?D4");
+    expect(within(card).getByTestId("dc-question").textContent).toBe("Keep Stripe v1 webhooks? D4");
     expect(within(card).getByTestId("dc-project").textContent).toContain("payments-api");
     expect(within(card).getByText("Claude asks")).toBeTruthy();
     const options = within(card).getAllByRole("radio");
     expect(options.map((o) => o.getAttribute("data-testid"))).toEqual(["option-drop", "option-keep"]);
     expect(options.every((o) => o.getAttribute("aria-checked") === "false")).toBe(true);
     expect(within(card).getByText("agent recommends")).toBeTruthy();
+  });
+
+  it("keeps amber for the waiting itself: what is chosen and what sends it have the colour of the theme", async () => {
+    const { user } = setup();
+    await user.click(screen.getByTestId("option-keep"));
+    expect(amberIn(screen.getByTestId("dc-waiting"))).toContain("bg-warn-fill");
+    expect(amberIn(screen.getByTestId("answer-form"))).toEqual([]);
+    expect(amberIn(screen.getByTestId("answer-form"), "classic")).toEqual(expect.arrayContaining(["classic:data-checked:bg-warn-fill", "bg-warn-fill"]));
   });
 
   it("cannot be sent until an option is chosen or something is typed", async () => {
@@ -118,15 +126,15 @@ describe("an open decision", () => {
   it("links to the item it blocks, title first", () => {
     setup(makeDecision({ item_id: "i7", item_path: "M7", item_title: "Refund flow" }));
     const link = screen.getByTestId("dc-item");
-    expect(link.textContent).toBe("Refund flowM7");
+    expect(link.textContent).toBe("Refund flow M7");
     expect(link.getAttribute("href")).toBe("/p/0x995?item=M7");
-    expect(link.parentElement!.textContent).toBe("blocksRefund flowM7");
+    expect(link.parentElement!.textContent).toBe("blocksRefund flow M7");
     expect(screen.queryByText("not blocking")).toBeNull();
   });
 
   it("says what a question that does not block is about, not that it blocks it", () => {
     setup(makeDecision({ blocking: false, item_id: "i7", item_path: "M7", item_title: "Refund flow" }));
-    expect(screen.getByTestId("dc-item").parentElement!.textContent).toBe("aboutRefund flowM7");
+    expect(screen.getByTestId("dc-item").parentElement!.textContent).toBe("aboutRefund flow M7");
     expect(screen.getByText("not blocking")).toBeTruthy();
     expect(screen.queryByText("blocks")).toBeNull();
   });
@@ -241,6 +249,13 @@ describe("an answered decision", () => {
     renderApp(<DecisionCard decision={answered} />);
     expect(screen.queryByTestId("answer-form")).toBeNull();
     expect(screen.getByTestId("dc-answer").textContent).toBe("You answered: Drop v1 – “no v1 customers left”");
+  });
+
+  it("does not call for the human while an answer is on its way to the agent", () => {
+    mockApi({});
+    renderApp(<DecisionCard decision={answered} />);
+    expect(amberIn(screen.getByTestId("delivery-trail"))).toEqual([]);
+    expect(amberIn(screen.getByTestId("delivery-trail"), "classic")).toEqual(["bg-warn-fill", "text-warn"]);
   });
 
   it("says the answer is queued until an agent picks it up", () => {

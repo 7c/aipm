@@ -123,8 +123,8 @@ export function Picker({
       >
         {groups
           ? groups.map((g) => (
-              <SelectGroup key={g.key} data-testid={`${testId}-group-${g.key}`} className="not-first:mt-1 not-first:border-t-2 not-first:border-line not-first:pt-1">
-                <SelectGroupLabel className="px-3 pt-1.5 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+              <SelectGroup key={g.key} data-testid={`${testId}-group-${g.key}`} className="not-first:mt-1 not-first:edge-t not-first:border-line not-first:pt-1">
+                <SelectGroupLabel className="px-3 pt-1.5 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
                   {g.label}
                 </SelectGroupLabel>
                 {g.options.map(item)}
@@ -258,7 +258,12 @@ export function Toasts() {
       {() => (
         <Toast
           data-testid="toast"
-          className="sticker rounded-2xl bg-panel px-3.5 py-2.5 text-fg data-[type=error]:bg-bad-fill data-[type=error]:text-onfill data-[type=success]:bg-ok-fill data-[type=success]:text-onfill"
+          className={cx(
+            "sticker rounded-2xl bg-panel px-3.5 py-2.5 text-fg",
+            "classic:data-[type=error]:bg-bad-fill classic:data-[type=error]:text-onfill classic:data-[type=success]:bg-ok-fill classic:data-[type=success]:text-onfill",
+            // The clear look: it floats over the page, and only what went wrong has a colour.
+            "clear:shadow-(--popup-shadow) clear:data-[type=error]:border-bad clear:data-[type=error]:bg-bad-soft clear:data-[type=error]:text-bad",
+          )}
         >
           <ToastTitle className="font-display text-sm font-semibold" />
           <ToastDescription className="text-xs" />

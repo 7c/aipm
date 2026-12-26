@@ -434,14 +434,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Settings shared by every browser, such as the global colour theme */
+        /** Settings shared by every browser, the look and the global colour theme */
         get: operations["getSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Change settings shared by every browser, such as the global colour theme (human only) */
+        /** Change settings shared by every browser, the look and the global colour theme (human only) */
         patch: operations["patchSettings"];
         trace?: never;
     };
@@ -1653,12 +1653,19 @@ export interface components {
          * @enum {string}
          */
         ThemeName: "sunny" | "ocean" | "forest" | "berry" | "tangerine" | "grape" | "slate";
+        /**
+         * @description How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
+         * @enum {string}
+         */
+        LookName: "clear" | "classic";
         Settings: {
+            look: components["schemas"]["LookName"];
             theme: components["schemas"]["ThemeName"];
             /** @description Every theme that can be chosen */
             themes: components["schemas"]["ThemeName"][];
         };
         SettingsPatch: {
+            look?: components["schemas"]["LookName"];
             theme?: components["schemas"]["ThemeName"];
         };
         Health: {

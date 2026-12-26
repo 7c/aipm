@@ -62,18 +62,18 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
               key={o.key}
               value={o.key}
               data-testid={`option-${o.key}`}
-              className="sticker-sm pressable group max-w-full rounded-xl bg-panel px-3 py-1.5 text-left text-sm text-fg data-checked:bg-warn-fill data-checked:text-onfill max-sm:w-full"
+              className="sticker-sm pressable group max-w-full rounded-xl bg-panel px-3 py-1.5 text-left text-sm text-fg classic:data-checked:bg-warn-fill classic:data-checked:text-onfill clear:data-checked:border-accent clear:data-checked:bg-accent-soft max-sm:w-full"
             >
               <span className="flex items-center gap-2">
                 <span
                   aria-hidden
-                  className="grid size-4 shrink-0 place-items-center rounded-full border-2 border-current"
+                  className="grid size-4 shrink-0 place-items-center rounded-full edge border-current"
                 >
                   <span className="size-1.5 rounded-full bg-current opacity-0 group-data-checked:opacity-100" />
                 </span>
                 <span className="font-display font-semibold">{o.label}</span>
                 {o.recommended && (
-                  <span className="rounded-full border-[1.5px] border-current px-1.5 text-[11px] font-medium whitespace-nowrap">
+                  <span className="rounded-full edge-thin border-current px-1.5 text-2xs font-medium whitespace-nowrap clear:border-0 clear:px-0 clear:text-xs clear:font-normal clear:opacity-80">
                     agent recommends
                   </span>
                 )}
@@ -95,7 +95,7 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
             placeholder={hasOptions ? "Add a note for the agent (optional)" : "Your answer"}
             aria-label={hasOptions ? `Note for ${decision.code}` : `Your answer to ${decision.code}`}
             data-testid="answer-text"
-            className="max-h-48 w-full min-w-0 flex-1 md:min-h-[38px] resize-y rounded-xl border-2 border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint"
+            className="max-h-48 w-full min-w-0 flex-1 md:min-h-[38px] resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]"
           />
         )}
         <Button kind="answer" disabled={!canSend} onClick={send} data-testid="answer-submit" className="max-sm:w-full">
@@ -207,7 +207,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
     >
       <div className="flex shrink-0 items-center gap-2 sm:w-12 sm:flex-col sm:gap-0.5 sm:pt-1.5">
         <AgentFace mood={mood} size={gate ? 30 : 38} title={`${who}, ${open ? "waiting on you" : decision.status}`} />
-        <span className="font-display text-[11px] leading-tight font-medium text-muted sm:text-center">
+        <span className="font-display text-2xs leading-tight font-medium text-muted sm:text-center">
           {who} {open ? "asks" : "asked"}
         </span>
       </div>
@@ -299,7 +299,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
           {open && <AnswerForm decision={decision} openInProject={openInProject} />}
 
           {(decision.status === "answered" || dismissed) && (
-            <div className="space-y-2 border-t-2 border-dashed border-line pt-2">
+            <div className="space-y-2 rule-t border-line pt-2">
               {dismissed ? (
                 <p className="text-sm text-muted" data-testid="dc-dismissed">
                   {DISMISS[decision.dismissed_as === "in_chat" ? "in_chat" : "not_needed"].done}

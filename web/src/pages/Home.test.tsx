@@ -2,14 +2,15 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Overview, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { askConfirm } from "../components/kit";
 import { routes } from "../router";
 import { makeDecision, makeMessage, makeProject, makeSession } from "../test/fixtures";
-import { mockApi, newQueryClient } from "../test/harness";
+import { amberIn, mockApi, newQueryClient } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
+import { themeVars } from "../lib/themes";
 
 const working = makeSession({ id: "claude:aa110000", native_id: "aa110000", state: "working" });
 const listening = makeSession({ id: "codex:0199a213", agent: "codex", native_id: "0199a213", state: "idle", listening: true });
@@ -59,7 +60,11 @@ function open(data: Overview = overview, extra: Parameters<typeof mockApi>[0] = 
   return { calls, router, client, user: userEvent.setup() };
 }
 
-describe("home", () => {
+describe.each(["clear", "classic"] as const)("home, in the %s look", (look) => {
+  beforeEach(() => {
+    document.documentElement.dataset.look = look;
+  });
+
   it("says on the card of a project whose plans are all archived or abandoned that it has no current plan", async () => {
     open({
       ...overview,
@@ -364,7 +369,9 @@ describe("home", () => {
 
   it("says all clear and explains how projects appear when there is nothing yet", async () => {
     open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 });
-    expect((await screen.findByTestId("needs-you-empty")).textContent).toContain("All clear.");
+    const empty = await screen.findByTestId("needs-you-empty");
+    if (look === "classic") expect(empty.textContent).toContain("All clear.");
+    else expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nothing needs you");
     expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install claude");
     expect(screen.getByTestId("empty-state").textContent).toContain("aipm install antigravity");
@@ -376,6 +383,37 @@ describe("home", () => {
   it("says the server cannot be reached", async () => {
     open(overview, { "GET /api/v1/overview": { status: 500, json: { error: { code: "boom", message: "Database is locked." } } } });
     expect((await screen.findByTestId("error-note")).textContent).toBe("Database is locked.");
+  });
+
+  it.runIf(look === "clear")("says first how much needs the human, with the ways to go through it", async () => {
+    open(overview, { "GET /api/v1/rounds": { json: { stops: [{}, {}, {}], snoozed: 0, todos: 5 } } });
+    const needs = await screen.findByTestId("needs-you");
+    expect(within(needs).getByRole("heading", { level: 1 }).textContent).toBe("3 things need you");
+    expect((await within(needs).findByTestId("rounds-start")).textContent).toContain("3");
+    expect(within(needs).getByTestId("todo-rounds-start").textContent).toContain("5");
+    // Before the projects, and before what is only news.
+    expect(needs.compareDocumentPosition(screen.getByTestId("projects")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.runIf(look === "clear")("puts a project first in which work waits on the human or an agent answered, and says so in its row", async () => {
+    const stop = (over: Partial<RoundStop>): RoundStop => ({ id: "item:i1", kind: "waiting", project_handle: "0x0d2", project_name: "docs-site", title: "Look at the site", waiting_seconds: 60, url: "/p/0x0d2", ...over });
+    open({ ...overview, decisions: [], waiting: [stop({}), stop({ id: "todo_answered:t1", kind: "todo_answered", todos: [makeTodo()] })] });
+    const rows = within(await screen.findByTestId("projects")).getAllByTestId(/^project-/);
+    expect(rows.map((r) => r.dataset.testid).slice(0, 2)).toEqual(["project-0x995", "project-0x0d2"]);
+    expect(within(rows[1]!).getByTestId("waiting-line").textContent).toBe("1 module or phase waits on you, 1 todo answered for you");
+    expect(within(rows[2]!).queryByTestId("waiting-line")).toBeNull();
+  });
+
+  it.runIf(look === "clear")("says that a snoozed question comes back, also when there is no news", async () => {
+    open({ ...overview, decisions: [], untracked_sessions: [] }, { "GET /api/v1/rounds": { json: { stops: [], snoozed: 1, todos: 0 } } });
+    expect((await screen.findByTestId("snoozed-later")).textContent).toBe("1 snoozed question comes back later.");
+    expect(screen.queryByTestId("catchup")).toBeNull();
+  });
+
+  it.runIf(look === "clear")("counts the steps to a first project without calling for the human", async () => {
+    open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 }, { "GET /api/v1/me": { json: { role: "human", auth_required: true } }, "GET /api/v1/pairings": { json: [] } });
+    const steps = await screen.findByText("On the machine your agent runs on:");
+    expect(amberIn(steps.closest("ol")!)).toEqual([]);
   });
 
   it("goes to the send-off from the Heading out button and the key L", async () => {
@@ -459,21 +497,21 @@ describe("themes and stacks on the home screen", () => {
     openThemed();
     const card = await screen.findByTestId("project-0x995");
     expect(card.getAttribute("data-theme-name")).toBe("berry");
-    expect(card.style.getPropertyValue("--primary")).toContain("#a61b5e");
+    expect(card.style.getPropertyValue("--scope-primary")).toContain("#a61b5e");
     // Its question in "Needs you" carries the same colours, so it is recognised at a glance.
     const question = screen.getByTestId("decision-D4");
     expect(question.getAttribute("data-theme-name")).toBe("berry");
-    expect(question.style.getPropertyValue("--bg")).toContain("#fde8f2");
+    expect(question.style.getPropertyValue("--scope-bg")).toContain("#fde8f2");
     // A project without a theme of its own just uses the global one.
     const plain = screen.getByTestId("project-0x7aa");
     expect(plain.getAttribute("data-theme-name")).toBeNull();
-    expect(plain.style.getPropertyValue("--primary")).toBe("");
+    expect(plain.style.getPropertyValue("--scope-primary")).toBe("");
   });
 
   it("puts the global theme on the page and lets the human change it", async () => {
     const { user, calls } = openThemed();
     await waitFor(() => expect(document.documentElement.dataset.palette).toBe("ocean"));
-    expect(document.documentElement.style.getPropertyValue("--bg")).toContain("#e3f3fb");
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("ocean", "clear")["--bg"]);
 
     await user.click(await screen.findByTestId("colour-theme"));
     await user.click(await screen.findByTestId("colour-theme-option-forest"));

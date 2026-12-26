@@ -35,13 +35,13 @@ function Step({
       <span
         aria-hidden
         className={cx(
-          "inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-ink",
+          "inline-block size-2.5 shrink-0 rounded-full edge-thin border-ink",
           state === "done" && "bg-ok-fill",
-          state === "current" && "breathe bg-warn-fill",
+          state === "current" && "breathe bg-warn-fill clear:bg-accent",
           state === "pending" && "border-dashed bg-transparent",
         )}
       />
-      <span className={cx(state === "pending" ? "text-muted" : state === "current" ? "font-medium text-warn" : "text-fg")}>
+      <span className={cx(state === "pending" ? "text-muted" : state === "current" ? "font-medium text-warn clear:text-fg" : "text-fg")}>
         {label}
       </span>
       {at && <span className="whitespace-nowrap text-muted tabular-nums">{fmtDateTime(at)}</span>}
@@ -80,7 +80,7 @@ export function DeliveryTrail({ startLabel, startAt, status, via, session, deliv
           testId="trail-attempts"
           summary={`${attempts.length} delivery ${attempts.length === 1 ? "attempt" : "attempts"}`}
         >
-          <ul className="mt-1 space-y-0.5 border-l-2 border-dashed border-line pl-3">
+          <ul className="mt-1 space-y-0.5 border-l-2 border-dashed border-line pl-3 clear:border-l-0 clear:pl-4.5">
             {attempts.map((a) => (
               <li key={`${a.at}-${a.mechanism}-${a.session ?? ""}`} className="flex flex-wrap gap-x-2 text-muted">
                 <span className="tabular-nums">{fmtDateTime(a.at)}</span>

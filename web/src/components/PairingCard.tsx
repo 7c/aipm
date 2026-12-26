@@ -96,7 +96,7 @@ function NameNotes({ request, sameName }: { request: Pairing; sameName: number }
   const taken = request.kind === "agent" && tokens.data?.some((t) => t.name === request.name);
   if (sameName < 2 && !taken) return null;
   return (
-    <div className="space-y-1 rounded-xl border-2 border-ink bg-warn-soft px-2.5 py-1.5 text-sm">
+    <div className="space-y-1 rounded-xl edge border-ink bg-warn-soft px-2.5 py-1.5 text-sm clear:border-0">
       {sameName > 1 && <p className="font-semibold">{sameName} requests use this name. Approve only the one with your code.</p>}
       {taken && (
         <p>
@@ -278,7 +278,7 @@ function Card({
                 {counter}
               </div>
             </div>
-            <div className="rounded-xl border-2 border-ink bg-warn-soft px-2 py-2.5 text-center">
+            <div className="rounded-xl edge border-ink bg-warn-soft px-2 py-2.5 text-center clear:border-0 clear:bg-neutral-fill">
               <PairCode code={request.code} testId="pairing-code" className="text-[clamp(1.6rem,9vw,2.1rem)]" />
             </div>
             <p className="text-xs text-muted">

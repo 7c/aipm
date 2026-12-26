@@ -47,13 +47,13 @@ const FEATURE: Record<Mood, string> = {
   working: "var(--on-fill)",
   idle: "var(--fg)",
   asking: "var(--on-fill)",
-  offline: "var(--ink)",
+  offline: "var(--draw)",
   happy: "var(--on-fill)",
 };
 
 /** The character on a 32 by 32 grid, without its <svg>, so doodles can place and scale it. */
 function Face({ mood }: { mood: Mood }) {
-  const ink = "var(--ink)";
+  const ink = "var(--draw)";
   const f = FEATURE[mood];
   const line = { fill: "none", stroke: f, strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
@@ -63,7 +63,7 @@ function Face({ mood }: { mood: Mood }) {
         cx="16"
         cy="3.6"
         r="2"
-        fill={mood === "working" ? "var(--warn-fill)" : mood === "offline" ? "var(--panel)" : "var(--bad-fill)"}
+        fill={mood === "working" ? "var(--at-work)" : mood === "offline" ? "var(--panel)" : "var(--bad-fill)"}
         stroke={ink}
         strokeWidth="1.8"
       />
@@ -166,7 +166,7 @@ const DOODLE_MOOD: Record<DoodleKind, Mood> = {
 
 /** A small scene for empty states: the character plus a prop that says what is missing. */
 export function Doodle({ kind, className }: { kind: DoodleKind; className?: string }) {
-  const ink = "var(--ink)";
+  const ink = "var(--draw)";
   const stroke = { stroke: ink, strokeWidth: 2.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
     <svg

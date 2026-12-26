@@ -1,0 +1,59 @@
+import type { ReactNode } from "react";
+import type { Pairing, Project } from "../api/client";
+import type { NotifyState, ThemeChoice } from "../lib/prefs";
+import type { Look } from "../lib/themes";
+import type { LiveState } from "../live";
+
+/** What the frame of the app shows and does, whichever look it is drawn in. */
+export interface FrameProps {
+  children: ReactNode;
+  live: LiveState;
+  /** How many things wait on the human, somebody who asks to be let in included. */
+  calling: number;
+  needsYou: { count: number; words: string };
+  /** Every project, what needs the human first, and how much waits on them in each. */
+  projects: { project: Project; needs: number }[];
+  notify: { state: NotifyState; toggle: () => unknown };
+  /** Only on a server that asks who is there. */
+  account?: { signOut: () => void; leaving: boolean };
+  pairings: Pairing[] | undefined;
+  theme: ThemeChoice;
+  setTheme: (next: string) => void;
+  colour: string;
+  setColour: (next: string) => void;
+  look: Look;
+  setLook: (next: string) => void;
+}
+
+export const LIVE_META: Record<LiveState, { label: string; tone: "ok" | "warn" | "bad"; title: string }> = {
+  live: { label: "live", tone: "ok", title: "Connected: changes appear as they happen" },
+  connecting: { label: "connecting", tone: "warn", title: "Connecting to the live stream…" },
+  offline: {
+    label: "reconnecting",
+    tone: "bad",
+    title: "The live stream dropped. Retrying; data refreshes every 30 seconds meanwhile.",
+  },
+};
+
+export const THEMES: Array<{ value: ThemeChoice; label: string; hint: string }> = [
+  { value: "system", label: "Auto", hint: "Follow the system" },
+  { value: "light", label: "Light", hint: "Paper" },
+  { value: "dark", label: "Dark", hint: "Night" },
+];
+
+export const NOTIFY_META: Record<NotifyState, { label: string; title: string }> = {
+  on: { label: "Alerts on", title: "Browser notifications are on: for new decisions, and when somebody asks to be let in. Press to turn off." },
+  off: { label: "Alerts off", title: "Get a browser notification when an agent asks for a decision, or somebody asks to be let in." },
+  blocked: { label: "Alerts blocked", title: "Notifications are blocked for this site in the browser settings." },
+  unsupported: { label: "", title: "" },
+};
+
+export const NAV = [
+  { to: "/", label: "Home", testId: "nav-home", icon: "M3 9.5 10 3l7 6.5V17h-4.5v-4.5h-5V17H3z" },
+  { to: "/board", label: "Board", testId: "nav-board", icon: "M3 4h4v12H3zM8 4h4v8H8zM13 4h4v5h-4z" },
+  { to: "/docs", label: "Docs", testId: "nav-docs", icon: "M5 3h7l3 3v11H5zM12 3v3h3M8 10h4M8 13h4" },
+];
+
+export const FIND_ICON = "M8.5 14a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11zM13 13l4 4";
+
+export const COMMAND_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";

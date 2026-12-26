@@ -1,0 +1,261 @@
+import { useState } from "react";
+import { Link, NavLink, useMatch } from "react-router-dom";
+import { DialogTrigger } from "@ui-sdk/react/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
+import { Toggle } from "@ui-sdk/react/toggle";
+import { cx } from "../lib/cx";
+import { useScrolled } from "../lib/look";
+import { ATTENTION } from "../lib/status";
+import { LOOKS, THEMES as COLOUR_THEMES } from "../lib/themes";
+import { AgentFace, moodOfAttention } from "./Bot";
+import { COMMAND_KEY, FIND_ICON, LIVE_META, NAV, NOTIFY_META, THEMES, type FrameProps } from "./frameParts";
+import { Picker } from "./kit";
+import { PairingCard } from "./PairingCard";
+import { Dot, Ref } from "./ui";
+
+/** So many projects are listed at the side at once; the others are one press away. */
+const SHOWN = 16;
+
+function Icon({ d, className = "size-5" }: { d: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" className={cx("shrink-0", className)} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** How many things wait on the human. Amber, in the whole look, means this and nothing else. */
+function Needs({ count, className }: { count: number; className?: string }) {
+  return (
+    <span className={cx("min-w-5 rounded-full bg-warn-fill px-1.5 text-center text-2xs leading-5 font-semibold text-onfill tabular-nums", className)}>
+      {count}
+    </span>
+  );
+}
+
+/** On the dark bar the dot is as light as in the dark mode. */
+const RAIL_DOT = { ok: "clear:bg-ok-fill", neutral: "clear:bg-rail-muted", bad: "clear:bg-bad-fill" };
+
+function Live({ live, onRail }: { live: FrameProps["live"]; onRail?: boolean }) {
+  const meta = LIVE_META[live];
+  // Not connected yet is nothing that needs the human.
+  const tone = meta.tone === "warn" ? "neutral" : meta.tone;
+  return (
+    <span
+      title={meta.title}
+      data-testid="live-indicator"
+      data-state={live}
+      role="status"
+      className={cx("flex items-center gap-1.5 text-xs", onRail ? "text-rail-muted" : "text-muted")}
+    >
+      <Dot tone={tone} pulse={live !== "live"} className={onRail ? RAIL_DOT[tone] : undefined} />
+      <span className={cx(!onRail && live === "live" && "max-sm:sr-only")}>{meta.label}</span>
+    </span>
+  );
+}
+
+/** The bar at the side: where to go, every project with what waits in it, and how the page is drawn. */
+export function Rail(p: FrameProps) {
+  const here = useMatch("/p/:handle/*")?.params.handle;
+  const [all, setAll] = useState(false);
+  // What needs the human and the project being looked at are never behind the button.
+  const listed = p.projects.filter(({ project, needs }, i) => all || i < SHOWN || needs > 0 || project.handle === here);
+  const row = "flex min-h-8 items-center gap-2.5 rounded-lg px-2 text-sm";
+  const rowClass = ({ isActive }: { isActive: boolean }) =>
+    cx(row, isActive ? "bg-rail-on font-semibold text-white" : "text-rail-muted hover:bg-rail-on hover:text-white");
+  const small = "rounded-lg px-2 py-1 text-xs text-rail-muted hover:bg-rail-on hover:text-white";
+  const picker = "justify-between gap-1 border-rail-on bg-transparent clear:font-normal text-rail-muted hover:text-white";
+  return (
+    <aside data-testid="rail" className="sticky top-0 flex h-dvh flex-col bg-rail text-white">
+      <div className="flex items-center justify-between py-3 pr-4 pl-3">
+        <Link to="/" data-testid="nav-logo" aria-label="AIPM home" className="flex items-center gap-2 rounded-lg px-1 text-lg font-bold">
+          <AgentFace mood={p.calling > 0 ? "asking" : "working"} size={28} still title="AIPM" />
+          AIPM
+        </Link>
+        <Live live={p.live} onRail />
+      </div>
+      <div className="px-3">
+        <DialogTrigger
+          shortcut="mod+k"
+          data-testid="palette-open"
+          aria-label="Quick actions: switch, find or act"
+          className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-rail-on px-2 text-left text-sm text-rail-muted hover:text-white"
+        >
+          <Icon d={FIND_ICON} className="size-4" />
+          <span className="flex-1">Find or act</span>
+          <kbd className="font-mono text-2xs">{COMMAND_KEY}</kbd>
+        </DialogTrigger>
+      </div>
+      <nav aria-label="Main" className="space-y-0.5 px-3 pt-3">
+        {NAV.map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.to === "/"} className={rowClass} data-testid={n.testId}>
+            <Icon d={n.icon} className="size-4.5" />
+            <span className="flex-1">{n.label}</span>
+            {n.to === "/" && p.needsYou.count > 0 && (
+              <span data-testid="needs-you-count" title={p.needsYou.words}>
+                <Needs count={p.needsYou.count} />
+                <span className="sr-only">need you</span>
+              </span>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+      <nav aria-label="Projects" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-3 [scrollbar-color:var(--rail-on)_transparent] [scrollbar-width:thin]">
+        {p.projects.length > 0 && <h2 className="px-2 pb-1 text-xs font-normal text-rail-muted">Projects</h2>}
+        <ul className="space-y-0.5">
+          {listed.map(({ project, needs }) => (
+            <li key={project.id}>
+              <NavLink
+                to={`/p/${project.handle}`}
+                data-testid={`rail-${project.handle}`}
+                title={`${project.name} (${project.handle}): ${ATTENTION[project.attention].label}`}
+                className={rowClass}
+              >
+                <AgentFace mood={moodOfAttention(project.attention)} size={20} still={project.attention !== "working"} title={`Agent ${ATTENTION[project.attention].label}`} />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                {needs > 0 && (
+                  <>
+                    <Needs count={needs} />
+                    <span className="sr-only">need you</span>
+                  </>
+                )}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+        {p.projects.length > SHOWN && (all || listed.length < p.projects.length) && (
+          <button type="button" data-testid="rail-all" aria-expanded={all} onClick={() => setAll(!all)} className={cx(small, "mt-1")}>
+            {all ? "Show fewer" : `Show all ${p.projects.length}`}
+          </button>
+        )}
+      </nav>
+      <div className="space-y-2 border-t border-rail-on px-3 py-3">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-1.5">
+          <Picker small label="Light or dark" testId="mode-toggle" className={picker} value={p.theme} onChange={p.setTheme} options={THEMES} />
+          <Picker small label="Colour theme" testId="colour-theme" className={picker} value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
+          <Picker small label="Look" testId="look" className={picker} value={p.look} onChange={p.setLook} options={LOOKS} />
+        </div>
+        <Account {...p} className={small} />
+      </div>
+    </aside>
+  );
+}
+
+/** Alerts, and on a server with a sign-in the tokens and the way out. */
+function Account({ notify, account, className }: Pick<FrameProps, "notify" | "account"> & { className: string }) {
+  if (notify.state === "unsupported" && !account) return null;
+  return (
+    <div className="-mx-1 flex flex-wrap gap-x-0.5">
+      {notify.state !== "unsupported" && (
+        <Toggle
+          pressed={notify.state === "on"}
+          onPressedChange={() => void notify.toggle()}
+          title={NOTIFY_META[notify.state].title}
+          aria-label="Browser alerts for new decisions"
+          data-testid="notify-toggle"
+          data-state={notify.state}
+          className={className}
+        >
+          {NOTIFY_META[notify.state].label}
+        </Toggle>
+      )}
+      {account && (
+        <>
+          <Link to="/tokens" data-testid="account-tokens" title="Tokens for agents on other machines" className={className}>
+            Tokens
+          </Link>
+          <button type="button" data-testid="sign-out" title="Sign out of this server" disabled={account.leaving} onClick={account.signOut} className={className}>
+            Sign out
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Where there is no room at the side: a bar across the top, and on a phone the navigation at the bottom. */
+export function Bar(p: FrameProps) {
+  const here = useMatch("/p/:handle/*")?.params.handle;
+  // Once the heading of a project's page is out of sight, the bar says on a phone whose page it is.
+  const scrolled = useScrolled(120);
+  const project = scrolled ? p.projects.find((x) => x.project.handle === here)?.project : undefined;
+  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs";
+  const navClass = ({ isActive }: { isActive: boolean }) =>
+    cx(
+      cell,
+      "sm:min-h-9 sm:rounded-lg sm:px-3 sm:text-sm",
+      isActive ? "font-semibold text-accent max-sm:shadow-[inset_0_2px_0_var(--accent)] sm:bg-accent-soft" : "text-muted hover:text-fg",
+    );
+  const item = "flex min-h-11 items-center rounded-lg px-3 text-sm text-fg hover:bg-neutral-fill";
+  const row = "flex items-center justify-between gap-3 px-3 text-sm text-muted";
+  return (
+    /* No backdrop filter here: it would trap the phone nav's fixed position inside the header. */
+    <header className="sticky top-0 z-30 border-b border-line bg-panel">
+      <div className="flex h-13 items-center gap-1.5 px-3 sm:px-5">
+        <Link to="/" data-testid="nav-logo" aria-label="AIPM home" className="flex min-h-11 min-w-0 items-center gap-2 text-lg font-bold">
+          <AgentFace mood={p.calling > 0 ? "asking" : "working"} size={28} still title="AIPM" />
+          <span className={cx(project && "max-sm:hidden")}>AIPM</span>
+        </Link>
+        {project && (
+          <Link to={`/p/${project.handle}`} className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold sm:hidden">
+            <span className="truncate">{project.name}</span>
+            <Ref className="shrink-0">{project.handle}</Ref>
+          </Link>
+        )}
+        <nav
+          aria-label="Main"
+          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-4 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
+        >
+          {NAV.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === "/"} className={navClass} data-testid={n.testId}>
+              <Icon d={n.icon} className="size-5 sm:hidden" />
+              {n.label}
+            </NavLink>
+          ))}
+          <DialogTrigger
+            shortcut="mod+k"
+            data-testid="palette-open"
+            aria-label="Quick actions: switch, find or act"
+            className={cx(cell, "text-muted hover:text-fg sm:ml-2 sm:min-h-9 sm:max-w-xs sm:min-w-0 sm:flex-1 sm:justify-start sm:gap-2 sm:rounded-lg sm:border sm:border-ink sm:px-2.5 sm:text-sm")}
+          >
+            <Icon d={FIND_ICON} className="size-5 sm:size-4" />
+            <span className="sm:hidden">Find</span>
+            <span className="truncate max-sm:hidden">Find or act</span>
+          </DialogTrigger>
+        </nav>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {p.needsYou.count > 0 && (
+            <Link to="/" data-testid="needs-you-count" title={p.needsYou.words} className="flex min-h-11 items-center gap-1.5 px-1 text-xs font-semibold whitespace-nowrap">
+              <Needs count={p.needsYou.count} />
+              <span>need you</span>
+            </Link>
+          )}
+          <Live live={p.live} />
+          <Popover>
+            <PopoverTrigger data-testid="frame-more" aria-label="Look, alerts and account" className="-mr-2 grid size-11 place-items-center rounded-lg text-muted hover:text-fg">
+              <Icon d="M4 10h.01M10 10h.01M16 10h.01" className="size-6 [stroke-width:3]" />
+            </PopoverTrigger>
+            <PopoverContent align="end" sideOffset={4} aria-label="Look, alerts and account" className="popup w-64 space-y-1 p-2" data-testid="frame-menu">
+              <div className={row}>
+                Light or dark
+                <Picker label="Light or dark" testId="mode-toggle" value={p.theme} onChange={p.setTheme} options={THEMES} />
+              </div>
+              <div className={row}>
+                Colour
+                <Picker label="Colour theme" testId="colour-theme" value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
+              </div>
+              <div className={row}>
+                Look
+                <Picker label="Look" testId="look" value={p.look} onChange={p.setLook} options={LOOKS} />
+              </div>
+              <div className="border-t border-line pt-1">
+                <Account {...p} className={item} />
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+      {p.account && <PairingCard pairings={p.pairings} />}
+    </header>
+  );
+}

@@ -9,7 +9,7 @@ import { keys } from "../api/queries";
 import { takeLoginLink } from "../lib/loginLink";
 import { routes } from "../router";
 import { makePairing } from "../test/fixtures";
-import { mockApi, mockChannels, newQueryClient, type Call } from "../test/harness";
+import { amberIn, mockApi, mockChannels, newQueryClient, type Call } from "../test/harness";
 
 const SECRET = `aipm_ask_${"1".repeat(64)}`;
 const asked = (over: object = {}) => ({
@@ -151,6 +151,8 @@ describe("the sign-in page", () => {
     expect(view.contains(document.activeElement)).toBe(true);
     // Read letter by letter, not as a word.
     expect(view.textContent).toContain("W D J B, M J H T");
+    // It waits for another browser; nothing here calls for the human in amber.
+    expect(amberIn(view)).toEqual([]);
   });
 
   it("counts down the time that is left", async () => {

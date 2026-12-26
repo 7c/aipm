@@ -51,7 +51,7 @@ export function DismissMenu({
         ))}
         {several && (
           <>
-            <div className="my-1 border-t-2 border-dashed border-line" />
+            <div className="my-1 rule-t border-line" />
             <MenuItem value="all" data-testid="dismiss-all" className={entry}>
               {words(`I answered all ${openInProject.length} in the chat`, `Every open question of ${decision.project_name}`)}
             </MenuItem>

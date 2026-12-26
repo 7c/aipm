@@ -7,7 +7,7 @@ import type { Pairing, RoundStop } from "../api/client";
 import { keys } from "../api/queries";
 import { routes } from "../router";
 import { makeDecision, makePairing } from "../test/fixtures";
-import { mockApi, newQueryClient, type Call } from "../test/harness";
+import { amberIn, mockApi, newQueryClient, type Call } from "../test/harness";
 
 const macbook = makePairing();
 const server2 = makePairing({ id: "pair_2", name: "build server", code: "BBBB-CCCC", address: "100.64.0.8" });
@@ -105,6 +105,8 @@ describe("a machine that asks to be let in", () => {
     expect(within(c).getByRole("heading").textContent).toBe("“macbook” wants to connect");
     expect(c.textContent).toContain("Does its terminal show this code?");
     expect(screen.getByTestId("pairing-code").textContent).toBe("WDJB-MJHT");
+    // The card asks for the human, with its outline and the face; the code in it is only there to be compared.
+    expect([...new Set(amberIn(screen.getByTestId("pairing-card")))]).toEqual(["sticker-warn", "fill=var(--warn-fill)"]);
     expect(c.textContent).toMatch(
       /Asked 2\ds ago from 100\.64\.0\.7\. It can read every project and report work\. It can never answer for you\. You can revoke it any time\./,
     );

@@ -1,4 +1,4 @@
-import type { Project } from "../api/client";
+import type { Overview, Project } from "../api/client";
 import { ATTENTION_ORDER } from "./status";
 
 /**
@@ -12,6 +12,21 @@ export function sortProjects(projects: Project[]): Project[] {
       (b.last_activity_at ?? "").localeCompare(a.last_activity_at ?? "") ||
       a.name.localeCompare(b.name),
   );
+}
+
+/** How many things wait on the human in each project: questions, work that waits, todos an agent answered. */
+export function needsOf(overview: Pick<Overview, "decisions" | "waiting"> | undefined): Map<string, number> {
+  const needs = new Map<string, number>();
+  for (const n of [...(overview?.decisions ?? []), ...(overview?.waiting ?? [])]) {
+    needs.set(n.project_handle, (needs.get(n.project_handle) ?? 0) + 1);
+  }
+  return needs;
+}
+
+/** The same order, with every project in which something waits on the human before all others. */
+export function needsFirst(projects: Project[], needs: Map<string, number>): Project[] {
+  const waits = (p: Project) => p.attention === "needs_you" || needs.has(p.handle);
+  return [...projects.filter(waits), ...projects.filter((p) => !waits(p))];
 }
 
 /** The one-line prompt a human can paste into an agent session to make it check its inbox. */

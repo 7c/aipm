@@ -37,30 +37,50 @@ func (s *Service) setting(ctx context.Context, db q, key, def string) (string, e
 	return v, err
 }
 
+// DefaultLook is how the pages are drawn until the human goes back to the classic look.
+const DefaultLook = gen.Clear
+
 // GetSettings returns the settings shared by every browser.
 func (s *Service) GetSettings(ctx context.Context) (gen.Settings, error) {
 	theme, err := s.setting(ctx, s.db, "theme", string(DefaultTheme))
+	if err != nil {
+		return gen.Settings{}, err
+	}
 	if !knownTheme(theme) {
 		theme = string(DefaultTheme)
 	}
-	return gen.Settings{Theme: gen.ThemeName(theme), Themes: Themes}, err
+	look, err := s.setting(ctx, s.db, "look", string(DefaultLook))
+	if !gen.LookName(look).Valid() {
+		look = string(DefaultLook)
+	}
+	return gen.Settings{Look: gen.LookName(look), Theme: gen.ThemeName(theme), Themes: Themes}, err
 }
 
 // PatchSettings changes shared settings (human action).
 func (s *Service) PatchSettings(ctx context.Context, in gen.SettingsPatch) (gen.Settings, error) {
+	if in.Theme != nil && !knownTheme(string(*in.Theme)) {
+		return gen.Settings{}, errBad("unknown theme %q; choose one of %s", *in.Theme, themeNames())
+	}
+	if in.Look != nil && !in.Look.Valid() {
+		return gen.Settings{}, errBad("unknown look %q; choose %s or %s", *in.Look, gen.Clear, gen.Classic)
+	}
 	err := s.write(ctx, func(t *txn) error {
-		if in.Theme == nil {
-			return nil
+		set := func(key, value, summary string) error {
+			if _, err := t.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
+				ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+				return err
+			}
+			return t.emit(ctx, evt{Type: "settings.updated", Actor: "human", Summary: summary, Data: map[string]any{key: value}})
 		}
-		if !knownTheme(string(*in.Theme)) {
-			return errBad("unknown theme %q; choose one of %s", *in.Theme, themeNames())
+		if in.Look != nil {
+			if err := set("look", string(*in.Look), fmt.Sprintf("The look is now %s", *in.Look)); err != nil {
+				return err
+			}
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('theme', ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(*in.Theme)); err != nil {
-			return err
+		if in.Theme != nil {
+			return set("theme", string(*in.Theme), fmt.Sprintf("Global theme is now %s", *in.Theme))
 		}
-		return t.emit(ctx, evt{Type: "settings.updated", Actor: "human",
-			Summary: fmt.Sprintf("Global theme is now %s", *in.Theme), Data: map[string]any{"theme": string(*in.Theme)}})
+		return nil
 	})
 	if err != nil {
 		return gen.Settings{}, err

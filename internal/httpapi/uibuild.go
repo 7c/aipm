@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+
+	"github.com/7c/aipm/internal/api/gen"
 )
 
 // uiBuild is a fingerprint of the files of the web UI: another one whenever any of them
@@ -32,6 +34,9 @@ func uiBuild(ui fs.FS) string {
 	}
 	return hex.EncodeToString(sum.Sum(nil))[:12]
 }
+
+// lookOf is how the page says in which look it is drawn. index.html has the default one.
+func lookOf(look gen.LookName) []byte { return []byte(`data-look="` + string(look) + `"`) }
 
 // appShell is the page every address of the app starts from. It carries the build it belongs
 // to, so that a tab left open can tell when the server has another one (Health.ui_build).

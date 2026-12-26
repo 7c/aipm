@@ -10,6 +10,7 @@ import { NoteBox } from "../components/NoteBox";
 import { SessionChip } from "../components/SessionChip";
 import { Button, buttonClass, Empty, ErrorNote, formatTitled, Loading, Panel, Pill, Ref, StackChips, TAP, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
+import { useLook } from "../lib/look";
 import { pickPlan } from "../lib/items";
 import { archivedWords, finishedWords, PLAN_GROUPS, planGroup, planHint, plansInOrder } from "../lib/plans";
 import { ATTENTION } from "../lib/status";
@@ -42,7 +43,7 @@ function PlanMark({ plan }: { plan: Plan }) {
       data-testid="plan-mark"
       data-mark={group === "archived" ? "archived" : mark ? plan.status : "open"}
       className={cx(
-        "grid size-6 shrink-0 place-items-center rounded-full border-2 text-xs leading-none font-bold",
+        "grid size-6 shrink-0 place-items-center rounded-full edge text-xs leading-none font-bold",
         mark === "✔" && group !== "archived" ? "border-ink bg-ok-fill text-onfill" : "border-line text-muted",
         !mark && "border-dashed",
       )}
@@ -167,13 +168,15 @@ export function tabOfPath(pathname: string): TabId {
   return (TAB_IDS as readonly string[]).includes(segment ?? "") ? (segment as TabId) : "roadmap";
 }
 
-function Count({ n, warn }: { n: number; warn?: boolean }) {
+/** `warn` when the human is asked for; "classic" when only the classic look counts it as that. */
+function Count({ n, warn }: { n: number; warn?: boolean | "classic" }) {
   if (n === 0) return null;
   return (
     <span
       className={cx(
-        "rounded-full border-[1.5px] border-ink px-1.5 text-[11px] leading-4 font-bold tabular-nums",
+        "rounded-full edge-thin border-ink px-1.5 text-2xs leading-4 font-bold tabular-nums clear:border-0",
         warn ? "bg-warn-fill text-onfill" : "bg-panel text-fg",
+        warn === true ? "clear:leading-5" : "clear:bg-transparent clear:px-0 clear:font-normal clear:text-muted",
       )}
     >
       {n}
@@ -189,6 +192,7 @@ function standingChoices(current: number | null): readonly StandingChoice[] {
 
 function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string }) {
   const navigate = useNavigate();
+  const look = useLook();
   const patch = usePatchProject(handle);
   const remove = useDeleteProject(handle);
   const archived = detail.project.archived;
@@ -259,7 +263,7 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
         </svg>
       </MenuTrigger>
       <MenuContent align="end" sideOffset={6} className="popup min-w-52">
-        <div className="px-2 pt-1 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+        <div className="px-2 pt-1 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
           Theme of this project
         </div>
         <MenuItem value="theme:" data-testid="proj-theme-global" data-active={ownTheme === "" ? "true" : undefined} className="popup-item">
@@ -276,17 +280,17 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
             <span className="w-4">{ownTheme === t.name ? "✓" : ""}</span>
             <span
               aria-hidden
-              className="size-3.5 shrink-0 rounded-full border-[1.5px] border-ink"
-              style={{ background: `light-dark(${t.tokens.primary[0]}, ${t.tokens.primary[1]})` }}
+              className="size-3.5 shrink-0 rounded-full edge-thin border-ink"
+              style={{ background: `light-dark(${(look === "clear" ? t.clear : t.tokens).primary.join(", ")})` }}
             />
             {t.label}
           </MenuItem>
         ))}
-        <div className="my-1 border-t-2 border-dashed border-line" />
-        <div className="px-2 pt-1 pb-0.5 font-display text-[11px] font-semibold tracking-wide text-muted uppercase">
+        <div className="my-1 rule-t border-line" />
+        <div className="px-2 pt-1 pb-0.5 font-display text-2xs font-semibold text-muted classic:tracking-wide classic:uppercase">
           Standing answer
         </div>
-        <p className="max-w-64 px-2 pb-1 text-[11px] leading-snug text-muted">
+        <p className="max-w-64 px-2 pb-1 text-2xs leading-snug text-muted">
           Questions that do not block work get the agent's recommendation when you have not answered.
         </p>
         {standingChoices(standing).map((c) => {
@@ -304,7 +308,7 @@ function ProjectMenu({ detail, handle }: { detail: ProjectDetail; handle: string
             </MenuItem>
           );
         })}
-        <div className="my-1 border-t-2 border-dashed border-line" />
+        <div className="my-1 rule-t border-line" />
         <MenuItem value="archive" data-testid="proj-archive" className="popup-item">
           {archived ? "Restore from archive" : "Archive project"}
         </MenuItem>
@@ -381,7 +385,7 @@ function ProjectName({ handle, name }: { handle: string; name: string }) {
           maxLength={80}
           aria-label="Name of the project"
           data-testid="proj-name-field"
-          className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl border-2 border-ink bg-panel px-2.5 py-1 font-display text-lg font-semibold text-fg"
+          className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl edge border-ink bg-panel px-2.5 py-1 font-display text-lg font-semibold text-fg"
         />
         <Button kind="primary" type="submit" data-testid="proj-name-save" className="min-h-11" disabled={!draft.trim() || rename.isPending}>
           Save
@@ -395,17 +399,31 @@ function ProjectName({ handle, name }: { handle: string; name: string }) {
   );
 }
 
+/** Where the tabs do not fit side by side, the open one is brought to the middle; the page itself stays. */
+function centreTab(list: HTMLElement | null, tab: TabId) {
+  const open = list?.querySelector(`[data-testid="tab-${tab}"]`);
+  if (!list || !open) return;
+  const [strip, own] = [list.getBoundingClientRect(), open.getBoundingClientRect()];
+  list.scrollLeft += own.left + own.width / 2 - (strip.left + strip.width / 2);
+}
+
 export function ProjectLayout() {
   const { handle = "" } = useParams();
   const [params] = useSearchParams();
   const location = useLocation();
   const { data: detail, isPending, isError, error } = useProject(handle);
   const [noteOpen, setNoteOpen] = useState(false);
+  const look = useLook();
 
   // The route owns the selected tab; local state lets the tab list answer a press at once.
   const routeTab = tabOfPath(location.pathname);
   const [tab, setTab] = useState<TabId>(routeTab);
   useEffect(() => setTab(routeTab), [routeTab]);
+  const tabs = useRef<HTMLDivElement>(null);
+  const loaded = detail !== undefined;
+  useEffect(() => {
+    if (look === "clear" && loaded) centreTab(tabs.current, tab);
+  }, [look, loaded, tab]);
 
   if (isPending) return <Loading />;
   const deleted = error instanceof ApiError && error.status === 404;
@@ -444,7 +462,7 @@ export function ProjectLayout() {
   const tabCount: Partial<Record<TabId, React.ReactNode>> = {
     decisions: <Count n={openDecisions} warn />,
     sessions: <Count n={liveSessions.length} />,
-    todos: <Count n={project.todos_open ?? 0} warn={(project.todos_human ?? 0) > 0} />,
+    todos: <Count n={project.todos_open ?? 0} warn={(project.todos_human ?? 0) > 0 && "classic"} />,
   };
 
   return (
@@ -470,15 +488,17 @@ export function ProjectLayout() {
                 </Pill>
               )}
             </div>
-            <div className="mt-0.5 font-mono text-xs break-all text-muted" data-testid="proj-location">
-              {project.location}
+            <div className="clear:mt-1 clear:flex clear:flex-wrap clear:items-center clear:gap-x-3 clear:gap-y-1">
+              <div className="mt-0.5 font-mono text-xs break-all text-muted clear:mt-0" data-testid="proj-location">
+                {project.location}
+              </div>
+              <StackChips stacks={project.stacks} className="mt-1 clear:mt-0" />
+              {project.description && <p className="mt-1 max-w-3xl text-sm text-muted clear:mt-0">{project.description}</p>}
             </div>
-            <StackChips stacks={project.stacks} className="mt-1" />
-            {project.description && <p className="mt-1 max-w-3xl text-sm text-muted">{project.description}</p>}
           </div>
           <div className="flex items-center gap-2 max-sm:w-full">
             <Button
-              kind={noteOpen ? "answer" : "default"}
+              kind={noteOpen ? (look === "clear" ? "primary" : "answer") : "default"}
               onClick={() => setNoteOpen((v) => !v)}
               aria-expanded={noteOpen}
               data-testid="note-toggle"
@@ -493,7 +513,7 @@ export function ProjectLayout() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
           {project.now && (
             <span className="min-w-0" data-testid="now-line">
-              <span className="font-display font-semibold text-info">Now: </span>
+              <span className="font-display font-semibold text-info clear:font-normal clear:text-muted">Now: </span>
               {project.now}
             </span>
           )}
@@ -515,7 +535,7 @@ export function ProjectLayout() {
               to={`${base}/sessions#up-next`}
               data-testid="up-next-chip"
               title="Instructions you lined up; the agent gets the next one when it finishes"
-              className={cx("font-display font-semibold text-info hover:underline", TAP)}
+              className={cx("font-display font-semibold text-info hover:underline clear:font-normal clear:text-accent", TAP)}
             >
               {project.up_next} lined up next
             </Link>
@@ -550,8 +570,9 @@ export function ProjectLayout() {
 
       <Tabs value={tab} onValueChange={(next) => next && setTab(next as TabId)}>
         <TabsList
+          ref={tabs}
           aria-label="Project sections"
-          className="-mx-3 mb-4 flex gap-2 overflow-x-auto px-3 pt-1 pb-2 sm:mx-0 sm:flex-wrap sm:px-0"
+          className="-mx-3 mb-4 flex gap-2 overflow-x-auto px-3 pt-1 pb-2 sm:mx-0 sm:flex-wrap sm:px-0 clear:mb-5 clear:gap-x-5 clear:gap-y-0 clear:border-b clear:border-line clear:py-0"
         >
           {TAB_IDS.map((id) => (
             <TabsTab
@@ -559,7 +580,12 @@ export function ProjectLayout() {
               value={id}
               render={<Link to={tabHref[id]} />}
               data-testid={`tab-${id}`}
-              className="pressable inline-flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-ink bg-panel px-3 py-1 font-display text-sm font-semibold whitespace-nowrap text-fg data-selected:bg-warn-fill data-selected:text-onfill data-selected:shadow-[3px_3px_0_0_var(--shadow)] max-md:min-h-11"
+              className={cx(
+                "pressable inline-flex shrink-0 items-center gap-1.5 rounded-xl edge border-ink bg-panel px-3 py-1 font-display text-sm font-semibold whitespace-nowrap text-fg max-md:min-h-11 classic:data-selected:bg-warn-fill classic:data-selected:text-onfill classic:data-selected:lift-tab",
+                // The clear look: words on a line, the chosen one underlined.
+                "clear:rounded-none clear:border-0 clear:bg-transparent clear:px-0 clear:py-2 clear:font-normal clear:text-muted clear:shadow-none clear:hover:text-fg clear:focus-visible:-outline-offset-3",
+                "clear:data-selected:font-semibold clear:data-selected:text-fg clear:data-selected:shadow-[inset_0_-2px_0_var(--accent)]",
+              )}
             >
               {TAB_LABEL[id]}
               {tabCount[id]}

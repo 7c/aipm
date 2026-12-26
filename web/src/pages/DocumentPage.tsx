@@ -52,13 +52,14 @@ export function DocumentPage() {
           <ErrorNote>{errorMessage(doc.error)}</ErrorNote>
         )
       ) : (
-        <Panel className="overflow-hidden">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b-2 border-ink bg-neutral-fill px-3.5 py-2">
-            <h2 className="min-w-0 text-base font-semibold">
+        // In the clear look the document stands on the page itself, in a column that can be read.
+        <Panel className="overflow-hidden clear:max-w-3xl clear:overflow-visible clear:rounded-none clear:border-0 clear:bg-transparent">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 edge-b border-ink bg-neutral-fill px-3.5 py-2 clear:justify-between clear:border-line clear:bg-transparent clear:px-0 clear:pt-0 clear:pb-3">
+            <h2 className="min-w-0 text-base font-semibold clear:text-sm">
               <Titled title={plan.title} code={plan.code} />
             </h2>
             <div className="flex items-center gap-2 text-xs sm:ml-auto">
-              <span className="text-muted">Version</span>
+              <span className="text-muted clear:hidden">Version</span>
               <Picker
                 small
                 label="Document version"
@@ -75,9 +76,9 @@ export function DocumentPage() {
               />
             </div>
           </div>
-          <div className="px-4 py-4 text-[15px] sm:px-5" data-testid="doc-body" data-version={doc.data.version}>
+          <div className="px-4 py-4 text-[15px] sm:px-5 clear:px-0 clear:py-6" data-testid="doc-body" data-version={doc.data.version}>
             {doc.data.document.trim() ? (
-              <Markdown>{doc.data.document}</Markdown>
+              <Markdown className="reading">{doc.data.document}</Markdown>
             ) : (
               <p className="text-sm text-muted">This version is empty.</p>
             )}

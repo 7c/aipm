@@ -24,7 +24,7 @@ More in [Quick start](#quick-start). Agents on several machines, or AIPM on your
 
 The pictures show a demo with four made-up projects. They are taken from the real binary in a real browser by `make screenshots`.
 
-**Home.** The card on top says what changed in each project since you last looked. Under it, questions from all agents can be answered right there, and one card per project says what is being worked on, how far the plan is, and whether it waits on you. Each project can have its own colour theme so you spot it at a glance.
+**Home.** What needs you comes first: questions from all agents, answered right there. Under it, what changed in each project since you last looked, and one row per project that says what is being worked on, how far the plan is, and whether it waits on you. The projects also stand at the side of every page, those that need you on top. Amber means "you are needed" and nothing else.
 
 **Rounds.** One run through everything that needs you, one thing at a time: press a number to choose an option, Enter to take the agent's recommendation, N to add a note, C when you answered in the chat already, S to snooze for an hour. It ends with a summary that says whether each answer has reached its agent. Start it with R on the home screen.
 
@@ -84,11 +84,11 @@ Filter the roadmap by status, for example everything that is not done yet:
 |---|---|---|
 | ![A request from a machine, with its code](assets/screenshots/pairing.png) | ![Sign-in page](assets/screenshots/sign-in.png) | ![Agent tokens and signed-in browsers](assets/screenshots/tokens.png) |
 
-**Themes and dark mode.** Seven colour themes, one for the whole app and one per project if you like, each in light and dark.
+**Looks, themes and dark mode.** Two looks: **Clear**, the one in these pictures, and **Classic**, the cartoon look AIPM had up to version 0.8. Switch with the Look picker at the side (under … on a small screen), or with "Look: Classic" and "Look: Clear" in Cmd+K, which is Find on a phone; it counts in every browser. Both have seven colour themes, one for the whole app and one per project if you like, each in light and dark.
 
-| Home, dark | Roadmap, dark |
-|---|---|
-| ![Home in dark mode with the grape theme](assets/screenshots/home-dark.png) | ![Roadmap in dark mode](assets/screenshots/roadmap-dark.png) |
+| Home, dark | Roadmap, dark | Home, Classic |
+|---|---|---|
+| ![Home in dark mode with the grape theme](assets/screenshots/home-dark.png) | ![Roadmap in dark mode](assets/screenshots/roadmap-dark.png) | ![Home in the Classic look](assets/screenshots/home-classic.png) |
 
 **On a phone.** Every screen works at phone width.
 
@@ -479,7 +479,7 @@ Prefer `aipm connect` and `aipm install` where you can. Over HTTP alone there ar
 
 ### See who has access, and take it back
 
-The Agent tokens page ("Tokens" in the header) lists every machine and every signed-in browser, with the address it came from:
+The Agent tokens page ("Tokens" at the bottom of the side, or under … on a small screen) lists every machine and every signed-in browser, with the address it came from:
 
 ![Agent tokens and signed-in browsers](assets/screenshots/tokens.png)
 
@@ -666,7 +666,8 @@ The agents on each machine get the tool and the instructions with `aipm install 
 
 ## The web UI
 
-- **Home**: what changed since you last looked (one line per project, with "I'm caught up"); "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; a live card per project.
+- **Home**: "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; what changed since you last looked (one line per project, with "I'm caught up"); every project, live.
+- **The side** (from 1024 px wide): search, the pages, and every project with the number of things in it that need you. On a smaller screen this is a bar at the top with a … menu, on a phone with the pages at the bottom.
 - **Rounds** (`/rounds`, or R on home): everything that needs you in one keyboard-driven run. See [Rounds](#rounds).
 - **Your todos** (`/rounds/todos`, or T on home): every open todo for you, in all projects, one at a time. See [Your open todos, one at a time](#your-open-todos-one-at-a-time).
 - **Todos** (a tab of every project): the todo list, grouped by who each todo is for, with recurring todos and metadata. See [Todos](#todos).
@@ -678,7 +679,7 @@ The agents on each machine get the tool and the instructions with `aipm install 
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
 - **Roadmap filters**: All, Not done, Needs attention, Working, Not started, Done, kept in the link.
 
-It updates live, works on a phone, and follows the system light or dark theme.
+It updates live, works on a phone, and follows the system light or dark theme. It has two looks, Clear and Classic; the Look picker switches between them.
 
 **After an update.** A tab that stays open while the server is updated still runs the old page. It notices by itself, seconds after the restart (and otherwise every five minutes, or when you come back to the tab), and offers "Reload" or "Later", which lasts an hour. It never reloads on its own, so nothing you are typing is lost.
 

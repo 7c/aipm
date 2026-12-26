@@ -67,7 +67,7 @@ export function Activity() {
       {groupByDay(list).map((group) => (
         <section key={group.day} aria-label={fmtDay(group.events[0]!.ts)}>
           <h2 className="mb-2 text-sm font-semibold text-muted">{fmtDay(group.events[0]!.ts)}</h2>
-          <Panel className="divide-y-2 divide-dashed divide-line">
+          <Panel className="divide-rows divide-line">
             {group.events.map((ev) => (
               <div
                 key={ev.seq}

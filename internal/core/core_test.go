@@ -1345,6 +1345,39 @@ func TestAnAgentIsAskedForStacksUntilTheProjectHasThem(t *testing.T) {
 	}
 }
 
+// The look of the pages: everybody starts with the clear one, and the human can go back to the
+// classic one at any time, for all their browsers.
+func TestTheLookOfThePages(t *testing.T) {
+	s, _ := newTestService(t)
+	if got, err := s.GetSettings(ctx); err != nil || got.Look != gen.Clear || got.Theme != "sunny" {
+		t.Fatalf("at first: %+v %v", got, err)
+	}
+	ch, stop := s.Bus().Subscribe()
+	defer stop()
+	got, err := s.PatchSettings(ctx, gen.SettingsPatch{Look: ptr(gen.Classic)})
+	if err != nil || got.Look != gen.Classic || got.Theme != "sunny" {
+		t.Fatalf("back to the classic look: %+v %v", got, err)
+	}
+	select {
+	case ev := <-ch:
+		if ev.Type != "settings.updated" || ev.Summary != "The look is now classic" || ev.Data["look"] != "classic" {
+			t.Errorf("open pages are told: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Error("no event")
+	}
+	// Both in one change; what is not named stays.
+	if got, err = s.PatchSettings(ctx, gen.SettingsPatch{Look: ptr(gen.Clear), Theme: ptr(gen.ThemeName("ocean"))}); err != nil || got.Look != gen.Clear || got.Theme != "ocean" {
+		t.Errorf("both: %+v %v", got, err)
+	}
+	if _, err := s.PatchSettings(ctx, gen.SettingsPatch{Look: ptr(gen.LookName("neon")), Theme: ptr(gen.ThemeName("berry"))}); err == nil {
+		t.Error("there is no such look")
+	}
+	if again, _ := s.GetSettings(ctx); again.Look != gen.Clear || again.Theme != "ocean" {
+		t.Errorf("a refused change changes nothing: %+v", again)
+	}
+}
+
 func TestGlobalAndProjectThemes(t *testing.T) {
 	s, _ := newTestService(t)
 	settings, err := s.GetSettings(ctx)

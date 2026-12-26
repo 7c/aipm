@@ -457,7 +457,7 @@ paths:
     get:
       tags: [system]
       operationId: getSettings
-      summary: Settings shared by every browser, such as the global colour theme
+      summary: Settings shared by every browser, the look and the global colour theme
       responses:
         "200":
           description: OK
@@ -467,7 +467,7 @@ paths:
     patch:
       tags: [system, human]
       operationId: patchSettings
-      summary: Change settings shared by every browser, such as the global colour theme (human only)
+      summary: Change settings shared by every browser, the look and the global colour theme (human only)
       requestBody:
         required: true
         content:
@@ -1985,10 +1985,16 @@ components:
       description: A colour theme. Status colours (needs you, working, done) are the same in every theme.
       enum: [sunny, ocean, forest, berry, tangerine, grape, slate]
 
+    LookName:
+      type: string
+      description: How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
+      enum: [clear, classic]
+
     Settings:
       type: object
-      required: [theme, themes]
+      required: [theme, themes, look]
       properties:
+        look: { $ref: "#/components/schemas/LookName" }
         theme: { $ref: "#/components/schemas/ThemeName" }
         themes:
           type: array
@@ -1998,6 +2004,7 @@ components:
     SettingsPatch:
       type: object
       properties:
+        look: { $ref: "#/components/schemas/LookName" }
         theme: { $ref: "#/components/schemas/ThemeName" }
 
     Health:

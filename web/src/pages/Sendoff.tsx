@@ -12,7 +12,7 @@ import { buttonLabel, handoverWords, saidBeforeWords, stopsWithoutYou, wouldStop
 import { themeScope } from "../lib/themes";
 import { fmtClock } from "../lib/time";
 
-const FIELD = "w-full resize-y rounded-xl border-2 border-ink bg-panel px-3 py-2 text-base text-fg placeholder:text-faint";
+const FIELD = "w-full resize-y rounded-xl edge border-ink bg-panel px-3 py-2 text-base text-fg placeholder:text-faint";
 const PROMPT = "What should they do while you are away?";
 
 function Summary({ rows }: { rows: readonly SendoffProject[] }) {
@@ -46,7 +46,7 @@ function Chips({ said, onPick }: { said: readonly SaidBefore[]; onPick: (body: s
               className="sticker-sm pressable flex max-w-full min-w-0 flex-col items-start rounded-xl bg-panel2 px-3 py-1.5 text-left max-md:min-h-11"
             >
               <span className="line-clamp-2 text-sm font-medium break-words">{s.body}</span>
-              <span className="font-display text-[11px] font-semibold text-muted">{saidBeforeWords(s)}</span>
+              <span className="font-display text-2xs font-semibold text-muted">{saidBeforeWords(s)}</span>
             </SdkButton>
           </li>
         ))}
@@ -141,7 +141,7 @@ export function SendoffPage() {
     <div className="mx-auto max-w-3xl space-y-6" data-testid="sendoff">
       <header className="space-y-3">
         <div>
-          <p className="font-display text-xs font-semibold tracking-wide text-muted uppercase">Send-off</p>
+          <p className="font-display text-xs font-semibold text-muted classic:tracking-wide classic:uppercase">Send-off</p>
           <h1 className="text-2xl leading-tight font-bold tracking-tight">Heading out?</h1>
           <p className="mt-1 max-w-xl text-sm text-muted">
             What each agent does once you leave, as of {fmtClock(sendoff.data.as_of)}. Fix what would stop one, then give the others

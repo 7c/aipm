@@ -5,31 +5,38 @@ import { AgentFace, moodOfSession } from "../components/Bot";
 import { DeliveryTrail } from "../components/DeliveryTrail";
 import { UpNextPanel } from "../components/UpNextPanel";
 import { confirmWake, Fold, toast } from "../components/kit";
-import { Button, Code, Empty, formatTitled, Panel, Pill, Ref, SectionTitle, Titled } from "../components/ui";
+import { Button, Code, Empty, formatTitled, Panel, Pill, quiet, Ref, SectionTitle, Titled } from "../components/ui";
 import { copyToClipboard } from "../lib/clipboard";
 import { flatten } from "../lib/items";
+import { useLook } from "../lib/look";
 import { nudgePrompt } from "../lib/projects";
 import { agentLabel, SESSION_STATE } from "../lib/status";
 import { Ago, fmtDateTime } from "../lib/time";
 import { useProjectContext } from "./ProjectLayout";
 
+/** Rows with lines and no box around them, as the other lists of the clear look have. */
+const LIST = "divide-rows divide-line clear:rounded-none clear:border-x-0 clear:bg-transparent";
+
 function CopyPrompt({ handle }: { handle: string }) {
   const [copied, setCopied] = useState(false);
   const prompt = nudgePrompt(handle);
   return (
-    <Panel className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center" data-testid="copy-prompt-box">
-      <div className="min-w-0 flex-1">
+    <Panel
+      className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center clear:mt-4 clear:items-start clear:gap-x-5 clear:border-0 clear:bg-transparent clear:p-0 clear:sm:items-center"
+      data-testid="copy-prompt-box"
+    >
+      <div className="min-w-0 flex-1 clear:sm:flex-initial">
         <p className="text-xs text-muted">
           If an agent is not listening, paste this into its session and it checks its inbox:
         </p>
-        <p className="mt-1 font-mono text-xs break-words" data-testid="copy-prompt-text">
+        <p className="mt-1 font-mono text-xs break-words clear:select-all" data-testid="copy-prompt-text">
           {prompt}
         </p>
       </div>
       <Button
         data-testid="copy-prompt"
         data-copied={copied ? "true" : "false"}
-        className="max-sm:w-full"
+        className="max-sm:w-full clear:max-sm:w-auto"
         onClick={async () => {
           const ok = await copyToClipboard(prompt);
           setCopied(ok);
@@ -45,6 +52,7 @@ function CopyPrompt({ handle }: { handle: string }) {
 
 function SessionRow({ session }: { session: Session }) {
   const wake = useWakeSession();
+  const clear = useLook() === "clear";
   const meta = SESSION_STATE[session.state];
   const name = agentLabel(session.agent);
 
@@ -56,9 +64,30 @@ function SessionRow({ session }: { session: Session }) {
     });
   };
 
+  const where = (
+    <div className="font-mono text-xs break-all text-muted">
+      {session.user}@{session.host}:{session.cwd}
+    </div>
+  );
+  const doing = session.activity && (
+    <p className="text-sm">
+      <span className="text-muted">Doing: </span>
+      {session.activity}
+    </p>
+  );
+  const waits = session.attention_reason && (
+    <p className="text-sm font-medium text-warn">Waiting in the terminal: {session.attention_reason}</p>
+  );
+  const times = (
+    <p className="text-xs text-muted">
+      started {fmtDateTime(session.started_at)} · last seen <Ago iso={session.last_seen} />
+      {session.ended_at && <> · ended {fmtDateTime(session.ended_at)}</>}
+    </p>
+  );
+
   return (
     <div
-      className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-start"
+      className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-start clear:flex-row clear:items-start clear:gap-x-3 clear:px-0"
       data-testid="session-row"
       data-session={session.id}
       data-state={session.state}
@@ -68,32 +97,34 @@ function SessionRow({ session }: { session: Session }) {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-display font-semibold">{name}</span>
           <Ref title={`Session ${session.native_id}`}>{session.native_id.slice(0, 8)}</Ref>
-          <Pill tone={meta.tone} pulse={meta.pulse} data-testid="session-state" data-state={session.state}>
+          <Pill tone={meta.tone} pulse={meta.pulse} className={quiet(meta.tone) ? "clear:px-0" : undefined} data-testid="session-state" data-state={session.state}>
             {meta.label}
           </Pill>
           {session.listening && session.state !== "ended" && (
-            <Pill tone="ok" title="An idle waiter is connected: a message wakes this session immediately">
+            <Pill tone="ok" className="clear:px-0" title="An idle waiter is connected: a message wakes this session immediately">
               listening
             </Pill>
           )}
           {session.model && <span className="text-xs text-muted">{session.model}</span>}
         </div>
-        <div className="font-mono text-xs break-all text-muted">
-          {session.user}@{session.host}:{session.cwd}
-        </div>
-        {session.activity && (
-          <p className="text-sm">
-            <span className="text-muted">Doing: </span>
-            {session.activity}
-          </p>
+        {clear ? (
+          // What it waits for and does comes first; where and since when is one quiet line.
+          <>
+            {waits}
+            {doing}
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {where}
+              {times}
+            </div>
+          </>
+        ) : (
+          <>
+            {where}
+            {doing}
+            {waits}
+            {times}
+          </>
         )}
-        {session.attention_reason && (
-          <p className="text-sm font-medium text-warn">Waiting in the terminal: {session.attention_reason}</p>
-        )}
-        <p className="text-xs text-muted">
-          started {fmtDateTime(session.started_at)} · last seen <Ago iso={session.last_seen} />
-          {session.ended_at && <> · ended {fmtDateTime(session.ended_at)}</>}
-        </p>
         {session.state === "ended" && !session.resumable && session.agent === "antigravity" && (
           <p className="text-xs text-muted" data-testid="not-wakeable">
             AIPM cannot wake an Antigravity conversation yet: open the conversation in Antigravity and write in it.
@@ -107,12 +138,12 @@ function SessionRow({ session }: { session: Session }) {
       </div>
       {session.resumable && (
         <Button
-          kind="primary"
+          kind={clear ? "default" : "primary"}
           disabled={wake.isPending}
           onClick={() => void onWake()}
           data-testid="wake-session"
           data-session={session.id}
-          className="max-sm:w-full"
+          className="max-sm:w-full clear:max-sm:w-auto"
         >
           {wake.isPending ? "Waking…" : "Wake"}
         </Button>
@@ -123,14 +154,21 @@ function SessionRow({ session }: { session: Session }) {
 
 function MessageRow({ message, question, itemTitle }: { message: Message; question?: string; itemTitle?: string }) {
   const isAnswer = message.kind === "answer";
+  const clear = useLook() === "clear";
   return (
-    <div className="space-y-1.5 px-3.5 py-3" data-testid="message-row" data-message={message.id} data-status={message.status}>
+    <div className="space-y-1.5 px-3.5 py-3 clear:px-0" data-testid="message-row" data-message={message.id} data-status={message.status}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-        <Pill tone={isAnswer ? "warn" : message.kind === "closed" ? "neutral" : "info"}>
+        <Pill tone={clear || message.kind === "closed" ? "neutral" : isAnswer ? "warn" : "info"} className="clear:px-0">
           {message.kind === "closed" ? "question closed" : message.kind === "todo" ? "about a todo" : message.kind}
         </Pill>
         {message.decision_code && (
-          <span className="min-w-0 text-fg">{formatTitled(question ?? "Decision", message.decision_code)}</span>
+          <span className="min-w-0 text-fg">
+            {clear ? (
+              <Titled title={question ?? "Decision"} code={message.decision_code} />
+            ) : (
+              formatTitled(question ?? "Decision", message.decision_code)
+            )}
+          </span>
         )}
         {message.item_path && (
           <span className="inline-flex min-w-0 items-baseline gap-1">
@@ -146,7 +184,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
         )}
         <span className="ml-auto tabular-nums">{fmtDateTime(message.created_at)}</span>
       </div>
-      <p className="text-sm whitespace-pre-wrap">{message.body}</p>
+      <p className="text-sm whitespace-pre-wrap clear:max-w-[75ch]">{message.body}</p>
       <DeliveryTrail
         startLabel={isAnswer ? "Answered" : "Sent"}
         startAt={message.created_at}
@@ -159,7 +197,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
       />
       {message.text && message.text !== message.body && (
         <Fold summary="Exactly what the agent receives" testId="message-text-toggle">
-          <pre className="mt-1 overflow-x-auto rounded-xl border-2 border-ink bg-panel2 p-2.5 font-mono text-xs whitespace-pre-wrap">
+          <pre className="mt-1 overflow-x-auto rounded-xl edge border-ink bg-panel2 p-2.5 font-mono text-xs whitespace-pre-wrap clear:border-0 clear:bg-neutral-fill">
             {message.text}
           </pre>
         </Fold>
@@ -171,6 +209,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
 /** Who is connected, what they can receive, and every message sent to them. */
 export function Sessions() {
   const { detail, handle } = useProjectContext();
+  const clear = useLook() === "clear";
 
   const sessions = useMemo(
     () =>
@@ -193,7 +232,7 @@ export function Sessions() {
   }, [detail.plans, detail.project.active_plan]);
 
   return (
-    <div className="space-y-7" data-testid="sessions-page">
+    <div className="space-y-7 clear:space-y-10" data-testid="sessions-page">
       <section aria-label="Agent sessions">
         <SectionTitle count={sessions.length}>Agent sessions</SectionTitle>
         {sessions.length === 0 ? (
@@ -202,17 +241,18 @@ export function Sessions() {
             <Code>aipm install codex</Code> or <Code>aipm install antigravity</Code>) and an agent is started in this project's directory.
           </Empty>
         ) : (
-          <Panel className="divide-y-2 divide-dashed divide-line">
+          <Panel className={LIST}>
             {sessions.map((s) => (
               <SessionRow key={s.id} session={s} />
             ))}
           </Panel>
         )}
+        {clear && <CopyPrompt handle={handle} />}
       </section>
 
       <UpNextPanel handle={handle} queue={detail.queue ?? { project_handle: handle, paused: false, entries: [] }} />
 
-      <CopyPrompt handle={handle} />
+      {!clear && <CopyPrompt handle={handle} />}
 
       <section aria-label="Messages to the agent" data-testid="messages">
         <SectionTitle count={messages.length}>Messages to the agent</SectionTitle>
@@ -221,7 +261,7 @@ export function Sessions() {
             Nothing sent yet. Decision answers and notes from “Tell the agent” are listed here with their delivery.
           </p>
         ) : (
-          <Panel className="divide-y-2 divide-dashed divide-line">
+          <Panel className={LIST}>
             {messages.map((m) => (
               <MessageRow
                 key={m.id}

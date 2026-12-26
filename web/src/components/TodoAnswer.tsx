@@ -6,7 +6,7 @@ import { agentLabel, sessionIdLabel } from "../lib/status";
 import { Ago } from "../lib/time";
 import { Button } from "./ui";
 
-const FIELD = "w-full rounded-xl border-2 border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint";
+const FIELD = "w-full rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]";
 
 type Actions = ReturnType<typeof useTodoActions>;
 
@@ -93,7 +93,7 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
             className={cx("flex", r.human ? "justify-end" : "justify-start")}
           >
             <div className={cx("bubble bubble-plain max-w-[85%] px-3 py-1.5 text-sm", r.human ? "bg-info-soft" : "sticker-sm")}>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 text-[11px] text-muted">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 text-2xs text-muted">
                 <span className="font-display font-semibold text-fg">{speaker(r)}</span>
                 <Ago iso={r.created_at} />
               </div>

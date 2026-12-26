@@ -2,19 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Project, type RoundStop, type Session } from "../api/client";
-import { useArchivedProjects, useMe, useOverview, useTodoActions } from "../api/queries";
+import { useArchivedProjects, useMe, useOverview, useRounds, useTodoActions } from "../api/queries";
 import { AgentFace, Doodle, moodOfAttention } from "../components/Bot";
-import { CatchupCard } from "../components/CatchupCard";
+import { CatchupCard, RoundsButtons } from "../components/CatchupCard";
 import { ConnectCommand } from "../components/ConnectCommand";
 import { DecisionCard } from "../components/DecisionCard";
 import { Fold } from "../components/kit";
+import { ProjectRow } from "../components/ProjectRow";
 import { SessionChip } from "../components/SessionChip";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, ProgressBar, Ref, SectionTitle, StackChips, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
+import { useLook } from "../lib/look";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
-import { sortProjects, stackCounts } from "../lib/projects";
+import { sortProjects, stackCounts, needsFirst, needsOf } from "../lib/projects";
 import { agentLabel, ATTENTION, PLAN_STATUS } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { Ago, fmtDuration, Since } from "../lib/time";
@@ -48,12 +50,12 @@ function StackFilter({
           data-testid={`stack-filter-${o.key}`}
           data-active={current === o.key ? "true" : undefined}
           className={cx(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-ink px-2.5 py-0.5 font-display text-xs font-semibold whitespace-nowrap max-md:min-h-11 max-md:px-3.5",
-            current === o.key ? "bg-primary text-onprimary shadow-[2px_2px_0_var(--color-ink)]" : "bg-panel text-fg",
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full edge border-ink px-2.5 py-0.5 font-display text-xs font-semibold whitespace-nowrap max-md:min-h-11 max-md:px-3.5 clear:rounded-lg clear:border-0 clear:py-1 clear:font-medium",
+            current === o.key ? "bg-primary text-onprimary lift clear:bg-accent-soft clear:text-accent" : "bg-panel text-fg clear:bg-transparent clear:text-muted clear:hover:bg-neutral-fill clear:hover:text-fg",
           )}
         >
           {o.label}
-          <span className="rounded-full bg-black/10 px-1.5 text-[11px] tabular-nums">{o.count}</span>
+          <span className="rounded-full bg-black/10 px-1.5 text-2xs tabular-nums clear:bg-transparent clear:px-0 clear:font-normal">{o.count}</span>
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
@@ -84,7 +86,7 @@ function ProjectCard({ project }: { project: Project }) {
             <span className="truncate font-display text-base leading-tight font-semibold">{project.name}</span>
             <Ref className="shrink-0">{project.handle}</Ref>
           </div>
-          <div className="truncate font-mono text-[11px] text-muted" title={project.location}>
+          <div className="truncate font-mono text-2xs text-muted" title={project.location}>
             {project.location}
           </div>
           <StackChips stacks={project.stacks} className="mt-1" />
@@ -281,7 +283,7 @@ function AnsweredTodo({ stop, movedOn, onWriting }: { stop: RoundStop; movedOn: 
       </div>
       <Exchange replies={todo.replies.slice(-3)} />
       {movedOn && (
-        <p data-testid="answered-moved-on" role="status" className="rounded-xl border-2 border-dashed border-line px-3 py-1.5">
+        <p data-testid="answered-moved-on" role="status" className="rounded-xl edge border-dashed border-line px-3 py-1.5">
           This moved on while you were writing. Your words are kept here: send them anyway, or cancel.
         </p>
       )}
@@ -341,7 +343,7 @@ function TerminalWaits({ waits }: { waits: Array<{ session: Session; project?: P
 /** A server other machines reach: the first agent most likely runs on one of them. */
 function ConnectFirst() {
   const step = "flex gap-2.5";
-  const number = "flex size-6 shrink-0 items-center justify-center rounded-full border-2 border-ink bg-warn-fill font-display text-xs font-bold text-onfill";
+  const number = "flex size-6 shrink-0 items-center justify-center rounded-full edge border-ink bg-warn-fill font-display text-xs font-bold text-onfill clear:border-0 clear:bg-accent-soft clear:text-accent";
   return (
     <Empty title="No projects yet" doodle="empty">
       <ol className="mx-auto mt-3 max-w-lg space-y-3 text-left">
@@ -409,7 +411,7 @@ function Archived() {
             <li key={p.id}>
               <Link to={`/p/${p.handle}`} className="inline-flex flex-wrap items-baseline gap-1.5 hover:underline">
                 {p.name} <Ref>{p.handle}</Ref>
-                <span className="font-mono text-[11px] text-muted">{p.location}</span>
+                <span className="font-mono text-2xs text-muted">{p.location}</span>
               </Link>
             </li>
           ))}
@@ -423,21 +425,24 @@ function Archived() {
 const HOME_KEYS: Record<string, string> = { r: "/rounds", t: "/rounds/todos", l: "/sendoff" };
 
 function HeadingOut() {
+  const look = useLook();
   return (
     <Link
       to="/sendoff"
       data-testid="heading-out"
       title="Before you leave: see what each agent does while you are away, and give them something to do (L)"
-      className={buttonClass("default", true, "max-md:min-h-11 max-md:px-3.5")}
+      className={buttonClass(look === "clear" ? "ghost" : "default", true, "max-md:min-h-11 max-md:px-3.5")}
     >
       Heading out?
-      <kbd className="hidden rounded-md border-[1.5px] border-current px-1 font-mono text-[11px] leading-4 font-medium opacity-80 md:inline">L</kbd>
+      <kbd className="hidden rounded-md edge-thin border-current px-1 font-mono text-2xs leading-4 font-medium opacity-80 md:inline clear:opacity-100">L</kbd>
     </Link>
   );
 }
 
 export function Home() {
   const { data, isPending, isError, error } = useOverview();
+  const rounds = useRounds();
+  const look = useLook();
 
   const projects = useMemo(() => sortProjects(data?.projects ?? []), [data]);
   const [params, setParams] = useSearchParams();
@@ -498,11 +503,106 @@ export function Home() {
   const needs = decisions.length + waiting.length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
+  const needsList = (
+    <div className="space-y-4">
+      {decisions.map((d) => (
+        <DecisionCard
+          key={d.id}
+          decision={d}
+          showProject
+          openInProject={decisions.filter((o) => o.project_id === d.project_id).map((o) => o.id)}
+          theme={projects.find((p) => p.handle === d.project_handle)?.theme}
+        />
+      ))}
+      <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
+      {answered.shown.length > 0 && (
+        <ul className="space-y-2.5">
+          {answered.shown.map((w) => (
+            <AnsweredTodo key={w.id} stop={w} movedOn={answered.kept.includes(w)} onWriting={answered.onWriting} />
+          ))}
+        </ul>
+      )}
+      <TerminalWaits waits={terminalWaits} />
+    </div>
+  );
+  const untrackedSessions = untracked.length > 0 && (
+  <section aria-label="Untracked sessions" data-testid="untracked-sessions">
+    <SectionTitle count={untracked.length}>Untracked sessions</SectionTitle>
+    <Panel className="divide-rows divide-line">
+      {untracked.map((s) => (
+        <div key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2">
+          <SessionChip session={s} />
+          <span className="min-w-0 font-mono text-xs break-all text-muted" title={`${s.user}@${s.host}:${s.cwd}`}>
+            {s.cwd}
+          </span>
+          {s.activity && <span className="min-w-0 text-xs text-muted">{s.activity}</span>}
+        </div>
+      ))}
+    </Panel>
+    <p className="mt-2 text-xs text-muted">
+      Agent sessions in directories that are not registered as projects. They become a project when the agent
+      registers the directory or submits a plan.
+    </p>
+  </section>
+);
+
+  // Both looks have the same parts under the same keys: what is being written in one of them stays
+  // when the look changes.
+  if (look === "clear") {
+    const nothing = needs === 0 && answered.kept.length === 0;
+    const snoozed = rounds.data?.snoozed ?? 0;
+    return (
+      <div className="space-y-10">
+        <section key="needs-you" aria-label="Needs you" data-testid="needs-you" data-count={needs}>
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <h1 className="text-2xl font-bold">
+              {needs === 0 ? "Nothing needs you" : needs === 1 ? "1 thing needs you" : `${needs} things need you`}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+              <RoundsButtons stops={rounds.data?.stops.length ?? 0} todos={rounds.data?.todos ?? 0} />
+              {projects.length > 0 && <HeadingOut />}
+            </div>
+          </div>
+          {nothing ? (
+            <p className="max-w-prose text-sm text-muted" data-testid="needs-you-empty">
+              Questions that agents raise, work that waits on you, and todos on which an agent answered you appear here and can be answered in place.
+            </p>
+          ) : (
+            needsList
+          )}
+          {snoozed > 0 && (
+            <p className="mt-3 text-xs text-muted" data-testid="snoozed-later">
+              {snoozed} snoozed {snoozed === 1 ? "question comes" : "questions come"} back later.
+            </p>
+          )}
+        </section>
+        <CatchupCard key="catchup" />
+        <section key="projects" aria-label="Projects" data-testid="projects">
+          <SectionTitle count={projects.length}>Projects</SectionTitle>
+          {projects.length === 0 ? (
+            <GettingStarted />
+          ) : (
+            <>
+              <StackFilter projects={projects} value={stack} onChange={setStack} />
+              <Panel className="divide-rows divide-line overflow-hidden">
+                {needsFirst(shownProjects, needsOf(data)).map((p) => (
+                  <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} />
+                ))}
+              </Panel>
+            </>
+          )}
+        </section>
+        {untrackedSessions}
+        <Archived />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
-      <CatchupCard />
+      <CatchupCard key="catchup" />
 
-      <section aria-label="Needs you" data-testid="needs-you" data-count={needs}>
+      <section key="needs-you" aria-label="Needs you" data-testid="needs-you" data-count={needs}>
         <SectionTitle tone={needs > 0 ? "warn" : undefined} count={needs}>
           Needs you
         </SectionTitle>
@@ -515,30 +615,11 @@ export function Home() {
             </p>
           </Panel>
         ) : (
-          <div className="space-y-4">
-            {decisions.map((d) => (
-              <DecisionCard
-                key={d.id}
-                decision={d}
-                showProject
-                openInProject={decisions.filter((o) => o.project_id === d.project_id).map((o) => o.id)}
-                theme={projects.find((p) => p.handle === d.project_handle)?.theme}
-              />
-            ))}
-            <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
-            {answered.shown.length > 0 && (
-              <ul className="space-y-2.5">
-                {answered.shown.map((w) => (
-                  <AnsweredTodo key={w.id} stop={w} movedOn={answered.kept.includes(w)} onWriting={answered.onWriting} />
-                ))}
-              </ul>
-            )}
-            <TerminalWaits waits={terminalWaits} />
-          </div>
+          needsList
         )}
       </section>
 
-      <section aria-label="Projects" data-testid="projects">
+      <section key="projects" aria-label="Projects" data-testid="projects">
         <SectionTitle count={projects.length} aside={projects.length > 0 && <HeadingOut />}>
           Projects
         </SectionTitle>
@@ -556,26 +637,7 @@ export function Home() {
         )}
       </section>
 
-      {untracked.length > 0 && (
-        <section aria-label="Untracked sessions" data-testid="untracked-sessions">
-          <SectionTitle count={untracked.length}>Untracked sessions</SectionTitle>
-          <Panel className="divide-y-2 divide-dashed divide-line">
-            {untracked.map((s) => (
-              <div key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2">
-                <SessionChip session={s} />
-                <span className="min-w-0 font-mono text-xs break-all text-muted" title={`${s.user}@${s.host}:${s.cwd}`}>
-                  {s.cwd}
-                </span>
-                {s.activity && <span className="min-w-0 text-xs text-muted">{s.activity}</span>}
-              </div>
-            ))}
-          </Panel>
-          <p className="mt-2 text-xs text-muted">
-            Agent sessions in directories that are not registered as projects. They become a project when the agent
-            registers the directory or submits a plan.
-          </p>
-        </section>
-      )}
+      {untrackedSessions}
 
       <Archived />
     </div>

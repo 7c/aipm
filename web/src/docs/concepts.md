@@ -163,9 +163,11 @@ Each project has a todo list in its Todos tab. The main copy is the file `TODO.m
 - Agents keep the file, so they tick off your todos too once they are done. The row says who ticked it off ("done by Claude …"). What you ticked off, only you open again, and a todo you wrote yourself keeps your words: an agent cannot reword or remove it.
 - A todo has more answers than its tick. **Reply** asks back or says more, and the todo stays open ("Send and tick off" does both). **Not needed** closes it for good, a recurring one too, with why if you like. Your words go to the agents as your words, and they answer on the todo: the exchange shows under it as speech bubbles, and the card says when the agent answered. Such a todo is also under "Needs you" on Home and in the rounds until you react to it. In `TODO.md` such a todo is crossed out as `(T5, not needed)`.
 
-## Themes and stacks
+## Looks, themes and stacks
 
 A **theme** is a set of colours; there are seven. One is global, and a project may have its own so you recognise it at a glance. **Mode** is light or dark and belongs to your browser.
+
+There are two **looks**: Clear, where amber means that something needs you and nothing else, and Classic, the cartoon look of earlier versions. The Look picker is at the side, or under … on a small screen; what you choose counts in every browser. Classic has its picker at the top of a wide window; on a phone, press Find and type "Look: Clear".
 
 A project carries one to three **stack** tags (for example `go`, `react`), set by its agent: only what it is mainly built with.
 

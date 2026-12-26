@@ -107,6 +107,20 @@ tap() {
 go() { ab open "$URL$1" >/dev/null 2>&1; }
 q() { echo "document.querySelector('[data-testid=\"$1\"]')"; }
 
+# open_more: opens the … menu of the bar at the top, which holds on a narrow screen what stands at
+# the side on a wide one (how the pages are drawn, tokens, signing out).
+open_more() {
+  [ "$(js "[...document.querySelectorAll('[data-testid=frame-more]')].some(e => e.getClientRects().length > 0) && $(q frame-menu) === null")" = true ] && tap "frame-more"
+  return 0
+}
+
+# sign_out: from wherever the page offers it.
+sign_out() {
+  open_more
+  eventually "the page offers to sign out" "$(q sign-out) != null" 5
+  tap "sign-out"
+}
+
 # not_covered <testid>: scrolled into view the way a browser does for keyboard focus, at the
 # bottom edge and at the top edge, the control is not hidden behind the sticky header or the
 # navigation fixed at the bottom of a phone (WCAG 2.4.11, focus not obscured).

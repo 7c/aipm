@@ -24,7 +24,7 @@ export function ConnectCommand() {
     <div className="flex flex-wrap items-center gap-2 text-left">
       <p
         data-testid="connect-command"
-        className="min-w-0 flex-1 basis-64 rounded-xl border-2 border-ink bg-bg px-2.5 py-2 font-mono text-[13px] break-words text-fg select-all"
+        className="min-w-0 flex-1 basis-64 rounded-xl edge border-ink bg-bg px-2.5 py-2 font-mono text-[13px] break-words text-fg select-all clear:border-line"
       >
         {command}
       </p>

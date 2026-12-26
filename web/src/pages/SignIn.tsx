@@ -92,7 +92,7 @@ function Waiting({
   const now = useNow();
   return (
     <div ref={ref} tabIndex={-1} data-testid="pair-waiting" className="space-y-4">
-      <div className="rounded-2xl border-2 border-ink bg-warn-soft px-3 py-4 text-center">
+      <div className="rounded-2xl edge border-ink bg-warn-soft px-3 py-4 text-center clear:border-0 clear:bg-neutral-fill">
         <p className="font-display text-sm font-semibold">Your code</p>
         <PairCode code={asked.code} testId="pair-code" className="mt-1 text-[clamp(1.9rem,11vw,2.75rem)]" />
         <p className="mt-2 text-xs text-muted">
@@ -101,7 +101,7 @@ function Waiting({
             {fmtCountdown((asked.until - now) / 1000)}
           </span>
         </p>
-        <p role="status" className="font-display text-xs font-semibold text-warn">
+        <p role="status" className="font-display text-xs font-semibold text-warn clear:text-muted">
           {reconnecting && "Reconnecting…"}
         </p>
       </div>
@@ -144,7 +144,7 @@ function TokenForm() {
           value={token}
           onChange={(e) => setToken(e.target.value)}
           data-testid="sign-in-token"
-          className="min-h-11 w-full rounded-xl border-2 border-ink bg-bg px-3 py-2 font-mono text-sm text-fg"
+          className="min-h-11 w-full rounded-xl edge border-ink bg-bg px-3 py-2 font-mono text-sm text-fg clear:max-md:text-[1rem]"
         />
         <p className="text-xs text-muted">
           It is in the file <Code>token</Code> in the server's data directory. On the server, <Command>aipm token</Command> says where.
@@ -248,7 +248,7 @@ export function SignIn() {
           First browser? On the server run <Command>aipm login</Command> and open the link it prints.
         </p>
       </div>
-      <div className="border-t-2 border-dashed border-line pt-4">
+      <div className="rule-t border-line pt-4">
         <TokenForm />
       </div>
       <p className="text-xs text-muted">Came to approve a machine? Sign in first, its request waits inside.</p>

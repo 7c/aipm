@@ -2,10 +2,12 @@ import { useState } from "react";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { errorMessage, type Queue, type QueueEntry } from "../api/client";
 import { useQueueActions } from "../api/queries";
+import { cx } from "../lib/cx";
+import { useLook } from "../lib/look";
 import { toast } from "./kit";
 import { Button, ErrorNote, Panel, SectionTitle, Titled } from "./ui";
 
-const FIELD = "w-full resize-y rounded-xl border-2 border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint";
+const FIELD = "w-full resize-y rounded-xl edge border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint clear:max-md:text-[1rem]";
 
 /** The text on one line, cut to at most `max` characters. */
 function clip(text: string, max: number): string {
@@ -48,6 +50,8 @@ interface EntryProps {
 
 function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
   const editing = draft !== undefined;
+  // The clear look has quiet buttons in a row, as the todos have.
+  const kind = useLook() === "clear" ? "ghost" : "default";
   const text = draft?.text ?? entry.body;
   const busy = actions.change.isPending || actions.remove.isPending;
   const move = (position: number) => actions.change.mutate({ id: entry.id, position });
@@ -65,11 +69,11 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
       data-testid="up-next-entry"
       data-id={entry.id}
       data-position={entry.position}
-      className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-start"
+      className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-start clear:grid clear:grid-cols-[1.25rem_minmax(0,1fr)] clear:gap-x-2 clear:gap-y-0 clear:px-0 clear:py-3 clear:md:grid-cols-[1.25rem_minmax(0,1fr)_auto]"
     >
       <span
         aria-hidden
-        className="grid size-6 shrink-0 place-items-center rounded-md border-2 border-ink bg-info-fill font-mono text-xs font-bold text-onfill"
+        className="grid size-6 shrink-0 place-items-center rounded-md edge border-ink bg-info-fill font-mono text-xs font-bold text-onfill clear:block clear:size-auto clear:border-0 clear:bg-transparent clear:font-sans clear:text-sm clear:font-normal clear:text-muted clear:tabular-nums"
       >
         {entry.position}
       </span>
@@ -87,7 +91,7 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
             className={FIELD}
           />
         ) : (
-          <p className="text-sm break-words whitespace-pre-wrap">{entry.body}</p>
+          <p className="text-sm break-words whitespace-pre-wrap clear:max-w-[75ch]">{entry.body}</p>
         )}
         {entry.item_path && (
           <p className="text-xs text-muted">
@@ -96,7 +100,13 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
           </p>
         )}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div
+        className={cx(
+          "flex shrink-0 flex-wrap items-center gap-1.5 clear:col-start-2 clear:gap-0 clear:md:col-start-3 clear:md:ml-4",
+          // Without an outline the first button starts where the text does.
+          editing ? "clear:pt-2 clear:md:pt-0" : "clear:-mb-2 clear:-ml-4 clear:md:-mt-px clear:md:mb-0",
+        )}
+      >
         {editing ? (
           <>
             <Button small kind="primary" data-testid="up-next-save" className="max-md:min-h-11 max-md:px-3.5" disabled={!text.trim() || busy} onClick={save}>
@@ -110,6 +120,7 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
           <>
             <Button
               small
+              kind={kind}
               aria-label={`Move instruction ${entry.position} up`}
               data-testid="up-next-up"
               className="max-md:min-h-11 max-md:min-w-11"
@@ -120,6 +131,7 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
             </Button>
             <Button
               small
+              kind={kind}
               aria-label={`Move instruction ${entry.position} down`}
               data-testid="up-next-down"
               className="max-md:min-h-11 max-md:min-w-11"
@@ -128,7 +140,7 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
             >
               ↓
             </Button>
-            <Button small data-testid="up-next-edit" className="max-md:min-h-11 max-md:px-3.5" onClick={startEditing}>
+            <Button small kind={kind} data-testid="up-next-edit" className="max-md:min-h-11 max-md:px-3.5" onClick={startEditing}>
               Edit
             </Button>
             <Button
@@ -155,6 +167,7 @@ function Entry({ entry, total, actions, draft, onDraft }: EntryProps) {
  */
 export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue }) {
   const actions = useQueueActions(handle);
+  const look = useLook();
   const [text, setText] = useState("");
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const body = text.trim();
@@ -195,7 +208,7 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
           (queue.entries.length > 0 || queue.paused) && (
             <Button
               small
-              kind={queue.paused ? "answer" : "default"}
+              kind={!queue.paused ? "default" : look === "clear" ? "primary" : "answer"}
               data-testid="up-next-pause"
               className="max-md:min-h-11 max-md:px-3.5"
               disabled={actions.pause.isPending}
@@ -208,13 +221,13 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
       >
         Up next
       </SectionTitle>
-      <Panel>
-        <p className="px-3.5 pt-3 text-xs text-muted">
+      <Panel className="clear:rounded-none clear:border-0 clear:bg-transparent">
+        <p className="px-3.5 pt-3 text-xs text-muted clear:max-w-[75ch] clear:px-0 clear:pt-0 clear:text-sm">
           Line up what the agent should do after its current work. It gets the next instruction the moment it finishes, one at a
           time and in this order, so work goes on while you are away.
         </p>
         {queue.holding && (
-          <p data-testid="up-next-holding" className="mx-3.5 mt-2 rounded-xl border-2 border-ink bg-warn-soft px-2.5 py-1.5 text-sm">
+          <p data-testid="up-next-holding" className="mx-3.5 mt-2 rounded-xl edge border-ink bg-warn-soft px-2.5 py-1.5 text-sm clear:mx-0 clear:mt-3 clear:border-0 clear:bg-neutral-fill clear:px-3 clear:py-2">
             <span className="font-display font-semibold">Holding. </span>
             {queue.holding}
           </p>
@@ -224,7 +237,7 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
             key={d.id}
             role="status"
             data-testid="up-next-lost-edit"
-            className="mx-3.5 mt-2 space-y-2 rounded-xl border-2 border-ink bg-warn-soft px-2.5 py-1.5 text-sm"
+            className="mx-3.5 mt-2 space-y-2 rounded-xl edge border-ink bg-warn-soft px-2.5 py-1.5 text-sm clear:mx-0 clear:mt-3 clear:border-0 clear:px-3 clear:py-2.5"
           >
             <p>
               <span className="font-display font-semibold">Not saved. </span>
@@ -250,11 +263,11 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
           </div>
         ))}
         {queue.entries.length === 0 ? (
-          <p data-testid="up-next-empty" className="px-3.5 pt-2 text-sm text-muted">
+          <p data-testid="up-next-empty" className="px-3.5 pt-2 text-sm text-muted clear:px-0">
             Nothing is lined up. When the agent finishes, it stops and waits for you.
           </p>
         ) : (
-          <ol className="mt-1 divide-y-2 divide-dashed divide-line">
+          <ol className="mt-1 divide-rows divide-line clear:mt-3 clear:border-y clear:border-line">
             {queue.entries.map((e) => (
               <Entry
                 key={e.id}
@@ -267,7 +280,7 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
             ))}
           </ol>
         )}
-        <div className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-end clear:px-0 clear:pb-0">
           <Textarea
             value={text}
             onValueChange={(next) => setText(next)}
@@ -278,14 +291,14 @@ export function UpNextPanel({ handle, queue }: { handle: string; queue: Queue })
             placeholder="And after that…"
             aria-label="Instruction to line up"
             data-testid="up-next-text"
-            className={`${FIELD} max-h-48 min-w-0 flex-1 md:min-h-[38px]`}
+            className={`${FIELD} max-h-48 min-w-0 flex-1 md:min-h-[38px] clear:md:min-h-0`}
           />
           <Button kind="primary" data-testid="up-next-add" className="max-sm:w-full" disabled={!body || actions.add.isPending} onClick={add}>
             {actions.add.isPending ? "Adding…" : "Line it up"}
           </Button>
         </div>
         {failure ? (
-          <div className="px-3.5 pb-3">
+          <div className="px-3.5 pb-3 clear:px-0 clear:pt-3 clear:pb-0">
             <ErrorNote>{errorMessage(failure)}</ErrorNote>
           </div>
         ) : null}

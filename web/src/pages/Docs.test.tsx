@@ -1,8 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes } from "../router";
 import { mockApi, newQueryClient } from "../test/harness";
 
@@ -16,6 +16,11 @@ function open(route: string, more: Parameters<typeof mockApi>[0] = {}) {
   );
   return { router, user: userEvent.setup() };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.look;
+});
 
 describe("the docs section", () => {
   it("is reachable from the main navigation", async () => {
@@ -53,6 +58,26 @@ describe("the docs section", () => {
     const link = within(toc).getByText("Todos");
     expect(link.getAttribute("href")).toBe("#todos");
     expect(document.getElementById("todos")?.textContent).toBe("Todos");
+  });
+
+  it("folds the table of contents where it would stand above the text, and keeps its links", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    open("/docs");
+    const toc = await screen.findByTestId("docs-toc");
+    const fold = toc.querySelector("details")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.textContent).toBe("On this page");
+    expect(within(toc).getByText("Todos").getAttribute("href")).toBe("#todos");
+  });
+
+  it("has the table of contents open beside the text where there is room, and always in the classic look", async () => {
+    open("/docs");
+    expect((await screen.findByTestId("docs-toc")).querySelector("details")).toBeNull();
+    cleanup();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    document.documentElement.dataset.look = "classic";
+    open("/docs");
+    expect((await screen.findByTestId("docs-toc")).querySelector("details")).toBeNull();
   });
 
   it("documents the API from the contract, grouped by area", async () => {

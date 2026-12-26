@@ -4,13 +4,14 @@ import type { NotifyState, ThemeChoice } from "./prefs";
 import { nudgePrompt } from "./projects";
 import { agentLabel } from "./status";
 import { STATUS_FILTERS } from "./statusFilter";
-import { THEMES as COLOUR_THEMES } from "./themes";
+import { LOOKS, THEMES as COLOUR_THEMES, type Look } from "./themes";
 
 /** What choosing a palette entry does. */
 export type CommandRun =
   | { type: "go"; url: string }
   | { type: "theme"; value: ThemeChoice }
   | { type: "palette"; scope: "global"; value: string }
+  | { type: "look"; value: Look }
   | { type: "palette"; scope: "project"; handle: string; value: string }
   | { type: "alerts" }
   | { type: "copy"; text: string; done: string }
@@ -117,6 +118,8 @@ export interface CommandContext {
   alerts?: NotifyState;
   /** Name of the global colour theme; left out when the host cannot change it. */
   palette?: string;
+  /** How the pages are drawn; left out when the host cannot change it. */
+  look?: Look;
 }
 
 const TABS: { title: string; path: string; keywords: string }[] = [
@@ -355,6 +358,20 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         keywords: "colours colors palette look global",
         quiet: true,
         run: { type: "palette", scope: "global", value: theme.name },
+      });
+    }
+  }
+  if (ctx.look !== undefined) {
+    for (const look of LOOKS) {
+      if (look.value === ctx.look) continue;
+      out.push({
+        key: `look:${look.value}`,
+        group: "action",
+        kind: "action",
+        title: `Look: ${look.label}`,
+        context: look.hint,
+        keywords: "appearance design style old new back classic cartoon",
+        run: { type: "look", value: look.value },
       });
     }
   }

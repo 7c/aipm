@@ -9,6 +9,7 @@ import { routes } from "../router";
 import { makeDecision, makeDetail, makeItem, makeMessage, makePlan, makeProject, makeSession } from "../test/fixtures";
 import { mockApi, newQueryClient } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
+import { themeVars } from "../lib/themes";
 
 const session = makeSession({ state: "working", listening: false });
 const ended = makeSession({ id: "claude:9bbb0000-1111", native_id: "9bbb0000-1111", state: "ended", resumable: true });
@@ -351,6 +352,22 @@ describe("project tabs", () => {
     expect(within(screen.getByTestId("decisions-open")).getByTestId("decision-D4")).toBeTruthy();
   });
 
+  it("brings the tab of the address into view where the tabs do not fit, without moving the page", async () => {
+    const rect = (left: number, right: number) => ({ left, right, width: right - left, top: 0, bottom: 44, height: 44, x: left, y: 0, toJSON: () => ({}) });
+    const places = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const id = this.getAttribute("data-testid");
+      return id === "tab-sessions" ? rect(620, 700) : this.getAttribute("role") === "tablist" ? rect(0, 390) : rect(0, 80);
+    });
+    const page = vi.fn();
+    Element.prototype.scrollIntoView = page;
+    open("/p/0x995/sessions");
+    await screen.findByTestId("sessions-page");
+    const list = screen.getByRole("tablist", { name: "Project sections" });
+    await waitFor(() => expect(list.scrollLeft).toBe(620 + 40 - 195));
+    expect(page).not.toHaveBeenCalled();
+    places.mockRestore();
+  });
+
   it("shows the tab title badge with the number of open decisions", async () => {
     open("/p/0x995");
     await screen.findByTestId("proj-header");
@@ -447,7 +464,7 @@ describe("telling the agent and waking it", () => {
     );
     const message = screen.getByTestId("message-row");
     expect(message.getAttribute("data-status")).toBe("delivered");
-    expect(message.textContent).toContain("Postgres 16 or 17? · D2");
+    expect(message.querySelector("[data-titled]")!.getAttribute("data-titled")).toBe("Postgres 16 or 17? · D2");
   });
 });
 
@@ -552,7 +569,7 @@ describe("project theme and stacks", () => {
     await screen.findByTestId("proj-header");
     await waitFor(() => expect(document.documentElement.dataset.palette).toBe("grape"));
     expect(document.documentElement.dataset.paletteOf).toBe("0x995");
-    expect(document.documentElement.style.getPropertyValue("--bg")).toContain("#efe8ff");
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe(themeVars("grape", "clear")["--bg"]);
   });
 
   it("lets the human pick a theme for the project, or go back to the global one", async () => {

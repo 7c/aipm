@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dialog } from "@ui-sdk/react/dialog";
 import { useState } from "react";
@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Overview } from "../api/client";
 import { makeDecision, makeDetail, makeMatch, makeMessage, makeProject } from "../test/fixtures";
 import { mockApi, renderApp } from "../test/harness";
-import { themeScope } from "../lib/themes";
+import { applyPageTheme, themeScope } from "../lib/themes";
 import { matchEntries, Palette, quickEntries, type PalettePrefs } from "./Palette";
 
 /** A style object as React writes it into the style attribute. */
@@ -725,8 +725,23 @@ describe("acting on what is found: Tab, or the › of a row", () => {
     await user.keyboard("{ArrowDown}{Tab}");
     await waitFor(() => expect(screen.getByTestId("palette-mode").getAttribute("data-handle")).toBe("0x995"));
     const style = screen.getByTestId("palette-mode").getAttribute("style") ?? "";
-    expect(style).toContain("--accent");
+    expect(style).toContain("--scope-accent");
     expect(style).toBe(styleOf(themeScope("forest")));
+    // The classic look tints the bar by this name.
+    expect(screen.getByTestId("palette-mode").getAttribute("data-theme-name")).toBe("forest");
+    // A project without a theme of its own has no mark in the clear look, as in the lists.
+    expect(screen.queryByTestId("palette-mark")).toBeNull();
+  });
+
+  it("shows the mark of the project's own theme on the bar, in the clear look only", async () => {
+    const themed = { ...overview, projects: overview.projects.map((p) => ({ ...p, theme: "ocean" })) };
+    const { user } = openPalette("/", { overview: themed });
+    await typeAndWait(user, "m20 p8");
+    await user.keyboard("{Tab}");
+    expect(await screen.findByTestId("palette-mark")).toBeTruthy();
+    act(() => applyPageTheme(null, "classic"));
+    expect(screen.queryByTestId("palette-mark")).toBeNull();
+    act(() => applyPageTheme(null, "clear"));
   });
 
   it("says Tab acts, on a keyboard", async () => {

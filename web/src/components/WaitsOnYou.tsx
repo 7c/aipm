@@ -40,7 +40,7 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
                       },
                     )
               }
-              className="pressable grid size-7 shrink-0 place-items-center rounded-lg border-2 border-ink bg-panel font-bold text-transparent hover:text-faint max-md:size-11"
+              className="pressable grid size-7 shrink-0 place-items-center rounded-lg edge border-ink bg-panel font-bold text-transparent hover:text-faint max-md:size-11"
             >
               ✓
             </button>
@@ -79,7 +79,7 @@ export function WaitsOnYou({
     <div className="space-y-2" data-testid="waits-on-you" data-item={itemPath}>
       <TodoTicks handle={handle} todos={todos} />
       {replying ? (
-        <div className="pop-in rounded-xl border-2 border-dashed border-line p-2.5" data-testid="waits-reply-box">
+        <div className="pop-in rounded-xl edge border-dashed border-line p-2.5" data-testid="waits-reply-box">
           <NoteBox
             handle={handle}
             fixedItem={itemPath}

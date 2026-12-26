@@ -246,7 +246,7 @@ export function useSettings() {
 export function usePatchSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { theme: Schemas["ThemeName"] }) => unwrap(api.PATCH("/api/v1/settings", { body: v })),
+    mutationFn: (v: Schemas["SettingsPatch"]) => unwrap(api.PATCH("/api/v1/settings", { body: v })),
     onSuccess: (data) => qc.setQueryData(keys.settings, data),
   });
 }

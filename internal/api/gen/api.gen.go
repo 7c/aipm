@@ -207,6 +207,24 @@ func (e ItemStatus) Valid() bool {
 	}
 }
 
+// Defines values for LookName.
+const (
+	Classic LookName = "classic"
+	Clear   LookName = "clear"
+)
+
+// Valid indicates whether the value is a known member of the LookName enum.
+func (e LookName) Valid() bool {
+	switch e {
+	case Classic:
+		return true
+	case Clear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MeRole.
 const (
 	Agent MeRole = "agent"
@@ -1006,6 +1024,9 @@ type LoginRequest struct {
 	Token string `json:"token"`
 }
 
+// LookName How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
+type LookName string
+
 // Me defines model for Me.
 type Me struct {
 	// AuthRequired True when this server only answers callers with credentials (remote mode)
@@ -1649,6 +1670,9 @@ type SessionState string
 
 // Settings defines model for Settings.
 type Settings struct {
+	// Look How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
+	Look LookName `json:"look"`
+
 	// Theme A colour theme. Status colours (needs you, working, done) are the same in every theme.
 	Theme ThemeName `json:"theme"`
 
@@ -1658,6 +1682,9 @@ type Settings struct {
 
 // SettingsPatch defines model for SettingsPatch.
 type SettingsPatch struct {
+	// Look How the pages are drawn. "clear" is the look since 0.9.0, "classic" the cartoon look of the versions before it. Every page works the same in both.
+	Look *LookName `json:"look,omitempty"`
+
 	// Theme A colour theme. Status colours (needs you, working, done) are the same in every theme.
 	Theme *ThemeName `json:"theme,omitempty"`
 }
@@ -12825,10 +12852,10 @@ type ServerInterface interface {
 	// Resume an ended session headlessly so it picks up pending messages
 	// (POST /api/v1/sessions/{session}/wake)
 	WakeSession(w http.ResponseWriter, r *http.Request, session string)
-	// Settings shared by every browser, such as the global colour theme
+	// Settings shared by every browser, the look and the global colour theme
 	// (GET /api/v1/settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
-	// Change settings shared by every browser, such as the global colour theme (human only)
+	// Change settings shared by every browser, the look and the global colour theme (human only)
 	// (PATCH /api/v1/settings)
 	PatchSettings(w http.ResponseWriter, r *http.Request)
 	// Remove a todo
@@ -17657,10 +17684,10 @@ type StrictServerInterface interface {
 	// Resume an ended session headlessly so it picks up pending messages
 	// (POST /api/v1/sessions/{session}/wake)
 	WakeSession(ctx context.Context, request WakeSessionRequestObject) (WakeSessionResponseObject, error)
-	// Settings shared by every browser, such as the global colour theme
+	// Settings shared by every browser, the look and the global colour theme
 	// (GET /api/v1/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
-	// Change settings shared by every browser, such as the global colour theme (human only)
+	// Change settings shared by every browser, the look and the global colour theme (human only)
 	// (PATCH /api/v1/settings)
 	PatchSettings(ctx context.Context, request PatchSettingsRequestObject) (PatchSettingsResponseObject, error)
 	// Remove a todo

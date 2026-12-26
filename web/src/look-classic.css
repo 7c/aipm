@@ -1,0 +1,167 @@
+/*
+ * The classic look, as it was up to 0.8: a sticker sheet. Thick outlines, chunky rounded shapes, flat
+ * bold fills and hard offset shadows. Kept as it was so that the human can go back to it; new parts
+ * of a page only have to work here, they are designed in look-clear.css.
+ *
+ * --ink is the outline colour (dark on paper, cream on the night theme). Bold fills keep
+ * dark text in both themes (--on-fill), so pills read the same everywhere.
+ */
+:root[data-look="classic"] {
+  --bg: light-dark(#fdf4df, #16162a);
+  --panel: light-dark(#ffffff, #22223b);
+  --panel-2: light-dark(#fff8ea, #2b2b49);
+  --line: light-dark(#e6dcc3, #3a3a5c);
+  --ink: light-dark(#1d1b2e, #f3ecda);
+  --fg: light-dark(#1d1b2e, #f6f1e4);
+  --muted: light-dark(#55516b, #bcb8d1);
+  --faint: light-dark(#6c6884, #9a96b6);
+  --accent: light-dark(#3545d6, #a5b4ff);
+  --accent-soft: light-dark(#e7eaff, #2a2d57);
+  --shadow: light-dark(#1d1b2e, #05050c);
+
+  --on-fill: #1d1b2e;
+  --primary: light-dark(#3b4ce0, #a5b4ff);
+  --on-primary: light-dark(#ffffff, #1d1b2e);
+  --neutral-fill: light-dark(#efe8d6, #34345a);
+
+  --warn: light-dark(#8a4a00, #ffcf5c);
+  --warn-fill: #ffc53d;
+  --warn-soft: light-dark(#fff0c2, #3b3018);
+  --info: light-dark(#1a47b8, #9cc9ff);
+  --info-fill: #8ecbff;
+  --info-soft: light-dark(#e3f1ff, #1e2c4d);
+  --ok: light-dark(#17663a, #8fe3a8);
+  --ok-fill: #8fe3a8;
+  --ok-soft: light-dark(#e2f8e9, #1a3527);
+  --bad: light-dark(#a51d1d, #ffa3a3);
+  --bad-fill: #ff9d9d;
+  --bad-soft: light-dark(#ffe6e6, #40202a);
+  --rev: light-dark(#5a2fc2, #cbb6ff);
+  --rev-fill: #cdb8ff;
+  --rev-soft: light-dark(#efe8ff, #2c2450);
+
+  --draw: var(--ink);
+  --rail: var(--bg);
+  --rail-on: var(--warn-fill);
+  --rail-muted: var(--muted);
+  --mark: var(--line);
+  --warn-line: var(--warn-fill);
+  --progress: var(--ok-fill);
+
+  --edge: 2px;
+  --edge-thin: 1.5px;
+  --at-work: var(--warn-fill);
+  --edge-thick: 2.5px;
+  --rule: dashed;
+  --lift: 2px 2px 0 var(--ink);
+  --lift-tab: 3px 3px 0 0 var(--shadow);
+  --popup-line: var(--ink);
+  --popup-shadow: 4px 4px 0 0 var(--shadow);
+  --block-line: var(--ink);
+  --quote: var(--warn-fill);
+  --flash: var(--warn-soft);
+  --pick: var(--warn-fill);
+  --on-pick: var(--on-fill);
+
+  --round-pill: calc(infinity * 1px);
+  --round-focus: 8px;
+  --round-popup: 14px;
+  --round-item: 9px;
+
+  --size-body: 14px;
+  --size-code: 12px;
+  --size-2xs: 11px;
+  --size-3xs: 10px;
+  --heading-spacing: 0.005em;
+  --face-sans: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --face-display: "Fredoka Variable", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  --face-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* A part of the page in a project's own colours (lib/themes.ts, themeScope): its surfaces are tinted. */
+:root[data-look="classic"] [data-theme-name][style*="--scope-"] {
+  --bg: var(--scope-bg);
+  --panel: var(--scope-bg);
+  --panel-2: var(--scope-panel-2);
+  --line: var(--scope-line);
+  --neutral-fill: var(--scope-neutral-fill);
+  --accent: var(--scope-accent);
+  --accent-soft: var(--scope-accent-soft);
+  --primary: var(--scope-primary);
+  --on-primary: var(--scope-on-primary);
+}
+
+@layer components {
+  /* A sticker: thick outline plus a hard offset shadow. */
+  :where(:root[data-look="classic"]) .sticker {
+    border: 2px solid var(--ink);
+    box-shadow: 3px 3px 0 0 var(--shadow);
+  }
+  :where(:root[data-look="classic"]) .sticker-sm {
+    border: 2px solid var(--ink);
+    box-shadow: 2px 2px 0 0 var(--shadow);
+  }
+  :where(:root[data-look="classic"]) .sticker-warn {
+    border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 0 var(--warn-fill);
+  }
+  :where(:root[data-look="classic"]) .sticker-bad {
+    border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 0 var(--bad-fill);
+  }
+
+  /* Lifts on hover and squashes into its shadow when pressed. */
+  :where(:root[data-look="classic"]) .pressable {
+    transition:
+      transform 160ms var(--spring),
+      box-shadow 160ms var(--spring),
+      background-color 120ms ease;
+  }
+  :where(:root[data-look="classic"]) .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0 0 var(--shadow);
+  }
+  :where(:root[data-look="classic"]) .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 0 var(--shadow);
+  }
+
+  /* Speech bubble for what an agent asks. The tail points at the agent beside (or above) it. */
+  :where(:root[data-look="classic"]) .bubble {
+    position: relative;
+    border: 2px solid var(--ink);
+    border-radius: 18px;
+    background: var(--panel);
+  }
+  :where(:root[data-look="classic"]) .bubble::before {
+    content: "";
+    position: absolute;
+    left: -9px;
+    top: 18px;
+    width: 14px;
+    height: 14px;
+    background: var(--panel);
+    border: 2px solid var(--ink);
+    border-top: 0;
+    border-right: 0;
+    border-bottom-left-radius: 4px;
+    transform: rotate(45deg);
+  }
+  @media (max-width: 639px) {
+    :where(:root[data-look="classic"]) .bubble::before {
+      left: 14px;
+      top: -9px;
+      transform: rotate(135deg);
+    }
+  }
+  :where(:root[data-look="classic"]) .bubble-plain::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="classic"] .pressable:hover:not(:disabled, [data-disabled], [aria-disabled="true"]),
+  :root[data-look="classic"] .pressable:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    transform: none;
+  }
+}
