@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -142,7 +143,10 @@ func readInstructions(file string) (string, bool) {
 		return "", false
 	}
 	raw, err := os.ReadFile(file)
-	return string(raw), err == nil
+	if err != nil || bytes.IndexByte(raw, 0) >= 0 { // UTF-16, or no text at all
+		return "", false
+	}
+	return string(raw), true
 }
 
 // isSameFile says whether two paths are one file.
@@ -161,21 +165,30 @@ const agentsFile = "AGENTS.md"
 
 // rulesFileOf is that file, and how to call it to a person who is to commit it: where it is a link
 // to another file of the project, by the name of that one. machine are the files that agents read
-// in every folder. With the home folder as a project it may be one of those: it is not the
-// project's then, and has no name.
-func rulesFileOf(dir string, machine ...string) (file, name string) {
+// in every folder. An error says why the file is not the project's own: then it can have no rules
+// that are for this project, and those in it are somebody else's.
+func rulesFileOf(dir string, machine ...string) (file, name string, err error) {
 	file = filepath.Join(dir, agentsFile)
 	if slices.ContainsFunc(machine, func(other string) bool { return isSameFile(other, file) }) {
-		return file, ""
+		return file, "", fmt.Errorf("the %s here is what an agent on this machine reads in every folder, so it cannot have the rules of this project only", agentsFile)
 	}
-	root, errRoot := filepath.EvalSymlinks(dir)
-	real, errReal := filepath.EvalSymlinks(file)
-	if errRoot == nil && errReal == nil {
-		if rel, err := filepath.Rel(root, real); err == nil && filepath.IsLocal(rel) {
-			return file, filepath.ToSlash(rel)
-		}
+	info, err := os.Lstat(file)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return file, agentsFile, nil
 	}
-	return file, agentsFile
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return file, "", err
+	}
+	real, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return file, "", fmt.Errorf("the %s here is a link that leads nowhere", agentsFile)
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return file, "", fmt.Errorf("the %s here is a link to a file outside of the project, where other projects may read it", agentsFile)
+	}
+	return file, filepath.ToSlash(rel), nil
 }
 
 // What agents read at most: a block behind it does not reach them.
@@ -184,32 +197,47 @@ const (
 	antigravityReads = 24000    // of one file
 )
 
-// machineRulesFile is the file of instructions that an agent reads in every folder.
-func machineRulesFile(agent, home string, getenv func(string) string) string {
-	first := func(dir string, names ...string) string {
-		for _, name := range names {
-			if text, ok := readInstructions(filepath.Join(dir, name)); ok && strings.TrimSpace(text) != "" {
-				return filepath.Join(dir, name)
-			}
-		}
-		return ""
-	}
+// machineRulesFiles are the files of instructions that an agent looks for in every folder. It
+// reads the first; the others may have the rules from before that one was there.
+func machineRulesFiles(agent, home string, getenv func(string) string) []string {
 	or := func(v, other string) string {
 		if v != "" {
 			return v
 		}
 		return other
 	}
+	// The first of these with something in it, or that which every installation knows.
+	first := func(usual, dir string, names ...string) []string {
+		files := make([]string, len(names))
+		for i, name := range names {
+			files[i] = filepath.Join(dir, name)
+		}
+		read := slices.IndexFunc(files, func(file string) bool {
+			text, ok := readInstructions(file)
+			return ok && strings.TrimSpace(text) != ""
+		})
+		if read < 0 {
+			read = slices.Index(names, usual)
+		}
+		files[0], files[read] = files[read], files[0]
+		return files
+	}
 	switch agent {
 	case "claude":
 		// Claude Code reads every file in this folder, so the rules have one of their own.
-		return filepath.Join(or(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "rules", "aipm.md")
+		return []string{filepath.Join(or(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "rules", "aipm.md")}
 	case "codex":
-		dir := or(getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
-		return or(first(dir, "AGENTS.override.md", "AGENTS.md"), filepath.Join(dir, "AGENTS.md"))
+		return first("AGENTS.md", or(getenv("CODEX_HOME"), filepath.Join(home, ".codex")), "AGENTS.override.md", "AGENTS.md")
 	case "antigravity":
-		dir := filepath.Join(home, ".gemini")
-		return or(first(dir, "GEMINI.md", "AGENTS.md"), filepath.Join(dir, "GEMINI.md"))
+		return first("GEMINI.md", filepath.Join(home, ".gemini"), "GEMINI.md", "AGENTS.md")
+	}
+	return nil
+}
+
+// machineRulesFile is the one that the agent reads.
+func machineRulesFile(agent, home string, getenv func(string) string) string {
+	if files := machineRulesFiles(agent, home, getenv); len(files) > 0 {
+		return files[0]
 	}
 	return ""
 }
@@ -221,21 +249,33 @@ type machineFile struct {
 	readers []string
 }
 
-// machineFilesOf are the files that these agents read in every folder, each once.
+// machineFilesOf are the files that these agents read in every folder, each once, and behind them
+// those that they do not read now and that have the rules from before.
 func machineFilesOf(agents []string, home string, getenv func(string) string) []machineFile {
 	var out []machineFile
-	for _, agent := range agents {
-		file := machineRulesFile(agent, home, getenv)
+	add := func(file string, reads func(agent string) bool) {
 		if !filepath.IsAbs(file) || slices.ContainsFunc(out, func(m machineFile) bool { return isSameFile(m.file, file) }) {
-			continue
+			return
 		}
 		m := machineFile{file: file}
-		for _, other := range theAgents {
-			if isSameFile(file, machineRulesFile(other, home, getenv)) {
-				m.readers = append(m.readers, other)
+		for _, agent := range theAgents {
+			if reads(agent) {
+				m.readers = append(m.readers, agent)
 			}
 		}
 		out = append(out, m)
+	}
+	for _, agent := range agents {
+		file := machineRulesFile(agent, home, getenv)
+		add(file, func(other string) bool { return isSameFile(file, machineRulesFile(other, home, getenv)) })
+	}
+	for _, agent := range agents {
+		for _, file := range machineRulesFiles(agent, home, getenv) {
+			text, _ := readInstructions(file)
+			if b, err := findBlock(text); err == nil && b != nil {
+				add(file, func(other string) bool { return other == agent })
+			}
+		}
 	}
 	return out
 }
@@ -258,8 +298,10 @@ func homely(file, home string) string {
 }
 
 // rulesFilesSeen is what a session that starts says of the files of instructions of its project
-// and its machine: which rules they have, and whether this agent reads them by itself.
-func rulesFilesSeen(dir, agent, home string, getenv func(string) string) []gen.RulesFile {
+// and its machine: which rules they have, and whether this agent reads them by itself when it
+// starts in cwd. Where that is not certain it is a no: a rule that is told twice is better than
+// one that is not heard.
+func rulesFilesSeen(dir, cwd, agent, home string, getenv func(string) string) []gen.RulesFile {
 	out := []gen.RulesFile{}
 	machine, size := machineRulesFile(agent, home, getenv), 0
 	machineText, ok := readInstructions(machine)
@@ -277,25 +319,35 @@ func rulesFilesSeen(dir, agent, home string, getenv func(string) string) []gen.R
 		}
 		return f, end
 	}
-	file, name := rulesFileOf(dir, machinePaths(home, getenv)...)
-	if text, ok := readInstructions(file); ok && name != "" {
+	file, name, notOurs := rulesFileOf(dir, machinePaths(home, getenv)...)
+	if text, ok := readInstructions(file); ok && notOurs == nil {
 		f, end := seen(text)
 		f.Path = name
 		loaded := false
 		switch agent {
 		case "codex":
+			// It reads from the root of the repository down to where it works, until its limit.
+			// Without a repository it reads only where it works.
 			_, err := os.Stat(filepath.Join(dir, "AGENTS.override.md"))
-			loaded = err != nil && size+end <= codexReads
+			settings, _ := readInstructions(filepath.Join(filepath.Dir(machine), "config.toml"))
+			loaded = err != nil && isSameFile(FindRoot(cwd), dir) && size+end <= codexReads && !strings.Contains(settings, "project_doc") && !strings.Contains(settings, "project_root")
 		case "antigravity":
-			loaded = end <= antigravityReads
+			loaded = isSameFile(cwd, dir) && end <= antigravityReads
 		}
 		// Claude Code reads it only where a project has no instructions for Claude alone. AIPM does
-		// not look for those: a rule that is told twice is better than one that is not heard.
+		// not look for those.
 		f.Loaded = &loaded
 		out = append(out, f)
 	}
 	if f, end := seen(machineText); end > 0 {
-		f.Path, f.MachineWide, f.Loaded = homely(machine, home), ptr(true), ptr(true)
+		loaded := true
+		switch agent {
+		case "claude":
+			loaded = !strings.HasPrefix(machineText, "---") // such a head can say for which files it is
+		case "antigravity":
+			loaded = end <= antigravityReads
+		}
+		f.Path, f.MachineWide, f.Loaded = homely(machine, home), ptr(true), &loaded
 		out = append(out, f)
 	}
 	return out

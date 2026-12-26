@@ -89,20 +89,27 @@ contains() { case "$2" in *"$3"*) ok "$1" ;; *) ko "$1" "expected to find: $3 â€
 # opens small and grows to its size (its library marks it data-starting-style until that begins);
 # pressed before it is open, the entry beside the one that was meant is hit.
 tap() {
-  local place=$(q "$1") now="" last=none _
-  js "$place?.scrollIntoView({ block: 'center' }); true" >/dev/null
-  for _ in $(seq 1 25); do
-    now=$(js "(el => {
-      if (!el) return 'gone';
-      const moving = el.closest('[data-starting-style], [data-ending-style]') || document.getAnimations().some(a =>
-        a.playState === 'running' && a.effect?.target?.contains(el) && a.effect.getComputedTiming().endTime !== Infinity);
-      const r = el.getBoundingClientRect();
-      return moving ? 'moving' : [r.left, r.top, r.width].map(Math.round).join();
-    })($place)")
-    case "$now" in *moving*) ;; "$last") break ;; esac
-    last=$now
+  local place=$(q "$1") now last try _
+  # Twice: a list above it that is filled at that moment pushes it away, under a bar perhaps. A
+  # person scrolls after it. What stays covered fails the second time too.
+  for try in 1 2; do
+    now="" last=none
+    js "$place?.scrollIntoView({ block: 'center' }); true" >/dev/null
+    for _ in $(seq 1 25); do
+      now=$(js "(el => {
+        if (!el) return 'gone';
+        const moving = el.closest('[data-starting-style], [data-ending-style]') || document.getAnimations().some(a =>
+          a.playState === 'running' && a.effect?.target?.contains(el) && a.effect.getComputedTiming().endTime !== Infinity);
+        const r = el.getBoundingClientRect();
+        return moving ? 'moving' : [r.left, r.top, r.width].map(Math.round).join();
+      })($place)")
+      case "$now" in *moving*) ;; "$last") break ;; esac
+      last=$now
+    done
+    now=$(ab click "[data-testid=\"$1\"]" 2>&1) && return 0
   done
-  ab click "[data-testid=\"$1\"]" >/dev/null 2>&1 || { ko "tap $1" "$(ab click "[data-testid=\"$1\"]" 2>&1 | tail -1)"; return 1; }
+  ko "tap $1" "$(tail -1 <<<"$now")"
+  return 1
 }
 go() { ab open "$URL$1" >/dev/null 2>&1; }
 q() { echo "document.querySelector('[data-testid=\"$1\"]')"; }

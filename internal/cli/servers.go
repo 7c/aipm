@@ -685,6 +685,9 @@ func (r *shellReader) reach(w shWord, opts options, remote bool) {
 			}
 		}
 		user := ""
+		if l := opts.flags["l"]; len(l) > 0 {
+			user = l[0]
+		}
 		if at := strings.LastIndexByte(v, '@'); at >= 0 {
 			user, v = v[:at], v[at+1:]
 		}
@@ -706,8 +709,12 @@ func (r *shellReader) reach(w shWord, opts options, remote bool) {
 			if !ok {
 				key, value, _ = strings.Cut(o, " ")
 			}
-			if strings.EqualFold(strings.TrimSpace(key), "hostname") && strings.TrimSpace(value) != "" {
-				name = strings.TrimSpace(value)
+			switch value = strings.TrimSpace(value); {
+			case value == "":
+			case strings.EqualFold(strings.TrimSpace(key), "hostname"):
+				name = value
+			case strings.EqualFold(strings.TrimSpace(key), "user") && user == "":
+				user = value
 			}
 		}
 		name, ok := core.ServerName(name)

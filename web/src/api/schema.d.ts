@@ -2107,9 +2107,9 @@ export interface components {
              * @example AGENTS.md
              */
             path: string;
-            /** @description 0 when the file has no block, or one that was edited by hand */
+            /** @description The version of the block, 0 when the file has none */
             version: number;
-            /** @description What is in it, each as code and the version its text is from */
+            /** @description What is in it, each as code and the version its text is from. Empty when somebody changed the block by hand: then nobody knows */
             rules: string[];
             /** @description A file for every project on the machine, such as `~/.codex/AGENTS.md` */
             machine_wide?: boolean;

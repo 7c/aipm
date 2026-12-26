@@ -22,12 +22,15 @@ const KEPT = [
   { value: "repository", label: "In the repository too", hint: "A block in AGENTS.md that an agent writes and commits. Agents without AIPM read it as well." },
 ] as const;
 
+/** A block without the rules it has is one that somebody changed by hand. */
+const byHand = (f: Answer["files"][number]) => f.version > 0 && f.rules.length === 0;
+
 /** How the project stands, in whole sentences. */
-function standingLines(s: RulesStanding): string[] {
+function standingLines(s: RulesStanding, edited: boolean): string[] {
   const kept = {
     none: "No rule is for this project.",
     current: s.kept === "repository" ? "The repository has them as they are now." : "AIPM tells every session when it starts, and what changed while it works.",
-    behind: `The repository has version ${s.version}, which is not up to date.`,
+    behind: edited ? "In the repository somebody changed them by hand." : `The repository has version ${s.version}, which is not up to date.`,
     missing: "They are not in the repository yet.",
     leftover: "The repository still has them. An agent has to take them out.",
   }[s.state];
@@ -43,7 +46,15 @@ function Files({ rules }: { rules: Answer }) {
     <div data-testid="rules-files" className="text-sm text-muted">
       {rules.files.map((f) => (
         <p key={f.path}>
-          <Code>{f.path}</Code> {f.version > 0 ? `has version ${f.version}` : "does not have them"}
+          {byHand(f) ? (
+            <>
+              In <Code>{f.path}</Code> they were changed by hand
+            </>
+          ) : (
+            <>
+              <Code>{f.path}</Code> {f.version > 0 ? `has version ${f.version}` : "does not have them"}
+            </>
+          )}
         </p>
       ))}
       {rules.files_seen_at && (
@@ -187,7 +198,7 @@ export function ProjectRules() {
           ))}
         </RadioGroup>
         <div data-testid="rules-standing" className="text-sm">
-          {standingLines(standing).map((line) => (
+          {standingLines(standing, rules.data.files.some(byHand)).map((line) => (
             <p key={line}>{line}</p>
           ))}
         </div>

@@ -4,7 +4,7 @@ import type { ItemStatus } from "../api/client";
 import { makeDecision, makeItem } from "../test/fixtures";
 import { columnOf } from "./BoardColumns";
 import { deliveryPhrase } from "./DeliveryTrail";
-import { formatTitled, Pill, ProgressBar, Titled } from "./ui";
+import { formatTitled, Pill, ProgressBar, Ref, Titled } from "./ui";
 
 describe("title with ref", () => {
   it("writes the title first and the ref after it", () => {
@@ -23,6 +23,18 @@ describe("title with ref", () => {
   it("sets refs in a monospace face", () => {
     render(<Titled title="Retry logic" code="M20/P8" />);
     expect(screen.getByText("M20/P8").className).toContain("font-mono");
+  });
+
+  it("makes what a person says to an agent stand out, and keeps handles quiet", () => {
+    render(
+      <>
+        <Titled title="Order the labels" code="T4" />
+        <Titled title="Web shop" code="0x78f" />
+        <Ref>7d3f1c52</Ref>
+      </>,
+    );
+    const quiet = (code: string) => screen.getByText(code).className.includes("clear:text-muted");
+    expect(["T4", "0x78f", "7d3f1c52"].map(quiet)).toEqual([false, true, true]);
   });
 });
 

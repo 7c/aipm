@@ -1847,10 +1847,10 @@ type RulesFile struct {
 	// Path Relative to the project's directory
 	Path string `json:"path"`
 
-	// Rules What is in it, each as code and the version its text is from
+	// Rules What is in it, each as code and the version its text is from. Empty when somebody changed the block by hand: then nobody knows
 	Rules []string `json:"rules"`
 
-	// Version 0 when the file has no block, or one that was edited by hand
+	// Version The version of the block, 0 when the file has none
 	Version int `json:"version"`
 }
 

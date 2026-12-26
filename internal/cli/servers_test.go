@@ -127,6 +127,9 @@ func TestServersInACommand(t *testing.T) {
 		"ssh -T git@git.example.com":       "",
 		"ssh github.com":                   "",
 		"ssh -p 443 git@code.example.com":  "", // any host of repositories: the user says it
+		"ssh -T -l git code.example.com":   "",
+		"ssh -o User=git code.example.com": "",
+		"ssh -l deploy code.example.com":   "code.example.com",
 		"ssh localhost":                    "",
 		"ssh root@127.0.0.1 -p 2222":       "",
 		"ssh workstation":                  "",

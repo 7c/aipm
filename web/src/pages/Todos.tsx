@@ -210,7 +210,7 @@ function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwne
     showOwner && <span key="owner">{ownerLabel(todo.owner).replace(/^For /, "for ")}</span>,
     todo.item_path && (
       <span key="item">
-        about {todo.item_title ? <Titled title={todo.item_title} code={todo.item_path} className="text-fg" /> : <Ref>{todo.item_path}</Ref>}
+        about {todo.item_title ? <Titled title={todo.item_title} code={todo.item_path} className="text-fg" /> : <Ref strong>{todo.item_path}</Ref>}
       </span>
     ),
     ...Object.keys(todo.metadata)
@@ -381,7 +381,7 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
                 {todo.item_path && (
                   <span>
                     about{" "}
-                    {todo.item_title ? <Titled title={todo.item_title} code={todo.item_path} className="text-fg" /> : <Ref>{todo.item_path}</Ref>}
+                    {todo.item_title ? <Titled title={todo.item_title} code={todo.item_path} className="text-fg" /> : <Ref strong>{todo.item_path}</Ref>}
                   </span>
                 )}
                 {metaKeys.map((k) => (

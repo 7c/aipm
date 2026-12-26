@@ -112,13 +112,13 @@ function Card({ card }: { card: BoardCard }) {
         <p className="mt-1.5 flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-info">
           <Dot tone="info" pulse className="translate-y-px" />
           <span className="min-w-0 truncate">{current.title}</span>
-          <Ref className="shrink-0">{current.ref}</Ref>
+          <Ref strong className="shrink-0">{current.ref}</Ref>
         </p>
       )}
       {card.decisions.map((d) => (
         <p key={d.id} data-testid="card-decision" className="mt-1.5 rounded-lg edge-thin border-ink bg-warn-soft px-1.5 py-1 text-xs text-fg">
           <span className="font-display font-semibold">Decision: </span>
-          {d.question} <Ref className="ml-0.5">{d.code}</Ref>
+          {d.question} <Ref strong className="ml-0.5 clear:ml-0">{d.code}</Ref>
           {!d.blocking && <span className="text-muted"> not blocking</span>}
         </p>
       ))}
@@ -178,7 +178,7 @@ function ClearCard({ card }: { card: BoardCard }) {
       {card.decisions.map((d) => (
         <p key={d.id} data-testid="card-decision" className="text-fg">
           <span className="font-semibold text-warn">Decision: </span>
-          {d.question} <Ref className="ml-0.5">{d.code}</Ref>
+          {d.question} <Ref strong className="ml-0.5 clear:ml-0">{d.code}</Ref>
           {!d.blocking && <span className="text-muted"> not blocking</span>}
         </p>
       ))}
@@ -187,7 +187,7 @@ function ClearCard({ card }: { card: BoardCard }) {
         <p className="flex min-w-0 items-baseline gap-1.5 font-medium text-info">
           <Dot tone="info" pulse className="-translate-y-px" />
           <span className="min-w-0 truncate">{current.title}</span>
-          <Ref className="shrink-0">{current.ref}</Ref>
+          <Ref strong className="shrink-0">{current.ref}</Ref>
         </p>
       )}
       {(phases.total > 0 || offColumn) && (

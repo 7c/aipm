@@ -87,6 +87,18 @@ describe("House rules of one project", () => {
     await waitFor(() => expect(calls.find((c) => c.path === "/api/v1/rules/tell")?.body).toEqual({ projects: ["0x995"] }));
   });
 
+  it("says when somebody changed the rules by hand in a file", async () => {
+    open(
+      answer({
+        standing: makeStanding({ kept: "repository", state: "behind", version: 3 }),
+        files: [{ path: "AGENTS.md", version: 3, rules: [] }],
+        files_seen_at: "2026-12-25T10:00:00Z",
+      }),
+    );
+    expect((await screen.findByTestId("rules-files")).textContent).toContain("In AGENTS.md they were changed by hand");
+    expect(screen.getByTestId("rules-standing").textContent).not.toContain("version 3");
+  });
+
   it("points to where the rules are written when there are none", async () => {
     open(answer({ version: 0, rules: [], standing: makeStanding({ state: "none", rules: 0, version: 0 }) }));
     expect((await screen.findByTestId("empty-state")).textContent).toContain("No house rules yet");

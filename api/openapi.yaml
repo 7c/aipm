@@ -2514,10 +2514,10 @@ components:
       description: The block of house rules in one file of instructions
       properties:
         path: { type: string, description: Relative to the project's directory, example: AGENTS.md }
-        version: { type: integer, description: "0 when the file has no block, or one that was edited by hand" }
+        version: { type: integer, description: "The version of the block, 0 when the file has none" }
         rules:
           type: array
-          description: What is in it, each as code and the version its text is from
+          description: "What is in it, each as code and the version its text is from. Empty when somebody changed the block by hand: then nobody knows"
           items: { type: string, example: R3@7 }
         machine_wide: { type: boolean, description: "A file for every project on the machine, such as `~/.codex/AGENTS.md`" }
         loaded: { type: boolean, description: The agent that started reads this file by itself }

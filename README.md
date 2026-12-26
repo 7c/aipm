@@ -681,7 +681,7 @@ The agents on each machine get the tool and the instructions with `aipm install 
 
 **Where they are kept.** On the board only, unless you choose otherwise: nothing is written into your projects. On the **Rules** tab of a project you can keep them in its repository too, so that people and agents without AIPM read them. An agent of the project then writes them into `AGENTS.md`, between two marks, and commits the file; the page says whether the repository is up to date and asks the agents when it is not. The same tab leaves a rule out for this one project.
 
-Codex and Antigravity read `AGENTS.md` by themselves. Claude Code does where the project has no file of instructions for Claude alone; where it has one, put the line `@AGENTS.md` into it, so that Claude Code reads the rules without AIPM too. With AIPM it is told them either way.
+Codex and Antigravity read `AGENTS.md` by themselves. Claude Code (2.1.277 or later) does where the project has no file of instructions for Claude alone; where it has one, put `@` and the path of `AGENTS.md` into it, seen from that file (`@AGENTS.md` beside it), so that Claude Code reads the rules without AIPM too. With AIPM it is told them either way.
 
 **When a rule and the project disagree**, the project's own instructions win, and the agent asks you which one holds.
 

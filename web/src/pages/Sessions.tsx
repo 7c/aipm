@@ -188,7 +188,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
               <Titled title={itemTitle} code={message.item_path} className="text-fg" />
             ) : (
               <>
-                item <Ref>{message.item_path}</Ref>
+                item <Ref strong>{message.item_path}</Ref>
               </>
             )}
           </span>

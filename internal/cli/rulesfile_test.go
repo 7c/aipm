@@ -117,27 +117,33 @@ func TestBrokenMarksAreRefused(t *testing.T) {
 // The rules of a project are in its AGENTS.md, whatever else is there.
 func TestWhichFileHoldsTheRules(t *testing.T) {
 	dir := filesIn(t, map[string]string{"docs/agents.md": "# Mine\n", "README.md": "@AGENTS.md\n"})
-	if file, name := rulesFileOf(dir); name != "AGENTS.md" || file != filepath.Join(dir, "AGENTS.md") {
-		t.Errorf("not there yet: %q %q", file, name)
+	if file, name, err := rulesFileOf(dir); err != nil || name != "AGENTS.md" || file != filepath.Join(dir, "AGENTS.md") {
+		t.Errorf("not there yet: %q %q %v", file, name, err)
 	}
 	// Where the home folder is a project, it may be a file that an agent reads in every folder.
-	if _, name := rulesFileOf(dir, filepath.Join(dir, "AGENTS.md")); name != "" {
-		t.Errorf("the machine's: %q", name)
+	if _, _, err := rulesFileOf(dir, filepath.Join(dir, "AGENTS.md")); err == nil || !strings.Contains(err.Error(), "in every folder") {
+		t.Errorf("the machine's: %v", err)
 	}
 	// A link: what changes, and is to be committed, is the file it leads to.
 	if err := os.Symlink("docs/agents.md", filepath.Join(dir, "AGENTS.md")); err != nil {
 		t.Skip("no links here")
 	}
-	if file, name := rulesFileOf(dir); name != "docs/agents.md" || file != filepath.Join(dir, "AGENTS.md") {
-		t.Errorf("a link: %q %q", file, name)
+	if file, name, err := rulesFileOf(dir); err != nil || name != "docs/agents.md" || file != filepath.Join(dir, "AGENTS.md") {
+		t.Errorf("a link: %q %q %v", file, name, err)
 	}
 	outside := filesIn(t, map[string]string{"shared.md": "# Ours\n"})
 	other := t.TempDir()
 	if err := os.Symlink(filepath.Join(outside, "shared.md"), filepath.Join(other, "AGENTS.md")); err != nil {
 		t.Fatal(err)
 	}
-	if _, name := rulesFileOf(other); name != "AGENTS.md" {
-		t.Errorf("a link out of the project: %q", name)
+	if _, _, err := rulesFileOf(other); err == nil || !strings.Contains(err.Error(), "outside of the project") {
+		t.Errorf("a link out of the project, where others may read it: %v", err)
+	}
+	if err := os.Remove(filepath.Join(outside, "shared.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rulesFileOf(other); err == nil || !strings.Contains(err.Error(), "leads nowhere") {
+		t.Errorf("a broken link: %v", err)
 	}
 }
 
@@ -148,7 +154,11 @@ func TestTheRulesFilesASessionReads(t *testing.T) {
 	home := filesIn(t, map[string]string{".claude/rules/aipm.md": rulesBlock(6, twoRules[:1]), ".codex/AGENTS.md": "# Mine\n"})
 	says := func(dir, agent string, env map[string]string) string {
 		var out []string
-		for _, f := range rulesFilesSeen(dir, agent, home, func(k string) string { return env[k] }) {
+		cwd := dir
+		if env["CWD"] != "" {
+			cwd = filepath.Join(dir, env["CWD"])
+		}
+		for _, f := range rulesFilesSeen(dir, cwd, agent, home, func(k string) string { return env[k] }) {
 			line := f.Path + ":" + strings.Join(f.Rules, ",")
 			if f.Version == 0 {
 				line = f.Path + ":none"
@@ -186,6 +196,40 @@ func TestTheRulesFilesASessionReads(t *testing.T) {
 			t.Errorf("%s:\n  %q\n  want %q", c.name, got, c.want)
 		}
 	}
+	// Codex reads from the root of the repository down to where it works, and only there without
+	// one. Where that is not the project's folder, the rules are told.
+	below := map[string]string{"CWD": "web"}
+	repository := filesIn(t, map[string]string{".git/HEAD": "", "AGENTS.md": block, "web/a.ts": ""})
+	inner := filesIn(t, map[string]string{".git/HEAD": "", "AGENTS.md": block, "web/.git": "gitdir: elsewhere\n"})
+	plain := filesIn(t, map[string]string{"AGENTS.md": block, "web/a.ts": ""})
+	big := filesIn(t, map[string]string{".git/HEAD": "", "AGENTS.md": "# All\n", "shop/AGENTS.md": block})
+	for _, c := range []struct {
+		name, dir, agent string
+		env              map[string]string
+		loaded           bool
+	}{
+		{"below the root of the repository", repository, "codex", below, true},
+		{"in a repository inside of it", inner, "codex", below, false},
+		{"below a project that is no repository", plain, "codex", below, false},
+		{"a project that is a folder of a repository", filepath.Join(big, "shop"), "codex", nil, false},
+		{"with a limit of its own", only, "codex", map[string]string{"CODEX_HOME": filesIn(t, map[string]string{"config.toml": "project_doc_max_bytes = 0\n"})}, false},
+		{"Antigravity below the project", repository, "antigravity", below, false},
+	} {
+		if got := says(c.dir, c.agent, c.env); got != "AGENTS.md:R1@3,R4@7"+map[bool]string{true: " loaded"}[c.loaded] {
+			t.Errorf("%s: %q, loaded should be %v", c.name, got, c.loaded)
+		}
+	}
+	// A file of the machine is not read as a whole either, or not everywhere.
+	for agent, file := range map[string]map[string]string{
+		"antigravity": {".gemini/GEMINI.md": strings.Repeat("Mine and long.\n", 2300) + block},
+		"claude":      {".claude/rules/aipm.md": "---\npaths: src/**\n---\n" + block},
+	} {
+		home = filesIn(t, file)
+		if got := says(t.TempDir(), agent, nil); !strings.HasSuffix(got, ":R1@3,R4@7 machine") {
+			t.Errorf("%s: %q", agent, got)
+		}
+	}
+	home = t.TempDir()
 	// The folders of the agents can be elsewhere.
 	other := filesIn(t, map[string]string{"AGENTS.md": block})
 	if got := says(t.TempDir(), "codex", map[string]string{"CODEX_HOME": other}); got != other+"/AGENTS.md:R1@3,R4@7 machine loaded" {

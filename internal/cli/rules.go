@@ -205,7 +205,7 @@ func planRules(file, name string, version int, rules []gen.HouseRule) (rulesChan
 	c.text = c.had
 	if !c.exists {
 		if _, err := os.Lstat(file); err == nil {
-			return c, fmt.Errorf("%s cannot be read as a text file of at most %d KB", name, maxInstructions>>10)
+			return c, fmt.Errorf("%s cannot be read as a text file in UTF-8 of at most %d KB", name, maxInstructions>>10)
 		}
 	}
 	var err error
@@ -305,15 +305,14 @@ func (a *app) syncRules(flags map[string][]string) error {
 		return nil
 	}
 	dir, home := a.projectDir(), a.userHome()
-	file, name := rulesFileOf(dir, machinePaths(home, a.Getenv)...)
+	file, name, notOurs := rulesFileOf(dir, machinePaths(home, a.Getenv)...)
 
 	// A repository is read by every agent, so it has no rules for one of them only.
 	var shared []gen.HouseRule
 	keep := pr.Standing.Kept == gen.RulesKeptRepository
 	if keep {
-		if name == "" {
-			return fmt.Errorf("the %s here is what an agent on this machine reads in every folder, so it cannot have the rules of this project only. "+
-				"The human can keep them on the board instead", agentsFile)
+		if notOurs != nil {
+			return fmt.Errorf("%w. Put that right first, or the human keeps the rules on the board instead", notOurs)
 		}
 		for _, r := range pr.Rules {
 			if r.Applies && r.Rule.Scope.To != gen.Agents {
@@ -322,7 +321,7 @@ func (a *app) syncRules(flags map[string][]string) error {
 		}
 	}
 	var plan []rulesChange
-	if name != "" {
+	if notOurs == nil {
 		c, err := planRules(file, name, pr.Version, shared)
 		// Without rules to write, a file that cannot be read is not ours to complain about.
 		if err != nil && (keep || c.had != "") {
@@ -346,7 +345,7 @@ func (a *app) syncRules(flags map[string][]string) error {
 		return err
 	}
 
-	seen := rulesFilesSeen(dir, "", home, a.Getenv)
+	seen := rulesFilesSeen(dir, dir, "", home, a.Getenv)
 	for i := range seen {
 		seen[i].Loaded = nil // nobody starts here
 	}
@@ -440,6 +439,12 @@ func (a *app) machineRules(install bool, agents []string) error {
 	named := len(agents) > 0
 	if !named {
 		agents = theAgents
+	}
+	for _, agent := range agents {
+		if !filepath.IsAbs(machineRulesFile(agent, home, a.Getenv)) {
+			return fmt.Errorf("where %s has its settings is not known: %s has to be a full path", agentCalled[agent],
+				map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}[agent])
+		}
 	}
 	var plan []rulesChange
 	version := 0

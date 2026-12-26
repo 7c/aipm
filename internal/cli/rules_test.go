@@ -426,3 +426,65 @@ func TestAFileThatWasWrittenToIsNotDeleted(t *testing.T) {
 		t.Fatalf("%q", now)
 	}
 }
+
+// A file that several projects share through links has no rules of one of them.
+func TestRulesSyncLeavesAFileOutsideOfTheProject(t *testing.T) {
+	f := withRules(t)
+	shared := filepath.Join(filesIn(t, map[string]string{"agents.md": "# Ours\n" + rulesBlock(1, twoRules)}), "agents.md")
+	was, _ := readInstructions(shared)
+	f.link(t, shared, "AGENTS.md")
+	if code, out, errOut := f.run("", "rules", "sync"); code != 0 || !strings.Contains(out, "on the board") || strings.Contains(out, "Commit") {
+		t.Fatalf("on the board only: %d %q %q", code, out, errOut)
+	}
+	f.keepRules(t, gen.RulesKeptRepository)
+	if code, _, errOut := f.run("", "rules", "sync"); code != 1 || !strings.Contains(errOut, "outside of the project") {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	if now, _ := readInstructions(shared); now != was {
+		t.Fatalf("another project's rules may be in it: %q", now)
+	}
+}
+
+// Of two files of the machine an agent prefers one. The block may be in the other, from before.
+func TestRulesUninstallFindsTheBlockInTheOtherFile(t *testing.T) {
+	f := withRules(t)
+	home := filesIn(t, map[string]string{".codex/AGENTS.md": "# Mine\n"})
+	run := func(args ...string) (int, string, string) { return f.runWith(map[string]string{"HOME": home}, args...) }
+	text := func() string { s, _ := readInstructions(filepath.Join(home, ".codex", "AGENTS.md")); return s }
+	if code, _, errOut := run("rules", "install", "codex"); code != 0 {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "AGENTS.override.md"), []byte("# Now this\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveHouseRules(t, f, twoRules[0], twoRules[1])
+	if code, _, errOut := run("rules", "sync"); code != 0 || !strings.Contains(text(), "version=2") {
+		t.Fatalf("%d %q %s", code, errOut, text())
+	}
+	if code, out, _ := run("rules", "uninstall"); code != 0 || !strings.Contains(out, "~/.codex/AGENTS.md") || text() != "# Mine\n" {
+		t.Fatalf("%d %q %q", code, out, text())
+	}
+}
+
+func TestRulesInstallWithSettingsNobodyFinds(t *testing.T) {
+	f := withRules(t)
+	for _, verb := range []string{"install", "uninstall"} {
+		for _, agent := range []string{"claude", "codex"} {
+			code, out, errOut := f.runWith(map[string]string{"CLAUDE_CONFIG_DIR": "settings", "CODEX_HOME": "."}, "rules", verb, agent)
+			if code != 1 || !strings.Contains(errOut, "full path") {
+				t.Errorf("%s %s: %d %q %q", verb, agent, code, out, errOut)
+			}
+		}
+	}
+}
+
+// UTF-8 behind UTF-16 would make a file that nobody can read.
+func TestRulesSyncLeavesAFileOfAnotherEncoding(t *testing.T) {
+	f := withRules(t)
+	f.keepRules(t, gen.RulesKeptRepository)
+	const other = "\xff\xfe#\x00 \x00M\x00i\x00n\x00e\x00"
+	f.write(t, "AGENTS.md", other)
+	if code, _, errOut := f.run("", "rules", "sync"); code != 1 || !strings.Contains(errOut, "UTF-8") || f.read(t, "AGENTS.md") != other {
+		t.Fatalf("%d %q %q", code, errOut, f.read(t, "AGENTS.md"))
+	}
+}

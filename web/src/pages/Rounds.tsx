@@ -896,7 +896,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
           {!clear && face}
           <div className="min-w-0 flex-1 space-y-2">
             <h2 className="text-xl leading-snug font-semibold break-words">
-              {stop.title} {!shared && (d ?? todo) && <Ref className="align-middle">{(d ?? todo)?.code}</Ref>}
+              {stop.title} {!shared && (d ?? todo) && <Ref strong className="align-middle">{(d ?? todo)?.code}</Ref>}
             </h2>
             {todo && !shared && (todo.item_path || due || todo.recurrence) && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
@@ -916,12 +916,12 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
             )}
             {stop.kind === "review" && stop.item_path && (
               <p className="text-sm text-muted">
-                marked for your review <Ref>{stop.item_path}</Ref>
+                marked for your review <Ref strong>{stop.item_path}</Ref>
               </p>
             )}
             {waits && stop.item_path && (
               <p className="text-sm text-muted">
-                waits on you <Ref>{stop.item_path}</Ref>
+                waits on you <Ref strong>{stop.item_path}</Ref>
                 {stop.plan_code && (
                   <>
                     {" "}

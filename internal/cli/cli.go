@@ -1092,7 +1092,7 @@ func (a *app) cmdHook(args []string) (code int) {
 	}
 	if native["hook_event_name"] == "SessionStart" || native["hookEventName"] == "SessionStart" {
 		// What this agent reads by itself need not be told to it again.
-		files := rulesFilesSeen(*req.Ctx.Root, pos[0], a.userHome(), a.Getenv)
+		files := rulesFilesSeen(*req.Ctx.Root, cwd, pos[0], a.userHome(), a.Getenv)
 		req.Ctx.RulesFiles = &files
 	}
 	// Claude Code tells its hooks whether somebody is at the keyboard. Other agents do not, and

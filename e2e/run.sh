@@ -637,6 +637,7 @@ todos_flow() {
   contains "the agent adds a recurring todo from the command line" "$(chores todo add "Update the dependencies ($n)" --every weekly --meta source=TODO.md)" "every week"
   contains "and one for the human" "$(chores todo add "Hand over the staging key ($n)" --for human)" "for human"
   eventually "both appear without reload, the human's section first" "[...document.querySelectorAll('[data-testid=todo-section]')].map(s => s.dataset.owner).join() === 'human,ai'"
+  eventually "its code is as easy to see as its title" "(c => { const t = getComputedStyle(c.previousElementSibling), s = getComputedStyle(c); return c.textContent === 'T1' && s.color === t.color && +s.fontWeight >= 600 && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(s.fontSize) >= 13; })($(trow T1).querySelector('[data-titled] > :last-child'))"
   eventually "a todo shows its rhythm and its metadata" "$(trow T1)?.textContent.includes('every week') === true && $(trow T1)?.textContent.includes('TODO.md') === true"
   eventually "it says an agent added it" "$(trow T2)?.textContent.includes('added by Claude') === true"
   eventually "the tab counts what is to be done" "$(q tab-todos)?.textContent.includes('2') === true"

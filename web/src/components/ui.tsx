@@ -81,14 +81,21 @@ export function Pill({
   );
 }
 
-/** A handle, ref or code. Always monospace, and always shown beside a title. */
-export function Ref({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+/**
+ * A handle, ref or code. Always monospace, and always shown beside a title. strong is for what a
+ * person says to an agent, such as T4: it has to be found at a glance in a list. Handles and ids
+ * only tell things apart, and stay quiet.
+ */
+export function Ref({ children, className, title, strong }: { children: ReactNode; className?: string; title?: string; strong?: boolean }) {
   return (
     <span
       title={title}
       className={cx(
         "rounded-md edge-thin border-ink bg-panel2 px-1 font-mono text-2xs leading-4 font-medium text-fg whitespace-nowrap",
-        "clear:border-0 clear:bg-transparent clear:px-0 clear:text-[0.86em] clear:leading-[inherit] clear:font-normal clear:text-muted",
+        "clear:border-0 clear:leading-[inherit]",
+        strong
+          ? "clear:rounded clear:bg-neutral-fill clear:px-[0.35em] clear:py-px clear:text-[0.92em] clear:font-semibold"
+          : "clear:bg-transparent clear:px-0 clear:text-[0.86em] clear:font-normal clear:text-muted",
         className,
       )}
     >
@@ -116,7 +123,7 @@ export function Titled({
     >
       {/* A space and no margin: a ref that goes to the next line starts at its edge. */}
       <span className="min-w-0 break-words">{title}</span>{" "}
-      <Ref title={codeTitle} className="shrink-0">
+      <Ref strong={!code.startsWith("0x")} title={codeTitle} className="shrink-0">
         {code}
       </Ref>
     </span>
