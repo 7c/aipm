@@ -3,7 +3,7 @@
 // browsers themselves are exercised by e2e/run.sh. Run with: node --test e2e/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -231,6 +231,27 @@ test('no helper of the shell scripts is defined twice: the second would silently
     const all = [...names('lib.sh'), ...names(script)]
     assert.deepEqual(all.filter((n, i) => all.indexOf(n) !== i), [], script)
   }
+})
+
+test('the driver may run on another machine: it is used as it is, with the profile that lies there', async () => {
+  const profile = 'C:\\Temp\\aipm-e2e\\profile1'
+  await withDriver({ evalValue: 'Firefox on Windows' }, async ({ driver, env }) => {
+    const script = `ROOT=${JSON.stringify(join(e2e, '..'))}; BROWSER=firefox; SESSION=s; WDPORT=1; WORK=${JSON.stringify(env.AIPM_WD_STATE)}
+. ${JSON.stringify(join(e2e, 'lib.sh'))}
+echo "driver=[\${DRIVER:-}]"; ls "$WORK"`
+    // Without a geckodriver on this machine.
+    const { out, code } = await new Promise((resolve) =>
+      execFile('bash', ['-c', script], { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, AIPM_E2E_WD_URL: env.AIPM_WD_URL, AIPM_E2E_WD_PROFILE: profile } }, (err, stdout, stderr) =>
+        resolve({ out: stdout + stderr, code: err?.code ?? 0 }),
+      ),
+    )
+    assert.equal(code, 0, out)
+    assert.match(out, /Firefox on Windows/)
+    assert.match(out, /driver=\[\]/, 'there is no driver of ours to stop at the end')
+    assert.doesNotMatch(out, /^firefox$/m, 'a profile here is of no use there')
+    const start = driver.calls.find((c) => c.path === '/session')
+    assert.deepEqual(start.body.capabilities.alwaysMatch['moz:firefoxOptions'].args.slice(-2), ['-profile', profile])
+  })
 })
 
 // A browser that puts the new words behind the old ones, as Chrome does when the page draws a field

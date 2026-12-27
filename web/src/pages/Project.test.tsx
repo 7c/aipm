@@ -446,15 +446,23 @@ describe("telling the agent and waking it", () => {
     expect((await screen.findByTestId("wake-result")).textContent).toContain("claude -p --resume 9bbb0000-1111");
   });
 
-  it("says where an ended Antigravity conversation goes on, since AIPM does not wake it", async () => {
+  it("says where an ended conversation of Antigravity's app goes on, since AIPM does not wake it", async () => {
     const agy = makeSession({ id: "antigravity:57b2e819-97fc", agent: "antigravity", native_id: "57b2e819-97fc", state: "ended", resumable: false });
     open("/p/0x995/sessions", { "GET /api/v1/projects/0x995": { json: { ...detail, sessions: [session, agy] } } });
     const rows = await screen.findAllByTestId("session-row");
     const row = rows.find((r) => r.getAttribute("data-session") === agy.id)!;
     expect(row.textContent).toContain("Antigravity");
     expect(within(row).queryByTestId("wake-session")).toBeNull();
-    expect(within(row).getByTestId("not-wakeable").textContent).toContain("open the conversation in Antigravity");
+    expect(within(row).getByTestId("not-wakeable").textContent).toContain("open this one in Antigravity");
     expect(screen.queryAllByTestId("not-wakeable")).toHaveLength(1);
+  });
+
+  it("offers Wake for an ended conversation of the agy command", async () => {
+    const agy = makeSession({ id: "antigravity:57b2e819-97fc", agent: "antigravity", native_id: "57b2e819-97fc", state: "ended", resumable: true });
+    open("/p/0x995/sessions", { "GET /api/v1/projects/0x995": { json: { ...detail, sessions: [agy] } } });
+    const row = (await screen.findAllByTestId("session-row"))[0]!;
+    expect(within(row).getByTestId("wake-session").textContent).toBe("Wake");
+    expect(within(row).queryByTestId("not-wakeable")).toBeNull();
   });
 
   it("shows the prompt to paste and the messages with their delivery", async () => {

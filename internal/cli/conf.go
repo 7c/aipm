@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,7 +29,7 @@ func ParseConf(r io.Reader) (Conf, error) {
 	var c Conf
 	sc := bufio.NewScanner(r)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), byteOrderMark))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -159,4 +160,19 @@ name = %s
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, ConfName))
+}
+
+// folderSaid is the folder an agent names, by its path or as a file address. On Windows both can have
+// a slash before the drive: /c:/Users/ann/shop. An address of anything else is no folder.
+func (a *app) folderSaid(said string) string {
+	if u, err := url.Parse(said); err == nil && len(u.Scheme) > 1 { // one letter is a drive
+		if u.Scheme != "file" {
+			return ""
+		}
+		said = u.Path
+	}
+	if a.goos() == "windows" && len(said) > 3 && said[0] == '/' && said[2] == ':' && said[3] == '/' {
+		return said[1:]
+	}
+	return said
 }

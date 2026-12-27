@@ -140,9 +140,9 @@ func fence(line string) string {
 // parseTodoFile reads the todos of a TODO.md: every line with a box. Other text is left alone.
 func parseTodoFile(raw []byte) (*todoDoc, error) {
 	doc := &todoDoc{owners: map[int]string{}}
-	text, marked := strings.CutPrefix(string(raw), "\ufeff")
+	text, marked := strings.CutPrefix(string(raw), byteOrderMark)
 	if marked {
-		doc.mark = "\ufeff"
+		doc.mark = byteOrderMark
 	}
 	doc.lines = strings.Split(text, "\n")
 	owner, ownerLevel, section := "", 0, -1
@@ -653,7 +653,7 @@ func rewriteTodoFile(path, old, text string) error {
 	return err
 }
 
-// localDay is the start of a YYYY-MM-DD on this machine.
+// localDay is a YYYY-MM-DD on this machine, as parseDue keeps it.
 func localDay(day string) *time.Time {
 	t, err := parseDue(day)
 	if err != nil {

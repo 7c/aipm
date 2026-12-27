@@ -28,11 +28,22 @@ type Options struct {
 	Bin     string // absolute path of the aipm binary
 	Version string
 	URL     string // server address when it is not the default
+	Windows bool   // the hooks run on Windows
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// command is what a hook runs. On Windows the agents use different shells for it, cmd, Git's bash or
+// PowerShell: slashes, no quotes and no variable in front are what all three understand. A folder with
+// a space in its name cannot be written that way; whoever installs gives another name of it.
 func (o Options) command(args string) string {
+	if o.Windows {
+		cmd := strings.ReplaceAll(o.Bin, `\`, "/") + " " + args
+		if o.URL != "" {
+			cmd += " --url " + o.URL
+		}
+		return cmd
+	}
 	cmd := shellQuote(o.Bin) + " " + args
 	if o.URL != "" {
 		cmd = "AIPM_URL=" + shellQuote(o.URL) + " " + cmd

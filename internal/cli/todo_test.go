@@ -195,3 +195,24 @@ func TestTodoLineSaysItsDates(t *testing.T) {
 		}
 	}
 }
+
+// A day is a day for the human too, who may be in another time zone than the agent: it was kept as
+// midnight here, which is still the day before further west.
+func TestADueDayIsTheSameDayInOtherTimeZones(t *testing.T) {
+	due, err := parseDue("2099-03-05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for hours := -11; hours <= 11; hours++ {
+		_, here := due.Zone()
+		there := due.In(time.FixedZone("", here+hours*3600))
+		if day := there.Format(time.DateOnly); day != "2099-03-05" {
+			t.Errorf("%+d hours from here it is due on %s", hours, day)
+		}
+	}
+	for _, exact := range []string{"2099-03-05 08:30", "2099-03-05T08:30:00Z"} {
+		if at, err := parseDue(exact); err != nil || at.Format("15:04") != "08:30" {
+			t.Errorf("%s: %v %v", exact, at, err)
+		}
+	}
+}

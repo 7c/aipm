@@ -15,11 +15,14 @@ firefox_profile() {
 }
 
 # start_webdriver: the driver for Firefox or Safari, and a first session to prove the browser
-# starts. ab then speaks the agent-browser commands through e2e/wd.mjs.
+# starts. ab then speaks the agent-browser commands through e2e/wd.mjs. With AIPM_E2E_WD_URL the
+# driver runs already, on another machine perhaps, and AIPM_E2E_WD_PROFILE is a profile there.
 start_webdriver() {
-  export AIPM_WD_URL="http://127.0.0.1:$WDPORT" AIPM_WD_BROWSER="$BROWSER" AIPM_WD_STATE="$WORK/wd"
+  export AIPM_WD_URL="${AIPM_E2E_WD_URL:-http://127.0.0.1:$WDPORT}" AIPM_WD_BROWSER="$BROWSER" AIPM_WD_STATE="$WORK/wd"
   [ -n "${AIPM_E2E_HEADED:-}" ] && export AIPM_WD_HEADED=1
-  if [ "$BROWSER" = firefox ]; then
+  if [ -n "${AIPM_E2E_WD_URL:-}" ]; then
+    [ -n "${AIPM_E2E_WD_PROFILE:-}" ] && export AIPM_WD_PROFILE="$AIPM_E2E_WD_PROFILE"
+  elif [ "$BROWSER" = firefox ]; then
     command -v geckodriver >/dev/null || { echo "${R}geckodriver is missing (brew install geckodriver)${N}"; exit 2; }
     firefox_profile "$WORK/firefox"
     export AIPM_WD_PROFILE="$WORK/firefox"
@@ -27,7 +30,7 @@ start_webdriver() {
   else
     safaridriver -p "$WDPORT" >"$WORK/driver.out" 2>&1 &
   fi
-  DRIVER=$!
+  [ -n "${AIPM_E2E_WD_URL:-}" ] || DRIVER=$!
   for _ in $(seq 1 50); do curl -fsS "$AIPM_WD_URL/status" >/dev/null 2>&1 && break; sleep 0.1; done
   local why
   why=$(ab eval "navigator.userAgent" 2>&1) || { echo "${R}$BROWSER does not start: $why${N}"; exit 2; }

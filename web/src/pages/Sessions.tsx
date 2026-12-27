@@ -113,7 +113,7 @@ function SessionRow({ session }: { session: Session }) {
         </div>
         {session.state === "ended" && !session.resumable && session.agent === "antigravity" && (
           <p className="text-xs text-muted" data-testid="not-wakeable">
-            AIPM cannot wake an Antigravity conversation yet: open the conversation in Antigravity and write in it.
+            AIPM can wake only the conversations of Antigravity's agy command, on their own machine: open this one in Antigravity and write in it.
           </p>
         )}
         {wake.isSuccess && wake.data && (

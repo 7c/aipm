@@ -160,3 +160,20 @@ func TestTheSkillExplainsHouseRulesAndSharedServers(t *testing.T) {
 		}
 	}
 }
+
+// cmd, Git's bash and PowerShell run the hooks on Windows, depending on the agent. What all three
+// take was tried there: slashes, no quotes, and no variable in front.
+func TestHookCommandsOnWindows(t *testing.T) {
+	o := Options{Bin: `C:\Tools\aipm.exe`, Version: "1", URL: "http://100.64.0.7:7717", Windows: true}
+	const want = "C:/Tools/aipm.exe hook antigravity --url http://100.64.0.7:7717"
+	if got := o.command("hook antigravity"); got != want {
+		t.Errorf("%s", got)
+	}
+	o.URL = ""
+	if got := o.command("hook claude --wait"); got != "C:/Tools/aipm.exe hook claude --wait" {
+		t.Errorf("without an address: %s", got)
+	}
+	if got := o.mcpServer("codex")["command"]; got != `C:\Tools\aipm.exe` {
+		t.Errorf("a server is started without a shell: %v", got)
+	}
+}

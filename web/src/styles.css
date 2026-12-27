@@ -97,6 +97,15 @@ html {
     scroll-padding-bottom: calc(var(--bar-bottom) + var(--round-bar, 0px) + 0.5rem);
   }
 }
+/* After an answer in the rounds the notice to take it back stands there too, for a few seconds. */
+html:has([data-testid="round-undo"]) {
+  scroll-padding-bottom: calc(var(--round-undo, 0px) + 1.5rem);
+}
+@media (width < 40rem) {
+  html:has([data-testid="round-undo"]) {
+    scroll-padding-bottom: calc(var(--bar-bottom) + var(--round-bar, 0px) + var(--round-undo, 0px) + 1rem);
+  }
+}
 /*
  * The notice of an update lies over the bottom of the page: the end of it can be scrolled clear.
  * UpdateNotice sets --notice to its height and data-notice-room, which stays when the notice goes.

@@ -108,7 +108,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ## Quick start
 
-You need [Go](https://go.dev/dl/) 1.24 or newer, on macOS or Linux (Windows has not been tried). The web UI is already inside, so nothing else has to be installed.
+You need [Go](https://go.dev/dl/) 1.24 or newer, on macOS, Linux or [Windows](#on-windows). The web UI is already inside, so nothing else has to be installed.
 
 ```bash
 go install github.com/7c/aipm/cmd/aipm@latest
@@ -132,7 +132,7 @@ claude --plugin-dir ~/.aipm/integrations/claude/aipm    # or try it in one sessi
 
 From version 0.2.0 on, Claude Code and Codex are also found when they are only an extension in VS Code or Cursor and there is no `claude` or `codex` command.
 
-For Antigravity (from version 0.8.0 on) the plugin goes into its folder of plugins, `~/.gemini/config/plugins/aipm`, where the IDE and `agy` find it by themselves; `agy plugin disable aipm` switches it off. Antigravity holds the agent while a hook runs, so nothing waits in the background there: your answer reaches a conversation at its next step, when it would stop, or with your next message to it. AIPM cannot wake an ended Antigravity conversation yet: open it in Antigravity and write in it.
+For Antigravity (from version 0.8.0 on) the plugin goes into its folder of plugins, `~/.gemini/config/plugins/aipm`, where the IDE and `agy` find it by themselves; `agy plugin disable aipm` switches it off. Antigravity holds the agent while a hook runs, so nothing waits in the background there: your answer reaches a conversation at its next step, when it would stop, or with your next message to it. An ended conversation of `agy` can be woken from the board; one of the app cannot: open it in Antigravity and write in it.
 
 From then on every new agent session keeps AIPM current on its own while it works in a project directory. You can also drive it by hand. Write a plan (`aipm plan` alone shows the format):
 
@@ -558,6 +558,17 @@ And the files, all in `~/.aipm` and readable by their owner only:
 | `the code has run out …` or `The server no longer knows this request` | Ten minutes are over, or the server was restarted. Run the command again |
 | `Claude Code was not found on this machine` | It is neither on the `PATH` nor in `~/.local/bin` nor an extension of VS Code or Cursor. Version 0.1.0 looked only on the `PATH` |
 
+## On Windows
+
+The server, the command and what it installs into agents work on Windows 11 too. Four things are different there:
+
+- **Put `aipm.exe` into a folder without a space in its name**, such as `C:\Tools`, or leave it where `go install` puts it. Agents on Windows start hooks through different shells, and none of them agrees with the others on how to write a space. If your user name has one, AIPM uses the short name that Windows keeps of the folder, and says so when there is none.
+- **The background service** (`aipm service`) is for macOS and Linux. On Windows run `aipm serve` yourself, or let the Task Scheduler start it.
+- **Paths are shown with slashes**, `C:/Users/ann/shop`. You can write them either way.
+- **To set the address of another server for one window**, write `$env:AIPM_URL = "https://aipm.example.com"` in PowerShell. `aipm connect` works as everywhere.
+
+What was tried: the server with its page, projects, plans, todos with a `TODO.md` written on Windows, and the hook command as `cmd`, Git's `bash` and PowerShell run it. Claude Code and Codex were not tried on Windows yet.
+
 ## Concepts
 
 | Thing | What it is |
@@ -603,7 +614,7 @@ Every answer is tried on the first rung that applies to the session, and the UI 
 | Resume | The session is resumed headlessly, on your click (Wake on the Sessions tab, or from Cmd+K). It gets its messages at start, may use the AIPM tools, and ends on its own | The session has ended |
 | Copy | You paste a one-line prompt | Always |
 
-Antigravity has the turn-end gate, the checkpoints (the start of a conversation, each of your messages, each step of a turn), Wait (at most 170 seconds a call, then the agent calls again) and Copy. It has no idle wake, since its hooks hold the agent while they run, and AIPM does not resume its conversations yet.
+Antigravity has the turn-end gate, the checkpoints (the start of a conversation, each of your messages, each step of a turn), Wait (at most 170 seconds a call, then the agent calls again) and Copy. It has no idle wake, since its hooks hold the agent while they run. Resume works for the conversations of its `agy` command: that one run may use the AIPM tools beside what your own settings of `agy` allow, and what you deny there stays denied. Antigravity does not say when a conversation is closed, so for AIPM one has ended only after 36 hours without a sign. A conversation of its app is not resumed: open it in Antigravity and write in it.
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
@@ -999,7 +1010,7 @@ make deps     # Go modules and web dependencies
 make gen      # regenerate code from api/openapi.yaml
 make test     # Go tests (race detector) and web unit tests
 make e2e      # real-browser tests against bin/aipm, desktop and phone, in Chrome
-make e2e-firefox   # the same in Firefox (needs geckodriver: brew install geckodriver)
+make e2e-firefox   # the same in Firefox (needs geckodriver: brew install geckodriver), also on another machine: see e2e/run.sh
 make e2e-safari    # the same in Safari (switch on Safari > Settings > Developer > Allow remote automation once)
 make check    # go vet, make test and make e2e
 make e2e-live URL=https://aipm.example.com   # an installed server through its real address; run it on the server's machine
@@ -1038,14 +1049,14 @@ What every change needs:
 
 Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the Antigravity plugin, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. The agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal; Antigravity's `agy` 1.6.3 headless, where a session reported, its tools worked from the plugin's folder, an answer arrived with the next message and a note at the next step).
 
-Tests: Go suites for every package, web unit tests, and more than a thousand checks in a real browser on desktop and phone (`make check`), passing in Chrome. In Firefox the suite passed before pairing was added and has not been run since.
+Tests: Go suites for every package, web unit tests, and more than a thousand checks in a real browser on desktop and phone (`make check`), passing in Chrome. In Firefox 160 on Windows (2026-12-26) all but three of the 2,017 passed, and those three pass since they were repaired.
 
 Not done yet:
 
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
-- **Windows**: not tried.
-- **Antigravity's IDE**: it reads the same plugin as `agy`, but only `agy` was tried. AIPM does not wake an ended Antigravity conversation yet.
+- **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).
+- **Antigravity's IDE**: it reads the same plugin as `agy`, but only `agy` was tried. Waking an ended conversation of `agy` was tried up to its sign-in, not yet with an account.
 
 ## Licence
 

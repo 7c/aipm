@@ -63,9 +63,15 @@ func parseEvery(raw string) (*gen.TodoRecurrence, error) {
 	return &gen.TodoRecurrence{Every: n, Unit: unit}, nil
 }
 
+// parseDue reads when something is due. A day alone is kept as its noon: that is the same day for a
+// human in nearly every other time zone, and it is not overdue as soon as it begins.
 func parseDue(raw string) (*time.Time, error) {
 	raw = strings.TrimSpace(raw)
-	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04", "2006-01-02"} {
+	if t, err := time.ParseInLocation(time.DateOnly, raw, time.Local); err == nil {
+		t = time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.Local)
+		return &t, nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04"} {
 		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
 			return &t, nil
 		}

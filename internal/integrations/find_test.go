@@ -44,7 +44,12 @@ func TestFindAgent(t *testing.T) {
 			".vscode-server/extensions/openai.chatgpt-26.825.51511-linux-x64/bin/linux-x86_64/codex",
 			".vscode-server/extensions/openai.chatgpt-26.1212.42035-linux-x64/bin/linux-x86_64/codex",
 		}, ".vscode-server/extensions/openai.chatgpt-26.1212.42035-linux-x64/bin/linux-x86_64/codex"},
+		{"agy, where its installer puts it now", "antigravity", []string{".local/bin/agy"}, ".local/bin/agy"},
+		{"agy, where it was put before", "antigravity", []string{".gemini/bin/agy"}, ".gemini/bin/agy"},
 		{"another program", "git", []string{".local/bin/git"}, ""},
+		{"on Windows", "claude", []string{".local/bin/claude.exe"}, ".local/bin/claude.exe"},
+		{"in an editor on Windows", "claude", []string{".vscode/extensions/anthropic.claude-code-2.1.348-win32-x64" + inside + ".exe"},
+			".vscode/extensions/anthropic.claude-code-2.1.348-win32-x64" + inside + ".exe"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()

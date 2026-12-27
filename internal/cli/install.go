@@ -76,7 +76,18 @@ func (a *app) integrationOptions() (integrations.Options, error) {
 	if err != nil {
 		return integrations.Options{}, err
 	}
-	opts := integrations.Options{Bin: bin, Version: a.Version}
+	opts := integrations.Options{Bin: bin, Version: a.Version, Windows: a.goos() == "windows"}
+	if opts.Windows && strings.Contains(bin, " ") {
+		if a.ShortPath != nil {
+			opts.Bin = a.ShortPath(bin)
+		} else {
+			opts.Bin = shortPath(bin)
+		}
+		if strings.Contains(opts.Bin, " ") {
+			return integrations.Options{}, fmt.Errorf("%s has a space in it, and agents on Windows cannot start a hook from there. "+
+				`Put aipm.exe into a folder without a space, such as C:\Tools, and run this again there`, bin)
+		}
+	}
 	if url := a.Getenv("AIPM_URL"); url != "" && url != DefaultURL {
 		opts.URL = url
 	}

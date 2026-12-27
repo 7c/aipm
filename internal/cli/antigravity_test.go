@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -271,6 +272,11 @@ func TestInstallAntigravityWhereThereIsNone(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, ".gemini", "antigravity"), 0o755)
 	if code, out, errOut := runAntigravity(t, home, &fakeRunner{}, "install", "antigravity"); code != 0 || !strings.Contains(out, "AIPM is installed in Antigravity") {
 		t.Fatalf("Antigravity without agy: %d %q %q", code, out, errOut)
+	} else if strings.Contains(out, "not found on this machine") || !strings.Contains(out, "its app, without the agy command") {
+		t.Errorf("it is there, and said not to be: %q", out)
+	}
+	if code, out, errOut := runAntigravity(t, home, &fakeRunner{}, "version"); code != 0 || !strings.Contains(out, "its app, without the agy command") || !strings.Contains(out, "AIPM plugin") {
+		t.Errorf("aipm version: %d %q %q", code, out, errOut)
 	}
 }
 
@@ -289,4 +295,93 @@ func TestVersionShowsAntigravity(t *testing.T) {
 	// When agy says nothing, the plugin's folder does.
 	delete(m.runner.says, "/usr/bin/agy plugin list --json")
 	m.run().says("AIPM plugin 0.2.0, the same as this command\n")
+}
+
+func TestInstallingOnWindows(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	install := func(exe string, short func(string) string) (int, string, string) {
+		var out, errb bytes.Buffer
+		env := map[string]string{"HOME": home, "USERPROFILE": home, "AIPM_URL": "http://100.64.0.7:7717"}
+		code := Run(Env{Args: []string{"install", "antigravity", "--print"}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, Cwd: home, GOOS: "windows",
+			Executable: exe, ShortPath: short, Getenv: func(k string) string { return env[k] }, Version: "test", LookPath: nowhere})
+		return code, out.String(), errb.String()
+	}
+	same := func(p string) string { return p }
+	if code, out, errs := install(`C:\Tools\aipm.exe`, same); code != 0 || !strings.Contains(out, `"C:/Tools/aipm.exe hook antigravity --url http://100.64.0.7:7717"`) {
+		t.Errorf("%d %s %s", code, out, errs)
+	}
+	// A space cannot be written for every shell. Windows has a second name without it, on most disks.
+	short := func(string) string { return `C:\Users\ANNLEE~1\aipm.exe` }
+	if code, out, errs := install(`C:\Users\Ann Lee\aipm.exe`, short); code != 0 || !strings.Contains(out, `"C:/Users/ANNLEE~1/aipm.exe hook antigravity`) {
+		t.Errorf("%d %s %s", code, out, errs)
+	}
+	if code, _, errs := install(`C:\Users\Ann Lee\aipm.exe`, same); code == 0 || !strings.Contains(errs, "a folder without a space") {
+		t.Errorf("without a second name: %d %s", code, errs)
+	}
+}
+
+// On Windows the address cannot stand in front of the command, so the command takes it itself.
+func TestAHookIsToldTheAddress(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errs := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errs)
+	}
+	hook := `{"hook_event_name":"SessionStart","session_id":"told","cwd":` + strconv.Quote(f.dir) + `}`
+	env := map[string]string{"AIPM_URL": "http://127.0.0.1:1", "USER": "tester", "HOME": f.home}
+	if code, out, errs := f.runAs(f.dir, hook, env, "hook", "claude", "--url", f.url); code != 0 || !strings.Contains(out, "Shop") {
+		t.Errorf("%d %q %q", code, out, errs)
+	}
+}
+
+// The folder of an agent on Windows, however it was said: as a path, or out of a file address.
+func TestFoldersAsWindowsSaysThem(t *testing.T) {
+	win, unix := &app{Env: Env{GOOS: "windows"}}, &app{Env: Env{GOOS: "linux"}}
+	for said, want := range map[string]string{
+		`C:\Users\ann\shop`:            `C:\Users\ann\shop`,
+		`/C:/Users/ann/shop`:           `C:/Users/ann/shop`,
+		`/c:/Users/ann/shop`:           `c:/Users/ann/shop`,
+		"file:///C:/Users/ann/shop":    "C:/Users/ann/shop",
+		"file:///c%3A/Users/ann/a%20b": "c:/Users/ann/a b",
+	} {
+		if got := win.folderSaid(said); got != want {
+			t.Errorf("%s: %q", said, got)
+		}
+	}
+	for said, want := range map[string]string{"file:///srv/a%20b": "/srv/a b", "/srv/shop": "/srv/shop", "/C:/odd": "/C:/odd", "https://aipm.example.com/x": "", "": ""} {
+		if got := unix.folderSaid(said); got != want {
+			t.Errorf("%s: %q", said, got)
+		}
+	}
+}
+
+// PowerShell puts a mark of three bytes before what it writes. Nobody sees it, and it is not JSON.
+func TestFilesWithTheMarkOfPowerShell(t *testing.T) {
+	const mark = "\ufeff"
+	f := newFixture(t)
+	if code, _, errs := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errs)
+	}
+	plan := `{"title":"Open the shop","items":[{"ref":"M1","title":"Counter and shelves"}]}`
+	if code, out, errs := f.run(mark+plan, "plan", "-f", "-"); code != 0 || !strings.Contains(out, "Open the shop") {
+		t.Errorf("a plan: %d %q %q", code, out, errs)
+	}
+	for file, args := range map[string][]string{ConfName: {"status"}, "TODO.md": {"todo", "sync"}} {
+		path := filepath.Join(f.dir, file)
+		text, err := os.ReadFile(path)
+		if err != nil {
+			text = []byte("- [ ] Order the shelves\r\n")
+		}
+		if err := os.WriteFile(path, append([]byte(mark), text...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errs := f.run("", args...); code != 0 {
+			t.Errorf("%s: %d %q %q", file, code, out, errs)
+		}
+	}
+	if code, out, _ := f.run("", "todo"); code != 0 || !strings.Contains(out, "Order the shelves (T1)") {
+		t.Errorf("the todo in its first line: %q", out)
+	}
 }

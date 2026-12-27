@@ -8,6 +8,8 @@
 #   ./e2e/run.sh                      run everything in Chrome (through agent-browser)
 #   AIPM_E2E_BROWSER=firefox ...      the same in the installed Firefox (geckodriver)
 #   AIPM_E2E_BROWSER=safari ...       the same in Safari (safaridriver; needs Allow remote automation)
+#   AIPM_E2E_WD_URL=http://127.0.0.1:7891 AIPM_E2E_WD_PROFILE='C:\...' ...   Firefox on another machine:
+#                                     its geckodriver, which reaches the ports from AIPM_E2E_PORT on
 #   AIPM_E2E_HEADED=1 ...             watch the browser while it runs (Safari always shows it)
 #   AIPM_E2E_KEEP=1 ...               keep the work directory (server output, audit log, screenshots)
 #   AIPM_E2E_VIEWPORT=phone ...       only the flows on a phone, or on a desktop. With a port of its own
@@ -362,7 +364,7 @@ frame_flow() {
   eventually "and stays when it is changed back" "JSON.parse(localStorage.getItem('aipm.palettes') ?? '{}').global?.name === '$before' && $(q note-text)?.value === 'Half a sentence' && document.activeElement === $(q note-text)" 6
 
   if [ "$width" -ge 1024 ]; then
-    js "document.activeElement?.blur(); true" >/dev/null
+    go "/p/$HANDLE" # Tab goes on from the last field in Firefox, and from the top in Chrome
     ab press Tab >/dev/null 2>&1; ab press Tab >/dev/null 2>&1
     eventually "the ring of the keyboard is white on the dark side bar" "$(q rail).contains(document.activeElement) && getComputedStyle(document.activeElement).outlineColor === 'rgb(255, 255, 255)' && getComputedStyle(document.activeElement).outlineStyle === 'solid'" 5
   fi
@@ -444,10 +446,13 @@ JSON
   else
     js "(() => { const el = $(q round-stop); const ev = (t, x) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'touch', pointerId: 1, clientX: x, clientY: 300 })); ev('pointerdown', 60); ev('pointermove', 180); ev('pointerup', 300); return true })()" >/dev/null
     eventually "a swipe to the right takes the recommendation" "$(stop_text "Rename the desk ($n)?")"
-    eventually "every option is a comfortable tap target" "[...document.querySelectorAll('[data-testid=round-option], [data-testid=round-skip], [data-testid=round-snooze]')].every(e => e.getBoundingClientRect().height >= 44)" 3
-    # On a short screen the bar with the answers stands over the end of a question.
+    # On a short screen the bar with the answers stands over the end of a question, and for a few
+    # seconds after an answer the notice to take it back stands on that bar.
     ab set viewport "$width" 480 >/dev/null 2>&1
-    eventually "no option the keyboard reaches is hidden under the answers" "[...document.querySelectorAll('[data-testid=round-option]')].every(e => { e.scrollIntoView({ block: 'end' }); const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); })" 5
+    local seen="[...document.querySelectorAll('[data-testid=round-option]')].every(e => { e.scrollIntoView({ block: 'end' }); const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)); })"
+    eventually "no option the keyboard reaches is hidden under the notice to take the answer back" "$(q round-undo) !== null && $seen" 3
+    eventually "nor under the answers once it is gone" "$(q round-undo) === null && $seen" 10
+    eventually "every option is a comfortable tap target" "[...document.querySelectorAll('[data-testid=round-option], [data-testid=round-skip], [data-testid=round-snooze]')].every(e => e.getBoundingClientRect().height >= 44)" 3
     ab set viewport "$width" "$height" >/dev/null 2>&1
     js "document.querySelectorAll('[data-testid=round-option]')[1].click(); true" >/dev/null
     eventually "tapping an option answers" "$(stop_text "Rename the desk ($n)?") === false"

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/integrations"
 )
 
 type fakeClock struct {
@@ -1110,7 +1111,7 @@ type launched struct {
 // fakeTools makes the service believe the agent CLIs are installed and records what it starts.
 func fakeTools(s *Service) *[]launched {
 	var runs []launched
-	s.LookPath = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+	s.LookPath = func(agent string) (string, error) { return "/usr/local/bin/" + integrations.AgentProgram(agent), nil }
 	s.Exec = func(dir, logPath, name string, args ...string) error {
 		runs = append(runs, launched{dir, logPath, name, args})
 		return nil

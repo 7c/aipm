@@ -528,6 +528,9 @@ func (a *app) showInstalled(agent, path, part, remark string) {
 	program := versionRow{name: agent, version: version, details: []string{a.look().dim(path)}}
 	if path == "" {
 		program.version = "not found on this machine"
+		if dir := a.antigravityApp(); agent == "Antigravity" && dir != "" {
+			program.version, program.details = onlyTheApp, []string{a.look().dim(dir)}
+		}
 	}
 	fmt.Fprintln(a.Stdout)
 	a.look().section(a.Stdout, "VERSIONS", new(bool))
@@ -562,11 +565,18 @@ func (a *app) cmdVersion(args []string) error {
 	steps := []func(){func() { server = a.askServer() }, func() { onPath = a.pathAdvice() }}
 	for _, ag := range agents {
 		path, _, err := a.findAgent(ag.Agent)
-		if err != nil {
+		ag.Found, ag.Program = err == nil, path
+		if dir := a.antigravityApp(); err != nil && ag.Agent == "antigravity" && dir != "" {
+			ag.Found, ag.Program, ag.Version, path = true, dir, onlyTheApp, ""
+		}
+		if !ag.Found {
 			continue
 		}
-		ag.Found, ag.Program = true, path
-		steps = append(steps, func() { ag.Version = a.programVersion(path) }, func() {
+		steps = append(steps, func() {
+			if path != "" {
+				ag.Version = a.programVersion(path)
+			}
+		}, func() {
 			setUp := a.codexSetUp
 			switch ag.Agent {
 			case "claude":

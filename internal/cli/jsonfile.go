@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// byteOrderMark stands before what PowerShell writes into a file. Nobody sees it, and it is no part of the text.
+const byteOrderMark = "\ufeff"
+
 // readJSONFile reads the JSON file a command was given (- is the standard input) into into, a
 // pointer to a struct. What does not fit is refused and said in plain words: a key that is only
 // ignored loses what stands under it, and nobody is told. what names the content in a sentence
@@ -35,6 +38,7 @@ func (a *app) readJSONFile(file, what, shape string, into any) error {
 	if err != nil {
 		return err
 	}
+	raw = bytes.TrimPrefix(raw, []byte(byteOrderMark))
 	expected := "Expected for " + what + ": " + shape
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return fmt.Errorf("%s is empty. %s", name, expected)

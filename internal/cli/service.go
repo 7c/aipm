@@ -155,10 +155,7 @@ func (a *app) cmdService(args []string) error {
 	if len(pos) != 1 {
 		return usageError(serviceUsage)
 	}
-	goos := a.GOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
+	goos := a.goos()
 	home := a.userHome()
 	var file string
 	switch goos {
@@ -319,4 +316,12 @@ func (a *app) healthy(url string) (version string, ok bool) {
 		}
 		time.Sleep(wait / 10)
 	}
+}
+
+// goos is the system this runs on, as Go names it.
+func (a *app) goos() string {
+	if a.GOOS != "" {
+		return a.GOOS
+	}
+	return runtime.GOOS
 }

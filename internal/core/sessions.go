@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/integrations"
 )
 
 type sessionRow struct {
@@ -76,7 +78,7 @@ func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
 		EndedAt: parseTSPtr(r.EndedAt), Activity: strPtr(r.Activity), AttentionReason: strPtr(r.AttentionReason), Model: strPtr(r.Model),
 		Listening: s.Listening(r.ID),
 		Attended:  nullBool(r.Attended),
-		Resumable: r.State == sessEnded && r.Host == s.Host && r.Cwd != "" && resumable(r.Agent),
+		Resumable: r.State == sessEnded && r.Host == s.Host && r.Cwd != "" && resumable(r),
 	}
 	if r.ProjectID != "" {
 		out.ProjectId = &r.ProjectID
@@ -585,7 +587,8 @@ func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, 
 	if cwd == "" {
 		cwd = str(req.Native["cwd"])
 	}
-	root := deref(req.Ctx.Root, cwd)
+	cwd = oneForm(cwd)
+	root := oneForm(deref(req.Ctx.Root, cwd))
 	// The id from the nearest AIPM.conf decides, wherever the directory is now. An id this
 	// server does not know must not stand in the agent's way: the location decides then.
 	var proj *projectRow
@@ -690,8 +693,36 @@ func (s *Service) Reap(ctx context.Context) error {
 	})
 }
 
-// resumable says whether AIPM knows how to resume a session of the agent headlessly.
-func resumable(agent string) bool { return agent == "claude" || agent == "codex" }
+// resumable says whether AIPM knows how to resume the session headlessly. Of Antigravity only the
+// conversations of its agy command: one of its app belongs to the app, and lives in another folder.
+func resumable(r *sessionRow) bool {
+	if r.Agent == "antigravity" {
+		return strings.Contains(strings.ReplaceAll(r.Transcript.String, `\`, "/"), "/.gemini/antigravity-cli/")
+	}
+	return r.Agent == "claude" || r.Agent == "codex"
+}
+
+// agyPermissions are the settings for one run of agy that let it use the AIPM tools: without a
+// person there, agy refuses every tool that would have to ask. A list given for one run replaces
+// the human's list of that name, so theirs goes along; what they deny or want to be asked about is
+// in other lists and stays in force (tried with agy 1.6.4).
+func agyPermissions(home string) string {
+	const ours = "mcp(aipm/*)"
+	var theirs struct {
+		Permissions struct{ Allow []string }
+	}
+	if raw, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")); err == nil {
+		if json.Unmarshal(raw, &theirs) != nil {
+			theirs.Permissions.Allow = nil // agy does not read such a file either
+		}
+	}
+	allow := theirs.Permissions.Allow
+	if !slices.Contains(allow, ours) {
+		allow = append(allow, ours)
+	}
+	out, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": allow}})
+	return string(out)
+}
 
 // WakePrompt is what a headlessly resumed session is told.
 const WakePrompt = "AIPM has messages from the human waiting for this project. Call the aipm inbox_check tool, act on what it returns, then continue the plan."
@@ -712,10 +743,10 @@ func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, e
 	if sess.Host != s.Host {
 		return out, errConflict("this session ran on %s; it can only be resumed there", sess.Host)
 	}
-	if !resumable(sess.Agent) {
-		return out, errConflict("AIPM cannot resume a session of %s yet: open the conversation there and write in it", agentName(sess.Agent))
+	if !resumable(sess) {
+		return out, errConflict("AIPM can resume only the conversations of Antigravity's agy command: open this one in Antigravity and write in it")
 	}
-	var name string
+	name := integrations.AgentProgram(sess.Agent)
 	var args []string
 	switch sess.Agent {
 	case "claude":
@@ -723,13 +754,16 @@ func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, e
 		// agent must at least be able to read its messages and report back. Everything else
 		// follows the human's own Claude Code settings.
 		// The prompt goes before --allowedTools, which takes every value after it.
-		name, args = "claude", []string{"-p", "--resume", sess.NativeID, WakePrompt, "--allowedTools", "mcp__plugin_aipm_aipm"}
+		args = []string{"-p", "--resume", sess.NativeID, WakePrompt, "--allowedTools", "mcp__plugin_aipm_aipm"}
 	case "codex":
 		// Codex refuses to run outside a trusted git repository unless told to skip that check;
 		// the session already ran in this directory (verified with Codex 0.170).
-		name, args = "codex", []string{"exec", "resume", "--skip-git-repo-check", sess.NativeID, WakePrompt}
+		args = []string{"exec", "resume", "--skip-git-repo-check", sess.NativeID, WakePrompt}
+	case "antigravity":
+		home, _ := os.UserHomeDir()
+		args = []string{"--conversation", sess.NativeID, "--settings", agyPermissions(home), "-p", WakePrompt}
 	}
-	bin, err := s.LookPath(name)
+	bin, err := s.LookPath(sess.Agent)
 	if err != nil {
 		return out, errConflict("%s is not installed on this machine", name)
 	}
@@ -745,6 +779,8 @@ func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, e
 		shown[i] = arg
 		if arg == WakePrompt {
 			shown[i] = "\"…\""
+		} else if strings.Contains(arg, `"`) {
+			shown[i] = "'" + arg + "'"
 		}
 	}
 	out = gen.WakeResult{Started: true, Command: name + " " + strings.Join(shown, " ")}

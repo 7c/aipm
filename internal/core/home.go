@@ -123,7 +123,7 @@ func (s *Service) reachOf(ctx context.Context, db q, c Caller) (reach, error) {
 
 // saidHome finds the project a caller said it works in: by id or handle, or by the place.
 func (s *Service) saidHome(ctx context.Context, db q, said string) (*projectRow, Location, error) {
-	if !strings.Contains(said, "/") {
+	if !strings.ContainsAny(said, `/\`) {
 		p, err := s.projectByRef(ctx, db, said)
 		if isNotFound(err) {
 			return nil, Location{}, nil

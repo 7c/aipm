@@ -67,6 +67,8 @@ type Env struct {
 	Signals    <-chan os.Signal
 	Hostname   func() (string, error)
 	LookPath   func(program string) (string, error)
+	// ShortPath is another name of a file, without spaces, where Windows keeps one.
+	ShortPath func(path string) string
 	// ForgetTyped drops what was typed into a terminal and not read yet.
 	ForgetTyped func(stream any)
 	// PairRetry is the time between tries while the server does not answer; StdinWait is how
@@ -171,8 +173,20 @@ func Run(e Env) int {
 		fmt.Fprint(e.Stdout, st.help(usage))
 		return 0
 	}
-	a := newApp(e)
 	cmd, args := e.Args[0], e.Args[1:]
+	if cmd == "hook" {
+		// On Windows the address cannot stand in front of the command, as a variable.
+		if flags, _ := parse(args, "url"); first(flags, "url") != "" {
+			getenv := e.Getenv
+			e.Getenv = func(k string) string {
+				if k == "AIPM_URL" {
+					return first(flags, "url")
+				}
+				return getenv(k)
+			}
+		}
+	}
+	a := newApp(e)
 	commands := map[string]func([]string) error{
 		"project": a.cmdProject, "status": a.cmdStatus, "plan": a.cmdPlan, "item": a.cmdItem, "ask": a.cmdAsk,
 		"wait": a.cmdWait, "inbox": a.cmdInbox, "ack": a.cmdAck, "say": a.cmdSay, "resolve": a.cmdResolve,
@@ -1086,7 +1100,7 @@ func (a *app) cmdOpen(args []string) error {
 // does what the server says. It must never disturb the agent: every failure exits 0 silently.
 // Antigravity reads what a hook prints as JSON, strictly: there it prints {} instead of nothing.
 func (a *app) cmdHook(args []string) (code int) {
-	flags, pos := parse(args)
+	flags, pos := parse(args, "url")
 	if len(pos) != 1 {
 		return 0
 	}
@@ -1140,9 +1154,7 @@ func (a *app) cmdHook(args []string) (code int) {
 			return quiet()
 		}
 	}
-	if cwd == "" {
-		cwd = a.Cwd
-	}
+	cwd = cmp.Or(a.folderSaid(cwd), a.Cwd)
 	root := FindRoot(cwd)
 	slim, _ := core.SlimHook(native) // prompts, replies and command output stay on this machine
 	req := gen.HookRequest{Native: slim, Ctx: gen.HookContext{Cwd: cwd, Root: &root, User: &userName, Host: &host, Servers: servers}}

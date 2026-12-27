@@ -77,6 +77,7 @@ function doneLabel(stop: RoundStop): string {
 const TODO_RESULT: Record<TodoAnswer, Result> = { go: "answered", dont: "answered", done: "ticked", not_needed: "dismissed", later: "snoozed" };
 
 const measureBar = measured("--round-bar");
+const measureUndo = measured("--round-undo");
 
 function Key({ children }: { children: string }) {
   return (
@@ -569,6 +570,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
 
   const undoBar = undoable && (
     <div
+      ref={measureUndo}
       data-testid="round-undo"
       role="status"
       className={cx(

@@ -2,6 +2,9 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -191,21 +194,87 @@ func TestAntigravityHookInputIsSlimmed(t *testing.T) {
 	}
 }
 
-// AIPM cannot resume an Antigravity conversation yet: an ended one is not offered for it.
-func TestAnEndedAntigravitySessionIsNotOfferedForResuming(t *testing.T) {
-	s, clock := newTestService(t)
+// endedAntigravity is a conversation that went silent long ago; where it is kept tells the agy
+// command and the app apart.
+func endedAntigravity(t *testing.T, s *Service, clock *fakeClock, transcript string) gen.Session {
+	t.Helper()
 	mustProject(t, s, "root@/opt/shop")
-	agHook(t, s, "SessionStart", "c1", "/opt/shop", nil)
+	agHook(t, s, "SessionStart", "c1", "/opt/shop/api", map[string]any{"transcriptPath": transcript})
 	clock.advance(48 * time.Hour)
 	if err := s.Reap(ctx); err != nil {
 		t.Fatal(err)
 	}
 	all, err := s.ListSessions(ctx, "", true)
-	if err != nil || len(all) != 1 || all[0].State != gen.SessionEnded || all[0].Resumable {
-		t.Fatalf("ended, and not resumable: %+v %v", all, err)
+	if err != nil || len(all) != 1 || all[0].State != gen.SessionEnded {
+		t.Fatalf("one ended conversation: %+v %v", all, err)
 	}
-	_, err = s.WakeSession(ctx, "antigravity:c1")
-	refused(t, "waking it", err, 409, "Antigravity")
+	return all[0]
+}
+
+func TestWakeResumesAConversationOfTheAgyCommand(t *testing.T) {
+	const mine = `{"permissions":{"allow":["mcp(aipm/*)"]}}`
+	for _, c := range []struct{ name, settings, want string }{
+		{"no settings of the human", "", mine},
+		// agy replaces the list a session setting names, and keeps the others: the human's list goes along.
+		{"with what the human allows", `{"model": "m", "permissions": {"allow": ["command(git)"], "deny": ["command(rm)"]}}`,
+			`{"permissions":{"allow":["command(git)","mcp(aipm/*)"]}}`},
+		{"already allowed", `{"permissions": {"allow": ["mcp(aipm/*)", "command(git)"]}}`,
+			`{"permissions":{"allow":["mcp(aipm/*)","command(git)"]}}`},
+		{"settings agy cannot read either", `{ // mine`, mine},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, clock := newTestService(t)
+			runs := fakeTools(s)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if c.settings != "" {
+				dir := filepath.Join(home, ".gemini", "antigravity-cli")
+				if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "settings.json"), []byte(c.settings), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := endedAntigravity(t, s, clock, "/root/.gemini/antigravity-cli/brain/c1/logs/t.jsonl"); !got.Resumable {
+				t.Fatalf("a conversation of agy is offered for waking: %+v", got)
+			}
+			res, err := s.WakeSession(ctx, "antigravity:c1")
+			if err != nil || !res.Started || !strings.HasPrefix(res.Command, "agy --conversation c1 ") || strings.Contains(res.Command, WakePrompt) {
+				t.Fatalf("wake: %+v %v", res, err)
+			}
+			if len(*runs) != 1 {
+				t.Fatalf("one process: %+v", *runs)
+			}
+			run := (*runs)[0]
+			if run.name != "/usr/local/bin/agy" || run.dir != "/opt/shop/api" {
+				t.Fatalf("agy finds a conversation only in the directory it ran in: %+v", run)
+			}
+			if got := strings.Join(run.args, "|"); got != "--conversation|c1|--settings|"+c.want+"|-p|"+WakePrompt {
+				t.Fatalf("arguments: %s", got)
+			}
+		})
+	}
+}
+
+// A conversation of the app belongs to the running app: AIPM does not write into it from outside.
+func TestAConversationOfAntigravitysAppIsNotOfferedForResuming(t *testing.T) {
+	for _, transcript := range []string{
+		"/root/.gemini/antigravity/brain/c1/logs/t.jsonl", "/root/.gemini/antigravity-ide/brain/c1/logs/t.jsonl",
+		`C:\Users\ann\.gemini\antigravity\brain\c1\logs\t.jsonl`, "",
+	} {
+		s, clock := newTestService(t)
+		runs := fakeTools(s)
+		if got := endedAntigravity(t, s, clock, transcript); got.Resumable {
+			t.Errorf("%q: offered for waking: %+v", transcript, got)
+		}
+		_, err := s.WakeSession(ctx, "antigravity:c1")
+		refused(t, "waking it", err, 409, "Antigravity")
+		if len(*runs) != 0 {
+			t.Errorf("%q: started %+v", transcript, *runs)
+		}
+	}
+	s, clock := newTestService(t)
+	if got := endedAntigravity(t, s, clock, `C:\Users\ann\.gemini\antigravity-cli\brain\c1\logs\t.jsonl`); !got.Resumable {
+		t.Errorf("a conversation of agy on Windows: %+v", got)
+	}
 }
 
 func TestAnAntigravityTurnThatFailedDoesNotUseUpUpNext(t *testing.T) {

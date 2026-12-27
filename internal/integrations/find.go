@@ -21,8 +21,8 @@ var agentPlaces = map[string]struct {
 }{
 	"claude": {[]string{".local/bin/claude", ".claude/local/claude"}, "anthropic.claude-code-", "resources/native-binary/claude"},
 	"codex":  {[]string{".local/bin/codex"}, "openai.chatgpt-", "bin/*/codex"},
-	// Antigravity's installer, and its IDE, put agy there.
-	"antigravity": {installed: []string{".gemini/bin/agy"}},
+	// Antigravity's installer puts agy in the first one now, and its IDE in the second one.
+	"antigravity": {installed: []string{".local/bin/agy", ".gemini/bin/agy"}},
 }
 
 // AgentProgram is the name of an agent's program: agy for Antigravity, else the agent's name.
@@ -48,17 +48,23 @@ func FindAgent(name, home string, onPath func(string) (string, error)) (string, 
 	root := os.DirFS(home)
 	runs := func(file string) bool {
 		info, err := fs.Stat(root, file)
-		return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+		// On Windows the name says that it is a program, and nothing else does.
+		return err == nil && info.Mode().IsRegular() && (info.Mode()&0o111 != 0 || strings.HasSuffix(file, ".exe"))
 	}
 	for _, file := range places.installed {
-		if runs(file) {
-			return filepath.Join(home, filepath.FromSlash(file)), nil
+		for _, file := range []string{file, file + ".exe"} {
+			if runs(file) {
+				return filepath.Join(home, filepath.FromSlash(file)), nil
+			}
 		}
 	}
 	best, newest := "", []int(nil)
 	var inside []string
 	if places.extension != "" {
-		inside, _ = fs.Glob(root, path.Join(".*/extensions", places.extension+"*", places.program))
+		program := path.Join(".*/extensions", places.extension+"*", places.program)
+		inside, _ = fs.Glob(root, program)
+		exe, _ := fs.Glob(root, program+".exe")
+		inside = append(inside, exe...)
 	}
 	for _, file := range inside {
 		version := versionIn(strings.Split(file, "/")[2][len(places.extension):])

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -128,8 +127,8 @@ func (m *mcpTools) antigravity(ctx context.Context, req *mcp.CallToolRequest) (s
 		defer cancel()
 		if res, err := req.Session.ListRoots(rctx, nil); err == nil {
 			for _, r := range res.Roots {
-				if u, err := url.Parse(r.URI); err == nil && u.Scheme == "file" && filepath.IsAbs(u.Path) {
-					cwd = u.Path
+				if dir := newApp(m.env).folderSaid(r.URI); strings.HasPrefix(r.URI, "file:") && filepath.IsAbs(dir) {
+					cwd = dir
 					break
 				}
 			}
@@ -176,12 +175,12 @@ func (m *mcpTools) findSession() string {
 	if a.c.Do(context.Background(), "GET", "/api/v1/sessions", nil, &sessions) != nil {
 		return ""
 	}
-	root := ProjectRoot(a.Cwd)
+	root := filepath.ToSlash(ProjectRoot(a.Cwd)) // as the server keeps it, on Windows too
 	var best *gen.Session
 	gap := func(s *gen.Session) time.Duration { return s.StartedAt.Sub(m.started).Abs() }
 	for i := range sessions {
 		s := &sessions[i]
-		inside := s.Cwd == root || strings.HasPrefix(s.Cwd, root+string(os.PathSeparator))
+		inside := s.Cwd == root || strings.HasPrefix(s.Cwd, root+"/")
 		if string(s.Agent) != m.env.Agent || !inside {
 			continue
 		}

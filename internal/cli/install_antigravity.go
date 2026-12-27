@@ -16,6 +16,18 @@ func (a *app) antigravityDir() string {
 	return filepath.Join(a.userHome(), ".gemini", "config", "plugins", integrations.PluginName)
 }
 
+// antigravityApp is the folder where Antigravity's app keeps its data, empty when there is none. The
+// app does not bring the agy command along.
+func (a *app) antigravityApp() string {
+	dir := filepath.Join(a.userHome(), ".gemini", "antigravity")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+const onlyTheApp = "its app, without the agy command"
+
 // antigravitySetUp asks agy what it has of the AIPM plugin, and reads the plugin's folder when
 // agy cannot say. Whether it is switched on only agy knows.
 func (a *app) antigravitySetUp(program string) whatIsSetUp {
@@ -62,7 +74,7 @@ func (a *app) installAntigravity(flags map[string][]string) error {
 		return errors.New("there is no home folder to find Antigravity in")
 	}
 	path, _, missing := a.findAgent("antigravity")
-	if info, err := os.Stat(filepath.Join(home, ".gemini", "antigravity")); missing != nil && (err != nil || !info.IsDir()) {
+	if missing != nil && a.antigravityApp() == "" {
 		return errors.New("Antigravity was not found on this machine: no agy on the PATH or in ~/.gemini/bin, and no ~/.gemini/antigravity. " +
 			"If agy is somewhere else, add its directory to the PATH and run this again")
 	}
