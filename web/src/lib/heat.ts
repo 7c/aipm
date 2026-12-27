@@ -55,10 +55,10 @@ export function stepWords(range: HeatRange, start: Date, now: number): string {
   const end = new Date(start.getTime() + range.stepMinutes * 60_000);
   const goesOn = end.getTime() > now;
   if (range.stepMinutes === 1440) {
-    const day = fmtDay(middleOf(range, start).toISOString());
+    const day = fmtDay(middleOf(range, start).toISOString(), now);
     return goesOn ? `${day} so far` : day;
   }
-  const day = fmtDay(start.toISOString());
+  const day = fmtDay(start.toISOString(), now);
   return goesOn ? `${day}, since ${clock(start)}` : `${day}, ${clock(start)} to ${clock(end)}`;
 }
 

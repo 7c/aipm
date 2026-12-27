@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.12.0
+
+Nothing yet.
+
 ## 0.11.0
 
 **Every agent stays in its own project.** An agent reads and changes the project its session works in, and nothing of the others: plans, todos, questions, messages, lists and live events of another project are refused, with words that send the agent to you. The first project a session works in stays its own, wherever it changes directory to. You are not limited, and you can allow work across projects with a switch on the Rules page (`cross_project` in the settings of the API). A session no longer takes over a project that others are at work in, and `aipm status` in a folder that is no project no longer lists the projects there are. See [Every agent in its own project](README.md#every-agent-in-its-own-project).

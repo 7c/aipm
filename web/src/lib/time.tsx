@@ -76,9 +76,9 @@ export function fmtDateTime(iso: string | null | undefined): string {
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
-export function fmtDay(iso: string): string {
+export function fmtDay(iso: string, now: number = Date.now()): string {
   const d = new Date(iso);
-  const today = new Date();
+  const today = new Date(now);
   if (d.toDateString() === today.toDateString()) return "Today";
   const y = new Date(today);
   y.setDate(today.getDate() - 1);
