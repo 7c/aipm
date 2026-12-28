@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mathrand "math/rand/v2"
 	"net"
 	"net/url"
 	"regexp"
@@ -96,8 +97,9 @@ func (PostgreSQL) Gives(v Values) []string {
 
 /* ---- on the server ---- */
 
-// pgWaits is how long a statement waits for a lock, in milliseconds.
-const pgWaits = "15000"
+// pgWaits is how long a statement waits for a lock, in milliseconds. At the end of an account it is less:
+// that has many steps, and none may take the time of the next.
+const pgWaits, pgWaitsLess = "15000", "3000"
 
 // pgMostMessage is how long one message of a server may be. Its length comes first, and whoever
 // answers can say that it is two gigabytes.
@@ -164,6 +166,20 @@ func (PostgreSQL) open(ctx context.Context, t Target, database string) (pgSessio
 	return pgSession{conn}, nil
 }
 
+// raw connects as open does, and has the server say everything as it is, and take it so. Names can come from
+// databases that write them differently, and then the server would refuse to say them, or not know them again.
+func (d PostgreSQL) raw(ctx context.Context, t Target, database string) (pgSession, error) {
+	s, err := d.open(ctx, t, database)
+	if err != nil {
+		return s, err
+	}
+	if err := s.do(ctx, "SET client_encoding = SQL_ASCII", "SET lock_timeout = "+pgWaitsLess); err != nil {
+		s.close()
+		return s, err
+	}
+	return s, nil
+}
+
 func pgConnectError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -213,7 +229,7 @@ func (s pgSession) do(ctx context.Context, statements ...string) error {
 		_, err := s.c.Exec(ctx, strings.Join(statements, ";\n")).ReadAll()
 		var e *pgconn.PgError
 		// Two that change the rights on the same thing at once: one of them has to come again.
-		if try == 5 || !errors.As(err, &e) || e.Code != "XX000" || !strings.Contains(e.Message, "concurrently") {
+		if try == 5 || !errors.As(err, &e) || !pgAtOnce(e) {
 			return pgError(err)
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -495,11 +511,14 @@ func (d PostgreSQL) giveOwn(ctx context.Context, t Target, account string) error
 
 // End locks the account, cuts its connections, removes it with everything that it made or was given
 // in any database, and looks whether it is gone. It can be repeated at any point.
+//
+// Whatever cannot be done at once, somebody can have arranged. So nothing keeps the steps after it from
+// being taken, and what the account may do is over in any case.
 func (d PostgreSQL) End(ctx context.Context, t Target, account string, rights Values) error {
 	if err := ours(account); err != nil {
 		return err
 	}
-	s, err := d.open(ctx, t, d.main(t))
+	s, err := d.raw(ctx, t, d.main(t))
 	if err != nil {
 		return err
 	}
@@ -512,66 +531,82 @@ func (d PostgreSQL) End(ctx context.Context, t Target, account string, rights Va
 	if err != nil {
 		return err
 	}
+	var open, left error
 	if oid != "" {
-		if members, err = d.lock(ctx, t, s, account, oid, members); err != nil {
-			return err
-		}
+		members, open = d.lock(ctx, t, s, account, oid, members)
 	}
 	if rights["level"] == own {
-		if err := d.dropDatabase(ctx, t, s, account); err != nil {
-			return err
-		}
+		left = d.dropDatabase(ctx, t, s, account)
 	}
 	if oid == "" {
-		return nil
+		return left
 	}
-	if err := d.clear(ctx, t, s, account, oid); err != nil {
-		if len(members) == 0 {
-			return err
-		}
-		why := d.expel(ctx, t, s, account, members)
-		if err := d.clear(ctx, t, s, account, oid); err != nil {
-			return errors.Join(err, why)
+	bare, why := d.clear(ctx, t, s, account, oid)
+	if why != nil && len(members) > 0 {
+		failed := d.expel(ctx, t, s, account, members)
+		if bare, why = d.clear(ctx, t, s, account, oid); why != nil {
+			why = errors.Join(why, failed)
 		}
 	}
-	// One that was just signing in when the account was locked.
-	if err := s.cut(ctx, account, oid); err != nil {
-		return err
+	if left == nil {
+		left = why
+	} else {
+		bare = false
 	}
-	if left, err := s.one(ctx, `SELECT rolname FROM pg_roles WHERE rolname = $1::text`, account); err != nil {
+	// Also one that was just signing in when the account was locked.
+	busy := s.cut(ctx, account, oid)
+	if there, err := s.one(ctx, `SELECT rolname FROM pg_roles WHERE rolname = $1::text`, account); err != nil {
 		return err
-	} else if left != "" {
-		return fmt.Errorf("the account %s is still there", account)
+	} else if there == "" && left == nil {
+		if busy == nil {
+			return nil
+		}
+		return Left(fmt.Sprintf("The account %s is gone, but the server is still at something that it began, and that cannot be stopped. It ends when the server is through with it, and nothing of it counts. If it goes on for ever, restart the server.", account))
 	}
-	return nil
+	if left == nil {
+		left = fmt.Errorf("the account %s is still there", account)
+	}
+	switch {
+	case open == nil:
+		return fmt.Errorf("it can no longer sign in, but %w", errors.Join(left, busy))
+	case bare:
+		return fmt.Errorf("%w. What it was given is taken away: it may do nothing there any more but what the server lets every account do", open)
+	}
+	return fmt.Errorf("%w. And %w", open, left)
 }
 
 // lock keeps an account from signing in, and cuts its connections. Some of these can be about to change the
 // account themselves, or have prepared to do so, which would keep the vault waiting: these are ended first.
 // So are those of others who act as the account. It says which of these are left.
 func (d PostgreSQL) lock(ctx context.Context, t Target, s pgSession, account, oid string, members []string) ([]string, error) {
-	_ = s.as(ctx, account, pgTerminate(oid)) // it is locked all the same, and then cut says what is wrong
-	err := d.past(ctx, t, s, d.main(t), account, "ALTER ROLE "+pgName(account)+" NOLOGIN", true)
+	_ = s.as(ctx, account, pgTerminate(oid))
+	lock := func() error {
+		return d.past(ctx, t, s, d.main(t), account, "ALTER ROLE "+pgName(account)+" NOLOGIN", pgEnd)
+	}
+	err := lock()
 	if pgWaited(err) && len(members) > 0 {
-		if err := d.expel(ctx, t, s, account, members); err != nil {
-			return nil, err
-		}
+		why := d.expel(ctx, t, s, account, members)
 		members = nil
-		err = d.past(ctx, t, s, d.main(t), account, "ALTER ROLE "+pgName(account)+" NOLOGIN", true)
+		if err = lock(); err != nil {
+			err = errors.Join(err, why)
+		}
 	}
 	if pgWaited(err) {
-		return nil, fmt.Errorf("somebody else is about to change this account, and the server cannot lock it until that is over: %w", err)
+		err = fmt.Errorf("somebody else is about to change this account, and the server cannot lock it until that is over: %w", err)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return members, s.cut(ctx, account, oid)
+	_ = s.cut(ctx, account, oid) // the end of the end says who is left
+	return members, err
 }
 
-// pgWaited says whether a statement has waited for others in vain.
+// pgWaited says whether others were in the way of a statement for too long.
 func pgWaited(err error) bool {
 	var e *pgconn.PgError
-	return errors.As(err, &e) && (e.Code == "55P03" || e.Code == "57014")
+	return errors.As(err, &e) && (e.Code == "55P03" || e.Code == "57014" || pgAtOnce(e))
+}
+
+// pgAtOnce says whether somebody else has changed the same thing at the same moment.
+func pgAtOnce(e *pgconn.PgError) bool {
+	return e.Code == "XX000" && strings.Contains(e.Message, "concurrently")
 }
 
 // as runs a statement that needs the rights of an account. The vault's admin is a member of each. But until
@@ -602,29 +637,55 @@ func pgBetween(account string) (name string, statements []string, err error) {
 	return name, []string{"CREATE ROLE " + pgName(name) + " NOLOGIN", "GRANT " + pgName(name) + " TO CURRENT_USER", "GRANT " + pgName(account) + " TO " + pgName(name)}, nil
 }
 
-// clear removes an account that nobody uses any more, with what it made and what it may do.
-func (d PostgreSQL) clear(ctx context.Context, t Target, s pgSession, account, oid string) error {
-	// The server knows in which databases there is something that has to do with an account.
+// clear removes an account that nobody uses any more, with what it made and what it may do. It says whether
+// nothing of that is left anywhere, also when the account itself is still there.
+func (d PostgreSQL) clear(ctx context.Context, t Target, s pgSession, account, oid string) (bare bool, err error) {
+	// The server knows in which databases there is something that has to do with an account. Every time they
+	// come in another order: when there is no time for all of them, it is not always the same that are left.
 	places, err := s.column(ctx, `SELECT datname FROM pg_database WHERE oid IN (SELECT dbid FROM pg_shdepend WHERE refclassid = 'pg_authid'::regclass AND refobjid = $1::oid)
-		OR datname IN (SELECT database FROM pg_prepared_xacts WHERE owner = $2::text) OR datname = current_database() ORDER BY datname`, oid, account)
+		OR datname IN (SELECT database FROM pg_prepared_xacts WHERE owner = $2::text) OR datname = current_database() ORDER BY random()`, oid, account)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var left error
+	way := pgSay
 	for _, name := range places {
-		if err := d.forget(ctx, t, name, account, oid); err != nil && left == nil {
-			left = fmt.Errorf("it can no longer sign in, but something of it is left in %s: %w", name, err)
+		err := d.forget(ctx, t, name, account, oid, way)
+		if err != nil && left == nil {
+			left = fmt.Errorf("something of it is left in %s: %w", name, err)
+		}
+		if pgWaited(err) {
+			way = pgSaySoon
 		}
 	}
 	if left != nil {
-		return left
+		return false, left
 	}
-	if err := d.past(ctx, t, s, d.main(t), account, "DROP ROLE IF EXISTS "+pgName(account), true); pgWaited(err) {
-		return fmt.Errorf("it can no longer sign in, but its name is still there: %w", err)
-	} else if err != nil {
-		return err
+	if err := d.past(ctx, t, s, d.main(t), account, "DROP ROLE IF EXISTS "+pgName(account), pgEnd); err != nil {
+		if of := s.leave(ctx, account, oid); of != "" {
+			return false, fmt.Errorf("its name is still there, and it is a member of %s: %w", of, err)
+		}
+		return true, fmt.Errorf("its name is still there: %w", err)
 	}
-	return nil
+	return true, nil
+}
+
+// leave takes an account out of the roles that others let it into. It says which one is left.
+func (s pgSession) leave(ctx context.Context, account, oid string) string {
+	const in = `SELECT quote_ident(pg_get_userbyid(roleid)), quote_ident(pg_get_userbyid(grantor)) FROM pg_auth_members WHERE member = $1::oid ORDER BY 1, 2`
+	all, _ := s.rows(ctx, 2, in, oid)
+	for _, one := range all {
+		// From version 16 on that is taken back in the name of whoever did it; until then only a superuser may say a name.
+		if leave := "REVOKE " + one[0] + " FROM " + pgName(account); s.do(ctx, leave+" GRANTED BY "+one[1]+" CASCADE") != nil {
+			_ = s.do(ctx, leave+" CASCADE")
+		}
+	}
+	if all, err := s.rows(ctx, 2, in, oid); err != nil {
+		return OneLine(err.Error())
+	} else if len(all) > 0 {
+		return all[0][0]
+	}
+	return ""
 }
 
 // members are those who may act as an account, also because they may act as somebody who may. Until version
@@ -656,7 +717,7 @@ func (d PostgreSQL) expel(ctx context.Context, t Target, s pgSession, account st
 		return err
 	}
 	for _, name := range members {
-		if err := d.past(ctx, t, s, d.main(t), account, "REVOKE "+pgName(account)+" FROM "+pgName(name)+" CASCADE", true); err != nil {
+		if err := d.past(ctx, t, s, d.main(t), account, "REVOKE "+pgName(account)+" FROM "+pgName(name)+" CASCADE", pgEnd); err != nil {
 			return err
 		}
 	}
@@ -696,9 +757,9 @@ func (d PostgreSQL) dropDatabase(ctx context.Context, t Target, s pgSession, acc
 		if err := lets(true); err != nil {
 			return err
 		}
-		in, err := d.open(ctx, t, account)
+		in, err := d.raw(ctx, t, account)
 		if err != nil {
-			return err
+			return errors.Join(err, lets(false))
 		}
 		for _, owner := range owners {
 			if err = in.rollBack(ctx, owner, ""); err != nil {
@@ -713,7 +774,7 @@ func (d PostgreSQL) dropDatabase(ctx context.Context, t Target, s pgSession, acc
 	}
 	if err := s.do(ctx, "DROP DATABASE "+pgName(account)+" WITH (FORCE)"); err != nil {
 		if who, _ := s.column(ctx, `SELECT DISTINCT usename::text`+inside+` ORDER BY 1 LIMIT 8`, account); len(who) > 0 {
-			return fmt.Errorf("it can no longer sign in, but its database is still there, with connections of %s: %w", strings.Join(who, ", "), err)
+			return fmt.Errorf("its database is still there, with connections of %s: %w", strings.Join(who, ", "), err)
 		}
 		return err
 	}
@@ -721,74 +782,126 @@ func (d PostgreSQL) dropDatabase(ctx context.Context, t Target, s pgSession, acc
 }
 
 // forget removes what an account made in a database and what it may do there.
-func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid string) error {
-	s, err := d.open(ctx, t, database)
+func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid string, way pgWay) error {
+	s, err := d.raw(ctx, t, database)
 	if err != nil {
 		return err
 	}
 	defer s.close()
-	if err := s.rollBack(ctx, account, ""); err != nil {
-		return err
-	}
+	prepared := s.rollBack(ctx, account, "")
 	// Not what others built on it: that is theirs, and the error names it.
-	left := d.past(ctx, t, s, database, account, "DROP OWNED BY "+pgName(account), false)
-	if e := (*pgconn.PgError)(nil); errors.As(left, &e) && e.Code == "53200" { // too much for one go
-		if err := s.piecemeal(ctx, oid); err != nil {
-			return errors.Join(left, err)
-		}
-		left = s.as(ctx, account, "DROP OWNED BY "+pgName(account))
-	}
+	left := d.past(ctx, t, s, database, account, "DROP OWNED BY "+pgName(account), way)
 	if left == nil {
-		return nil
+		return prepared
 	}
-	// What it made there runs in its name until then. Without any rights that comes to nothing.
-	may := func() ([]string, error) {
-		return s.column(ctx, `SELECT DISTINCT CASE classid WHEN 'pg_class'::regclass THEN (SELECT CASE relkind WHEN 'S' THEN 'SEQUENCE ' ELSE 'TABLE ' END FROM pg_class WHERE oid = objid) || objid::regclass::text
-				WHEN 'pg_namespace'::regclass THEN 'SCHEMA ' || objid::regnamespace::text WHEN 'pg_proc'::regclass THEN 'ROUTINE ' || objid::regprocedure::text ELSE 'LARGE OBJECT ' || objid::text END
-			FROM pg_shdepend WHERE refclassid = 'pg_authid'::regclass AND refobjid = $1::oid AND deptype = 'a' AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-				AND classid IN ('pg_class'::regclass, 'pg_namespace'::regclass, 'pg_proc'::regclass, 'pg_largeobject'::regclass) ORDER BY 1`, oid)
+	// What it made there runs in its name until it is gone. Without any rights that comes to nothing.
+	may, err := s.strip(ctx, account, oid)
+	if e := (*pgconn.PgError)(nil); errors.As(left, &e) && e.Code == "53200" { // too much for one go
+		err = errors.Join(err, s.piecemeal(ctx, oid))
+		if left = d.past(ctx, t, s, database, account, "DROP OWNED BY "+pgName(account), way); left == nil {
+			return prepared
+		}
+	} else if pgWaited(left) {
+		// Somebody uses some of it. The server deletes in the order in which things were made, so whatever
+		// came after that would stay too, however much it is: the rest goes piece by piece.
+		err = errors.Join(err, s.piecemeal(ctx, oid))
 	}
-	all, err := may()
-	if err != nil {
+	if err = errors.Join(prepared, err); err != nil {
 		return errors.Join(left, err)
 	}
-	for _, what := range all {
-		_ = s.do(ctx, "REVOKE ALL ON "+what+" FROM "+pgName(account)+" CASCADE")
-	}
-	if all, err = may(); err != nil {
-		return errors.Join(left, err)
-	}
-	if len(all) > 0 {
-		return fmt.Errorf("%w. Until that is gone it goes on with rights that others gave it, such as on %s", left, all[0])
+	if len(may) > 0 {
+		return fmt.Errorf("%w. Until that is gone it goes on with rights that others gave it, such as on %s", left, may[0])
 	}
 	return fmt.Errorf("%w. Until that is gone it stays there, without any rights", left)
 }
 
-// pgHolder is a transaction that keeps others waiting: one that is open, or one that was prepared.
-type pgHolder struct{ user, pid, prepared, database, kind string }
+// strip takes from an account what it may do in this database, one thing after the other. It says what is left.
+// From here on this session waits for nobody, but passes over what others hold: that can be very much.
+func (s pgSession) strip(ctx context.Context, account, oid string) ([]string, error) {
+	const may = `SELECT DISTINCT COALESCE(word, upper(type)) || ' ' || identity, objid::int8 FROM pg_shdepend, LATERAL pg_identify_object(classid, objid, 0) LEFT JOIN (VALUES ('table', 'TABLE'), ('view', 'TABLE'),
+			('materialized view', 'TABLE'), ('foreign table', 'TABLE'), ('sequence', 'SEQUENCE'), ('schema', 'SCHEMA'), ('function', 'ROUTINE'), ('procedure', 'ROUTINE'), ('aggregate', 'ROUTINE'),
+			('type', 'TYPE'), ('language', 'LANGUAGE'), ('large object', 'LARGE OBJECT'), ('foreign-data wrapper', 'FOREIGN DATA WRAPPER'), ('server', 'FOREIGN SERVER'),
+			('database', 'DATABASE'), ('tablespace', 'TABLESPACE'), ('parameter ACL', 'PARAMETER')) kind(type, word) USING (type)
+		WHERE refclassid = 'pg_authid'::regclass AND refobjid = $1::oid AND deptype = 'a' AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database())) ORDER BY 2`
+	things := func() ([]string, error) {
+		rows, err := s.rows(ctx, 2, may, oid)
+		out := make([]string, len(rows))
+		for i, one := range rows {
+			out[i] = one[0]
+		}
+		return out, err
+	}
+	all, err := things()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.do(ctx, "SET lock_timeout = 1"); err != nil {
+		return nil, err
+	}
+	take := func(what []string) error {
+		statements := make([]string, len(what))
+		for i, one := range what {
+			statements[i] = "REVOKE ALL ON " + one + " FROM " + pgName(account) + " CASCADE"
+		}
+		return s.do(ctx, statements...)
+	}
+	// The oldest first, many at a time: these are what it was given when it was made.
+	var held []string
+	ends := time.Now().Add(pgStrips)
+	for some := range slices.Chunk(all, 100) {
+		if time.Now().After(ends) || take(some) != nil {
+			held = append(held, some...)
+		}
+	}
+	if len(held) > 100 { // not the same ones each time, if there is no time for all
+		rest := held[100:]
+		mathrand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+	}
+	ends = time.Now().Add(pgStrips)
+	for i := 0; i < len(held) && time.Now().Before(ends); i++ {
+		_ = take(held[i : i+1])
+	}
+	return things()
+}
+
+// pgHolder is a transaction that keeps others waiting: one that is open, or one that was prepared. That one
+// has a number; its name can be anything, also nothing.
+type pgHolder struct{ user, pid, prepared, name, database, kind string }
 
 func (h pgHolder) String() string {
 	if h.prepared != "" {
-		return h.user + " (ROLLBACK PREPARED " + pgValue(h.prepared) + ")"
+		return h.user + " (ROLLBACK PREPARED " + pgValue(h.name) + ")"
 	}
 	return h.user + " (SELECT pg_terminate_backend(" + h.pid + "))"
 }
 
-// past runs a statement about an account that others can keep waiting. When they do, it says who they are.
-// With end it ends the transactions that have changed the very same, which is the account or who may act as
-// it. Those that only use something of it can be of people who have nothing to do with its end.
-func (d PostgreSQL) past(ctx context.Context, t Target, s pgSession, database, account, statement string, end bool) error {
-	limit := "60000"
-	if end {
-		limit = "8000"
-	}
-	if err := s.do(ctx, "SET lock_timeout = 5000", "SET statement_timeout = "+limit); err != nil {
+// pgWay is what past does about those who are in the way of a statement.
+type pgWay struct {
+	end          bool   // end the transactions that have changed the very same thing
+	each, atMost string // how long to wait for one of them, and for all, in milliseconds
+}
+
+var (
+	pgEnd = pgWay{true, pgWaitsLess, "5000"}
+	pgSay = pgWay{false, pgWaitsLess, "60000"}
+	// One database after the other: when somebody was in the way in one, there is less time for the next.
+	pgSaySoon = pgWay{false, "300", "60000"}
+)
+
+// pgStrips is how long strip may take for all, and then for what was held.
+const pgStrips = time.Second
+
+// past runs a statement about an account that others can keep waiting. When they do, it says who they are,
+// and can end their transactions if these have changed the very same thing, which is the account or who may
+// act as it. Those that only use something of it can be of people who have nothing to do with its end.
+func (d PostgreSQL) past(ctx context.Context, t Target, s pgSession, database, account, statement string, way pgWay) error {
+	if err := s.do(ctx, "SET lock_timeout = "+way.each, "SET statement_timeout = "+way.atMost); err != nil {
 		return err
 	}
 	over := make(chan error, 1)
 	go func() {
 		err := s.as(ctx, account, statement)
-		if back := s.do(ctx, "SET lock_timeout = "+pgWaits, "SET statement_timeout = 60000"); err == nil {
+		if back := s.do(ctx, "SET lock_timeout = "+pgWaitsLess, "SET statement_timeout = 60000"); err == nil {
 			err = back
 		}
 		over <- err
@@ -798,7 +911,7 @@ func (d PostgreSQL) past(ctx context.Context, t Target, s pgSession, database, a
 		return err
 	case <-time.After(300 * time.Millisecond):
 	}
-	beside, err := d.open(ctx, t, database)
+	beside, err := d.raw(ctx, t, database)
 	if err != nil {
 		return errors.Join(<-over, err)
 	}
@@ -811,7 +924,7 @@ func (d PostgreSQL) past(ctx context.Context, t Target, s pgSession, database, a
 			who, why = nil, nil
 			for _, h := range held {
 				who = append(who, h.String())
-				if end && (h.kind == "transactionid" || h.kind == "tuple") {
+				if way.end && (h.kind == "transactionid" || h.kind == "tuple") {
 					why = errors.Join(why, d.endHolder(ctx, t, beside, account, h))
 				}
 			}
@@ -829,7 +942,7 @@ func (d PostgreSQL) past(ctx context.Context, t Target, s pgSession, database, a
 
 // holders are those for whom a session waits.
 func (s pgSession) holders(ctx context.Context, pid uint32) ([]pgHolder, error) {
-	all, err := s.rows(ctx, 5, `SELECT DISTINCT COALESCE(p.owner, a.usename, 'the server')::text, COALESCE(h.pid, 0)::text, COALESCE(p.gid, ''), COALESCE(p.database, '')::text, w.locktype
+	all, err := s.rows(ctx, 6, `SELECT DISTINCT COALESCE(p.owner, a.usename, 'the server')::text, COALESCE(h.pid, 0)::text, COALESCE(p.transaction::text, ''), COALESCE(p.gid, ''), COALESCE(p.database, '')::text, w.locktype
 		FROM pg_locks w JOIN pg_locks h ON h.granted AND h.pid IS DISTINCT FROM w.pid AND (h.locktype, h.database, h.relation, h.page, h.tuple, h.transactionid, h.virtualxid, h.classid, h.objid, h.objsubid)
 			IS NOT DISTINCT FROM (w.locktype, w.database, w.relation, w.page, w.tuple, w.transactionid, w.virtualxid, w.classid, w.objid, w.objsubid)
 		LEFT JOIN pg_stat_activity a ON a.pid = h.pid
@@ -837,7 +950,7 @@ func (s pgSession) holders(ctx context.Context, pid uint32) ([]pgHolder, error) 
 		WHERE w.pid = $1::int AND NOT w.granted ORDER BY 1, 2 LIMIT 5`, strconv.FormatUint(uint64(pid), 10))
 	out := make([]pgHolder, len(all))
 	for i, one := range all {
-		out[i] = pgHolder{one[0], one[1], one[2], one[3], one[4]}
+		out[i] = pgHolder{one[0], one[1], one[2], one[3], one[4], one[5]}
 	}
 	return out, err
 }
@@ -852,7 +965,7 @@ func (d PostgreSQL) endHolder(ctx context.Context, t Target, s pgSession, accoun
 			return err
 		}
 	}
-	in, err := d.open(ctx, t, h.database)
+	in, err := d.raw(ctx, t, h.database)
 	if err != nil {
 		return err
 	}
@@ -861,13 +974,23 @@ func (d PostgreSQL) endHolder(ctx context.Context, t Target, s pgSession, accoun
 }
 
 // piecemeal deletes what an account made in this database, some of it at a time. Everybody may make large
-// objects, and so many of them that the server cannot delete all in one go. What others have built on stays.
+// objects, and so many of them that the server cannot delete all in one go. What others have built on stays,
+// and what they use.
 func (s pgSession) piecemeal(ctx context.Context, oid string) error {
-	for n := ""; n != "0"; {
-		var err error
-		if n, err = s.one(ctx, `SELECT count(lo_unlink(oid))::text FROM (SELECT oid FROM pg_largeobject_metadata WHERE lomowner = $1::oid LIMIT 1000) o`, oid); err != nil {
+	for after := "0"; ; {
+		all, err := s.column(ctx, `SELECT oid::text FROM pg_largeobject_metadata WHERE lomowner = $1::oid AND oid > $2::oid ORDER BY pg_largeobject_metadata.oid LIMIT 1000`, oid, after)
+		if err != nil {
 			return err
 		}
+		if len(all) == 0 {
+			break
+		}
+		if s.do(ctx, "SELECT count(lo_unlink(o)) FROM unnest('{"+strings.Join(all, ",")+"}'::oid[]) o") != nil {
+			for _, one := range all {
+				_ = s.do(ctx, "SELECT lo_unlink("+one+")")
+			}
+		}
+		after = all[len(all)-1]
 	}
 	// The newest first: what was made later can need what was there before.
 	for before := "4294967296"; ; {
@@ -890,9 +1013,9 @@ func (s pgSession) piecemeal(ctx context.Context, oid string) error {
 	}
 }
 
-// rollBack ends what an account has prepared in this database to be written later: all, or one by its name.
-func (s pgSession) rollBack(ctx context.Context, account, id string) error {
-	all, err := s.column(ctx, `SELECT gid FROM pg_prepared_xacts WHERE owner = $1::text AND database = current_database() AND $2::text IN ('', gid)`, account, id)
+// rollBack ends what an account has prepared in this database to be written later: all, or one by its number.
+func (s pgSession) rollBack(ctx context.Context, account, number string) error {
+	all, err := s.column(ctx, `SELECT gid FROM pg_prepared_xacts WHERE owner = $1::text AND database = current_database() AND $2::text IN ('', transaction::text)`, account, number)
 	if err != nil || len(all) == 0 {
 		return err
 	}
@@ -910,31 +1033,29 @@ func (s pgSession) rollBack(ctx context.Context, account, id string) error {
 		}
 		back = append(back, "DROP ROLE "+pgName(between))
 	}
-	for _, id := range all {
-		if err := s.do(ctx, "ROLLBACK PREPARED "+pgValue(id)); err != nil {
-			return errors.Join(err, s.do(ctx, back...))
-		}
+	for _, name := range all {
+		err = errors.Join(err, s.do(ctx, "ROLLBACK PREPARED "+pgValue(name)))
 	}
-	return s.do(ctx, back...)
+	return errors.Join(err, s.do(ctx, back...))
 }
 
 func pgTerminate(oid string) string {
 	return "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usesysid = " + pgValue(oid) + "::oid"
 }
 
-// cut ends every connection of an account and waits until none is left.
+// cut ends every connection of an account and waits until none is left, but not for long: while a server is
+// busy with some statements it does not look whether it is to stop.
 func (s pgSession) cut(ctx context.Context, account, oid string) error {
+	var why error
 	for try := 0; ; try++ {
 		n, err := s.one(ctx, `SELECT count(*)::text FROM pg_stat_activity WHERE usesysid = $1::oid`, oid)
 		if err != nil || n == "0" {
 			return err
 		}
-		if try == 40 {
-			return fmt.Errorf("%s connections of %s do not end", n, account)
+		if try == 20 {
+			return errors.Join(fmt.Errorf("%s connections of %s do not end", n, account), why)
 		}
-		if err := s.as(ctx, account, pgTerminate(oid)); err != nil {
-			return err
-		}
+		why = s.as(ctx, account, pgTerminate(oid))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

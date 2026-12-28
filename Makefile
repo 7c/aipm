@@ -3,8 +3,8 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-# The installed Go is used as is; newer library versions would need a newer toolchain.
-export GOTOOLCHAIN := local
+# go.mod names the Go that builds this. An installed Go that is older fetches that one by itself, once
+# (unless GOTOOLCHAIN=local forbids it: then install the newer one).
 export GOFLAGS := -mod=mod -buildvcs=false
 
 # The number stands in the file VERSION; scripts/version.sh says which version this build is.

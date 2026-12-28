@@ -2,7 +2,9 @@ package driver
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,6 +32,12 @@ func TestWhatOthersBuiltOnRunsWithoutRightsOnARealPostgreSQL(t *testing.T) {
 		app.must("GRANT USAGE, CREATE ON SCHEMA app TO " + account)
 		pgConnect(t, target.Address, account, login["password"], "shop").must("CREATE FUNCTION app.peek() RETURNS SETOF public.orders LANGUAGE sql SECURITY DEFINER AS 'SELECT * FROM public.orders'",
 			"CREATE FUNCTION app.put(what text) RETURNS void LANGUAGE sql SECURITY DEFINER AS 'INSERT INTO public.orders (what) VALUES (what)'", "CREATE VIEW app.seen AS SELECT * FROM public.orders", "GRANT SELECT ON app.seen TO "+appOfShop)
+		shop.must("GRANT SELECT (what) ON orders TO "+account, "CREATE MATERIALIZED VIEW app.sums AS SELECT count(*) FROM orders", "GRANT SELECT ON app.sums TO "+account, "CREATE TYPE app.colour AS ENUM ('red')", "GRANT USAGE ON TYPE app.colour TO "+account,
+			"GRANT USAGE ON LANGUAGE plpgsql TO "+account, "CREATE FOREIGN DATA WRAPPER post", "GRANT USAGE ON FOREIGN DATA WRAPPER post TO "+account, "CREATE SERVER far FOREIGN DATA WRAPPER post", "GRANT USAGE ON FOREIGN SERVER far TO "+account,
+			"GRANT CREATE ON DATABASE shop TO "+account, "GRANT CREATE ON TABLESPACE pg_default TO "+account, "CREATE PROCEDURE app.tidy() LANGUAGE sql AS ''", "GRANT EXECUTE ON PROCEDURE app.tidy TO "+account, "GRANT EXECUTE ON FUNCTION count(\"any\") TO "+account)
+		if root.must("SHOW server_version_num") >= "150000" {
+			shop.must("GRANT SET ON PARAMETER log_min_messages TO " + account)
+		}
 		app.must("CREATE VIEW app.kept AS SELECT * FROM app.peek()", "SELECT app.put('x')", "SELECT * FROM app.kept", "CREATE VIEW app.more AS SELECT * FROM app.seen", "SELECT * FROM app.more")
 
 		if err := d.End(bg, target, account, rights); err == nil || !strings.Contains(err.Error(), "view app.kept depends on function app.peek()") || !strings.Contains(err.Error(), "without any rights") {
@@ -100,40 +108,48 @@ func TestWhoActsAsAnAccountOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
-// Somebody else uses what an account made, and does not finish. The owner hears who that is.
+// Somebody else uses what an account made, and does not finish. The owner hears who that is, and what
+// nobody uses goes meanwhile.
 func TestWhoUsesWhatIsToGoOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
 		const account = "aipm_used_live0021"
-		_, app := besidesPostgres(t, target, root)
+		shop, app := besidesPostgres(t, target, root)
 		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
-		login, err := d.Create(bg, target, account, rights, soon())
-		if err != nil {
-			t.Fatal(err)
-		}
-		app.must("GRANT USAGE, CREATE ON SCHEMA app TO " + account)
-		c := pgConnect(t, target.Address, account, login["password"], "shop")
-		c.must("CREATE TABLE app.b (id int)", "GRANT INSERT ON app.b TO "+appOfShop)
-		large := c.must("SELECT lo_from_bytea(0, 'x')")
-		c.must("GRANT ALL ON LARGE OBJECT " + large + " TO " + appOfShop)
-		app.must("BEGIN; INSERT INTO app.b VALUES (1); PREPARE TRANSACTION 'of the ''app'''")
 		pid := app.must("SELECT pg_backend_pid()")
 		other := pgConnect(t, target.Address, appOfShop, "Its-own-1", "shop") // is at work on something else
 		other.must("BEGIN", "SELECT lo_create(0)")
 		open := appOfShop + " (SELECT pg_terminate_backend(" + pid + "))"
-		for _, c := range []struct{ begin, want, end string }{
-			{"SELECT 1", appOfShop + " (ROLLBACK PREPARED 'of the ''app''')", "ROLLBACK PREPARED 'of the ''app'''"},
-			{"BEGIN; SELECT lo_put(" + large + ", 0, 'y')", open, "COMMIT"},
+		const table = "SELECT count(*) FROM pg_class WHERE relname = 'b' AND relnamespace = 'app'::regnamespace"
+		const object = "SELECT count(*) FROM pg_largeobject_metadata WHERE lomowner = '" + account + "'::regrole"
+		for _, c := range []struct{ begin, want, end, stays, goes string }{
+			{"BEGIN; INSERT INTO app.b VALUES (1); PREPARE TRANSACTION 'of the ''app'''", appOfShop + " (ROLLBACK PREPARED 'of the ''app''')", "ROLLBACK PREPARED 'of the ''app'''", table, object},
+			{"BEGIN; SELECT lo_put(%s, 0, 'y')", open, "COMMIT", object, table},
 		} {
+			login, err := d.Create(bg, target, account, rights, soon())
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.must("GRANT USAGE, CREATE ON SCHEMA app TO " + account)
+			its := pgConnect(t, target.Address, account, login["password"], "shop")
+			its.must("CREATE TABLE app.b (id int)", "GRANT INSERT ON app.b TO "+appOfShop)
+			large := its.must("SELECT lo_from_bytea(0, 'x')")
+			its.must("GRANT ALL ON LARGE OBJECT " + large + " TO " + appOfShop)
+			if strings.Contains(c.begin, "%s") {
+				c.begin = fmt.Sprintf(c.begin, large)
+			}
 			app.must(c.begin)
 			if err := d.End(bg, target, account, rights); err == nil || strings.Count(err.Error(), c.want) != 1 || strings.Count(err.Error(), appOfShop) != 1 || !strings.Contains(err.Error(), "can no longer sign in") {
 				t.Errorf("%s: it does not say who: %v", c.begin, err)
 			}
+			if stays, goes := shop.must(c.stays), shop.must(c.goes); stays != "1" || goes != "0" {
+				t.Errorf("%s: what is used is there %s times, and what nobody uses %s times", c.begin, stays, goes)
+			}
 			app.must(c.end)
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Error(err)
+			}
+			root.gone()
 		}
-		if err := d.End(bg, target, account, rights); err != nil {
-			t.Error(err)
-		}
-		root.gone()
 	})
 }
 
@@ -159,21 +175,122 @@ func TestWhoGivesSomethingAtTheEndOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
-// Those whom it let act as itself can let in others, and so on.
-func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
+// The same in many databases at once: the vault does not wait for each as long as for the first, or it would
+// run out of time before it can say who is in the way.
+func TestWhoIsInTheWayInManyDatabasesOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
-		const account = "aipm_chain_live0019"
-		_, app := besidesPostgres(t, target, root)
-		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		const account = "aipm_wide_live0028"
+		besidesPostgres(t, target, root)
+		places := []string{"shop"}
+		for n := range 5 {
+			places = append(places, fmt.Sprintf("place%d", n))
+			root.must("CREATE DATABASE " + places[n+1])
+		}
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": strings.Join(places, ", ")}
 		login, err := d.Create(bg, target, account, rights, soon())
 		if err != nil {
 			t.Fatal(err)
 		}
-		root.must("DROP ROLE IF EXISTS staff, ann", "CREATE ROLE staff", "CREATE ROLE ann LOGIN PASSWORD 'Its-own-1'", "GRANT "+account+" TO staff", "GRANT staff TO ann")
-		t.Cleanup(func() { root.must("DROP ROLE IF EXISTS staff, ann") })
-		holds := pgConnect(t, target.Address, "ann", "Its-own-1", "shop") // and never finishes to change it
-		holds.must("SET ROLE "+account, "BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'")
+		for _, place := range places {
+			large := pgConnect(t, target.Address, account, login["password"], place).must("SELECT lo_from_bytea(0, 'x')")
+			app := pgConnect(t, target.Address, "postgres", target.Login["password"], place)
+			app.must("BEGIN", "SELECT lo_put("+large+", 0, 'y')")
+			defer app.c.Close(bg)
+		}
+		began := time.Now()
+		err = d.End(bg, target, account, rights)
+		if err == nil || !strings.Contains(err.Error(), "pg_terminate_backend") || !strings.Contains(err.Error(), "can no longer sign in") {
+			t.Errorf("it does not say who: %v", err)
+		}
+		if took := time.Since(began); took > 18*time.Second {
+			t.Errorf("it took %s", took)
+		}
+	})
+}
+
+// Rights on a tablespace or on a setting of the server belong to no database. The server takes them away
+// together with all the rest, in whichever database it is asked, so somebody who holds up one of them
+// would keep all of them: the vault then takes them one by one.
+func TestWhatBelongsToNoDatabaseOnARealPostgreSQL(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		const account = "aipm_shared_live0036"
+		besidesPostgres(t, target, root)
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		if _, err := d.Create(bg, target, account, rights, soon()); err != nil {
+			t.Fatal(err)
+		}
+		root.must("GRANT CREATE ON DATABASE shop TO "+account, "GRANT CREATE ON TABLESPACE pg_default TO "+account)
+		asks := []string{"has_tablespace_privilege('" + account + "', 'pg_default', 'CREATE')"}
+		if root.must("SHOW server_version_num") >= "150000" { // settings can be given from version 15 on
+			root.must("GRANT SET ON PARAMETER log_min_messages TO " + account)
+			asks = append(asks, "has_parameter_privilege('"+account+"', 'log_min_messages', 'SET')")
+		}
+		holds := pgConnect(t, target.Address, "postgres", target.Login["password"], "postgres")
+		holds.must("BEGIN", "GRANT TEMPORARY ON DATABASE shop TO "+appOfShop)
+		if err := d.End(bg, target, account, rights); err == nil || !strings.Contains(err.Error(), "can no longer sign in") || !strings.Contains(err.Error(), "DATABASE shop") {
+			t.Errorf("it does not say what is left: %v", err)
+		}
+		for _, ask := range asks {
+			if got, err := root.ask("SELECT " + ask); err != nil || got != "f" {
+				t.Errorf("it still has a right that belongs to no database: %s is %s %v", ask, got, err)
+			}
+		}
+		holds.must("ROLLBACK")
 		if err := d.End(bg, target, account, rights); err != nil {
+			t.Error(err)
+		}
+		root.gone()
+	})
+}
+
+// Those whom it let act as itself can let in others, and so on. They go on with many connections, and come
+// back as often as they are thrown out. Whoever may act as the vault may act as the account too, and is left alone.
+func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		const account = "aipm_chain_live0019"
+		manager := weakManager(t, target, root)
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		login, err := d.Create(bg, manager, account, rights, soon())
+		if err != nil {
+			t.Fatal(err)
+		}
+		root.must("DROP ROLE IF EXISTS staff, ann, boss", "CREATE ROLE staff", "CREATE ROLE ann LOGIN PASSWORD 'Its-own-1'", "GRANT staff TO ann",
+			"GRANT pg_signal_backend TO manager", "CREATE ROLE boss LOGIN PASSWORD 'Its-own-1'", "GRANT manager TO boss")
+		// From 16 on only an admin may, and only the same one can take it back.
+		pgConnect(t, target.Address, "manager", "Manager-pass-1", "shop").must("GRANT " + account + " TO staff")
+		boss := pgConnect(t, target.Address, "boss", "Its-own-1", "shop")
+		boss.must("BEGIN", "SELECT 1")
+		ctx, stop := context.WithCancel(bg)
+		var working sync.WaitGroup
+		t.Cleanup(func() {
+			stop()
+			working.Wait()
+			root.must("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'ann'", "DROP ROLE IF EXISTS staff, ann, boss")
+		})
+		for n := range 40 {
+			working.Add(1)
+			go func() {
+				defer working.Done()
+				for ctx.Err() == nil {
+					c, err := pgLogin(target.Address, "ann", "Its-own-1", "shop")
+					if err != nil {
+						continue
+					}
+					ann := pgClient{t, c}
+					_, err = ann.ask("SET ROLE " + account)
+					for err == nil && ctx.Err() == nil {
+						if n%2 == 0 {
+							_, err = ann.ask("SELECT lo_create(0)")
+						} else {
+							_, err = ann.ask("BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'; SELECT pg_sleep(0.3); COMMIT")
+						}
+					}
+					c.Close(bg)
+				}
+			}()
+		}
+		time.Sleep(time.Second)
+		if err := d.End(bg, manager, account, rights); err != nil {
 			t.Error(err)
 		}
 		if _, err := pgLogin(target.Address, account, login["password"], "shop"); err == nil {
@@ -183,7 +300,7 @@ func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
 		if got := root.must("SELECT pg_has_role('ann', 'staff', 'MEMBER')"); got != "t" {
 			t.Error("whose colleague somebody is, is no matter of the vault's")
 		}
-		app.must("SELECT 1") // has nothing to do with it
+		boss.must("COMMIT")
 	})
 }
 

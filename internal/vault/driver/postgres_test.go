@@ -327,11 +327,11 @@ func pgSweep(t *testing.T, target Target, root pgClient) {
 		_, _ = root.ask("ALTER DATABASE " + name + " ALLOW_CONNECTIONS true")
 		in := pgConnect(t, target.Address, "postgres", target.Login["password"], name)
 		for _, gid := range strings.Split(in.must(`SELECT gid FROM pg_prepared_xacts WHERE database = current_database()`), "\n") {
-			in.must("ROLLBACK PREPARED '" + gid + "'")
+			in.must("ROLLBACK PREPARED " + pgValue(gid)) // a run that was stopped leaves names with quotes behind
 		}
 		in.c.Close(bg)
 	}
-	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%' OR datname IN ('shop', 'hr')`) {
+	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%' OR datname LIKE 'place_' OR datname IN ('shop', 'hr')`) {
 		root.must("DROP DATABASE " + name + " WITH (FORCE)")
 	}
 	accounts := lines(`SELECT rolname FROM pg_roles WHERE rolname LIKE 'aipm%' OR rolname IN ('` + appOfShop + `', 'manager')`)

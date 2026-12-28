@@ -3,7 +3,7 @@
 AIPM itself is under the [MIT licence](LICENSE). The binary contains code of the libraries below, each under its own licence.
 This file is made by `make notices`.
 
-- **Server and command:** filippo.io/edwards25519 v1.2.0, github.com/apapsch/go-jsonmerge/v2 v2.0.0, github.com/dustin/go-humanize v1.0.1, github.com/go-sql-driver/mysql v1.10.0, github.com/google/jsonschema-go v0.4.2, github.com/google/uuid v1.6.0, github.com/jackc/pgpassfile v1.0.0, github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761, github.com/jackc/pgx/v5 v5.8.0, github.com/mattn/go-isatty v0.0.20, github.com/modelcontextprotocol/go-sdk v1.4.0, github.com/ncruces/go-strftime v1.0.0, github.com/oapi-codegen/oapi-codegen/v2 v2.6.0, github.com/oapi-codegen/runtime v1.8.0, github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec, github.com/segmentio/asm v1.1.3, github.com/segmentio/encoding v0.5.3, github.com/yosida95/uritemplate/v3 v3.0.2, golang.org/x/crypto v0.47.0, golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546, golang.org/x/oauth2 v0.34.0, golang.org/x/sys v0.40.0, golang.org/x/term v0.39.0, golang.org/x/text v0.33.0, modernc.org/libc v1.67.6, modernc.org/mathutil v1.7.1, modernc.org/memory v1.11.0, modernc.org/sqlite v1.46.1, The Go standard library
+- **Server and command:** filippo.io/edwards25519 v1.2.0, github.com/apapsch/go-jsonmerge/v2 v2.0.0, github.com/dustin/go-humanize v1.0.1, github.com/go-sql-driver/mysql v1.10.0, github.com/google/jsonschema-go v0.4.2, github.com/google/uuid v1.6.0, github.com/jackc/pgpassfile v1.0.0, github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761, github.com/jackc/pgx/v5 v5.9.2, github.com/mattn/go-isatty v0.0.20, github.com/modelcontextprotocol/go-sdk v1.4.1, github.com/ncruces/go-strftime v1.0.0, github.com/oapi-codegen/oapi-codegen/v2 v2.6.0, github.com/oapi-codegen/runtime v1.8.0, github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec, github.com/segmentio/asm v1.1.3, github.com/segmentio/encoding v0.5.4, github.com/yosida95/uritemplate/v3 v3.0.2, golang.org/x/crypto v0.62.0, golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546, golang.org/x/oauth2 v0.38.0, golang.org/x/sys v0.51.0, golang.org/x/term v0.49.0, golang.org/x/text v0.45.0, modernc.org/libc v1.67.6, modernc.org/mathutil v1.7.1, modernc.org/memory v1.11.0, modernc.org/sqlite v1.46.1, The Go standard library
 
 - **Web UI:** @fontsource-variable/atkinson-hyperlegible-mono 5.3.1, @fontsource-variable/atkinson-hyperlegible-next 5.3.1, @tanstack/query-core 5.108.0, @tanstack/react-query 5.108.0, @ui-sdk/core 0.1.0-beta.12, @ui-sdk/react 0.1.0-beta.12, @ungap/structured-clone 1.4.0, bail 2.0.2, ccount 2.0.1, character-entities 2.0.2, character-entities-html4 2.1.0, character-entities-legacy 3.0.0, character-reference-invalid 2.0.1, comma-separated-tokens 2.0.3, cookie 1.1.1, csstype 3.2.4, debug 4.4.3, decode-named-character-reference 1.3.0, dequal 2.0.3, devlop 1.1.0, escape-string-regexp 5.0.0, estree-util-is-identifier-name 3.0.0, extend 3.0.2, hast-util-sanitize 5.0.2, hast-util-to-jsx-runtime 2.3.7, hast-util-whitespace 3.0.0, html-url-attributes 3.0.1, inline-style-parser 0.2.9, is-alphabetical 2.0.1, is-alphanumerical 2.0.1, is-decimal 2.0.1, is-hexadecimal 2.0.1, is-plain-obj 4.1.0, longest-streak 3.1.0, markdown-table 3.1.0, mdast-util-find-and-replace 3.0.4, mdast-util-from-markdown 2.1.0, mdast-util-gfm 3.1.0, mdast-util-gfm-autolink-literal 2.1.0, mdast-util-gfm-footnote 2.1.0, mdast-util-gfm-strikethrough 2.0.1, mdast-util-gfm-table 2.0.1, mdast-util-gfm-task-list-item 2.0.1, mdast-util-mdx-expression 2.0.1, mdast-util-mdx-jsx 3.2.1, mdast-util-mdxjs-esm 2.0.1, mdast-util-phrasing 4.1.0, mdast-util-to-hast 13.2.2, mdast-util-to-markdown 2.2.3, mdast-util-to-string 4.0.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-extension-gfm 3.0.0, micromark-extension-gfm-autolink-literal 2.1.0, micromark-extension-gfm-footnote 2.1.0, micromark-extension-gfm-strikethrough 2.1.0, micromark-extension-gfm-table 2.1.2, micromark-extension-gfm-tagfilter 2.0.0, micromark-extension-gfm-task-list-item 2.1.0, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-encode 2.0.1, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, micromark-util-symbol 2.0.1, micromark-util-types 2.0.3, ms 2.1.3, openapi-fetch 0.17.0, openapi-typescript-helpers 0.1.0, parse-entities 4.0.2, property-information 7.2.0, react 19.3.1, react-dom 19.3.1, react-markdown 10.1.0, react-router 7.18.6, react-router-dom 7.18.6, rehype-sanitize 6.0.0, remark-gfm 4.0.1, remark-parse 11.0.0, remark-rehype 11.1.2, remark-stringify 11.0.0, rolldown 1.2.19, scheduler 0.28.0, set-cookie-parser 2.7.3, space-separated-tokens 2.0.2, stringify-entities 4.0.4, style-to-object 2.0.2, tailwindcss 4.3.5, trim-lines 3.0.1, trough 2.2.0, unified 11.0.5, unist-util-is 6.0.1, unist-util-position 5.0.0, unist-util-stringify-position 4.0.0, unist-util-visit 5.2.0, unist-util-visit-parents 6.1.0, vfile 6.0.3, vfile-message 4.0.4, vite 8.3.8, zwitch 2.0.4
 
@@ -1307,7 +1307,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## github.com/jackc/pgx/v5 v5.8.0
+## github.com/jackc/pgx/v5 v5.9.2
 
 ```text
 Copyright (c) 2013-2021 Jack Christensen
@@ -1348,7 +1348,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## github.com/modelcontextprotocol/go-sdk v1.4.0
+## github.com/modelcontextprotocol/go-sdk v1.4.1
 
 ```text
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -1859,7 +1859,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/segmentio/encoding v0.5.3
+## github.com/segmentio/encoding v0.5.4
 
 ```text
 MIT License
@@ -1915,7 +1915,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/crypto v0.47.0, golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546, golang.org/x/oauth2 v0.34.0, golang.org/x/sys v0.40.0, golang.org/x/term v0.39.0, golang.org/x/text v0.33.0, The Go standard library
+## golang.org/x/crypto v0.62.0, golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546, golang.org/x/oauth2 v0.38.0, golang.org/x/sys v0.51.0, golang.org/x/term v0.49.0, golang.org/x/text v0.45.0, The Go standard library
 
 ```text
 Copyright 2009 The Go Authors.

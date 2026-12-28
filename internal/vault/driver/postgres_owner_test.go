@@ -52,28 +52,31 @@ func TestADatabaseOfItsOwnBelongsToTheVaultOnARealPostgreSQL(t *testing.T) {
 }
 
 // Until version 15 one account can let another one act as itself. What it prepares then is written down
-// as the other one's.
+// as the other one's, under any name, also the empty one.
 func TestWhatSomebodyElseHasPreparedOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
 		const account = "aipm_asks_live0017"
 		_, app := besidesPostgres(t, target, root)
 		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
-		login, err := d.Create(bg, target, account, rights, soon())
-		if err != nil {
-			t.Fatal(err)
-		}
-		root.must("GRANT " + account + " TO " + appOfShop)
 		app.must("CREATE TABLE app.work (id int)", "BEGIN; INSERT INTO app.work VALUES (1); PREPARE TRANSACTION 'work of the app'")
-		pgConnect(t, target.Address, appOfShop, "Its-own-1", "postgres").must("BEGIN; SELECT lo_create(0); PREPARE TRANSACTION 'work elsewhere'", "SET ROLE "+account, "BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'; RESET ROLE; PREPARE TRANSACTION 'of somebody else'")
-		if err := d.End(bg, target, account, rights); err != nil {
-			t.Error(err)
-		}
-		if _, err := pgLogin(target.Address, account, login["password"], "shop"); err == nil {
-			t.Error("it still signs in")
-		}
-		root.gone()
-		if got := root.must("SELECT string_agg(gid, ', ' ORDER BY gid) FROM pg_prepared_xacts"); got != "work elsewhere, work of the app" {
-			t.Errorf("what has nothing to do with it is to stay: %q", got)
+		pgConnect(t, target.Address, appOfShop, "Its-own-1", "postgres").must("BEGIN; SELECT lo_create(0); PREPARE TRANSACTION 'work elsewhere'")
+		for _, name := range []string{"of somebody else", ""} {
+			login, err := d.Create(bg, target, account, rights, soon())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root.must("GRANT " + account + " TO " + appOfShop)
+			pgConnect(t, target.Address, appOfShop, "Its-own-1", "postgres").must("SET ROLE "+account, "BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'; RESET ROLE; PREPARE TRANSACTION '"+name+"'")
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Errorf("%q: %v", name, err)
+			}
+			if _, err := pgLogin(target.Address, account, login["password"], "shop"); err == nil {
+				t.Errorf("%q: it still signs in", name)
+			}
+			root.gone()
+			if got := root.must("SELECT string_agg(gid, ', ' ORDER BY gid) FROM pg_prepared_xacts"); got != "work elsewhere, work of the app" {
+				t.Errorf("%q: what has nothing to do with it is to stay: %q", name, got)
+			}
 		}
 	})
 }

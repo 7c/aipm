@@ -108,7 +108,7 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ## Quick start
 
-You need [Go](https://go.dev/dl/) 1.24 or newer, on macOS, Linux or [Windows](#on-windows). The web UI is already inside, so nothing else has to be installed.
+You need [Go](https://go.dev/dl/), on macOS, Linux or [Windows](#on-windows). AIPM is built with Go 1.26.12 or newer; an older Go, from 1.21 on, fetches that one by itself. The web UI is already inside, so nothing else has to be installed.
 
 ```bash
 go install github.com/7c/aipm/cmd/aipm@latest
@@ -812,7 +812,7 @@ MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux
 
 A database of its own is deleted with everything in it when the access ends. When something stays all the same that the vault cannot put right, it waits for you on the vault's page until you say that you have seen to it. What else to know:
 
-- **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. What an account made goes with it. If somebody else has built on that, or has a transaction open that uses it, the vault says on what, or whose and how to end it. The account then stays until that is cleared away, without sign-in and without rights. Give the address of the server itself, not of a PgBouncer in front of it. In a database of its own an account may do anything, but the database belongs to the vault: no `ALTER DATABASE`, and settings go with `ALTER ROLE CURRENT_USER SET …`.
+- **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. What an account made goes with it. If somebody else has built on that, or has a transaction open that uses it, the vault says on what, or whose and how to end it. The account then stays until that is cleared away, without sign-in and without rights. While only a transaction is in the way, what it does not use is deleted at once. A few statements cannot be stopped by anybody, such as a search in a very long text: one that is running when the access ends goes on until it is through, nothing of it counts, and the vault says so. Give the address of the server itself, not of a PgBouncer in front of it. In a database of its own an account may do anything, but the database belongs to the vault: no `ALTER DATABASE`, and settings go with `ALTER ROLE CURRENT_USER SET …`.
 - **MySQL and MariaDB:** what an account has prepared with `XA PREPARE` stays after its end, with its locks, and the server does not say whose it is. The vault then tells you that something is still open there. `XA RECOVER` lists it, and `XA ROLLBACK` ends it. A database of its own knows no events, which would run by the clock and outlive the login.
 - **Rights that are passed on:** these two servers do not keep an account from passing on what it may do. So when an access ends, the vault also takes back what its other accounts there got that way. Accounts that are not its own it leaves alone, but it tells you when they may do more or less in those databases than before. One thing it cannot see: a connection that somebody else had open meanwhile keeps what it was given until it closes, unless its account may do nothing at all in that database, for then the vault cuts it. If something keeps the vault from clearing up for half an hour, the access is over all the same and you are told what is open. It tells you as well when an account that could change tables has left a database read-only, which MySQL allows.
 - **MariaDB with a known hole:** in some versions every account can take over all others (CVE-2026-97380). There the vault makes none until the server is updated: 10.6.28, 10.11.19, 11.4.13, 11.8.9, 12.3.3 and 13.0.2 are the first ones without it.
@@ -1177,7 +1177,7 @@ The `aipm` command itself prints for humans: sections, status icons and colour o
 
 ## Development
 
-Requirements: Go 1.24, Node 22.12 or newer, a C compiler for `make test` (Go's race detector needs one), and Google Chrome for the browser tests. `make status` and `make audit` use `jq`. Firefox (with `geckodriver`) and Safari run the same tests on request.
+Requirements: Go 1.26.12 or newer (an older one, from 1.21 on, fetches it by itself), Node 22.12 or newer, a C compiler for `make test` (Go's race detector needs one), and Google Chrome for the browser tests. `make status` and `make audit` use `jq`. Firefox (with `geckodriver`) and Safari run the same tests on request.
 
 ```bash
 make deps     # Go modules and web dependencies

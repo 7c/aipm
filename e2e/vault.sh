@@ -410,13 +410,17 @@ flows() {
   start_vault
   ab set viewport "$2" "$3" >/dev/null 2>&1
   go "/"
+  # What the screen size before this one left there says "ready" too, and the new device writes over it
+  # only once it has asked for the browser's address: a look in between found the file empty.
+  rm -f "$WORK/device"
   if [ "$BROWSER" = chrome ]; then
     node "$ROOT/e2e/passkey.mjs" "$(ab get cdp-url | tail -1)" "$WORK/problems-$LABEL" >"$WORK/device" 2>&1 &
     DEVICE=$!
   else
     ab passkey >"$WORK/device" 2>&1
   fi
-  for _ in $(seq 1 50); do grep -qs ready "$WORK/device" && break; sleep 0.1; done
+  # It is a program of its own that has to find the browser: on a busy machine that takes its time.
+  for _ in $(seq 1 200); do grep -qs ready "$WORK/device" && break; sleep 0.1; done
   contains "the browser has a passkey device" "$(cat "$WORK/device")" ready
 
   # --- setting it up

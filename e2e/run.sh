@@ -1643,7 +1643,9 @@ rules_flow() {
   contains "an agent reads it with aipm rules, title first and the code beside it" "$out" "$title (${code:-no code})"
   out=$(ruled_hook UserPromptSubmit)
   contains "the session that is open hears of it with the next prompt" "$out" "$title"
-  contains "as the human's words" "$out" "House rules"
+  # A session that knew no rules hears all of them; one that was told others at its start, as on the second
+  # screen size against the same server, hears what changed. Both say whose rules they are.
+  case "$out" in *"House rules, version"*"the human"* | *"The human changed the house rules"*) ok "as the human's words" ;; *) ko "as the human's words" "got: $(echo "$out" | head -c 300)" ;; esac
   [[ "$(ruled_hook UserPromptSubmit)" != *"$title"* ]] && ok "once" || ko "once" "told again"
 
   # Changed, with a reason; the history has both, and brings the first back.
@@ -1657,11 +1659,12 @@ rules_flow() {
   out=$(ruled_hook UserPromptSubmit)
   contains "the open session hears what changed" "$out" "Run the tests first"
   contains "and between which versions" "$out" "is now version"
+  # The note first: with more rules on the page it lies over the history on a phone.
+  eventually "one note says that it is saved, not one for each version" "document.querySelectorAll('[data-testid=toast]').length <= 1" 3
+  toasts_gone "the note that it is saved"
   tap "rules-history-toggle"
   eventually "the history says what it was and what it is" "(v => v?.textContent.includes('The tests were skipped') === true && v.querySelector('[data-testid=rule-before]')?.textContent.includes('with why') === true && v.querySelector('[data-testid=rule-after]')?.textContent.includes('Run the tests first') === true)(document.querySelector('[data-testid^=rules-version-]'))"
   no_sideways_scroll "the history of the rules"
-  eventually "one note says that it is saved, not one for each version" "document.querySelectorAll('[data-testid=toast]').length <= 1" 3
-  toasts_gone "the note that it is saved"
   tap "rules-restore"
   eventually "bringing a version back is asked first" "$(q confirm-ok) != null" 5
   tap "confirm-ok"
