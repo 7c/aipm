@@ -142,6 +142,19 @@ func TestACoadminEndsAccessAndReadsItAll(t *testing.T) {
 	contains(t, f.ok("vault", "admin"), "locked")
 }
 
+// The vault was started and nobody has opened it yet. A co-admin that waits is not sent away.
+func TestACoadminWaitsForTheVaultToBeOpened(t *testing.T) {
+	f, site, _ := nightShift(t, mayGrant(4, 10))
+	f.ok("vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "Compare November")
+	site.Restart()
+	if code, out, errOut := f.run("", "vault", "admin", "wait", "--timeout", "1"); code != 3 || !strings.Contains(out, "the human has to open it first") {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	f.refused("its owner has to open it", "vault", "admin")
+	site.Unlock()
+	contains(t, f.ok("vault", "admin", "wait", "--timeout", "5"), "Compare November")
+}
+
 func TestACoadminLetsTheVaultInAtAServer(t *testing.T) {
 	f := newFixture(t)
 	site := vaultsite.New(t, driver.SSH{})

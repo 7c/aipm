@@ -1,11 +1,11 @@
 package vault
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
-	"encoding/json"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -26,6 +26,11 @@ var (
 	fastKDF = kdfParams{Time: 1, Memory: 64, Threads: 1}
 )
 
+// sane keeps numbers that somebody wrote into the file from taking the machine down.
+func (p kdfParams) sane() bool {
+	return p.Time >= 1 && p.Time <= 10 && p.Memory >= 8 && p.Memory <= 1<<20 && p.Threads >= 1 && p.Threads <= 16
+}
+
 const shortestPassphrase = 12
 
 // SetupCode is what the terminal shows for a new vault, empty once it is set up.
@@ -35,14 +40,18 @@ func (v *Vault) SetupCode() string {
 	return v.setupCode
 }
 
-func (v *Vault) isNew(ctx context.Context) bool {
-	var n int
-	return v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vault`).Scan(&n) == nil && n == 0
+// isNew says that nobody has set the vault up yet.
+func (v *Vault) isNew() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.state == nil && v.first == nil
 }
 
 // SetUp chooses the passphrase of a new vault and returns the token of the browser that did it.
-func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, error) {
-	if !v.isNew(ctx) {
+func (v *Vault) SetUp(_ context.Context, code, passphrase string) (string, error) {
+	v.changing.Lock()
+	defer v.changing.Unlock()
+	if !v.isNew() {
 		return "", conflict("this vault is set up already")
 	}
 	// Nobody has to wait after a wrong one: whoever reaches a new vault could keep its owner out like
@@ -53,33 +62,29 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if len([]rune(passphrase)) < shortestPassphrase {
 		return "", invalid("the passphrase needs at least %d characters; a few words that nobody would guess are best", shortestPassphrase)
 	}
-	key, salt := new([32]byte), make([]byte, 16)
-	if _, err := rand.Read(key[:]); err != nil {
+	if _, err := os.Lstat(v.path); err == nil {
+		return "", conflict("somebody has put a vault's file into the folder of this new vault: start it again to use that one")
+	}
+	key, h := new([32]byte), header{Format: fileFormat, KDF: v.kdf, Salt: make([]byte, 16)}
+	_, err1 := rand.Read(key[:])
+	_, err2 := rand.Read(h.Salt)
+	if err := errors.Join(err1, err2); err != nil {
 		return "", err
 	}
-	if _, err := rand.Read(salt); err != nil {
+	var err error
+	if h.Key, err = sealWith(derive(passphrase, h.Salt, v.kdf), "vault", key[:]); err != nil {
 		return "", err
 	}
-	sealed, err := sealWith(derive(passphrase, salt, v.kdf), "vault", key[:])
-	if err != nil {
-		return "", err
-	}
-	first, err := sealRegister(registerKey(key[:]), newRegister())
-	if err != nil {
-		return "", err
-	}
-	params, _ := json.Marshal(v.kdf)
-	if err := v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO vault (id, kdf, salt, sealed_key, register, created_at) VALUES (1, ?, ?, ?, ?, ?)`,
-			string(params), salt, sealed, first, ts(v.now())); err != nil {
-			return err
-		}
-		return v.note(ctx, t, Caller{Role: vaultgen.RoleOwner}, "vault.setup", "", "The vault was set up")
-	}); err != nil {
-		return "", err
+	t := &change{state: newState(), v: v, at: v.now()}
+	t.note(Caller{Role: vaultgen.RoleOwner}, "vault.setup", "", "The vault was set up")
+	v.mu.Lock()
+	v.header, v.fileKey = h, fileKey(key[:])
+	v.mu.Unlock()
+	if err := v.save(t.state); err != nil {
+		return "", fail(500, "not_saved", "the vault cannot write its file: %v", err)
 	}
 	v.mu.Lock()
-	v.key, v.registerKey, v.register, v.copy, v.setupCode = key, registerKey(key[:]), newRegister(), first, ""
+	v.key, v.state, v.setupCode = key, t.state, ""
 	v.mu.Unlock()
 	return v.newBrowser(""), nil
 }
@@ -108,7 +113,7 @@ func (v *Vault) tried(who string, right bool) {
 
 // Unlock opens the vault. Whoever knows the passphrase may do it; it signs nobody in. The owner,
 // signed in with a passkey, never has to wait for what others have tried.
-func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
+func (v *Vault) Unlock(_ context.Context, c Caller, passphrase string) error {
 	who := ""
 	if c.owner() {
 		who = "passkey " + c.passkey
@@ -117,51 +122,81 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 		return fail(429, "too_soon", "somebody is trying a passphrase right now: wait a few seconds and try again")
 	}
 	defer v.trying.Unlock()
-	var params string
-	var salt, sealed, sealedRegister []byte
-	err := v.db.QueryRowContext(ctx, `SELECT kdf, salt, sealed_key, register FROM vault`).Scan(&params, &salt, &sealed, &sealedRegister)
-	if errors.Is(err, sql.ErrNoRows) {
+	if v.isNew() {
 		return conflict("this vault has to be set up first")
-	} else if err != nil {
-		return err
 	}
 	if err := v.mayTry(who); err != nil {
 		return err
 	}
-	var kdf kdfParams
-	if err := json.Unmarshal([]byte(params), &kdf); err != nil {
-		return err
-	}
-	raw, err := openWith(derive(passphrase, salt, kdf), "vault", sealed)
-	if err != nil || len(raw) != 32 {
+	v.mu.Lock()
+	h := v.header // as it was when the vault started, whatever the file says by now
+	v.mu.Unlock()
+	key, err := openWith(derive(passphrase, h.Salt, h.KDF), "vault", h.Key)
+	if err != nil || len(key) != 32 {
 		v.tried(who, false)
-		_ = v.note(ctx, v.db, Caller{}, "vault.unlock_failed", "", "Somebody tried to open the vault with a wrong passphrase")
+		if v.rarely("wrong passphrase") {
+			v.say(Caller{}, "vault.unlock_failed", "Somebody tried to open the vault with a wrong passphrase. This is said once an hour, however often it happens")
+		}
 		return denied("this is not the passphrase")
 	}
+	defer clear(key)
 	v.tried(who, true)
-	defer clear(raw)
-	if _, err := v.dataKey(); err == nil {
-		return nil // it is open
+	if v.isOpen() {
+		return nil
 	}
-	var fromFile *register
-	if !v.knows() { // else its memory counts, whatever the file has by now
-		if fromFile, err = openRegister(registerKey(raw), sealedRegister); err != nil {
-			return conflict("somebody changed the vault's file: use a copy from before")
+	return v.takeUp(key)
+}
+
+// takeUp opens the vault with its key. The first time after a start it learns what it knows from its
+// file, as it was at the start.
+func (v *Vault) takeUp(key []byte) (err error) {
+	v.changing.Lock()
+	defer v.changing.Unlock()
+	v.mu.Lock()
+	now, first, h, early := v.state, v.first, v.header, v.early
+	v.mu.Unlock()
+	starts := now == nil
+	if starts {
+		if now, err = openState(fileKey(key), first); err != nil {
+			return conflict("the passphrase is right, but the vault's file is not as the vault wrote it: use a copy from before")
 		}
 	}
-	if err := v.takeUp(ctx, raw, fromFile); err != nil {
-		return err
+	t := &change{state: now.clone(), v: v, at: v.now()}
+	for _, e := range early {
+		t.add(e)
 	}
-	return v.note(ctx, v.db, Caller{}, "vault.unlock", "", "The vault was opened with its passphrase")
+	what := "The vault was opened with its passphrase"
+	if starts {
+		what += ". Its file was last written on " + h.Saved.UTC().Format("2006-01-02 at 15:04 UTC")
+		for _, d := range h.Doors { // they may have answered since the start
+			if p := t.Passkeys[d.ID]; d.Count > p.Count {
+				p.Count = d.Count
+				t.Passkeys[d.ID] = p
+			}
+		}
+	}
+	t.note(Caller{}, "vault.unlock", "", "%s", what)
+	v.mu.Lock()
+	if starts {
+		v.began = now.Entries
+	}
+	v.key, v.fileKey, v.state, v.first, v.early = (*[32]byte)(bytes.Clone(key)), fileKey(key), t.state, nil, nil
+	v.mu.Unlock()
+	err = v.save(t.state)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.unsaved = err // the owner is shown it: the vault works without its file
+	return nil
 }
 
 // Lock forgets the key at once, and with it every admin login.
-func (v *Vault) Lock(ctx context.Context, c Caller) error {
+func (v *Vault) Lock(_ context.Context, c Caller) error {
 	if err := onlyOwner(c); err != nil {
 		return err
 	}
 	v.forget()
-	return v.note(ctx, v.db, c, "vault.lock", "", "The vault was locked")
+	v.say(c, "vault.lock", "The vault was locked")
+	return nil
 }
 
 func (v *Vault) forget() {

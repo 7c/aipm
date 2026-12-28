@@ -162,6 +162,19 @@ func TestARequestFromAskingToItsEnd(t *testing.T) {
 	if state, _ := l.State(ctx); state != "locked" {
 		t.Fatalf("state %s", state)
 	}
+	// After a start it does not know this key yet, nor any other. That is not a refusal.
+	site.Restart()
+	l.seen.at = l.seen.at.Add(-stateFor)
+	if state, problem := l.State(ctx); state != "locked" || problem != "" {
+		t.Fatalf("state %s %q", state, problem)
+	}
+	_, err = l.Packages(ctx)
+	refusal(t, err, 423, "not opened since it was started")
+	site.Unlock()
+	if packs, err := l.Packages(ctx); err != nil || len(packs) != 1 {
+		t.Fatalf("%+v %v", packs, err)
+	}
+
 	site.RemoveClient("Office")
 	l.seen.at = l.seen.at.Add(-stateFor)
 	if state, problem := l.State(ctx); state != "refused" || !strings.Contains(problem, "key") {

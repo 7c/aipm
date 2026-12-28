@@ -9,7 +9,7 @@ import { useProjectContext } from "./ProjectLayout";
 
 const OVER = new Set<VaultAsk["status"]>(["declined", "taken_back", "ended", "failed"]);
 
-const who = (a: VaultAsk) => (!a.answered_by || a.answered_by === "human" ? "you" : `the co-admin ${a.answered_by}`);
+const who = (a: VaultAsk) => (!a.answered_by || a.answered_by === "human" ? "you" : a.answered_by === "standing approval" ? "your standing approval" : `the co-admin ${a.answered_by}`);
 
 /** An access that somebody granted, until its account is gone. */
 function OpenAccess({ ask: a, handle, name }: { ask: VaultAsk; handle: string; name: string }) {
@@ -132,7 +132,7 @@ export function ProjectAccess() {
       <section aria-label="What it can ask for">
         <SectionTitle count={data.packages.length}>What it can ask for</SectionTitle>
         {data.packages.length === 0 ? (
-          <p className="text-sm text-muted">{trouble ? "Not known while the vault does not answer." : "Nothing yet. Offer something at the vault, under Services."}</p>
+          <p className="text-sm text-muted">{data.link.state === "locked" ? "Not known until you open the vault." : trouble ? "Not known while the vault does not answer." : "Nothing yet. Offer something at the vault, under Services."}</p>
         ) : (
           <Rows data-testid="vault-packages">
             {data.packages.map((p) => (

@@ -1,19 +1,79 @@
 import { useState } from "react";
 import { errorMessage, unwrap } from "../api/client";
-import { askConfirm, Fold } from "../components/kit";
+import { askConfirm, Fold, Picker } from "../components/kit";
 import { TextField } from "../components/TextField";
 import { Button, Empty, ErrorNote, Loading, Ref, Rows, SectionTitle } from "../components/ui";
 import { Ago, fmtDateTime, fmtDuration, span, useNow } from "../lib/time";
-import { useAllAccesses, useOpenAccesses, useWaiting, vault, type Access, type VaultRequest } from "./api";
-import { HoursPicker } from "./fields";
+import { useAllAccesses, useOpenAccesses, usePackages, useServices, useStanding, useWaiting, vault, type Access, type Standing, type StandingAdd, type VaultRequest } from "./api";
+import { Choice, HoursPicker, Labelled, TakeAway } from "./fields";
 import { useDo, usePower } from "./Power";
+
+/** For how many days a standing approval may hold. */
+const DAYS = [7, 30, 90, 180, 366];
+
+/** The owner says yes beforehand: to what this project asks for in this package, within limits. */
+function Always({ request: r, mostHours, onDone }: { request: VaultRequest; mostHours: number; onDone: () => void }) {
+  const power = usePower();
+  const act = useDo();
+  const [hours, setHours] = useState(r.hours);
+  const [perDay, setPerDay] = useState("3");
+  const [days, setDays] = useState(30);
+  const [here, setHere] = useState(true);
+  return (
+    <form
+      data-testid="always"
+      className="mt-3 space-y-3 border-t border-line pt-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const body: StandingAdd = {
+          client_id: r.client_id, project: r.project, package_id: r.package_id, max_hours: hours, per_day: Number(perDay), days, ...(here && r.asked_from && { asked_from: r.asked_from }),
+        };
+        let done = false;
+        await act(async () => {
+          done = await power(() => vault.POST("/api/v1/standing", { body }), { done: "Allowed from now on" });
+        });
+        if (done) onDone();
+      }}
+    >
+      <p className="text-sm">
+        {r.project.name} gets “{r.package_title}” on {r.service_name} without asking you, this time and from now on. What goes beyond these limits still waits for you.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <HoursPicker label="Each for at most" testId="stand-hours" value={hours} most={mostHours} onChange={setHours} />
+        <TextField label="How many a day" type="number" inputMode="numeric" min={1} max={100} value={perDay} onChange={(e) => setPerDay(e.target.value)} required />
+        <Labelled label="This holds for">
+          <Picker label="This holds for" testId="stand-days" value={String(days)} onChange={(v) => setDays(Number(v))} options={DAYS.map((d) => ({ value: String(d), label: d === 366 ? "a year" : `${d} days` }))} className="min-h-11 w-full justify-between" />
+        </Labelled>
+      </div>
+      {r.asked_from && <Choice label={`Only when it is asked from ${r.asked_from}`} hint={`That is what ${r.client_name} says; the vault cannot check it.`} checked={here} onChange={setHere} />}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button className="min-h-11" onClick={onDone}>
+          Back
+        </Button>
+        <Button type="submit" kind="primary" className="min-h-11">
+          Allow it from now on…
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** What a package gives at most, or nothing if its accounts are made by hand: then the owner is needed each time. */
+function useMostHours(r: VaultRequest): number | undefined {
+  const packages = usePackages().data;
+  const services = useServices().data;
+  const pack = packages?.find((p) => p.id === r.package_id);
+  const service = services?.find((s) => s.id === pack?.service_id);
+  return service && service.driver !== "by_hand" ? pack?.max_hours : undefined;
+}
 
 function RequestCard({ request: r }: { request: VaultRequest }) {
   const power = usePower();
   const act = useDo();
   const [hours, setHours] = useState(r.hours);
-  const [declining, setDeclining] = useState(false);
+  const [doing, setDoing] = useState<"decline" | "always" | null>(null);
   const [note, setNote] = useState("");
+  const mostHours = useMostHours(r);
   const path = { request_id: r.id };
   return (
     <article data-testid="request" className="card-warn rounded-2xl bg-panel p-4">
@@ -40,7 +100,10 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
         <p className="text-xs text-muted">Its agent says</p>
         <p className="mt-0.5 rounded-lg bg-neutral-fill px-2.5 py-1.5 break-words whitespace-pre-wrap italic">{r.reason}</p>
       </div>
-      {declining ? (
+      {r.beyond_standing && <p className="mt-2.5 text-sm">Your standing approval does not cover this: {r.beyond_standing}.</p>}
+      {doing === "always" && mostHours ? (
+        <Always request={r} mostHours={mostHours} onDone={() => setDoing(null)} />
+      ) : doing === "decline" ? (
         <form
           className="mt-3 space-y-3"
           onSubmit={(e) => {
@@ -50,7 +113,7 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
         >
           <TextField label="Why not (optional)" hint="The agent reads it." autoFocus maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex justify-end gap-2">
-            <Button className="min-h-11" onClick={() => setDeclining(false)}>
+            <Button className="min-h-11" onClick={() => setDoing(null)}>
               Back
             </Button>
             <Button type="submit" kind="danger" className="min-h-11">
@@ -63,7 +126,12 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
           <div className="min-w-40 flex-1 max-sm:basis-full">
             <HoursPicker label={`For how long (it asked for ${span(r.hours)})`} testId="hours" value={hours} most={r.hours} onChange={setHours} />
           </div>
-          <Button className="min-h-11 max-sm:flex-1" onClick={() => setDeclining(true)}>
+          {mostHours && (
+            <Button className="min-h-11 max-sm:basis-full" onClick={() => setDoing("always")}>
+              Always allow…
+            </Button>
+          )}
+          <Button className="min-h-11 max-sm:flex-1" onClick={() => setDoing("decline")}>
             Decline
           </Button>
           <Button
@@ -78,6 +146,9 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
     </article>
   );
 }
+
+/** Who granted something, as its owner reads it. */
+const who = (by: string) => (by === "owner" ? "you" : by === "standing approval" ? "your standing approval" : by);
 
 const endOne = (id: string) => () => unwrap(vault.POST("/api/v1/accesses/{access}/end", { params: { path: { access: id } } }));
 
@@ -103,7 +174,7 @@ function AccessRow({ access: a }: { access: Access }) {
               </>
             )}
             {a.state === "making" && "Its account is being made. "}
-            Granted by {a.granted_by === "owner" ? "you" : a.granted_by}, account <Ref>{a.account}</Ref>
+            Granted by {who(a.granted_by)}, account <Ref>{a.account}</Ref>
           </p>
           {a.state === "ending" && !removeByHand && (
             <p className="mt-1 text-sm text-bad">
@@ -189,6 +260,58 @@ function Ended() {
   );
 }
 
+function StandingRow({ standing: s }: { standing: Standing }) {
+  const act = useDo();
+  const [ending, setEnding] = useState(false);
+  return (
+    <div data-testid="standing" className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
+      <div className="min-w-0 flex-1 basis-60">
+        <p className="font-semibold break-words">
+          {s.project.name} <span className="font-normal">gets “{s.package_title}” on {s.service_name}</span>
+        </p>
+        <p className="text-sm">
+          For {span(s.max_hours)} at most, {s.per_day === 1 ? "once" : `${s.per_day} times`} a day{s.asked_from && `, only from ${s.asked_from}`}
+        </p>
+        <p className="text-xs text-muted">
+          <Ref>{s.project.handle}</Ref> of {s.client_name}. Granted {s.granted_today} in the last 24 hours. Holds until {fmtDateTime(s.ends_at)}
+        </p>
+        {s.problem && <p className="mt-1 text-sm text-bad">Grants nothing now: {s.problem}</p>}
+      </div>
+      {ending ? (
+        <TakeAway
+          says="From now on it waits for you again."
+          also="End what it has granted too"
+          confirm="Take it back now"
+          onCancel={() => setEnding(false)}
+          onTake={(end) => act(() => unwrap(vault.DELETE("/api/v1/standing/{standing}", { params: { path: { standing: s.id }, query: { end_accesses: end } } })), "You are asked again")}
+        />
+      ) : (
+        <Button kind="remove" className="min-h-11" onClick={() => setEnding(true)}>
+          Ask me again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** What is granted without asking. There is room for it only when there is any. */
+function StandingApprovals() {
+  const standing = useStanding();
+  if (standing.error && !standing.data) return <ErrorNote>{errorMessage(standing.error)}</ErrorNote>;
+  if (!standing.data?.length) return null;
+  return (
+    <section>
+      <SectionTitle count={standing.data.length}>Standing approvals</SectionTitle>
+      <p className="mb-3 text-sm text-muted">What you have allowed beforehand. It is granted without asking you, up to these limits.</p>
+      <Rows>
+        {standing.data.map((s) => (
+          <StandingRow key={s.id} standing={s} />
+        ))}
+      </Rows>
+    </section>
+  );
+}
+
 export function Accesses() {
   const waiting = useWaiting();
   const open = useOpenAccesses();
@@ -248,6 +371,7 @@ export function Accesses() {
           <Ended />
         </Fold>
       </section>
+      <StandingApprovals />
     </>
   );
 }

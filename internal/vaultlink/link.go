@@ -213,6 +213,8 @@ func (l *Link) look(ctx context.Context, conf config) (gen.VaultState, string) {
 	switch {
 	case errors.As(err, &e) && e.Status == http.StatusUnauthorized, err == nil && me.Role != vaultgen.RoleClient:
 		return gen.VaultRefused, "The vault does not know the key of this server any more. Let it in again on the vault's page and connect it with the new key."
+	case errors.As(err, &e) && e.Status == http.StatusLocked: // it was not opened since it was started
+		return gen.VaultLocked, ""
 	case err != nil:
 		return gen.VaultUnreachable, err.Error()
 	case state.State == vaultgen.StateOpen:
@@ -221,8 +223,20 @@ func (l *Link) look(ctx context.Context, conf config) (gen.VaultState, string) {
 	return gen.VaultLocked, ""
 }
 
-// call sends one request with the key and reads the answer.
+// call asks the vault. An answer that says something else than what was seen of it a moment ago counts.
 func (l *Link) call(ctx context.Context, conf config, method, path string, in, out any) error {
+	err := l.send(ctx, conf, method, path, in, out)
+	var e *Error
+	if errors.As(err, &e) && (e.Status == http.StatusLocked || e.Status == http.StatusUnauthorized || e.Status == http.StatusServiceUnavailable) {
+		l.mu.Lock()
+		l.seen.at = time.Time{}
+		l.mu.Unlock()
+	}
+	return err
+}
+
+// send sends one request with the key and reads the answer.
+func (l *Link) send(ctx context.Context, conf config, method, path string, in, out any) error {
 	if conf.Address == "" {
 		return &Error{http.StatusConflict, "no_vault", "this AIPM server is not connected to a vault"}
 	}

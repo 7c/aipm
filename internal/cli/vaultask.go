@@ -26,6 +26,7 @@ import (
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/client"
+	"github.com/7c/aipm/internal/core"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -149,7 +150,11 @@ func (a *app) vaultList(args []string) error {
 		}
 	}
 	st.section(out, "CAN BE ASKED FOR", &begun)
-	if len(pv.Packages) == 0 {
+	switch {
+	case len(pv.Packages) > 0:
+	case state == gen.VaultLocked:
+		fmt.Fprintln(out, st.dim("  not known until the human opens the vault"))
+	default:
 		fmt.Fprintln(out, st.dim("  nothing"))
 	}
 	for _, pack := range pv.Packages {
@@ -169,7 +174,7 @@ func (a *app) vaultList(args []string) error {
 
 func (a *app) printAsk(st style, ask gen.VaultAsk) {
 	by := deref(ask.AnsweredBy)
-	coadmin := by != "" && by != "human"
+	coadmin := by != "" && by != "human" && by != core.Beforehand
 	who := "the human"
 	if coadmin {
 		who = "the co-admin “" + by + "”, an agent"
@@ -205,6 +210,9 @@ func (a *app) printAsk(st style, ask gen.VaultAsk) {
 		how = st.bad("its account could not be made")
 	}
 	fmt.Fprintf(a.Stdout, "  %s  “%s” on %s: %s\n", st.ref(ask.Code), st.bold(ask.PackageTitle), ask.ServiceName, how)
+	if by == core.Beforehand && ask.EndedAt == nil {
+		fmt.Fprintf(a.Stdout, "      %s\n", st.dim("allowed beforehand by the human"))
+	}
 	if ask.Problem != nil {
 		fmt.Fprintf(a.Stdout, "      %s\n", st.warn(*ask.Problem))
 	}
@@ -246,6 +254,10 @@ func (a *app) vaultAsk(args []string) error {
 	}
 	st := a.look()
 	a.done("Asked for %s on %s for %s (%s).\n", st.bold(ask.PackageTitle), ask.ServiceName, hoursText(ask.Hours), st.ref(ask.Code))
+	if ask.Status != gen.AskWaiting {
+		fmt.Fprintf(a.Stdout, "The human allowed this beforehand, so nobody has to answer. Its account is being made, and you are told here when it is open. If you cannot go on without it: %s\n", st.command("aipm wait"))
+		return nil
+	}
 	fmt.Fprintf(a.Stdout, "The human answers at the vault, and you are told here. If you cannot go on without it: %s\n", st.command("aipm wait"))
 	var link gen.VaultLink
 	if a.c.Do(ctx, "GET", "/api/v1/vault", nil, &link) == nil && deref(link.State) == gen.VaultLocked {

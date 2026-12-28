@@ -763,7 +763,7 @@ This comes from the hook that runs before a shell command. It reads the command 
 Your databases and servers have admin logins, and your agents need small ones. The Vault keeps the admin logins where no agent can reach them. From them it makes accounts for one project, with few rights and for a limited time, each one granted by you.
 
 1. **An agent asks**, with its tool `vault_ask` or in the shell: `aipm vault ask read-the-orders --hours 4 --reason "Find the slow query"`.
-2. **You decide.** The request is on Home and on the **Access** tab of the project, with the agent's reason marked as its words. The button leads to the vault's own page, where you grant it, for a shorter time too, or decline. Granting takes your passkey: a fingerprint, a face or the PIN of your device.
+2. **You decide.** The request is on Home and on the **Access** tab of the project, with the agent's reason marked as its words. The button leads to the vault's own page, where you grant it, for a shorter time too, or decline. Granting takes your passkey: a fingerprint, a face or the PIN of your device. What you do not want to be asked about again you [allow beforehand](#standing-approvals).
 3. **The vault makes the account**, and the agent hears of it as of any answer. It runs what needs the login:
 
    ```bash
@@ -849,12 +849,22 @@ For as long as the command runs, the key is in a folder that only its user can r
 
 The server needs OpenSSH 7.7 or newer and `useradd`. For two of the three fields it also needs `sudo` and an sshd that uses PAM, as is usual. It is tried with Ubuntu 22.04 and 26.04 and AlmaLinux 9.
 
+### Standing approvals
+
+"Always allow…" on a request says yes to this one and to those that follow: this project may have this package without asking you, for so many hours at most, so many times a day, and until a day that you choose. The agent then has its login within seconds.
+
+What goes beyond that waits for you as before, and the request says in what. It holds for the package as it is: when somebody changes the package or the address of the service, it ends. An account that you make by hand needs you each time.
+
+The page lists what you have allowed, with how often it was used today. **Ask me again** takes it back at once and without a passkey, and ends what it has granted if you want that.
+
+Which project asks, and from which machine, the vault only knows from AIPM. So whoever controls your AIPM server, or an agent on a machine that you let in there, can get what you have allowed beforehand. Allow in this way what you would give to every agent.
+
 ### What it holds to
 
 - **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
 - **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
-- **Who can write its file cannot let themselves in.** While it runs, the vault knows in its memory which passkeys, keys, services, packages, requests and accesses are right, and the file has only a sealed copy of that for the next start. A passkey or key that somebody wrote into the file does not work, nor one that you took away and somebody puts back, and the vault shows you what is not from it.
-- **Every account is removed at its time, whatever the file says.** Which accounts there are, where, and until when is in that sealed copy too. Whoever changes an access in the file only has it ended, and the vault never touches an account that it did not make.
+- **Its file is worth nothing to others.** All that the vault knows is in one file, sealed with your passphrase: who may in, what is offered, what is open, and the log. In the open are only the public halves of your passkeys and when the file was last changed. Whoever changes a single letter in it has a file that does not open.
+- **While it runs, the vault goes by its memory alone.** It reads the file once, when it starts. What somebody writes there afterwards changes nothing: the vault puts its own back and says so in the log. So nobody gets in by way of the file, and no account is forgotten.
 - **A hostile database takes nothing down.** The vault speaks to each one in a process of its own that is stopped when it takes too long or too much memory.
 - **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
 - **Every project sees and uses only what it asked for itself.**
@@ -864,8 +874,9 @@ The server needs OpenSSH 7.7 or newer and `useradd`. For two of the three fields
 
 - **Undo.** Within its rights an agent can still delete data; "Read, write and change tables" goes up to deleting the whole database. Keep packages small, and make a backup before you grant write access.
 - **Say for sure which project asks.** AIPM knows which machine a request comes from, by the token that it let the machine in with, and shows that on the card and at the vault. The project is only what the agent there says. So an agent on any machine that you let in can ask in the name of any project, and it gets the login if you grant that. Who controls the machine that AIPM runs on can make up the machine as well. Look at what is asked for and from where, and give a co-admin only what may go to every project: the projects that you allow it are no wall against such an agent.
-- **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
-- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can change the log, and can put back an old copy of the whole file while the vault does not run, with everything that you have taken away since. What you take away after a start, before you open the vault, is safe from that only once it was opened.
+- **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked. Linux servers and PostgreSQL take the login no longer than its time all the same.
+- **Do anything between a start and your passphrase.** Until then it knows nothing, not even which AIPM servers there are: nobody can ask, and nothing can be ended. So let it run, and open it soon after a start.
+- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy while the vault does not run, with everything that you have taken away since. The vault cannot tell, but you can: before you type the passphrase, its page says when the file was last changed.
 - **Share its host name.** Cookies do not know ports, so another web program under the same name would get the vault's. Give the vault a name of its own.
 
 ### Co-admins: agents that offer and grant
@@ -1187,7 +1198,7 @@ Tests: Go suites for every package, web unit tests, and more than a thousand che
 
 Not done yet:
 
-- **The Vault**: an independent review, standing approvals, and drivers for PostgreSQL and Redis. Its page was tried in Chrome only.
+- **The Vault**: an independent review of all of it. Its page was tried in Chrome only.
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).

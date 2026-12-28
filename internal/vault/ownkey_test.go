@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,13 @@ func newKeyed(t *testing.T) (*shop, *fakeDriver) {
 	f.kind, f.keyed = "keyed", true
 	s.v.AddDriver(f)
 	return s, f
+}
+
+func TestWhatAMacCoversDoesNotMove(t *testing.T) {
+	key := []byte("a key")
+	if bytes.Equal(macOf(key, "ssh", "db1.example.com"), macOf(key, "sshdb1", ".example.com")) || bytes.Equal(macOf(key, "ssh", ""), macOf(key, "ssh")) {
+		t.Error("two services have the same key")
+	}
 }
 
 func TestTheVaultHasAKeyOfItsOwnForAService(t *testing.T) {
@@ -60,11 +68,7 @@ func TestTheVaultHasAKeyOfItsOwnForAService(t *testing.T) {
 		t.Errorf("the driver got %q, and %q was shown", used, key.LetIn)
 	}
 	stored := func() driver.Values {
-		row, err := s.v.service(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		target, err := s.v.target(id, row.way())
+		target, err := s.v.target(s.v.state.Services[id])
 		if err != nil {
 			t.Fatal(err)
 		}

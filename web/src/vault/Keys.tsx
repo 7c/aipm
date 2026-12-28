@@ -2,26 +2,12 @@ import { useState } from "react";
 import { errorMessage, unwrap } from "../api/client";
 import { askConfirm } from "../components/kit";
 import { TextField } from "../components/TextField";
-import { Tick } from "../components/Tick";
 import { Button, ErrorNote, Loading, Panel, Rows, SectionTitle } from "../components/ui";
 import { Ago } from "../lib/time";
 import { useClients, useCoadmins, usePasskeys, useServices, vault, type ClientInfo, type Coadmin, type CoadminWrite, type Service } from "./api";
-import { HoursPicker } from "./fields";
+import { Choice, HoursPicker, TakeAway } from "./fields";
 import { make, thisDevice } from "./passkey";
 import { useDo, usePower } from "./Power";
-
-/** A checkbox with its words beside it, all of which can be pressed. */
-function Choice({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="-ml-2 flex min-h-11 cursor-pointer items-start gap-1 text-sm">
-      <Tick label={label} checked={checked} onChange={onChange} />
-      <span className="pt-3">
-        <span className="font-medium">{label}</span>
-        {hint && <span className="block text-xs text-muted">{hint}</span>}
-      </span>
-    </label>
-  );
-}
 
 const list = (text: string) => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
 
@@ -106,59 +92,29 @@ function CoadminForm({ coadmin, services, clients, onDone }: { coadmin?: Coadmin
   );
 }
 
-/** Taking a key away needs no passkey: it only takes power away. */
-function TakeAway({ also, onCancel, onTake }: { also: string; onCancel: () => void; onTake: (end: boolean) => Promise<unknown> }) {
-  const [end, setEnd] = useState(false);
-  return (
-    <div className="mt-2 basis-full space-y-2">
-      <p className="text-sm">Its key stops working at once.</p>
-      <Choice label={also} checked={end} onChange={setEnd} />
-      <div className="flex justify-end gap-2">
-        <Button className="min-h-11" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button kind="danger" className="min-h-11" onClick={() => onTake(end)}>
-          Take it away now
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** A key that is not as the vault wrote it. What it may do, and when it called, says whoever changed it. */
-const Changed = () => <p className="text-sm text-bad">Somebody changed this key in the vault's file. It does not work. Take it away, let it in again, and find out who could write there.</p>;
-
 function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; services: Service[]; clients: ClientInfo[] }) {
   const act = useDo();
   const [doing, setDoing] = useState<"change" | "remove" | null>(null);
   if (doing === "change") return <div className="py-3"><CoadminForm coadmin={c} services={services} clients={clients} onDone={() => setDoing(null)} /></div>;
   return (
-    <div data-testid={c.foreign ? "foreign-coadmin" : "coadmin"} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
+    <div data-testid="coadmin" className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
       <div className="min-w-0 flex-1 basis-60">
         <p className="font-semibold break-words">{c.name}</p>
-        {c.foreign ? (
-          <Changed />
-        ) : (
-          <>
-            {c.may.map((line) => (
-              <p key={line} className="text-sm">
-                {line}
-              </p>
-            ))}
-            <p className="text-xs text-muted">
-              {c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}
-              {c.rights.grant && `, approved ${c.granted_today} in the last 24 hours`}
-            </p>
-          </>
-        )}
+        {c.may.map((line) => (
+          <p key={line} className="text-sm">
+            {line}
+          </p>
+        ))}
+        <p className="text-xs text-muted">
+          {c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}
+          {c.rights.grant && `, approved ${c.granted_today} in the last 24 hours`}
+        </p>
       </div>
       {doing === null && (
         <div className="flex">
-          {!c.foreign && (
-            <Button kind="ghost" className="min-h-11" onClick={() => setDoing("change")}>
-              Change
-            </Button>
-          )}
+          <Button kind="ghost" className="min-h-11" onClick={() => setDoing("change")}>
+            Change
+          </Button>
           <Button kind="remove" className="min-h-11" onClick={() => setDoing("remove")}>
             Take its key away
           </Button>
@@ -166,6 +122,8 @@ function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; servi
       )}
       {doing === "remove" && (
         <TakeAway
+          says="Its key stops working at once."
+          confirm="Take it away now"
           also="End what it has granted too"
           onCancel={() => setDoing(null)}
           onTake={(end) => act(() => unwrap(vault.DELETE("/api/v1/coadmins/{coadmin}", { params: { path: { coadmin: c.id }, query: { end_accesses: end } } })), "Its key no longer works")}
@@ -178,7 +136,7 @@ function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; servi
 function Coadmins() {
   const coadmins = useCoadmins();
   const services = useServices();
-  const clients = useClients().data?.filter((c) => !c.foreign);
+  const clients = useClients().data;
   const [adding, setAdding] = useState(false);
   return (
     <section>
@@ -258,13 +216,15 @@ function Clients() {
       {clients.data && clients.data.length > 0 && (
         <Rows>
           {clients.data.map((c) => (
-            <div key={c.id} data-testid={c.foreign ? "foreign-client" : "client"} className="flex flex-wrap items-center gap-x-3 py-3">
+            <div key={c.id} data-testid="client" className="flex flex-wrap items-center gap-x-3 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold break-words">{c.name}</p>
-                {c.foreign ? <Changed /> : <p className="text-xs text-muted">{c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}</p>}
+                <p className="text-xs text-muted">{c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}</p>
               </div>
               {removing === c.id ? (
                 <TakeAway
+                  says="Its key stops working at once."
+                  confirm="Take it away now"
                   also="End everything its projects have too"
                   onCancel={() => setRemoving(null)}
                   onTake={(end) => act(() => unwrap(vault.DELETE("/api/v1/clients/{client}", { params: { path: { client: c.id }, query: { end_accesses: end } } })), "Its key no longer works")}
@@ -287,7 +247,7 @@ function Passkeys() {
   const power = usePower();
   const act = useDo();
   const [name, setName] = useState<string | null>(null);
-  const only = passkeys.data?.filter((p) => !p.foreign).length === 1;
+  const only = passkeys.data?.length === 1;
   return (
     <section>
       <SectionTitle
@@ -333,16 +293,12 @@ function Passkeys() {
       {passkeys.data && (
         <Rows>
           {passkeys.data.map((p) => (
-            <div key={p.id} data-testid={p.foreign ? "foreign-passkey" : "passkey"} className="flex items-center gap-3 py-3">
+            <div key={p.id} data-testid="passkey" className="flex items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold break-words">{p.name}</p>
-                {p.foreign ? (
-                  <p className="text-sm text-bad">Nobody added it here: somebody wrote it into the vault's file. It does not work. Remove it, and find out who could write there.</p>
-                ) : (
-                  <p className="text-xs text-muted">{p.used_at ? <>Last used <Ago iso={p.used_at} /></> : "Not used yet"}</p>
-                )}
+                <p className="text-xs text-muted">{p.used_at ? <>Last used <Ago iso={p.used_at} /></> : "Not used yet"}</p>
               </div>
-              {(!only || p.foreign) && (
+              {!only && (
                 <Button
                   kind="remove"
                   className="min-h-11"

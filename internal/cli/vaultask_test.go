@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -29,6 +30,50 @@ func withVault(t *testing.T) (*fixture, *vaultsite.Site) {
 	}
 	f.ok("project", "--name", "Web shop")
 	return f, site
+}
+
+func TestWhatTheHumanAllowedBeforehandOnTheCommandLine(t *testing.T) {
+	f, site := newFixture(t), vaultsite.New(t, vaultsite.Itself{})
+	if _, err := f.svc.ConnectVault(t.Context(), gen.VaultConnect{Address: site.URL, Key: site.Key}); err != nil {
+		t.Fatal(err)
+	}
+	f.ok("project", "--name", "Web shop")
+	projects, _ := f.svc.ListProjects(t.Context(), false)
+	p := projects[0]
+	site.Always("Main database", "Read the orders", p.Handle, p.Name)
+	out := f.ok("vault", "ask", "read-the-orders", "--hours", "2", "--reason", "Compare November")
+	contains(t, out, "V1", "The human allowed this beforehand", "aipm wait")
+	if strings.Contains(out, "The human answers") {
+		t.Errorf("nobody has to answer:\n%s", out)
+	}
+	for end := time.Now().Add(5 * time.Second); f.asks()[0].Status != gen.AskActive; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%+v", f.asks())
+		}
+	}
+	contains(t, f.ok("vault"), "V1", "open", "allowed beforehand by the human")
+	contains(t, f.ok("vault", "ask", "read-the-orders", "--hours", "3", "--reason", "Compare a year"), "The human answers")
+
+	coadmin := site.CoAdmin("Night shift", 2)
+	if code, _, errOut := f.run(coadmin+"\n", "vault", "admin", "connect", site.URL); code != 0 {
+		t.Fatal(errOut)
+	}
+	contains(t, f.ok("vault", "admin", "standing"), "GRANTED WITHOUT ASKING", "Web shop", p.Handle, "Read the orders", "2 hours at most", "2 times a day", "1 in the last 24 hours")
+	var all []vaultgen.Standing
+	if err := json.Unmarshal([]byte(f.ok("vault", "admin", "standing", "--json")), &all); err != nil || len(all) != 1 || all[0].PerDay != 2 {
+		t.Errorf("%+v %v", all, err)
+	}
+	f.refused("aipm vault admin", "vault", "admin", "standing", "std_1")
+}
+
+func TestAVaultThatWasStartedAndNotOpenedYetOnTheCommandLine(t *testing.T) {
+	f, site := withVault(t)
+	site.Restart()
+	out := f.ok("vault")
+	contains(t, out, "locked", "not known until the human opens the vault")
+	f.refused("its owner has to open it", "vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "x")
+	site.Unlock()
+	contains(t, f.ok("vault"), "look-at-the-numbers")
 }
 
 func (f *fixture) ok(args ...string) string {

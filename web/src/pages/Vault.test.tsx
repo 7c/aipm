@@ -173,6 +173,18 @@ describe("the access of a project", () => {
     expect(within(row).queryByRole("button", { name: "End now" })).toBeNull();
   });
 
+  it("knows what the human had allowed beforehand from what a co-admin granted", async () => {
+    open("/p/0x995/access", { all: [makeAsk({ status: "active", needs_human: false, account: "aipm_pay_x1", ends_at: at(1), answered_at: at(-1), answered_by: "standing approval" })] });
+    const row = await screen.findByTestId("ask-V3");
+    expect(text(row)).toContain("Granted by your standing approval");
+    expect(text(row)).not.toContain("co-admin");
+  });
+
+  it("says that a locked vault does not tell what can be had", async () => {
+    open("/p/0x995/access", { more: { "GET /api/v1/projects/0x995/vault": { json: { link: { ...link, state: "locked" }, packages: [], asks: [] } } } });
+    expect(text(await screen.findByTestId("access-page"))).toContain("Not known until you open the vault");
+  });
+
   it("puts what waits for the human first, says what can be asked for, and folds what is over", async () => {
     const { user } = open("/p/0x995/access", {
       asks: [makeAsk()],

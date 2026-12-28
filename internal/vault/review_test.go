@@ -1,8 +1,6 @@
 package vault
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"slices"
 	"strings"
@@ -268,164 +266,6 @@ func TestTheVaultsOwnSentenceHasNoWordsOfOthers(t *testing.T) {
 	}
 }
 
-/* ---- whoever can write the vault's file ---- */
-
-func (s *shop) file(statement string, args ...any) {
-	s.t.Helper()
-	res, err := s.v.db.Exec(statement, args...)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		s.t.Fatalf("nothing changed: %s", statement)
-	}
-}
-
-func TestAPasskeyWrittenIntoTheFileIsNotTheOwners(t *testing.T) {
-	s := newShop(t)
-	evil := vaulttest.NewPasskey("vault.example.com", "https://vault.example.com")
-	made := evil.Create("Phone", vaultgen.Challenge{Challenge: "x"})
-	public, _ := base64.RawURLEncoding.DecodeString(made.PublicKey)
-	s.restarted()
-	s.file(`INSERT INTO passkeys (id, credential, public_key, name, count, created_at) VALUES ('pky_evil', ?, ?, 'Phone', 0, '2026-01-01T00:00:00.000Z')`, made.CredentialId, public)
-	sign := func() (string, error) {
-		c, err := s.v.StartSignIn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s.v.SignIn(ctx, evil.Sign(c))
-	}
-	token, err := sign()
-	if err != nil {
-		t.Fatalf("before it is opened the vault cannot know: %v", err)
-	}
-	thief := s.v.Browser(token)
-	_, err = s.v.AddClient(ctx, thief, vaultgen.ClientAdd{Name: "Mine now"})
-	refused(t, "while it is locked nothing is confirmed", err, 423, "locked")
-	_, err = s.v.EnterLogin(ctx, thief, "acc_1", vaultgen.Values{"user": "x"})
-	refused(t, "nor said in the owner's name", err, 423, "locked")
-	if err := s.v.Unlock(ctx, s.v.Browser(s.token), phrase); err != nil {
-		t.Fatal(err)
-	}
-	if s.v.Browser(token).owner() {
-		t.Error("once it is open, the browser with the foreign passkey is still signed in")
-	}
-	if !s.v.Browser(s.token).owner() {
-		t.Error("the owner's own is not")
-	}
-	if _, err := sign(); err == nil {
-		t.Error("it signs in again")
-	}
-	_, err = s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Mine now"})
-	c := s.confirmation(err)
-	if _, err := s.v.Confirm(ctx, s.owner, c.Id, evil.Sign(c.Challenge)); err == nil {
-		t.Error("it confirms something")
-	}
-	list, _ := s.v.ListPasskeys(ctx, s.owner)
-	if len(list) != 2 || !deref(list[0].Foreign, false) || list[1].Foreign != nil {
-		t.Errorf("the owner sees it: %+v", list)
-	}
-	_, err = s.v.RemovePasskey(ctx, s.owner, list[1].Id)
-	refused(t, "the last one that works", err, 409, "last")
-	s.confirmed(s.v.RemovePasskey(ctx, s.owner, "pky_evil"))
-	if log, _ := s.v.Log(ctx, s.owner, 0, 50); !slices.ContainsFunc(log, func(e vaultgen.LogEntry) bool { return e.Action == "vault.foreign" }) {
-		t.Error("the log says nothing of it")
-	}
-}
-
-func TestWhatElseIsWrittenIntoTheFileIsNotBelieved(t *testing.T) {
-	everything := `{"offer":true,"add_services":true,"grant":{"clients":["*"],"projects":["*"],"services":["*"],"max_hours":8760,"per_day":1000}}`
-	t.Run("a key", func(t *testing.T) {
-		s := newShop(t)
-		key := KeyPrefix + "made-up"
-		hash := sha256.Sum256([]byte(key))
-		s.file(`INSERT INTO keys (id, kind, name, hash, rights, created_at) VALUES ('key_evil', 'coadmin', 'Night shift', ?, ?, '2026-01-01T00:00:00.000Z')`, hash[:], everything)
-		if _, ok := s.v.Key(ctx, key); ok {
-			t.Error("it works")
-		}
-	})
-	t.Run("more rights, and a key that was taken away", func(t *testing.T) {
-		s := newShop(t)
-		c := s.coadmin(vaultgen.CoadminRights{Offer: true})
-		r := s.ask(5)
-		s.file(`UPDATE keys SET rights = ? WHERE id = ?`, everything, c.ID)
-		_, err := s.v.Approve(ctx, c, r.Id, vaultgen.Approve{})
-		refused(t, "granting with them", err, 403, "none that the vault made")
-		client := s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Second"}))
-		if _, err := s.v.RemoveClient(ctx, s.owner, client.Id, false); err != nil {
-			t.Fatal(err)
-		}
-		s.file(`UPDATE keys SET removed_at = NULL WHERE id = ?`, client.Id)
-		if _, ok := s.v.Key(ctx, *client.Key); ok {
-			t.Error("a key that was taken away works again")
-		}
-	})
-	t.Run("a ceiling, and a name", func(t *testing.T) {
-		for _, change := range []string{`UPDATE services SET ceiling = '{"rights":{"level":"3"},"max_hours":8760}'`, `UPDATE services SET name = 'Test database'`, `UPDATE services SET created_by = 'x'`} {
-			s := newShop(t)
-			r, a := s.ask(5), s.granted(5)
-			s.file(change)
-			_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
-			refused(t, change, err, 409, "somebody changed the service")
-			_, err = s.v.AddPackage(ctx, s.owner, vaultgen.PackageWrite{ServiceId: s.service, Title: "All", Rights: level("3"), MaxHours: 5})
-			refused(t, change, err, 409, "somebody changed the service")
-			if list, err := s.v.ListServices(ctx, s.owner); err != nil || list[0].Ceiling != nil || !strings.Contains(list[0].Allows[0], "somebody changed") {
-				t.Errorf("the owner sees it: %+v %v", list, err)
-			}
-			if a, err := s.v.EndAccess(ctx, s.owner, a.Id); err != nil || a.State != vaultgen.AccessEnded {
-				t.Errorf("what is open there still ends: %v %v", a.State, err)
-			}
-			s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, false))
-		}
-	})
-	t.Run("for whom a login is sealed", func(t *testing.T) {
-		s := newShop(t)
-		thief := newRecipient()
-		r := s.ask(5)
-		s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, thief.key(), r.Id)
-		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
-		refused(t, "granting it", err, 409, "ask again")
-	})
-}
-
-func TestWhatIsAskedWhileTheVaultIsLocked(t *testing.T) {
-	s := newShop(t)
-	other := func(r vaultgen.Request) vaultgen.Request {
-		s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, newRecipient().key(), r.Id)
-		return r
-	}
-	lock := func() {
-		if err := s.v.Lock(ctx, s.owner); err != nil {
-			t.Fatal(err)
-		}
-	}
-	unlock := func() {
-		if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
-			t.Fatal(err)
-		}
-	}
-	lock()
-	fine, changed := s.ask(5), other(s.ask(6)) // it was open before, so its memory knows
-	unlock()
-	s.confirmed(s.v.Approve(ctx, s.owner, fine.Id, vaultgen.Approve{}))
-	lock()
-	kept := s.ask(5) // the vault stops, and has written it down
-	s.restarted()
-	late := s.ask(7) // it has not been open yet, and stops once more
-	s.restarted()
-	first, second := s.ask(5), other(s.ask(6))
-	unlock()
-	s.confirmed(s.v.Approve(ctx, s.owner, kept.Id, vaultgen.Approve{}))
-	s.confirmed(s.v.Approve(ctx, s.owner, first.Id, vaultgen.Approve{}))
-	for _, r := range []vaultgen.Request{changed, late, second} {
-		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
-		refused(t, "the vault cannot tell", err, 409, "ask again")
-		if _, err := s.v.Decline(ctx, s.owner, r.Id, nil); err != nil {
-			t.Errorf("declining it: %v", err)
-		}
-	}
-}
-
 /* ---- floods ---- */
 
 func TestOneServerCannotFillTheOwnersList(t *testing.T) {
@@ -439,27 +279,19 @@ func TestOneServerCannotFillTheOwnersList(t *testing.T) {
 	_, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0xaaa", Name: "Invented"}, PackageId: s.pack, Hours: 1, Reason: "x", Recipient: s.prog.key()})
 	refused(t, "one more", err, 409, "of this AIPM server")
 	// Many that are over do not push out one that waits.
-	s.file(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
-		INSERT INTO requests SELECT 'req_' || i, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by,
-			'declined', '2030-01-01T00:00:00.000Z', answered_at, answered_by, note FROM requests, n WHERE id = ?`, first.Id)
+	if err := s.v.hold(func(t *change) error {
+		over := t.Requests[first.Id]
+		over.Status = vaultgen.RequestDeclined
+		for range mostListed + 100 {
+			over.ID, over.Nr = newID("req"), t.nr()
+			t.Requests[over.ID] = over
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	list, err := s.v.ListRequests(ctx, s.owner, "", "")
 	if err != nil || !slices.ContainsFunc(list, func(r vaultgen.Request) bool { return r.Id == first.Id }) {
 		t.Errorf("the one that waits is not in the list of %d: %v", len(list), err)
-	}
-}
-
-func TestAnUnreadableFileIsNoNewVault(t *testing.T) {
-	s := newShop(t)
-	s.file(`ALTER TABLE passkeys RENAME TO elsewhere`)
-	c := Caller{Role: vaultgen.RoleOwner, browser: s.owner.browser}
-	chl, err := s.v.StartPasskey(c)
-	if err == nil {
-		_, err = s.v.AddPasskey(ctx, c, vaulttest.NewPasskey("vault.example.com", "https://vault.example.com").Create("x", chl))
-	}
-	if err == nil {
-		t.Error("a passkey is added without any confirmation, since the others cannot be read")
-	}
-	if !s.v.State(ctx).Passkeys {
-		t.Error("the page would offer to add the first one")
 	}
 }

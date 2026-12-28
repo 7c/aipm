@@ -19,7 +19,10 @@ type Passkey struct {
 	ID       []byte
 	Origin   string
 	RPID     string
-	Verified bool // the device checked a finger, a face or a PIN
+	Verified bool   // the device checked a finger, a face or a PIN
+	Absent   bool   // nobody touched it
+	Framed   bool   // the page was inside one of another site
+	Kind     string // what it says it did, if not what it was asked for
 	Count    uint32
 	key      *ecdsa.PrivateKey
 }
@@ -39,13 +42,19 @@ func NewPasskey(rpID, origin string) *Passkey {
 func B64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func (p *Passkey) clientData(kind, challenge string) []byte {
-	out, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": p.Origin, "crossOrigin": false})
+	if p.Kind != "" {
+		kind = p.Kind
+	}
+	out, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": p.Origin, "crossOrigin": p.Framed})
 	return out
 }
 
 func (p *Passkey) authData(attested bool) []byte {
 	hash := sha256.Sum256([]byte(p.RPID))
 	flags := byte(1)
+	if p.Absent {
+		flags = 0
+	}
 	if p.Verified {
 		flags |= 4
 	}

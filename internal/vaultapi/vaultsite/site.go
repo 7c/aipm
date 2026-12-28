@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,8 @@ type Site struct {
 	Key    string // of the AIPM server "Office", which the owner let in
 	t      testing.TB
 	srv    *httptest.Server
+	start  func() *vault.Vault
+	stop   func()
 	cookie *http.Cookie
 	phone  *vaulttest.Passkey
 }
@@ -39,24 +42,34 @@ type Site struct {
 // New starts a vault in which the owner let in one AIPM server.
 func New(t testing.TB, drivers ...driver.Driver) *Site {
 	t.Helper()
-	v, err := vault.Open(vault.Options{Dir: t.TempDir(), Origin: origin, Version: "test", FastKDF: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range drivers {
-		v.AddDriver(d)
-	}
-	lg, err := audit.New(t.TempDir(), 7, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := vaultapi.New(v, lg, vaultapi.Options{Every: 20 * time.Millisecond})
-	s := &Site{t: t, phone: vaulttest.NewPasskey("vault.example.com", origin), srv: httptest.NewServer(server.Handler())}
+	dir, logs := t.TempDir(), t.TempDir()
+	var now atomic.Pointer[http.Handler]
+	s := &Site{t: t, phone: vaulttest.NewPasskey("vault.example.com", origin),
+		srv: httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*now.Load()).ServeHTTP(w, r) }))}
 	s.URL = s.srv.URL
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { server.Run(ctx); close(done) }()
-	t.Cleanup(func() { s.srv.Close(); stop(); <-done; lg.Close(); v.Close() })
+	s.start = func() *vault.Vault {
+		v, err := vault.Open(vault.Options{Dir: dir, Origin: origin, Version: "test", FastKDF: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range drivers {
+			v.AddDriver(d)
+		}
+		lg, err := audit.New(logs, 7, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := vaultapi.New(v, lg, vaultapi.Options{Every: 20 * time.Millisecond})
+		handler := server.Handler()
+		now.Store(&handler)
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { server.Run(ctx); close(done) }()
+		s.stop = func() { stop(); <-done; lg.Close(); v.Close() }
+		return v
+	}
+	v := s.start()
+	t.Cleanup(func() { s.srv.Close(); s.stop() })
 
 	s.owner(204, "POST", "/api/v1/setup", vaultgen.Setup{Code: v.SetupCode(), Passphrase: phrase}, nil)
 	var c vaultgen.Challenge
@@ -140,6 +153,31 @@ func (s *Site) OfferServer(service, address, title string, rights vaultgen.Value
 	s.Confirm("POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: id, Title: title, Rights: rights, MaxHours: hours})
 }
 
+// Itself is a kind of service whose accounts the vault makes and removes, as at a database. Give it to New.
+type Itself struct{ driver.Manual }
+
+func (Itself) Kind() string { return "itself" }
+func (Itself) Create(_ context.Context, _ driver.Target, account string, _ driver.Values, _ time.Time) (driver.Values, error) {
+	return driver.Values{"user": account, "password": "made-for-" + account}, nil
+}
+func (Itself) End(context.Context, driver.Target, string, driver.Values) error { return nil }
+
+// Always offers a package on such a service, and lets a project of "Office" have it from now on
+// without asking: for two hours at most, twice a day. It gives the id of the standing approval.
+func (s *Site) Always(service, title, handle, name string) string {
+	s.t.Helper()
+	at := s.Confirm("POST", "/api/v1/services", vaultgen.ServiceAdd{Name: service, Driver: "itself", Address: "db1.example.com", Login: vaultgen.Values{},
+		Ceiling: &vaultgen.Ceiling{Rights: vaultgen.Values{}, MaxHours: 24}}).Id
+	pack := s.Confirm("POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: at, Title: title, Rights: vaultgen.Values{"what": "Read access"}, MaxHours: 24}).Id
+	return s.Confirm("POST", "/api/v1/standing", vaultgen.StandingAdd{ClientId: s.client("Office"), Project: vaultgen.Project{Handle: handle, Name: name}, PackageId: pack, MaxHours: 2, PerDay: 2, Days: 30}).Id
+}
+
+// AskAgain takes a standing approval back, and what it granted with it.
+func (s *Site) AskAgain(standing string) {
+	s.t.Helper()
+	s.owner(200, "DELETE", "/api/v1/standing/"+standing+"?end_accesses=true", nil, nil)
+}
+
 // ServerKey is the line that lets the vault in at a server.
 func (s *Site) ServerKey(address string) string {
 	s.t.Helper()
@@ -190,20 +228,45 @@ func (s *Site) CoAdminWith(name string, rights vaultgen.CoadminRights) string {
 	return *s.Confirm("POST", "/api/v1/coadmins", vaultgen.CoadminWrite{Name: name, Rights: rights}).Key
 }
 
+// Restart stops the vault and starts it again: it knows nothing before Unlock.
+func (s *Site) Restart() {
+	s.t.Helper()
+	s.stop()
+	s.start()
+	s.cookie = nil
+	var c vaultgen.Challenge
+	s.owner(200, "POST", "/api/v1/signin/challenge", nil, &c)
+	s.owner(204, "POST", "/api/v1/signin", s.phone.Sign(c), nil)
+}
+
+// Unlock opens the vault with its passphrase.
+func (s *Site) Unlock() {
+	s.t.Helper()
+	s.owner(204, "POST", "/api/v1/unlock", vaultgen.Unlock{Passphrase: phrase}, nil)
+}
+
 // Lock locks the vault, and Down takes its server away.
 func (s *Site) Lock() { s.t.Helper(); s.owner(204, "POST", "/api/v1/lock", nil, nil) }
 func (s *Site) Down() { s.srv.Close() }
 
-// RemoveClient takes the key of an AIPM server away, by its name.
-func (s *Site) RemoveClient(name string) {
+// client finds the id of an AIPM server by its name.
+func (s *Site) client(name string) string {
 	s.t.Helper()
 	var all []vaultgen.ClientInfo
 	s.owner(200, "GET", "/api/v1/clients", nil, &all)
 	for _, c := range all {
 		if c.Name == name {
-			s.owner(200, "DELETE", "/api/v1/clients/"+c.Id, nil, nil)
+			return c.Id
 		}
 	}
+	s.t.Fatalf("no AIPM server %q was let in", name)
+	return ""
+}
+
+// RemoveClient takes the key of an AIPM server away, by its name.
+func (s *Site) RemoveClient(name string) {
+	s.t.Helper()
+	s.owner(200, "DELETE", "/api/v1/clients/"+s.client(name), nil, nil)
 }
 
 // As sends what a program with a key sends.

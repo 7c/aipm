@@ -3,13 +3,12 @@ package vault
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -26,64 +25,6 @@ const (
 	mostWaitingEach = 100
 )
 
-type requestRow struct {
-	id, clientID, clientName, project, projectName string
-	packageID, packageTitle, serviceID, service    string
-	kind                                           string
-	rights                                         driver.Values
-	hours                                          int
-	reason, recipient, status, asked               string
-	answered, answeredBy, note, access, from       sql.NullString
-	offeredBy                                      string
-	rawRights                                      string // as the file has them
-}
-
-// fields are what was asked: all that an answer relies on.
-func (r *requestRow) fields() []string {
-	return []string{r.clientID, r.project, r.projectName, r.packageID, r.packageTitle, r.serviceID, r.rawRights, strconv.Itoa(r.hours), r.reason, r.recipient, r.from.String, r.offeredBy}
-}
-
-const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_name, r.package_id, r.package_title, r.service_id, s.name, s.driver,
-	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from, r.offered_by
-	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
-
-func requestsIn(ctx context.Context, q querier, where string, args ...any) ([]*requestRow, error) {
-	rows, err := q.QueryContext(ctx, requestQuery+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*requestRow
-	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func scanRequest(rows *sql.Rows) (*requestRow, error) {
-	var r requestRow
-	if err := rows.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
-		&r.rawRights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from, &r.offeredBy); err != nil {
-		return nil, err
-	}
-	r.rights = readRights(r.rawRights)
-	return &r, nil
-}
-
-// readRights reads what an entry gives. Somebody may have made one unreadable: that entry does not
-// count then, and must not keep the vault from working with the others.
-func readRights(raw string) driver.Values {
-	out := driver.Values{}
-	if json.Unmarshal([]byte(raw), &out) != nil {
-		return driver.Values{}
-	}
-	return out
-}
-
 func (v *Vault) gives(kind string, rights driver.Values) []string {
 	if d := v.drivers[kind]; d != nil {
 		return d.Gives(rights)
@@ -91,11 +32,20 @@ func (v *Vault) gives(kind string, rights driver.Values) []string {
 	return []string{}
 }
 
-func (v *Vault) buildRequest(ctx context.Context, c Caller, r *requestRow) vaultgen.Request {
-	return vaultgen.Request{Id: r.id, Project: vaultgen.Project{Handle: r.project, Name: r.projectName}, ClientName: r.clientName,
-		PackageId: r.packageID, PackageTitle: r.packageTitle, ServiceName: r.service, Gives: v.gives(r.kind, r.rights), Hours: r.hours, Reason: r.reason,
-		Status: vaultgen.RequestStatus(r.status), AskedAt: parseTS(r.asked), AnsweredAt: timePtr(r.answered), AnsweredBy: textPtr(r.answeredBy),
-		AskedFrom: textPtr(r.from), Recipient: r.recipient, Note: textPtr(r.note), AccessId: textPtr(r.access), Barred: v.barred(ctx, c, r), GivesSaidBy: saidBy(r.kind, r.offeredBy)}
+func (v *Vault) buildRequest(s *state, c Caller, r request) vaultgen.Request {
+	out := vaultgen.Request{Id: r.ID, Project: vaultgen.Project{Handle: r.Project, Name: r.ProjectName}, ClientId: r.Client, ClientName: r.ClientName,
+		PackageId: r.Package, PackageTitle: r.PackageTitle, ServiceName: s.nameOf(r.Service, r.ServiceName), Gives: v.gives(r.Kind, r.Rights), Hours: r.Hours, Reason: r.Reason,
+		Status: r.Status, AskedAt: r.Asked, AnsweredAt: someTime(r.Answered), AnsweredBy: someText(r.AnsweredBy),
+		AskedFrom: someText(r.From), Recipient: r.Recipient, Note: someText(r.Note), AccessId: someText(r.Access), GivesSaidBy: saidBy(r.Kind, r.OfferedBy)}
+	if c.Role == vaultgen.RoleCoadmin && r.Status == vaultgen.RequestWaiting {
+		if err := s.mayGrant(c, r, 1, v.now()); err != nil { // not even for an hour
+			out.Barred = someText(err.Error())
+		}
+	}
+	if c.owner() && r.Status == vaultgen.RequestWaiting {
+		out.BeyondStanding = someText(s.beyond(r, v.now()))
+	}
+	return out
 }
 
 // saidBy names the co-admin who wrote the words about what is given, when the vault only repeats
@@ -108,46 +58,64 @@ func saidBy(kind, offeredBy string) *string {
 }
 
 // request finds one that the caller may see: an AIPM server sees only its own.
-func (v *Vault) request(ctx context.Context, c Caller, id string) (*requestRow, error) {
+func (s *state) request(c Caller, id string) (request, error) {
+	if c.Role != vaultgen.RoleClient {
+		if err := ownerOrCoadmin(c); err != nil {
+			return request{}, err
+		}
+	}
+	if r, ok := s.Requests[id]; ok && (c.Role != vaultgen.RoleClient || r.Client == c.ID) {
+		return r, nil
+	}
+	return request{}, notFound("there is no such request")
+}
+
+// requests lists those that a condition takes, the oldest first, and waiting those of them that wait.
+func (s *state) requests(wanted func(r request) bool) []request {
+	return sorted(s.Requests, func(r request) int64 { return r.Nr }, wanted)
+}
+
+func (s *state) waiting(wanted func(r request) bool) []request {
+	return s.requests(func(r request) bool { return r.Status == vaultgen.RequestWaiting && wanted(r) })
+}
+
+// GetRequest reads one request.
+func (v *Vault) GetRequest(_ context.Context, c Caller, id string) (vaultgen.Request, error) {
+	now, err := v.knows()
+	if err != nil {
+		return vaultgen.Request{}, err
+	}
+	r, err := now.request(c, id)
+	if err != nil {
+		return vaultgen.Request{}, err
+	}
+	return v.buildRequest(now, c, r), nil
+}
+
+// mostListed is how many the newest are.
+const mostListed = 500
+
+// ListRequests lists those that wait first, and the newest first among them.
+func (v *Vault) ListRequests(_ context.Context, c Caller, status vaultgen.RequestStatus, project string) ([]vaultgen.Request, error) {
 	if c.Role != vaultgen.RoleClient {
 		if err := ownerOrCoadmin(c); err != nil {
 			return nil, err
 		}
 	}
-	found, err := requestsIn(ctx, v.db, `WHERE r.id = ?`, id)
-	if err == nil && (len(found) == 0 || c.Role == vaultgen.RoleClient && found[0].clientID != c.ID) {
-		err = notFound("there is no such request")
-	}
+	now, err := v.knows()
 	if err != nil {
 		return nil, err
 	}
-	return found[0], nil
-}
-
-// GetRequest reads one request.
-func (v *Vault) GetRequest(ctx context.Context, c Caller, id string) (vaultgen.Request, error) {
-	r, err := v.request(ctx, c, id)
-	if err != nil {
-		return vaultgen.Request{}, err
-	}
-	return v.buildRequest(ctx, c, r), nil
-}
-
-// ListRequests lists those that wait first, and the newest first among them.
-func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.RequestStatus, project string) ([]vaultgen.Request, error) {
-	where, args := `WHERE (? = '' OR r.status = ?) AND (? = '' OR r.project = ?)`, []any{string(status), string(status), project, project}
-	if c.Role == vaultgen.RoleClient {
-		where, args = where+` AND r.client_id = ?`, append(args, c.ID)
-	} else if err := ownerOrCoadmin(c); err != nil {
-		return nil, err
-	}
-	found, err := requestsIn(ctx, v.db, where+` ORDER BY r.status = 'waiting' DESC, r.asked_at DESC, r.rowid DESC LIMIT 500`, args...)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]vaultgen.Request, len(found))
-	for i, r := range found {
-		out[i] = v.buildRequest(ctx, c, r)
+	found := now.requests(func(r request) bool {
+		return (status == "" || r.Status == status) && (project == "" || r.Project == project) && (c.Role != vaultgen.RoleClient || r.Client == c.ID)
+	})
+	slices.Reverse(found)
+	waits := func(r request) bool { return r.Status == vaultgen.RequestWaiting }
+	over := slices.DeleteFunc(slices.Clone(found), waits)
+	found = append(slices.DeleteFunc(found, func(r request) bool { return !waits(r) }), over...)
+	out := []vaultgen.Request{}
+	for _, r := range found[:min(len(found), mostListed)] {
+		out = append(out, v.buildRequest(now, c, r))
 	}
 	return out, nil
 }
@@ -199,140 +167,125 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 			return none, err
 		}
 	}
-	p, err := v.pack(ctx, in.PackageId)
-	if err != nil {
-		return none, err
-	}
-	s, err := v.service(ctx, p.serviceID)
-	if err != nil {
-		return none, err
-	}
-	d, err := v.driver(s.kind)
-	if err != nil {
-		return none, err
-	}
-	if in.Hours < 1 || in.Hours > p.maxHours {
-		return none, invalid("“%s” can be had for %s at most", p.title, span(p.maxHours))
-	}
-	if err := underCeiling(s, d, p.rights, in.Hours); err != nil {
-		return none, err
-	}
-	var n, all int
-	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN project = ? THEN 1 END), COUNT(*) FROM requests WHERE client_id = ? AND status = 'waiting'`, in.Project.Handle, c.ID).Scan(&n, &all); err != nil {
-		return none, err
-	}
-	if n >= mostWaiting {
-		return none, conflict("%d requests of this project wait already: take some back first", n)
-	}
-	if all >= mostWaitingEach {
-		return none, conflict("%d requests of this AIPM server wait already: some have to be answered first", all)
-	}
 	id := newID("req")
-	row := &requestRow{id: id, clientID: c.ID, project: in.Project.Handle, projectName: name, packageID: p.id, packageTitle: p.title, serviceID: s.id, rights: p.rights, rawRights: p.rawRights,
-		hours: in.Hours, reason: reason, recipient: in.Recipient, from: sql.NullString{String: from}, offeredBy: p.by}
-	if err := v.change(ctx, func(t *change) error {
-		err := v.sameKey(ctx, t, c)
-		if err == nil {
-			err = t.keep("request", id, row.fields()...)
-		} else if errors.Is(err, errLocked) { // it counts from when the vault is opened and knows who asked
-			v.mu.Lock()
-			v.asked[id] = askedMeanwhile{row, c}
-			v.mu.Unlock()
-			err = nil
+	if err := v.accept(func(t *change) error {
+		if _, err := t.again(c); err != nil {
+			return err
 		}
+		p, err := t.pack(in.PackageId)
 		if err != nil {
 			return err
 		}
-		if err := v.stillOffered(ctx, t, row); err != nil {
+		s, err := t.service(p.Service)
+		if err != nil {
 			return err
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, p.rawRights, in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now())); err != nil {
+		d, err := v.driver(s.Kind)
+		if err != nil {
 			return err
 		}
-		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "“%s” asks for “%s” on “%s” for %s", name, p.title, s.name, span(in.Hours))
+		if in.Hours < 1 || in.Hours > p.MaxHours {
+			return invalid("“%s” can be had for %s at most", p.Title, span(p.MaxHours))
+		}
+		if err := underCeiling(s, d, p.Rights, in.Hours); err != nil {
+			return err
+		}
+		all := t.waiting(func(r request) bool { return r.Client == c.ID })
+		if len(all) >= mostWaitingEach {
+			return conflict("%d requests of this AIPM server wait already: some have to be answered first", len(all))
+		}
+		its := slices.DeleteFunc(all, func(r request) bool { return r.Project != in.Project.Handle })
+		if len(its) >= mostWaiting {
+			return conflict("%d requests of this project wait already: take some back first", len(its))
+		}
+		t.Requests[id] = request{ID: id, Nr: t.nr(), Client: c.ID, ClientName: c.Name, Project: in.Project.Handle, ProjectName: name, Package: p.ID, PackageTitle: p.Title, Service: s.ID, ServiceName: s.Name,
+			Kind: s.Kind, Rights: p.Rights, Hours: in.Hours, Reason: reason, Recipient: in.Recipient, From: from, OfferedBy: p.By, Status: vaultgen.RequestWaiting, Asked: t.at}
+		t.note(c, "request.ask", in.Project.Handle, "“%s” asks for “%s” on “%s” for %s", name, p.Title, s.Name, span(in.Hours))
+		return nil
 	}); err != nil {
-		v.mu.Lock()
-		delete(v.asked, id)
-		v.mu.Unlock()
 		return none, err
 	}
+	v.grantStanding(ctx)
 	return v.GetRequest(ctx, c, id)
 }
 
-func stillWaits(r *requestRow) error {
-	if r.status != string(vaultgen.RequestWaiting) {
-		return conflict("this request is %s already", r.status)
+// answer ends the waiting of a request.
+func (t *change) answer(r request, status vaultgen.RequestStatus, by, note string) {
+	r.Status, r.Answered, r.AnsweredBy, r.Note = status, t.at, by, note
+	t.Requests[r.ID] = r
+}
+
+func stillWaits(r request) error {
+	if r.Status != vaultgen.RequestWaiting {
+		return conflict("this request is %s already", r.Status)
 	}
 	return nil
 }
 
 // Decline says no to a request. The AIPM server that passed it on takes it back the same way.
-func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) (vaultgen.Done, error) {
-	none := vaultgen.Done{}
-	r, err := v.request(ctx, c, id)
-	if err != nil {
-		return none, err
-	}
-	if c.Role == vaultgen.RoleCoadmin {
-		g, err := v.limits(ctx, v.db, c)
-		if err != nil {
-			return none, err
-		}
-		if err := itsBusiness(g, r); err != nil {
-			return none, err
-		}
-	}
-	if err := stillWaits(r); err != nil {
-		return none, err
-	}
+func (v *Vault) Decline(_ context.Context, c Caller, id string, note *string) (vaultgen.Done, error) {
 	why := ""
 	if note != nil && strings.TrimSpace(*note) != "" {
+		var err error
 		if why, err = title("the note", *note, 500); err != nil {
-			return none, err
+			return vaultgen.Done{}, err
 		}
 	}
-	return vaultgen.Done{Id: id}, v.change(ctx, func(t *change) error {
-		t.drop("request", id)
-		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE id = ? AND status = 'waiting'`,
-			ts(v.now()), c.said(), nullable(why), id)
+	return vaultgen.Done{Id: id}, v.hold(func(t *change) error {
+		r, err := t.request(c, id)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return conflict("this request was answered meanwhile")
+		is, err := t.again(c)
+		if err != nil {
+			return err
 		}
-		v.mu.Lock()
-		delete(v.asked, id)
-		v.mu.Unlock()
+		if is.Role == vaultgen.RoleCoadmin {
+			if err := itsBusiness(is, r); err != nil {
+				return err
+			}
+		}
+		if err := stillWaits(r); err != nil {
+			return err
+		}
+		t.answer(r, vaultgen.RequestDeclined, c.said(), why)
 		what := "The request of “%s” for “%s” was declined"
 		if c.Role == vaultgen.RoleClient {
 			what = "“%s” took back its request for “%s”"
 		}
-		return v.note(ctx, t, c, "request.decline", r.project, what, r.projectName, r.packageTitle)
+		t.note(c, "request.decline", r.Project, what, r.ProjectName, r.PackageTitle)
+		return nil
 	})
 }
 
-// declineWhere declines all waiting requests that a condition names.
-func (v *Vault) declineWhere(ctx context.Context, t *change, by Caller, why, where string, args ...any) error {
-	return t.dropAll(ctx, "request", `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE status = 'waiting' AND `+where+` RETURNING id`,
-		append([]any{ts(v.now()), by.said(), why}, args...)...)
+// declineThose declines all waiting requests that a condition takes.
+func (t *change) declineThose(by Caller, why string, wanted func(r request) bool) {
+	for _, r := range t.waiting(wanted) {
+		t.answer(r, vaultgen.RequestDeclined, by.said(), why)
+	}
 }
 
-// believed says whether a request is still what was asked: above all for whom its login is sealed.
-func (v *Vault) believed(r *requestRow) error {
-	err := v.valid("request", r.id, r.fields()...)
-	if errors.Is(err, errForeign) {
-		return conflict("the vault cannot tell whether this request is still what was asked: the vault was started twice around it and was not opened in between, or somebody changed the vault's file. Decline it, and let the project ask again")
+// grantable says why nobody can grant a request now, if nobody can. What it asks for is offered as
+// long as it waits: whatever changes that declines it.
+func (v *Vault) grantable(s *state, r request, hours int) (service, driver.Driver, error) {
+	if err := stillWaits(r); err != nil {
+		return service{}, nil, err
 	}
-	return err
-}
-
-func nullable(s string) any {
-	if s == "" {
-		return nil
+	at, err := s.service(r.Service)
+	if err != nil {
+		return at, nil, err
 	}
-	return s
+	if p, err := s.pack(r.Package); err != nil || p.Service != r.Service || !maps.Equal(p.Rights, r.Rights) {
+		return at, nil, conflict("“%s” is not offered any more as it was when this was asked for: ask for it again", r.PackageTitle)
+	}
+	if _, err := s.keyOf(vaultgen.RoleClient, r.Client); err != nil {
+		return at, nil, conflict("the AIPM server “%s” was removed: nobody could collect this login", r.ClientName)
+	}
+	d, err := v.driver(at.Kind)
+	if err != nil {
+		return at, nil, err
+	}
+	return at, d, underCeiling(at, d, r.Rights, hours)
 }
 
 // Approve gives a project what it asked for, for as long as it asked or shorter.
@@ -341,72 +294,50 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 	if err := ownerOrCoadmin(c); err != nil {
 		return none, denied("only the owner of the vault approves, or a co-admin with that right")
 	}
-	r, err := v.request(ctx, c, id)
+	now, err := v.knows()
+	if err != nil {
+		return none, err
+	}
+	r, err := now.request(c, id)
 	if err != nil {
 		return none, err
 	}
 	if err := stillWaits(r); err != nil {
 		return none, err
 	}
-	hours := deref(in.Hours, r.hours)
-	if hours < 1 || hours > r.hours {
-		return none, invalid("it asked for %s: you can give that or a shorter time", span(r.hours))
+	hours := deref(in.Hours, r.Hours)
+	if hours < 1 || hours > r.Hours {
+		return none, invalid("it asked for %s: you can give that or a shorter time", span(r.Hours))
 	}
-	if err := v.believed(r); err != nil {
-		return none, err
-	}
-	s, err := v.service(ctx, r.serviceID)
+	s, d, err := v.grantable(now, r, hours)
 	if err != nil {
-		return none, err
-	}
-	asks, err := v.rightKey(ctx, v.db, kindClient, r.clientID)
-	if err != nil {
-		return none, err
-	}
-	r.clientName, r.service, r.kind = asks.name, s.name, s.kind // only r itself was checked so far
-	d, err := v.driver(s.kind)
-	if err != nil {
-		return none, err
-	}
-	if err := underCeiling(s, d, r.rights, hours); err != nil {
 		return none, err
 	}
 	// The sentence is the vault's own. What others have named, or said, stands below it.
 	yes := true
-	gets := vaultgen.Detail{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")}
-	if who := saidBy(r.kind, r.offeredBy); who != nil {
+	gets := vaultgen.Detail{Label: "It gets", Text: strings.Join(d.Gives(r.Rights), "; ")}
+	if who := saidBy(r.Kind, r.OfferedBy); who != nil {
 		gets.Label, gets.SaidByAgent = "What you are to make by hand, in the words of "+*who, &yes
 	}
 	details := []vaultgen.Detail{
 		gets,
-		{Label: "On", Text: s.name + ", " + s.address},
-		{Label: "Project", Text: r.projectName + " (" + r.project + ") of " + r.clientName},
-		{Label: "Package", Text: r.packageTitle},
+		{Label: "On", Text: s.Name + ", " + s.Address},
+		{Label: "Project", Text: r.ProjectName + " (" + r.Project + ") of " + r.ClientName},
+		{Label: "Package", Text: r.PackageTitle},
 	}
-	if r.from.String != "" {
-		details = append(details, vaultgen.Detail{Label: "Asked from", Text: r.from.String + ", says " + r.clientName})
+	if r.From != "" {
+		details = append(details, vaultgen.Detail{Label: "Asked from", Text: r.From + ", says " + r.ClientName})
 	}
 	return v.perform(ctx, c, &operation{
 		name: "Approve", summary: fmt.Sprintf("Give a project this access for %s.", span(hours)),
-		details: append(details, vaultgen.Detail{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes}),
-		within: func(ctx context.Context, by Caller) error {
-			return v.mayGrant(ctx, v.db, by, r, hours) // the early no: begin looks again
-		},
+		details: append(details, vaultgen.Detail{Label: "Its agent says", Text: r.Reason, SaidByAgent: &yes}),
+		within:  func(by Caller) error { return now.mayGrant(by, r, hours, v.now()) }, // the early no: begin looks again
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			access, err := v.begin(ctx, by, r, hours, func(q querier) error {
-				now, err := v.rightService(ctx, q, s.id)
-				if err != nil {
-					return err
-				}
-				if now.name != s.name || now.address != s.address {
-					return conflict("the service “%s” was changed meanwhile: look at the request again", s.name)
-				}
-				return underCeiling(now, d, r.rights, hours) // it may be lower by now
-			})
+			a, err := v.begin(by, r.ID, hours, s)
 			if err != nil {
 				return none, err
 			}
-			return vaultgen.Done{Id: access.id}, v.make(ctx, access)
+			return vaultgen.Done{Id: a.ID}, v.make(ctx, a)
 		},
 	})
 }

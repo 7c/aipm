@@ -1,10 +1,12 @@
 // Package vault keeps the admin logins of databases and servers and makes small, temporary
 // accounts for projects. No agent ever sees an admin login.
 //
-// Three things hold it together. The logins are sealed with a key that is only in memory, and only
-// while the vault is open (seal.go). What hands out power is confirmed by the owner with a passkey,
-// and the vault then does exactly what it had shown (confirm.go). And a co-admin, an agent that may
-// offer or grant without the owner, is held to limits that only the owner sets (rights.go).
+// Four things hold it together. The logins are sealed with a key that is only in memory, and only
+// while the vault is open (seal.go). What the vault knows is in its memory too, and its file is no
+// more than a sealed copy for the next start (state.go, file.go). What hands out power is confirmed
+// by the owner with a passkey, and the vault then does exactly what it had shown (confirm.go). And a
+// co-admin, an agent that may offer or grant without the owner, is held to limits that only the owner
+// sets (rights.go).
 package vault
 
 import (
@@ -12,26 +14,21 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
 	"github.com/7c/aipm/internal/vault/driver"
-
-	_ "modernc.org/sqlite"
 )
-
-//go:embed schema.sql
-var schema string
 
 // Error is an answer for the caller, with the HTTP status that says the same.
 type Error struct {
@@ -50,7 +47,13 @@ func denied(format string, args ...any) *Error   { return fail(403, "forbidden",
 func notFound(format string, args ...any) *Error { return fail(404, "not_found", format, args...) }
 func conflict(format string, args ...any) *Error { return fail(409, "conflict", format, args...) }
 
-var errLocked = fail(423, "locked", "the vault is locked: its owner has to open it with the passphrase")
+// ErrNotOpened is the answer to nearly everything between a start of the vault and its first opening.
+var ErrNotOpened = fail(423, "locked", "the vault was not opened since it was started, and knows nothing until then: its owner has to open it with the passphrase")
+
+var (
+	errLocked   = fail(423, "locked", "the vault is locked: its owner has to open it with the passphrase")
+	errNotAlone = errors.New("another aipm vault serve works with this folder already")
+)
 
 // Caller is who asks for something.
 type Caller struct {
@@ -60,8 +63,10 @@ type Caller struct {
 	Rights vaultgen.CoadminRights
 	// browser is the signed-in browser of the owner, passkey the one that answered in it last.
 	browser, passkey string
-	// entry is a hash of all that the file said about the key when the call came in.
-	entry string
+	// early is a browser that signed in before the vault was opened: it may only open it.
+	early bool
+	// standing is the approval of the owner by which the vault itself grants something.
+	standing string
 }
 
 func (c Caller) owner() bool { return c.Role == vaultgen.RoleOwner }
@@ -71,6 +76,9 @@ func (c Caller) Said() string { return c.said() }
 
 // said names the caller in the log and on the page.
 func (c Caller) said() string {
+	if c.standing != "" {
+		return byStanding
+	}
 	switch c.Role {
 	case vaultgen.RoleOwner:
 		return "owner"
@@ -86,6 +94,9 @@ func onlyOwner(c Caller) error {
 	if !c.owner() {
 		return denied("only the owner of the vault can do this")
 	}
+	if c.early {
+		return ErrNotOpened
+	}
 	return nil
 }
 
@@ -93,6 +104,9 @@ func onlyOwner(c Caller) error {
 func ownerOrCoadmin(c Caller) error {
 	if !c.owner() && c.Role != vaultgen.RoleCoadmin {
 		return denied("this is for the owner of the vault and its co-admins")
+	}
+	if c.early {
+		return ErrNotOpened
 	}
 	return nil
 }
@@ -112,33 +126,39 @@ type Vault struct {
 	Version string
 	Origin  string
 	rpID    string
-	db      *sql.DB
 	now     func() time.Time
 	kdf     kdfParams
 	drivers map[string]driver.Driver
 	order   []string // the kinds, as they were added
+	path    string   // of its file
+	lock    *os.File // keeps a second vault out of the folder
 
-	mu       sync.Mutex
-	key      *[32]byte // the data key; nil while the vault is locked
-	register *register // what is valid, see register.go; nil until the vault was opened once. A change makes a new one
-	copy     []byte    // of the register, sealed, as the vault wrote it into the file last
-	// registerKey seals that copy, and nothing else. It stays when the vault is locked.
-	registerKey []byte
-	turn        uint64 // counts how often the register changed in here
-	setupCode   string
-	wrong       map[string]guesses        // passphrases that were wrong, by who tried them
-	asked       map[string]askedMeanwhile // requests that came before that
-	dropped     map[string]string         // what was taken away before that, and by whom
-	challenges  map[string]*challenge
-	signInKey   [32]byte             // makes the challenges for signing in, new after every start
-	signedIn    map[string]time.Time // those that were used, until they end
-	browsers    map[[32]byte]browser
+	mu     sync.Mutex
+	key    *[32]byte // the data key; nil while the vault is locked
+	state  *state    // what it knows; nil until it was opened. A change makes a new one
+	header header    // of its file
+	inFile [32]byte  // a hash of the file as the vault wrote or read it last
+	first  []byte    // the file as it was at the start, until the vault is opened
+	// fileKey seals the file, and nothing else. It stays when the vault is locked.
+	fileKey    []byte
+	unsaved    error                // why the last change is not in the file
+	began      int64                // how long the log was when it was opened
+	early      []vaultgen.LogEntry  // what was to be said before the vault was opened
+	said       map[string]time.Time // when it said what it does not say each time
+	setupCode  string
+	wrong      map[string]guesses // passphrases that were wrong, by who tried them
+	challenges map[string]*challenge
+	signInKey  [32]byte             // makes the challenges for signing in, new after every start
+	signedIn   map[string]time.Time // those that were used, until they end
+	browsers   map[[32]byte]browser
 	// confirmations are operations that wait for the owner's passkey.
 	confirmations map[string]waiting
 	making        map[string]bool // accesses whose account this process is making
+	granting      sync.WaitGroup  // those among them that a standing approval has granted
 
-	// changing lets one change of the register happen at a time.
+	// changing lets one change happen at a time.
 	changing sync.Mutex
+	closed   bool // with changing: its file is none of its business any more
 	// trying lets one passphrase be tried at a time: each try takes 128 MB on purpose.
 	trying sync.Mutex
 	// turns keep two rounds of the clean-up from working on the accounts of one service.
@@ -168,97 +188,31 @@ func Open(o Options) (*Vault, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	file := filepath.Join(o.Dir, "vault.db")
-	// SQLite gives its other files the rights of this one.
-	if f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
-		return nil, err
-	} else {
-		f.Close()
-	}
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_pragma=secure_delete(1)")
+	lock, err := alone(filepath.Join(o.Dir, "vault.lock"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the vault's folder %s: %w", o.Dir, err)
 	}
-	db.SetMaxOpenConns(1)
-	if err := prepare(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("the vault's database %s: %w", file, err)
-	}
-	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), db: db, now: o.Now, kdf: slowKDF,
+	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), now: o.Now, kdf: slowKDF, path: filepath.Join(o.Dir, fileName), lock: lock,
 		drivers: map[string]driver.Driver{}, challenges: map[string]*challenge{}, browsers: map[[32]byte]browser{}, confirmations: map[string]waiting{}, making: map[string]bool{}, signedIn: map[string]time.Time{},
-		wrong: map[string]guesses{}, asked: map[string]askedMeanwhile{}, dropped: map[string]string{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
+		wrong: map[string]guesses{}, said: map[string]time.Time{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
+	if err := v.readFile(); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("the vault's file %s: %w", v.path, err)
+	}
 	if _, err := rand.Read(v.signInKey[:]); err != nil {
 		return nil, err
 	}
 	if v.now == nil {
-		v.now = func() time.Time { return time.Now().UTC() }
+		v.now = time.Now
 	}
 	if o.FastKDF {
 		v.kdf = fastKDF
 	}
 	v.AddDriver(driver.Manual{})
-	if v.isNew(context.Background()) {
+	if v.isNew() {
 		v.setupCode = random(5)
 	}
 	return v, nil
-}
-
-// schemaVersion is raised when what the tables hold changes.
-const schemaVersion = 4
-
-func prepare(db *sql.DB) error {
-	var version, tables, used int
-	if err := db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vault')`).Scan(&version, &tables); err != nil {
-		return err
-	}
-	if version > schemaVersion {
-		return errors.New("a newer version of aipm wrote it: start that one")
-	}
-	if version < schemaVersion && tables > 0 {
-		if err := db.QueryRow(`SELECT COUNT(*) FROM vault`).Scan(&used); err != nil {
-			return err
-		}
-		if used > 0 {
-			return errors.New("it is from before the first release of the vault, which cannot use it: end what is open there with the version that made it, then move the folder away and set the vault up again")
-		}
-		for _, name := range []string{"log", "accesses", "requests", "packages", "services", "keys", "passkeys", "vault"} { // all empty
-			if _, err := db.Exec(`DROP TABLE IF EXISTS ` + name); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := db.Exec(schema + fmt.Sprintf(`PRAGMA user_version = %d;`, schemaVersion)); err != nil {
-		return err
-	}
-	return noTriggers(db)
-}
-
-// noTriggers refuses a file that does things by itself: the vault puts nothing like that into it.
-func noTriggers(db *sql.DB) error {
-	if found, err := ownWill(context.Background(), db); err != nil {
-		return err
-	} else if len(found) > 0 {
-		return errors.New("somebody put a trigger or a view into it, which the vault never does: look into who can write there, and use a copy from before")
-	}
-	return nil
-}
-
-// ownWill gives the statements that take the triggers and views out of a file.
-func ownWill(ctx context.Context, q querier) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT 'DROP ' || type || ' "' || replace(name, '"', '""') || '"' FROM sqlite_master WHERE type IN ('trigger', 'view')`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var one string
-		if err := rows.Scan(&one); err != nil {
-			return nil, err
-		}
-		out = append(out, one)
-	}
-	return out, rows.Err()
 }
 
 // AddDriver makes a kind of service known.
@@ -269,21 +223,28 @@ func (v *Vault) AddDriver(d driver.Driver) {
 	v.drivers[d.Kind()] = keyed{Driver: d, v: v}
 }
 
-// Close locks the vault and closes its database, which has what is valid for the next start.
+// Close locks the vault. Its file has what it knows for the next start.
+// Afterwards another one may work with that file, so this one writes nothing any more.
 func (v *Vault) Close() error {
-	_ = v.change(context.Background(), func(t *change) error { return t.keepCopy(context.Background()) })
+	v.settled()
 	v.forget()
-	return v.db.Close()
+	v.changing.Lock()
+	defer v.changing.Unlock()
+	if v.closed {
+		return nil
+	}
+	_, err := v.keepFile()
+	v.closed = true
+	return errors.Join(err, v.lock.Close())
 }
 
 // State says how the vault is, to anybody.
-func (v *Vault) State(ctx context.Context) vaultgen.State {
-	n, err := v.countPasskeys(ctx)
-	out := vaultgen.State{State: vaultgen.StateLocked, Version: v.Version, Passkeys: n > 0 || err != nil, Opened: v.knows()}
+func (v *Vault) State(context.Context) vaultgen.State {
+	out := vaultgen.State{State: vaultgen.StateLocked, Version: v.Version, Passkeys: len(v.doors()) > 0, Opened: v.Opened()}
 	switch {
 	case v.isOpen():
 		out.State = vaultgen.StateOpen
-	case v.isNew(ctx):
+	case v.isNew():
 		out.State = vaultgen.StateNew
 	}
 	return out
@@ -295,8 +256,14 @@ func (v *Vault) isOpen() bool {
 	return v.key != nil
 }
 
+// Opened says whether the vault was opened since it was started. It knows nobody before that.
+func (v *Vault) Opened() bool {
+	_, err := v.knows()
+	return err == nil
+}
+
 // Me says who the caller is.
-func (v *Vault) Me(ctx context.Context, c Caller) (vaultgen.Me, error) {
+func (v *Vault) Me(_ context.Context, c Caller) (vaultgen.Me, error) {
 	out := vaultgen.Me{Role: c.Role}
 	if out.Role == "" {
 		out.Role = vaultgen.RoleNone
@@ -304,12 +271,18 @@ func (v *Vault) Me(ctx context.Context, c Caller) (vaultgen.Me, error) {
 	if c.Name != "" {
 		out.Name = &c.Name
 	}
+	if c.owner() {
+		v.mu.Lock()
+		saved := v.header.Saved
+		v.mu.Unlock()
+		out.SavedAt, out.Problem = someTime(saved), someText(v.problem())
+	}
 	if c.Role == vaultgen.RoleCoadmin {
-		n, err := v.grantedToday(ctx, v.db, c.ID)
+		now, err := v.knows()
 		if err != nil {
 			return out, err
 		}
-		may := v.inSentences(ctx, c.Rights)
+		n, may := now.grantedToday(c.ID, v.now()), now.inSentences(c.Rights)
 		out.Rights, out.May, out.GrantedToday = &c.Rights, &may, &n
 	}
 	return out, nil
@@ -342,7 +315,7 @@ func (v *Vault) Browser(token string) Caller {
 	if !ok || v.now().Sub(b.since) > browserStays {
 		return Caller{Role: vaultgen.RoleNone}
 	}
-	return Caller{Role: vaultgen.RoleOwner, browser: b.id, passkey: b.passkey}
+	return Caller{Role: vaultgen.RoleOwner, browser: b.id, passkey: b.passkey, early: v.state == nil}
 }
 
 // answered remembers which passkey answered in a browser: when that one is removed, whoever holds
@@ -390,26 +363,27 @@ func newID(prefix string) string { return prefix + "_" + random(8) }
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
-func ts(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
-
-func parseTS(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339, s)
-	return t
-}
-
-func timePtr(s sql.NullString) *time.Time {
-	if !s.Valid || s.String == "" {
+// someTime and someText leave out what there is not.
+func someTime(t time.Time) *time.Time {
+	if t.IsZero() {
 		return nil
 	}
-	t := parseTS(s.String)
+	t = t.UTC()
 	return &t
 }
 
-func textPtr(s sql.NullString) *string {
-	if !s.Valid || s.String == "" {
+func someText(s string) *string {
+	if s == "" {
 		return nil
 	}
-	return &s.String
+	return &s
+}
+
+func counted(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 func deref[T any](p *T, or T) T {
@@ -434,84 +408,50 @@ func title(what, text string, most int) (string, error) {
 	return text, nil
 }
 
-// tx runs fn in a transaction.
-func (v *Vault) tx(ctx context.Context, fn func(t *sql.Tx) error) error {
-	t, err := v.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(t); err != nil {
-		return errors.Join(err, ignoreDone(t.Rollback()))
-	}
-	return t.Commit()
-}
-
-func ignoreDone(err error) error {
-	if errors.Is(err, sql.ErrTxDone) {
-		return nil
-	}
-	return err
-}
-
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-// note writes one line of the log. The sentence is the vault's, never an agent's.
-func (v *Vault) note(ctx context.Context, db execer, by Caller, action, project, format string, args ...any) error {
-	who := by.said()
-	if by.Role == "" {
-		who = "vault"
-	}
-	_, err := db.ExecContext(ctx, `INSERT INTO log (at, by, action, summary, project) VALUES (?, ?, ?, ?, ?)`,
-		ts(v.now()), who, action, fmt.Sprintf(format, args...), project)
-	return err
-}
-
 // LastEntry is the number of the newest line of the log.
-func (v *Vault) LastEntry(ctx context.Context) int64 {
-	var n int64
-	_ = v.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM log`).Scan(&n)
-	return n
+func (v *Vault) LastEntry(context.Context) int64 {
+	now, err := v.knows()
+	if err != nil {
+		return 0
+	}
+	return now.Entries
 }
 
-// EntriesAfter lists what was written after an entry, oldest first, for the audit log.
-func (v *Vault) EntriesAfter(ctx context.Context, after int64) ([]vaultgen.LogEntry, error) {
-	return v.entries(ctx, `WHERE seq > ? ORDER BY seq LIMIT 1000`, after)
+// EntriesAfter lists what was written after an entry and since the vault was opened, oldest first,
+// for the audit log.
+func (v *Vault) EntriesAfter(_ context.Context, after int64) ([]vaultgen.LogEntry, error) {
+	now, err := v.knows()
+	if err != nil {
+		return nil, nil // there is nothing yet
+	}
+	v.mu.Lock()
+	began := v.began
+	v.mu.Unlock()
+	return now.Log[now.upTo(max(after, began)+1):], nil
+}
+
+// upTo says how many lines of the log come before one.
+func (s *state) upTo(seq int64) int {
+	return sort.Search(len(s.Log), func(i int) bool { return s.Log[i].Seq >= seq })
 }
 
 // Log lists what happened, newest first.
-func (v *Vault) Log(ctx context.Context, c Caller, before int64, limit int) ([]vaultgen.LogEntry, error) {
+func (v *Vault) Log(_ context.Context, c Caller, before int64, limit int) ([]vaultgen.LogEntry, error) {
 	if err := ownerOrCoadmin(c); err != nil {
+		return nil, err
+	}
+	now, err := v.knows()
+	if err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	if before <= 0 {
-		before = 1 << 62
+	end := len(now.Log)
+	if before > 0 {
+		end = now.upTo(before)
 	}
-	return v.entries(ctx, `WHERE seq < ? ORDER BY seq DESC LIMIT ?`, before, limit)
-}
-
-func (v *Vault) entries(ctx context.Context, where string, args ...any) ([]vaultgen.LogEntry, error) {
-	rows, err := v.db.QueryContext(ctx, `SELECT seq, at, by, action, summary, project FROM log `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []vaultgen.LogEntry{}
-	for rows.Next() {
-		var e vaultgen.LogEntry
-		var at, project string
-		if err := rows.Scan(&e.Seq, &at, &e.By, &e.Action, &e.Summary, &project); err != nil {
-			return nil, err
-		}
-		e.At = parseTS(at)
-		if project != "" {
-			e.Project = &project
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	out := append([]vaultgen.LogEntry{}, now.Log[max(0, end-limit):end]...)
+	slices.Reverse(out)
+	return out, nil
 }

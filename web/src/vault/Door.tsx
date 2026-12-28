@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { errorMessage, unwrap } from "../api/client";
 import { TextField } from "../components/TextField";
 import { Button, ErrorNote } from "../components/ui";
+import { fmtDateTime } from "../lib/time";
 import { useRefresh, vault, type State } from "./api";
 import { make, sign, thisDevice } from "./passkey";
 
@@ -129,18 +130,36 @@ export function Door({ state }: { state: State }) {
   return <SignIn />;
 }
 
-/** Opened says whether the vault was open since it was started: only then it can check its file. */
-export function Locked({ opened }: { opened: boolean }) {
+/** The vault goes on without its file, but then a stop loses what changed. */
+export function Unsaved({ why }: { why: string }) {
+  return (
+    <section data-testid="unsaved" className="card-warn rounded-2xl bg-warn-soft p-4">
+      <h2 className="text-lg leading-tight font-semibold">The vault cannot write its file</h2>
+      <p className="mt-1 text-sm break-words">
+        {why}. It goes on working and keeps trying, but what was changed since then would be lost if it stopped now: what you took away would be back.
+      </p>
+    </section>
+  );
+}
+
+/** lastWritten is given when the vault was started and not opened since: it knows nothing then, not even whether its file is the last one. */
+export function Locked({ lastWritten }: { lastWritten?: string }) {
   const [passphrase, setPassphrase] = useState("");
   const { error, busy, run } = useTry();
   return (
     <section data-testid="locked" className="card-warn rounded-2xl bg-warn-soft p-4">
       <h2 className="text-lg leading-tight font-semibold">The vault is locked</h2>
-      <p className="mt-1 text-sm">It locks itself with every start. Until you open it nothing can be approved, and accounts whose time is up stay where they are.</p>
-      {!opened && (
-        <p className="mt-1 text-sm">
-          It has not been opened since its start, so it cannot check what stands here. What you take away before you open it could be brought back by somebody who can write its file.
-        </p>
+      {lastWritten === undefined ? (
+        <p className="mt-1 text-sm">Until you open it nothing can be approved, and accounts whose time is up stay where they are.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm">It was started, and knows nothing until you open it. Nobody can ask for anything until then, and accounts whose time is up stay where they are.</p>
+          {lastWritten && (
+            <p className="mt-1 text-sm">
+              Last change in its file: {fmtDateTime(lastWritten)}. If you did something here after that, somebody has put back an older file: find out who can write there.
+            </p>
+          )}
+        </>
       )}
       <form
         className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end"

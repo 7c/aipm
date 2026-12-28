@@ -99,6 +99,7 @@ func TestACoadminOffersUpToTheCeilingAndNoFurther(t *testing.T) {
 func TestWhatNoCoadminCanDo(t *testing.T) {
 	s := newShop(t)
 	c := s.coadmin(vaultgen.CoadminRights{Offer: true, AddServices: true, Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 72, PerDay: 100}})
+	asked := len(s.fake.seen)
 	for name, do := range map[string]func() error{
 		"raise a ceiling": func() error {
 			_, err := s.v.ChangeService(ctx, c, s.service, vaultgen.ServiceChange{Ceiling: &vaultgen.Ceiling{Rights: level("3"), MaxHours: 999}})
@@ -129,6 +130,9 @@ func TestWhatNoCoadminCanDo(t *testing.T) {
 	} {
 		err := do()
 		refused(t, name, err, 403, "only the owner")
+	}
+	if len(s.fake.seen) != asked {
+		t.Error("the vault has tried a login that somebody gave it who may not")
 	}
 	// It can put a login in; what can be had there is up to the owner.
 	done, err := s.v.AddService(ctx, c, vaultgen.ServiceAdd{Name: "Mine", Driver: "fake", Address: "x:1", Login: vaultgen.Values{"user": "x", "password": "admin-pass"}})
@@ -249,6 +253,19 @@ func TestACoadminIsToldWhatItMayDoAndWhatItMayGrant(t *testing.T) {
 	}
 	if me, _ = s.v.Me(ctx, night); *me.GrantedToday != 1 {
 		t.Errorf("granted today: %d", *me.GrantedToday)
+	}
+}
+
+func TestNobodyIsCalledAsTheVaultCallsOthers(t *testing.T) {
+	s := newShop(t)
+	id := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: everything()})).Id
+	for _, name := range []string{"owner", " Owner ", "human", "Standing approval", "time"} {
+		_, err := s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: name, Rights: everything()})
+		refused(t, "a co-admin called "+name, err, 400, "somebody else")
+		_, err = s.v.ChangeCoadmin(ctx, s.owner, id, vaultgen.CoadminWrite{Name: name, Rights: everything()})
+		refused(t, "a co-admin that is to be called "+name, err, 400, "somebody else")
+		_, err = s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: name})
+		refused(t, "an AIPM server called "+name, err, 400, "somebody else")
 	}
 }
 

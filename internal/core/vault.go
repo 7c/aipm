@@ -217,8 +217,11 @@ func (s *Service) ProjectVault(ctx context.Context, ref string) (gen.ProjectVaul
 		return out, nil
 	}
 	if state := *out.Link.State; state == gen.VaultOpen || state == gen.VaultLocked {
-		if packs, err := s.vault.Packages(ctx); err == nil {
+		packs, err := s.vault.Packages(ctx)
+		if err == nil {
 			out.Packages = packageList(packs)
+		} else {
+			out.Link = s.VaultLink(ctx) // it is not as it was a moment ago
 		}
 		_ = s.SyncVault(ctx) // what is known is shown either way
 	}
@@ -279,9 +282,13 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 			return err
 		}
 		code := fmt.Sprintf("V%d", n)
-		if _, err := t.ExecContext(ctx, `INSERT INTO vault_asks (id, project_id, code, vault, service, package, gives, hours, reason, session, asked_from, status, needs_owner, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, r.Id, p.ID, code, address, r.ServiceName, r.PackageTitle, string(gives), r.Hours, r.Reason,
-			emptyNull(sessionField(session)), emptyNull(c.From), string(gen.AskWaiting), ts(s.now())); err != nil {
+		now, answered := standing(r, nil), any(nil) // what the human allowed beforehand is granted already
+		if now.answeredAt != nil {
+			answered = ts(*now.answeredAt)
+		}
+		if _, err := t.ExecContext(ctx, `INSERT INTO vault_asks (id, project_id, code, vault, service, package, gives, hours, reason, session, asked_from, status, needs_owner, asked_at, answered_at, answered_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.Id, p.ID, code, address, r.ServiceName, r.PackageTitle, string(gives), r.Hours, r.Reason,
+			emptyNull(sessionField(session)), emptyNull(c.From), string(now.status), now.needsOwner, ts(s.now()), answered, emptyNull(now.answeredBy)); err != nil {
 			return err
 		}
 		return t.emit(ctx, evt{Type: "vault.asked", Project: p, Session: sessionField(session), Actor: actorOf(session),
@@ -451,15 +458,18 @@ type standsAt struct {
 	needsOwner bool
 	// Who answered it, for good: a grant stays the one's who gave it, whoever ends it.
 	answeredBy string
-	// Who answered or ended it last: the human, the project itself through this server, its time, or
-	// else, if somebody is known at all, a co-admin.
-	byHuman, itself, onTime, somebody bool
-	note, access, account             string
-	problem                           string
-	answeredAt, endsAt, endedAt       *time.Time
+	// Who answered or ended it last: the human, a standing approval of theirs, the project itself through
+	// this server, its time, or else, if somebody is known at all, a co-admin.
+	byHuman, beforehand, itself, onTime, somebody bool
+	note, access, account                         string
+	problem                                       string
+	answeredAt, endsAt, endedAt                   *time.Time
 }
 
 const coadminMark = " (co-admin)"
+
+// Beforehand is who granted what the human had allowed beforehand, in the vault's words and in AIPM's.
+const Beforehand = "standing approval"
 
 // nameAt is a name that the vault gives, as AIPM writes it.
 func nameAt(by string) string {
@@ -475,7 +485,7 @@ func standing(r vaultgen.Request, a *vaultgen.Access) standsAt {
 	if by == "" && a != nil {
 		by = a.GrantedBy // it was granted after the vault said how the request stands
 	}
-	out := standsAt{status: gen.AskWaiting, needsOwner: true, answeredBy: nameAt(by), somebody: by != "", byHuman: by == "owner", itself: by == r.ClientName,
+	out := standsAt{status: gen.AskWaiting, needsOwner: true, answeredBy: nameAt(by), somebody: by != "", byHuman: by == "owner", beforehand: by == Beforehand, itself: by == r.ClientName,
 		note: deref(r.Note, ""), answeredAt: r.AnsweredAt}
 	switch {
 	case r.Status == vaultgen.RequestDeclined && out.itself:
@@ -506,7 +516,7 @@ func standing(r vaultgen.Request, a *vaultgen.Access) standsAt {
 	}
 	if out.status == gen.AskEnding || out.status == gen.AskEnded {
 		ended := deref(a.EndedBy, "")
-		out.somebody, out.byHuman, out.itself, out.onTime = ended != "", ended == "owner", ended == r.ClientName, ended == "time"
+		out.somebody, out.byHuman, out.beforehand, out.itself, out.onTime = ended != "", ended == "owner", false, ended == r.ClientName, ended == "time"
 	}
 	return out
 }
@@ -655,9 +665,13 @@ func vaultNews(p *projectRow, code string, old gen.VaultAskStatus, now standsAt)
 	case now.status == old, now.status == gen.AskPreparing, now.status == gen.AskTakenBack:
 		return "", ""
 	case now.status == gen.AskActive:
-		return fmt.Sprintf("Access %s is open", code), fmt.Sprintf("[AIPM] %s granted %s. It is open until %s UTC.\n"+
+		granted := fmt.Sprintf("%s granted %s. It", who, about)
+		if now.beforehand {
+			granted = fmt.Sprintf("The human allowed this beforehand: %s", about)
+		}
+		return fmt.Sprintf("Access %s is open", code), fmt.Sprintf("[AIPM] %s is open until %s UTC.\n"+
 			"Run what needs it with: aipm vault run %s -- <command>. That command finds the login in its environment, as ACCESS_USER, ACCESS_PASSWORD and so on. On a server run it with: aipm vault ssh %s -- <command>. "+
-			"Do not print it, and write it nowhere. When you are done, end it: aipm vault end %s", who, about, now.endsAt.UTC().Format("2006-01-02 15:04"), code, code, code)
+			"Do not print it, and write it nowhere. When you are done, end it: aipm vault end %s", granted, now.endsAt.UTC().Format("2006-01-02 15:04"), code, code, code)
 	case now.status == gen.AskDeclined:
 		text = fmt.Sprintf("[AIPM] %s declined %s.", who, about)
 		if now.note != "" && now.byHuman {

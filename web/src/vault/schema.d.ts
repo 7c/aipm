@@ -431,6 +431,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/standing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Standing approvals that hold (owner, co-admin) */
+        get: operations["listStanding"];
+        put?: never;
+        /**
+         * Approve from now on what a project asks for (owner)
+         * @description It holds for one package as it is now, one project of one AIPM server, and until its end.
+         *     Requests that wait already are approved by it too. One for the same project, package and
+         *     machine that is there already is replaced. Whatever changes the package ends it, and so does
+         *     a new address of the service.
+         */
+        post: operations["addStanding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/standing/{standing}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                standing: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ask the owner again each time (owner); it counts at once */
+        delete: operations["removeStanding"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/accesses": {
         parameters: {
             query?: never;
@@ -638,8 +681,8 @@ export interface components {
             /** @description At least one passkey is there */
             passkeys: boolean;
             /**
-             * @description The vault was opened since it was started. Until then it cannot check what its file says,
-             *     and what is taken away counts for certain only once it was opened.
+             * @description The vault was opened since it was started. Until then it knows nothing: a browser can sign in
+             *     and open it, and everything else answers 423.
              */
             opened: boolean;
         };
@@ -650,6 +693,17 @@ export interface components {
             rights?: components["schemas"]["CoadminRights"];
             /** @description For a co-admin: its rights, in sentences */
             may?: string[];
+            /**
+             * Format: date-time
+             * @description For the owner: when the vault last wrote its file. The vault cannot tell an older copy that
+             *     somebody put in the place of its file while it was not running. Its owner can, by this.
+             */
+            saved_at?: string;
+            /**
+             * @description For the owner: why the vault cannot write its file. It works without it, but what was changed
+             *     since then is lost when it stops.
+             */
+            problem?: string;
             /** @description For a co-admin: how many requests it has granted in the last 24 hours */
             granted_today?: number;
         };
@@ -711,8 +765,6 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             used_at?: string;
-            /** @description Somebody wrote it into the vault's file. It does not work */
-            foreign?: boolean;
         };
         /** @description What `navigator.credentials.create` returned, in base64url */
         PasskeyAdd: {
@@ -850,6 +902,8 @@ export interface components {
         Request: {
             id: string;
             project: components["schemas"]["Project"];
+            /** @description The AIPM server that passed it on */
+            client_id: string;
             client_name: string;
             package_id: string;
             package_title: string;
@@ -868,11 +922,17 @@ export interface components {
             asked_at: string;
             /** Format: date-time */
             answered_at?: string;
+            /** @description `owner`, `standing approval`, or the name of a co-admin or AIPM server */
             answered_by?: string;
             note?: string;
             access_id?: string;
             /** @description For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may */
             barred?: string;
+            /**
+             * @description For the owner, while the request waits: in what it goes beyond the standing approval that
+             *     this project has for this package. Left out when there is none.
+             */
+            beyond_standing?: string;
         };
         Approve: {
             /** @description A shorter time than was asked for */
@@ -880,6 +940,39 @@ export interface components {
         };
         Decline: {
             note?: string;
+        };
+        Standing: {
+            id: string;
+            project: components["schemas"]["Project"];
+            client_name: string;
+            /** @description Only for requests from this machine. Left out when it is for all machines */
+            asked_from?: string;
+            package_title: string;
+            service_name: string;
+            gives: string[];
+            /** @description A request for longer than this waits for the owner */
+            max_hours: number;
+            /** @description How many requests it approves within 24 hours. Those after them wait for the owner */
+            per_day: number;
+            granted_today: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** @description Why it approves nothing at the moment, such as a ceiling that is lower now */
+            problem?: string;
+        };
+        StandingAdd: {
+            /** @description The AIPM server that passes the requests on */
+            client_id: string;
+            project: components["schemas"]["Project"];
+            /** @description Only for requests from this machine, as `asked_from` of a request names it */
+            asked_from?: string;
+            package_id: string;
+            max_hours: number;
+            per_day: number;
+            /** @description For how long it holds */
+            days: number;
         };
         /**
          * @description `making` while the account is made; `by_hand` until the owner has made it and entered its
@@ -901,6 +994,7 @@ export interface components {
             state: components["schemas"]["AccessState"];
             /** @description The owner has to make or remove this account by hand */
             needs_owner: boolean;
+            /** @description `owner`, `standing approval`, or the name of a co-admin */
             granted_by: string;
             /** Format: date-time */
             created_at: string;
@@ -961,8 +1055,6 @@ export interface components {
             /** Format: date-time */
             used_at?: string;
             granted_today: number;
-            /** @description Somebody changed it in the vault's file. Its key does not work */
-            foreign?: boolean;
         };
         ClientAdd: {
             name: string;
@@ -974,8 +1066,6 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             used_at?: string;
-            /** @description Somebody changed it in the vault's file. Its key does not work */
-            foreign?: boolean;
         };
         LogEntry: {
             /** Format: int64 */
@@ -1737,6 +1827,84 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listStanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Standing"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    addStanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingAdd"];
+            };
+        };
+        responses: {
+            /** @description It holds */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            423: components["responses"]["Error"];
+            428: components["responses"]["Confirm"];
+        };
+    };
+    removeStanding: {
+        parameters: {
+            query?: {
+                /** @description Also end what it has granted */
+                end_accesses?: boolean;
+            };
+            header?: never;
+            path: {
+                standing: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It no longer holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listAccesses: {

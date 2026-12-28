@@ -36,6 +36,7 @@ aipm vault admin wait [--timeout SECONDS]      until something new waits
 aipm vault admin approve <request> [--hours N]
 aipm vault admin decline <request> [--note "why"]
 aipm vault admin end <access>
+aipm vault admin standing [--json]             what the human allowed beforehand, and is granted without you
 aipm vault admin services                      what is there, what can be offered, and what is
 aipm vault admin offer <service> --title "Read the orders" --hours 48 [--right level=read]...
 aipm vault admin withdraw <package>
@@ -81,7 +82,7 @@ func (a *app) vaultAdmin(args []string) error {
 		flags []string
 	}
 	j, ok := map[string]job{"": {(*coadmin).show, []string{"json"}}, "wait": {(*coadmin).wait, []string{"timeout", "json"}},
-		"approve": {(*coadmin).approve, []string{"hours"}}, "decline": {(*coadmin).decline, []string{"note"}}, "end": {(*coadmin).end, nil},
+		"approve": {(*coadmin).approve, []string{"hours"}}, "decline": {(*coadmin).decline, []string{"note"}}, "end": {(*coadmin).end, nil}, "standing": {(*coadmin).standing, []string{"json"}},
 		"services": {(*coadmin).services, []string{"json"}}, "offer": {(*coadmin).offer, []string{"title", "hours", "right"}},
 		"withdraw": {(*coadmin).withdraw, nil}, "key": {(*coadmin).key, []string{"json"}}, "check": {(*coadmin).check, []string{"json"}}, "add": {(*coadmin).add, []string{"driver", "address"}}, "disconnect": {(*coadmin).disconnect, nil}}[what]
 	if !ok {
@@ -299,15 +300,17 @@ func (m *coadmin) wait(ctx context.Context, args []string) error {
 		giveUp = 10 * time.Minute
 	}
 	began := time.Now()
-	heard := began
+	heard, locked := began, false
 	for {
 		list, err := m.waiting(ctx)
 		var refusal *client.APIError
 		switch {
+		case errors.As(err, &refusal) && refusal.Status == http.StatusLocked:
+			heard, locked = time.Now(), true // it was started: its human has to open it before anything can wait there
 		case errors.As(err, &refusal) && refusal.Status < 500, err != nil && time.Since(heard) > giveUp:
 			return err
 		case err == nil:
-			heard = time.Now()
+			heard, locked = time.Now(), false
 			if fresh, err := m.unseen(list); err != nil || len(fresh) > 0 {
 				if err == nil && first(flags, "json") != "" {
 					return printJSON(m.app, fresh)
@@ -322,6 +325,9 @@ func (m *coadmin) wait(ctx context.Context, args []string) error {
 		if seconds > 0 {
 			left := time.Duration(seconds)*time.Second - time.Since(began)
 			if left <= 0 {
+				if locked {
+					fmt.Fprintln(m.Stdout, m.look().warn("The vault is locked: the human has to open it first."))
+				}
 				fmt.Fprintln(m.Stdout, m.look().dim("Nothing new waits."))
 				return exitError(3)
 			}
@@ -404,6 +410,41 @@ func (m *coadmin) end(ctx context.Context, args []string) error {
 		return err
 	}
 	m.done("The access has ended, and its account is being removed (%s).\n", m.look().ref(pos[0]))
+	return nil
+}
+
+// standing shows what is granted without anybody being asked. Only the human changes it.
+func (m *coadmin) standing(ctx context.Context, args []string) error {
+	flags, pos := parse(args)
+	if len(pos) > 0 {
+		return usageError(vaultAdminUsage)
+	}
+	all := []vaultgen.Standing{}
+	if err := m.c.Do(ctx, "GET", "/api/v1/standing", nil, &all); err != nil {
+		return err
+	}
+	if first(flags, "json") != "" {
+		return printJSON(m.app, all)
+	}
+	st, out, begun := m.look(), m.Stdout, false
+	st.section(out, "GRANTED WITHOUT ASKING", &begun)
+	if len(all) == 0 {
+		fmt.Fprintln(out, st.dim("  nothing"))
+	}
+	for _, s := range all {
+		from, often := "", "once a day"
+		if s.AskedFrom != nil {
+			from = ", only from " + *s.AskedFrom
+		}
+		if s.PerDay > 1 {
+			often = fmt.Sprintf("%d times a day", s.PerDay)
+		}
+		fmt.Fprintf(out, "  %s (%s) of %s gets “%s” on %s, for %s at most, %s%s\n", st.bold(s.Project.Name), s.Project.Handle, s.ClientName, s.PackageTitle, s.ServiceName, hoursText(s.MaxHours), often, from)
+		fmt.Fprintf(out, "      %s\n", st.dim(fmt.Sprintf("granted %d in the last 24 hours, holds until %s", s.GrantedToday, s.EndsAt.Local().Format("2006-01-02"))))
+		if s.Problem != nil {
+			fmt.Fprintf(out, "      %s\n", st.warn("grants nothing now: "+*s.Problem))
+		}
+	}
 	return nil
 }
 

@@ -288,43 +288,36 @@ func TestAfterACrashOrWhileLockedNothingIsForgotten(t *testing.T) {
 	a := s.granted(1)
 	// Another one was being made when the power went out.
 	b := s.granted(2)
-	if err := s.v.change(ctx, func(t *change) error {
-		is := t.now.Accounts[b.Id]
+	if err := s.v.change(func(t *change) error {
+		is := t.Accesses[b.Id]
 		is.State, is.Made = vaultgen.AccessMaking, false
-		return t.set(ctx, b.Id, is)
+		t.Accesses[b.Id] = is
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.v.Close()
-	s.v = open(t, s.dir, s.clock, s.fake)
+	s.lock()
 	s.clock.advance(3 * time.Hour)
 	s.tick()
-	if got := s.access2(a.Id); got.State != vaultgen.AccessEnding || !strings.Contains(deref(got.Problem, ""), "locked") {
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnding || !strings.Contains(deref(got.Problem, ""), "locked") {
 		t.Fatalf("its time is up, but the vault is locked: %+v", got)
 	}
+	s.restarted()
+	s.tick()
 	if s.fake.count() != 2 {
 		t.Fatal("a locked vault cannot remove anything")
 	}
-	if err := s.v.Unlock(ctx, Caller{}, phrase); err != nil {
-		t.Fatal(err)
-	}
+	s.unlock()
 	s.tick()
-	if got := s.access2(a.Id).State; got != vaultgen.AccessEnded {
+	if got := s.access(a.Id).State; got != vaultgen.AccessEnded {
 		t.Errorf("after unlocking: %s", got)
 	}
-	if got := s.access2(b.Id).State; got != vaultgen.AccessFailed {
+	if got := s.access(b.Id).State; got != vaultgen.AccessFailed {
 		t.Errorf("the one that was being made: %s", got)
 	}
 	if s.fake.count() != 0 {
 		t.Errorf("left over: %v", s.fake.accounts)
 	}
-}
-
-// access2 reads an access after a new start, when nobody is signed in.
-func (s *shop) access2(id string) vaultgen.Access {
-	s.t.Helper()
-	s.owner = s.v.Browser(s.v.newBrowser(""))
-	return s.access(id)
 }
 
 func TestAProjectAsksOnlyForWhatThereIs(t *testing.T) {
@@ -441,9 +434,7 @@ func TestServicesAndTheirAdminLogins(t *testing.T) {
 	if got, _ := s.v.GetRequest(ctx, s.aipm, waits.Id); got.Status != vaultgen.RequestDeclined {
 		t.Errorf("and what waited for it: %+v", got)
 	}
-	var kept int
-	s.v.db.QueryRow(`SELECT length(login) FROM services WHERE id = ?`, s.service).Scan(&kept)
-	if kept != 0 {
+	if _, there := s.v.state.Services[s.service]; there {
 		t.Error("the admin login of a removed service is still there")
 	}
 }

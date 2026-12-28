@@ -1433,7 +1433,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for access
-         * @description The human decides on the vault's own page, or an agent there that the human gave this right. The answer reaches the project as a message of the kind `vault`.
+         * @description The human decides on the vault's own page, or an agent there that the human gave this right. The answer reaches the project as a message of the kind `vault`. What the human allowed beforehand is granted at once: its status is `preparing` in this answer already.
          */
         post: operations["askVault"];
         delete?: never;
@@ -3133,7 +3133,7 @@ export interface components {
             asked_at: string;
             /** Format: date-time */
             answered_at?: string;
-            /** @description `human`, or the name of the co-admin that answered */
+            /** @description `human`, `standing approval` when the human had allowed it beforehand, or the name of the co-admin that answered */
             answered_by?: string;
             /** @description What came with a no */
             note?: string;

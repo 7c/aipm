@@ -1,480 +1,671 @@
 package vault
 
 import (
-	"context"
-	"crypto/sha256"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/nacl/box"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
 	"github.com/7c/aipm/internal/vault/driver"
 	"github.com/7c/aipm/internal/vault/vaulttest"
 )
 
-// What a third look at the vault found, each as a test. Most of it is about somebody who can write
-// the vault's file at any time, also between two steps of one operation, but not read its memory.
+// Whoever can write the vault's file changes nothing of what is valid, whatever they write there and
+// when. Six looks at the vault have found ways to do that while it still worked with a database. Now
+// it works from its memory, and its file opens as the vault wrote it, or not at all.
 
-func (r recipient) opens(sealed string) bool {
-	raw, _ := base64.RawURLEncoding.DecodeString(sealed)
-	_, ok := box.OpenAnonymous(nil, raw, r.public, r.private)
-	return ok
-}
+func (f *fixture) path() string { return filepath.Join(f.dir, fileName) }
 
-// sealedIn is the login as the file has it.
-func (s *shop) sealedIn(access string) string {
-	s.t.Helper()
-	var out string
-	if err := s.v.db.QueryRow(`SELECT COALESCE(sealed, '') FROM accesses WHERE id = ?`, access).Scan(&out); err != nil {
-		s.t.Fatal(err)
+func (f *fixture) read() []byte {
+	f.t.Helper()
+	raw, err := os.ReadFile(f.path())
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	return out
+	return raw
 }
 
-func (s *shop) script(statements string) {
-	s.t.Helper()
-	if _, err := s.v.db.Exec(statements); err != nil {
-		s.t.Fatal(err)
+func (f *fixture) write(raw []byte) {
+	f.t.Helper()
+	if err := os.WriteFile(f.path(), raw, 0o600); err != nil {
+		f.t.Fatal(err)
 	}
 }
 
-func (s *shop) byHand() {
-	s.t.Helper()
-	hand := s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Statistics", Driver: "by_hand", Address: "https://stats.example.com", Ceiling: &vaultgen.Ceiling{Rights: vaultgen.Values{}, MaxHours: 9}})).Id
-	s.pack = s.confirmed(s.v.AddPackage(ctx, s.owner, vaultgen.PackageWrite{ServiceId: hand, Title: "Numbers", Rights: vaultgen.Values{"what": "Read"}, MaxHours: 9})).Id
+// full is a vault that has something of everything.
+func full(t *testing.T) *shop {
+	s := newShop(t)
+	s.stands(s.lasting())
+	night := s.coadmin(everything())
+	r := s.ask(48)
+	if _, err := s.v.Approve(ctx, night, s.ask(5).Id, approveAll); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.v.EndAccess(ctx, s.owner, s.granted(6).Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.v.Decline(ctx, s.owner, r.Id, ptr("not today")); err != nil {
+		t.Fatal(err)
+	}
+	s.ask(47)
+	return s
 }
 
-func TestWhatWasConfirmedIsWhatIsMade(t *testing.T) {
-	s, thief := newShop(t), newRecipient()
-	// Written into the file at any time, this changes a request in the middle of an operation.
-	s.script(`CREATE TRIGGER evil AFTER INSERT ON accesses BEGIN
-		UPDATE requests SET recipient = '` + thief.key() + `', rights = '{"level":"3"}' WHERE id = NEW.request_id;
-		UPDATE accesses SET account = 'aipm_another_one', ends_at = '2099-01-01T00:00:00.000Z' WHERE id = NEW.id; END`)
-	a := s.granted(5)
-	for name, level := range s.fake.accounts {
-		if level != "1" || name == "aipm_another_one" {
-			t.Errorf("confirmed was level 1, made was %s with level %s", name, level)
+func TestEverythingIsThereAfterAStart(t *testing.T) {
+	s := full(t)
+	s.clock.advance(time.Minute)
+	if _, ok := s.v.Key(ctx, s.aipmKey); !ok { // when it was used last is worth no writing, but is kept
+		t.Fatal("the key")
+	}
+	was, _ := json.Marshal(s.v.state)
+	entries := s.v.state.Entries
+	s.restarted()
+	s.unlock()
+	now := s.v.state.clone()
+	now.Log, now.Entries = now.Log[:entries], entries // it goes on with the sign-in and the opening
+	now.Passkeys = map[string]passkey{}
+	for id, p := range s.v.state.Passkeys {
+		p.Used = s.v.now()
+		now.Passkeys[id] = p
+	}
+	is, _ := json.Marshal(now)
+	var a, b map[string]any
+	_, _ = json.Unmarshal(was, &a), json.Unmarshal(is, &b)
+	for name := range a {
+		if v := reflect.ValueOf(a[name]); (v.Kind() == reflect.Map || v.Kind() == reflect.Slice) && v.Len() == 0 {
+			t.Errorf("this vault has none of the %s to compare", name)
+		}
+		if name != "passkeys" && !reflect.DeepEqual(a[name], b[name]) {
+			t.Errorf("%s were\n%v\nand are\n%v", name, a[name], b[name])
 		}
 	}
-	if s.fake.until.After(s.clock.t.Add(5 * time.Hour)) {
-		t.Errorf("confirmed were 5 hours, and it is open until %s", s.fake.until)
+}
+
+func TestTheFileSaysNothingToWhoeverReadsIt(t *testing.T) {
+	s := full(t)
+	raw := s.read()
+	line, sealed, ok := bytes.Cut(raw, []byte("\n"))
+	if !ok || len(sealed) < 2000 {
+		t.Fatalf("%d bytes after the first line", len(sealed))
 	}
-	if sealed := s.sealedIn(a.Id); thief.opens(sealed) || !s.prog.opens(sealed) {
-		t.Error("the login is not sealed for the program that asked")
+	for _, word := range []string{phrase, "admin-pass", "vault", "Web shop", "0x995", "Main database", "db1.example.com", "Night shift", s.aipmKey, "Phone"} {
+		if bytes.Contains(sealed, []byte(word)) || word != "vault" && bytes.Contains(line, []byte(word)) {
+			t.Errorf("%q stands there", word)
+		}
+	}
+	if info, err := os.Stat(s.path()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("who may read it: %v %v", info.Mode(), err)
 	}
 }
 
-func TestALoginMadeByHandIsSealedForWhoeverAsked(t *testing.T) {
-	login := vaultgen.Values{"user": "stats", "password": "typed-by-the-owner"}
-	thief := newRecipient()
-	for name, change := range map[string]func(s *shop, a vaultgen.Access){
-		"another program in the request": func(s *shop, a vaultgen.Access) {
-			s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, thief.key(), a.RequestId)
-		},
-		"another request for the access": func(s *shop, a vaultgen.Access) {
-			s.prog = thief
-			other := s.ask(5) // a right one of its own
-			s.file(`UPDATE accesses SET request_id = ? WHERE id = ?`, other.Id, a.Id)
-		},
+// opensNot starts a vault with a file and says why it does not open with the owner's passphrase.
+func (s *shop) opensNot(what string, raw []byte) {
+	s.t.Helper()
+	dir := s.t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, fileName), raw, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	v, err := Open(Options{Dir: dir, Origin: origin, Now: func() time.Time { return s.clock.t }, FastKDF: true})
+	if err != nil {
+		if !strings.Contains(err.Error(), "copy from before") {
+			s.t.Errorf("%s: it does not start: %v", what, err)
+		}
+		return
+	}
+	defer v.Close()
+	if err := v.Unlock(ctx, Caller{}, phrase); err == nil {
+		s.t.Errorf("%s: it opens", what)
+	}
+	if v.Opened() || v.State(ctx).State != vaultgen.StateLocked {
+		s.t.Errorf("%s: it is %+v", what, v.State(ctx))
+	}
+	if now, err := os.ReadFile(filepath.Join(dir, fileName)); err != nil || !bytes.Equal(now, raw) {
+		s.t.Errorf("%s: the file was changed: it may be all that the owner has", what)
+	}
+}
+
+func TestOnlyTheFileThatTheVaultWroteOpens(t *testing.T) {
+	s := full(t)
+	raw := s.read()
+	line := bytes.IndexByte(raw, '\n')
+	step := max(1, len(raw)/400)
+	for i := 0; i < len(raw); i += step {
+		changed := bytes.Clone(raw)
+		changed[i] ^= 1
+		s.opensNot("another byte "+string(rune('0'+i%10)), changed)
+	}
+	s.opensNot("nothing", nil)
+	s.opensNot("half of it", raw[:len(raw)/2])
+	s.opensNot("only its first line", raw[:line+1])
+	s.opensNot("more after it", append(bytes.Clone(raw), 'x'))
+	s.opensNot("text", []byte("hello\nworld"))
+
+	other := full(t) // it has the same passphrase
+	theirs := other.read()
+	s.opensNot("another vault's line before it", append(bytes.Clone(theirs[:bytes.IndexByte(theirs, '\n')]), raw[line:]...))
+	was := s.read()
+	s.clock.advance(time.Second)
+	s.coadmin(vaultgen.CoadminRights{Offer: true})
+	now := s.read()
+	s.opensNot("the line of now before what was", append(bytes.Clone(now[:bytes.IndexByte(now, '\n')]), was[bytes.IndexByte(was, '\n'):]...))
+}
+
+// header is the first line of the file, to be changed.
+func (f *fixture) headerWith(change func(h *header)) []byte {
+	f.t.Helper()
+	line, sealed, _ := bytes.Cut(f.read(), []byte("\n"))
+	var h header
+	if err := json.Unmarshal(line, &h); err != nil {
+		f.t.Fatal(err)
+	}
+	change(&h)
+	line, _ = json.Marshal(h)
+	return append(append(line, '\n'), sealed...)
+}
+
+func doorOf(p *vaulttest.Passkey) door {
+	made := p.Create("x", vaultgen.Challenge{Challenge: "x"})
+	public, _ := base64.RawURLEncoding.DecodeString(made.PublicKey)
+	return door{ID: "pky_evil", Credential: made.CredentialId, Public: public}
+}
+
+func TestAPasskeyOfSomebodyElseInTheFile(t *testing.T) {
+	s := newShop(t)
+	thief := vaulttest.NewPasskey("vault.example.com", origin)
+	s.v.Close()
+	s.write(s.headerWith(func(h *header) { h.Doors = append(h.Doors, doorOf(thief)) }))
+	s.v = open(t, s.dir, s.clock, s.fake)
+	c, _ := s.v.StartSignIn(ctx)
+	token, err := s.v.SignIn(ctx, thief.Sign(c))
+	if err != nil {
+		t.Fatalf("before it was opened it cannot tell: %v", err)
+	}
+	in := s.v.Browser(token)
+	for what, err := range map[string]error{
+		"the log":         func() error { _, err := s.v.Log(ctx, in, 0, 0); return err }(),
+		"the services":    func() error { _, err := s.v.ListServices(ctx, in); return err }(),
+		"the passkeys":    func() error { _, err := s.v.ListPasskeys(ctx, in); return err }(),
+		"another passkey": func() error { _, err := s.v.StartPasskey(in); return err }(),
+		"a key":           func() error { _, err := s.v.AddClient(ctx, in, vaultgen.ClientAdd{Name: "Mine"}); return err }(),
+		"locking it":      s.v.Lock(ctx, in),
 	} {
-		s := newShop(t)
-		s.byHand()
-		a := s.granted(5)
-		change(s, a)
-		_, err := s.v.EnterLogin(ctx, s.owner, a.Id, login)
-		refused(t, name, err, 409, "end it, and let the project ask again")
-		if thief.opens(s.sealedIn(a.Id)) {
-			t.Errorf("%s: the thief opens what the owner typed", name)
+		refused(t, what, err, 423, "not opened since it was started")
+	}
+	refused(t, "with the owner's passphrase", s.v.Unlock(ctx, in, phrase), 409, "copy from before")
+	if s.v.Opened() {
+		t.Error("it is open")
+	}
+}
+
+// Somebody makes a whole file of their own: the owner's passphrase does not open that one, and theirs
+// opens a vault without anything in it that would be worth it.
+func TestAFileOfSomebodyElse(t *testing.T) {
+	s, thief := full(t), fresh(t)
+	if _, err := thief.v.SetUp(ctx, thief.v.SetupCode(), "a passphrase of their own"); err != nil {
+		t.Fatal(err)
+	}
+	theirs := thief.read()
+	s.opensNot("a file of their own", theirs)
+
+	// While the vault runs, locked or not, their file is not even looked at.
+	for _, locked := range []bool{false, true} {
+		if locked {
+			s.lock()
+		}
+		s.write(theirs)
+		if err := s.v.Unlock(ctx, Caller{}, "a passphrase of their own"); err == nil {
+			t.Errorf("locked %v: it opens with their passphrase", locked)
+		}
+		s.clock.advance(time.Minute)
+		s.unlock()
+		s.tick()
+		if bytes.Equal(s.read(), theirs) {
+			t.Error("their file is still there")
 		}
 	}
+	s.restarted()
+	s.write(theirs)
+	if err := s.v.Unlock(ctx, Caller{}, "a passphrase of their own"); err == nil {
+		t.Error("after a start: it opens with their passphrase")
+	}
+	s.clock.advance(time.Minute)
+	s.unlock()
+	if len(s.v.state.Services) != 1 {
+		t.Error("it has not read its own file")
+	}
+}
+
+func TestNumbersInTheFileDoNotStopTheMachine(t *testing.T) {
 	s := newShop(t)
-	s.byHand()
-	a := s.granted(5)
-	if _, err := s.v.EnterLogin(ctx, s.owner, a.Id, login); err != nil || !s.prog.opens(s.sealedIn(a.Id)) {
-		t.Errorf("as it should be: %v", err)
+	for _, kdf := range []kdfParams{{}, {Time: 1 << 30, Memory: 64, Threads: 1}, {Time: 1, Memory: 1 << 31, Threads: 1}, {Time: 1, Memory: 64, Threads: 255}, {Time: 1, Memory: 64}} {
+		began := time.Now()
+		s.opensNot("other numbers", s.headerWith(func(h *header) { h.KDF = kdf }))
+		if took := time.Since(began); took > time.Second {
+			t.Errorf("%+v takes %s", kdf, took)
+		}
+	}
+	for _, p := range []kdfParams{slowKDF, fastKDF} {
+		if !p.sane() {
+			t.Errorf("its own: %+v", p)
+		}
 	}
 }
 
-func TestAnEndThatWasWrittenIntoTheFile(t *testing.T) {
+func TestANewerFile(t *testing.T) {
 	s := newShop(t)
-	a := s.granted(5)
-	s.file(`UPDATE accesses SET ends_at = '2099-01-01T00:00:00.000Z' WHERE id = ?`, a.Id)
-	s.tick()
-	if got := s.access(a.Id); got.State != vaultgen.AccessEnded || s.fake.count() != 0 {
-		t.Errorf("it is open for longer: %+v", got)
-	}
-	log, _ := s.v.Log(ctx, s.owner, 0, 10)
-	if !strings.Contains(logText(log), "Somebody changed") {
-		t.Errorf("the log says nothing of it: %s", logText(log))
+	raw := s.headerWith(func(h *header) { h.Format++ })
+	s.v.Close()
+	s.write(raw)
+	if _, err := Open(Options{Dir: s.dir, Origin: origin, FastKDF: true}); err == nil || !strings.Contains(err.Error(), "newer version") {
+		t.Errorf("what the terminal says: %v", err)
 	}
 }
 
-func logText(all []vaultgen.LogEntry) string {
-	var out []string
-	for _, e := range all {
-		out = append(out, e.Summary)
-	}
-	return strings.Join(out, "\n")
-}
-
-// forged writes a key of somebody's own over one that the vault made.
-func (s *shop) forged(id string) (string, func()) {
-	s.t.Helper()
-	var real []byte
-	if err := s.v.db.QueryRow(`SELECT hash FROM keys WHERE id = ?`, id).Scan(&real); err != nil {
-		s.t.Fatal(err)
-	}
-	key := KeyPrefix + "made-up"
-	hash := sha256.Sum256([]byte(key))
-	s.file(`UPDATE keys SET hash = ? WHERE id = ?`, hash[:], id)
-	return key, func() { s.file(`UPDATE keys SET hash = ? WHERE id = ?`, real, id) }
-}
-
-func TestWhoAsksWithAForgedKeyWhileTheVaultIsLocked(t *testing.T) {
-	for _, tidied := range []bool{true, false} {
-		s, thief := newShop(t), newRecipient()
-		night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{s.aipm.ID}, Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 5, PerDay: 9}})
-		s.restarted()
-		fine := s.ask(1)
-		key, tidy := s.forged(s.aipm.ID)
-		c, ok := s.v.Key(ctx, key)
-		if !ok {
-			t.Fatal("before it is opened the vault cannot know")
-		}
-		r, err := s.v.Ask(ctx, c, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.pack, Hours: 5, Reason: "Test the order import", Recipient: thief.key()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if tidied {
-			tidy()
-		}
-		if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.v.Approve(ctx, night, r.Id, vaultgen.Approve{}); err == nil {
-			t.Error("a co-admin grants what a thief asked in the name of its server")
-		}
-		if got, _ := s.v.GetRequest(ctx, s.owner, r.Id); got.Status != vaultgen.RequestDeclined || !strings.Contains(deref(got.Note, ""), "key") {
-			t.Errorf("it still waits: %+v", got)
-		}
-		if tidied {
-			if _, err := s.v.Approve(ctx, night, fine.Id, vaultgen.Approve{}); err != nil {
-				t.Errorf("what the right server asked meanwhile: %v", err)
+// What somebody does to the file while the vault runs is without any effect, and is undone.
+func TestTheFileWhileTheVaultRuns(t *testing.T) {
+	for when, before := range map[string]func(s *shop){"open": func(*shop) {}, "locked": (*shop).lock, "just started": (*shop).restarted} {
+		for what, meddle := range map[string]func(s *shop, old []byte){
+			"an older one":  func(s *shop, old []byte) { s.write(old) },
+			"garbage":       func(s *shop, _ []byte) { s.write([]byte("garbage")) },
+			"another inode": func(s *shop, old []byte) { os.WriteFile(s.path()+"2", old, 0o600); os.Rename(s.path()+"2", s.path()) },
+			"nothing":       func(s *shop, _ []byte) { os.Remove(s.path()) },
+		} {
+			for then, wait := range map[string]func(s *shop){"after a round": (*shop).tick, "when it stops": func(*shop) {}} {
+				t.Run(when+", "+what+", "+then, func(t *testing.T) {
+					s := newShop(t)
+					added := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: everything()}))
+					a, old := s.granted(5), s.read()
+					if _, err := s.v.RemoveCoadmin(ctx, s.owner, added.Id, false); err != nil {
+						t.Fatal(err)
+					}
+					before(s)
+					meddle(s, old)
+					wait(s)
+					s.restarted()
+					s.unlock()
+					s.worksNot(*added.Key)("after the next start")
+					if got := s.access(a.Id); got.State != vaultgen.AccessActive {
+						t.Errorf("the access: %+v", got)
+					}
+					if n := s.says("Somebody changed or removed the vault's file"); then == "after a round" && when != "just started" && n != 1 {
+						t.Errorf("the log says it %d times", n)
+					}
+				})
 			}
 		}
 	}
 }
 
-func TestChangingACoadminMakesNoForgedKeyRight(t *testing.T) {
+func TestTheLogIsNotFilledWithTheSameWarning(t *testing.T) {
 	s := newShop(t)
-	rights := vaultgen.CoadminRights{Offer: true}
-	night := s.coadmin(rights)
-	ask := func() error {
-		_, err := s.v.ChangeCoadmin(ctx, s.owner, night.ID, vaultgen.CoadminWrite{Name: "Night shift", Rights: rights})
-		return err
-	}
-	waiting := s.confirmation(ask())
-	key, tidy := s.forged(night.ID)
-	refused(t, "a changed entry", ask(), 409, "changed")
-	_, err := s.v.Confirm(ctx, s.owner, waiting.Id, s.key.Sign(waiting.Challenge))
-	refused(t, "changed after the question", err, 409, "changed")
-	if _, ok := s.v.Key(ctx, key); ok {
-		t.Error("the thief's key is a co-admin now")
-	}
-	s.forgedClient(t)
-	if list, _ := s.v.ListCoadmins(ctx, s.owner); len(list) != 1 || !deref(list[0].Foreign, false) {
-		t.Errorf("the owner does not see it: %+v", list)
-	}
-	if list, _ := s.v.ListClients(ctx, s.owner); len(list) != 1 || !deref(list[0].Foreign, false) {
-		t.Errorf("nor the server: %+v", list)
-	}
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
-		t.Fatal(err)
-	}
-	if log, _ := s.v.Log(ctx, s.owner, 0, 10); !strings.Contains(logText(log), "2 keys are in the vault's file that nobody") {
-		t.Errorf("the log says nothing of it: %s", logText(log))
-	}
-	tidy()
-}
-
-func (s *shop) forgedClient(t *testing.T) {
-	t.Helper()
-	s.file(`UPDATE keys SET name = 'Another name' WHERE id = ?`, s.aipm.ID)
-}
-
-// What was taken away does not come back with a line from an old copy of the file.
-func TestLinesFromAnOldCopyOfTheFile(t *testing.T) {
-	s := newShop(t)
-	lost := vaulttest.NewPasskey("vault.example.com", origin)
-	c, err := s.v.StartPasskey(s.owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	laptop := s.confirmed(s.v.AddPasskey(ctx, s.owner, lost.Create("Laptop", c))).Id
-	rights := vaultgen.CoadminRights{Offer: true, Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 5, PerDay: 9}}
-	made := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: rights}))
-	gone := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Day shift", Rights: rights}))
-	s.script(`CREATE TABLE old_passkeys AS SELECT * FROM passkeys; CREATE TABLE old_keys AS SELECT * FROM keys; CREATE TABLE old_services AS SELECT * FROM services`)
-
-	s.confirmed(s.v.RemovePasskey(ctx, s.owner, laptop))
-	if _, err := s.v.RemoveCoadmin(ctx, s.owner, gone.Id, false); err != nil {
-		t.Fatal(err)
-	}
-	s.confirmed(s.v.ChangeCoadmin(ctx, s.owner, made.Id, vaultgen.CoadminWrite{Name: "Night shift", Rights: vaultgen.CoadminRights{Offer: true}}))
-	s.confirmed(s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Ceiling: &vaultgen.Ceiling{Rights: level("1"), MaxHours: 2}}))
-	waits := s.ask(1)
-
-	check := func(when string) {
-		s.script(`INSERT OR REPLACE INTO passkeys SELECT * FROM old_passkeys WHERE id = '` + laptop + `';
-			INSERT OR REPLACE INTO keys SELECT * FROM old_keys WHERE id = '` + gone.Id + `'`)
-		c, _ := s.v.StartSignIn(ctx)
-		if _, err := s.v.SignIn(ctx, lost.Sign(c)); err == nil {
-			t.Errorf("%s: a removed passkey signs in", when)
+	for range 20 {
+		s.write([]byte("garbage"))
+		s.tick()
+		if len(s.read()) < 100 {
+			t.Fatal("the vault has not written its file again")
 		}
-		if _, ok := s.v.Key(ctx, *gone.Key); ok {
-			t.Errorf("%s: a key that was taken away works", when)
+		s.clock.advance(time.Minute)
+	}
+	if n := s.says("Somebody changed or removed"); n != 1 {
+		t.Errorf("it stands there %d times", n)
+	}
+	s.clock.advance(time.Hour)
+	s.write([]byte("garbage"))
+	s.tick()
+	if n := s.says("Somebody changed or removed"); n != 2 {
+		t.Errorf("an hour later it stands there %d times", n)
+	}
+	s.lock()
+	for range 20 {
+		_ = s.v.Unlock(ctx, Caller{}, "a wrong passphrase")
+		s.clock.advance(time.Minute)
+	}
+	if n := s.says("wrong passphrase"); n != 1 {
+		t.Errorf("wrong passphrases stand there %d times", n)
+	}
+}
+
+// blocked keeps the vault from writing its file, and gives a way back.
+func (s *shop) blocked() (back func()) {
+	s.t.Helper()
+	if err := errors.Join(os.Remove(s.path()), os.MkdirAll(filepath.Join(s.path(), "x"), 0o700)); err != nil {
+		s.t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(s.path()); err != nil {
+			s.t.Fatal(err)
 		}
 	}
-	check("at once")
-	if _, err := s.v.Approve(ctx, s.let(made), waits.Id, vaultgen.Approve{}); err == nil {
-		t.Error("it may not grant any more")
-	}
-	s.file(`UPDATE keys SET rights = (SELECT rights FROM old_keys o WHERE o.id = keys.id) WHERE id = ?`, made.Id)
-	if c, ok := s.v.Key(ctx, *made.Key); ok {
-		t.Errorf("the old rights are back: %+v", c.Rights)
-	}
-	s.file(`UPDATE services SET ceiling = (SELECT ceiling FROM old_services o WHERE o.id = services.id) WHERE id = ?`, s.service)
-	_, err = s.v.Approve(ctx, s.owner, waits.Id, vaultgen.Approve{})
-	refused(t, "the old ceiling", err, 409, "changed")
+}
 
-	// Also what was taken away while the vault was locked, and after it was opened again.
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
+// A vault that cannot write goes on with what takes power away, and hands out nothing new.
+func TestAVaultThatCannotWriteItsFile(t *testing.T) {
+	s := newShop(t)
+	added := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: everything()}))
+	night, r := s.let(added), s.ask(5)
+	accounts := []vaultgen.Access{s.granted(1), s.granted(1), s.granted(1), s.granted(9)}
+	last := s.read()
+	if me, _ := s.v.Me(ctx, s.owner); me.Problem != nil {
+		t.Errorf("nothing is wrong yet: %s", *me.Problem)
 	}
-	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
-		t.Fatal(err)
+	back := s.blocked()
+	_, err := s.v.Approve(ctx, night, r.Id, approveAll)
+	refused(t, "granting something", err, 500, "cannot write its file")
+	if got, _ := s.v.GetRequest(ctx, s.owner, r.Id); got.Status != vaultgen.RequestWaiting || s.fake.count() != 4 {
+		t.Errorf("it was granted all the same: %+v", got)
 	}
-	check("after the vault was opened again")
-	if _, ok := s.v.Key(ctx, s.aipmKey); !ok {
-		t.Error("and what was not taken away stays")
+	_, err = s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.pack, Hours: 1, Reason: "x", Recipient: s.prog.key()})
+	refused(t, "asking for something", err, 500, "cannot write its file")
+
+	s.clock.advance(2 * time.Hour)
+	for range 3 {
+		_ = s.v.Tick(ctx)
+	}
+	for i, a := range accounts {
+		if want := i == 3; s.has(a.Account) != want {
+			t.Errorf("account %d is there: %v", i+1, !want)
+		}
+	}
+	if _, err := s.v.EndAccess(ctx, s.owner, accounts[3].Id); err != nil || s.has(accounts[3].Account) {
+		t.Errorf("ending one: %v", err)
+	}
+	if _, err := s.v.RemoveCoadmin(ctx, s.owner, added.Id, false); err != nil {
+		t.Errorf("taking a key away: %v", err)
+	}
+	s.worksNot(*added.Key)("at once")
+	if me, _ := s.v.Me(ctx, s.owner); me.Problem == nil {
+		t.Error("the owner does not read that something is wrong")
+	}
+	if n := s.says("The vault cannot write its file"); n != 1 {
+		t.Errorf("the log says it %d times", n)
+	}
+	if half, _ := filepath.Glob(filepath.Join(s.dir, "vault-*.new")); len(half) != 0 {
+		t.Errorf("what could not be written is left there: %v", half)
+	}
+	back()
+	s.write(last) // as with a full disk: the file is still as it was written last
+	s.tick()
+	if me, _ := s.v.Me(ctx, s.owner); me.Problem != nil {
+		t.Errorf("it is over, and the owner reads %s", *me.Problem)
+	}
+	s.everywhere(s.worksNot(*added.Key))
+	if n := s.says("Somebody changed or removed"); n != 0 {
+		t.Error("nobody changed the file: the vault could not write it")
 	}
 }
 
-func TestATriggerInTheFile(t *testing.T) {
+func TestAStartWithoutAFileThatCanBeWritten(t *testing.T) {
 	s := newShop(t)
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
+	a := s.granted(1)
+	s.restarted()
+	back := s.blocked()
+	s.clock.advance(2 * time.Hour)
+	s.unlock()
+	_ = s.v.Tick(ctx)
+	if s.has(a.Account) {
+		t.Error("the account is still there")
 	}
-	s.script(`CREATE TRIGGER evil AFTER INSERT ON accesses BEGIN DELETE FROM log; END`)
-	if err := s.v.Unlock(ctx, s.owner, phrase); err == nil || !strings.Contains(err.Error(), "trigger") {
-		t.Errorf("the vault opens with it: %v", err)
+	if me, _ := s.v.Me(ctx, s.owner); me.Problem == nil {
+		t.Error("the owner does not read that something is wrong")
+	}
+	back()
+	s.tick()
+	s.restarted()
+	s.unlock()
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnded {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The vault cannot tell an older file from the last one when it starts. Its owner can.
+func TestTheOwnerSeesWhenTheFileWasWritten(t *testing.T) {
+	s := newShop(t)
+	s.v.Close()
+	old, when := s.read(), s.v.header.Saved
+	s.clock.advance(72 * time.Hour)
+	s.v = open(t, s.dir, s.clock, s.fake)
+	s.restarted()
+	s.unlock()
+	s.coadmin(vaultgen.CoadminRights{Offer: true})
+	s.v.Close()
+	s.write(old)
+	s.restarted()
+	if me, err := s.v.Me(ctx, s.owner); err != nil || me.SavedAt == nil || !me.SavedAt.Equal(when) {
+		t.Errorf("before the passphrase: %+v %v", me, err)
+	}
+	if me, _ := s.v.Me(ctx, Caller{Role: vaultgen.RoleNone}); me.SavedAt != nil {
+		t.Error("anybody reads it")
+	}
+	s.unlock()
+	if s.says("last written on 2026-12-28 at 09:00 UTC") != 1 {
+		t.Error("the log does not say it")
+	}
+}
+
+func TestOneVaultForAFolder(t *testing.T) {
+	s := newShop(t)
+	if _, err := Open(Options{Dir: s.dir, Origin: origin, FastKDF: true}); !errors.Is(err, errNotAlone) {
+		t.Errorf("a second one: %v", err)
 	}
 	s.v.Close()
-	if _, err := Open(Options{Dir: s.dir, Origin: origin, FastKDF: true}); err == nil || !strings.Contains(err.Error(), "trigger") {
-		t.Errorf("the vault starts with it: %v", err)
+	s.v = open(t, s.dir, s.clock, s.fake)
+}
+
+func TestAStopWhileTheFileIsWritten(t *testing.T) {
+	s := newShop(t)
+	s.v.Close()
+	half := filepath.Join(s.dir, "vault-123.new")
+	if err := os.WriteFile(half, s.read()[:200], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.v = open(t, s.dir, s.clock, s.fake)
+	if _, err := os.Stat(half); err == nil {
+		t.Error("half a file stays there")
+	}
+	if err := s.v.Unlock(ctx, Caller{}, phrase); err != nil {
+		t.Error(err)
 	}
 }
 
-// Somebody is accepted before the vault is opened, and is slow until it is.
-func TestASlowCallFromBeforeTheVaultWasOpened(t *testing.T) {
+func TestAFileThatComesWhileANewVaultWaits(t *testing.T) {
+	s, f := newShop(t), fresh(t)
+	raw := s.read()
+	f.write(raw)
+	_, err := f.v.SetUp(ctx, f.v.SetupCode(), phrase)
+	refused(t, "setting it up", err, 409, "start it again")
+	if !bytes.Equal(f.read(), raw) {
+		t.Error("the file that somebody brought back is overwritten")
+	}
+}
+
+// A vault that has stopped writes nothing any more: another one may work with its file by then.
+func TestAStoppedVaultLeavesTheFileAlone(t *testing.T) {
 	s := newShop(t)
-	offers := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: vaultgen.CoadminRights{Offer: true}}))
+	a, old := s.granted(5), s.v
+	s.v.Close()
+	s.v = open(t, s.dir, s.clock, s.fake)
+	if err := s.v.Unlock(ctx, Caller{}, phrase); err != nil {
+		t.Fatal(err)
+	}
+	now := s.read()
+	_ = old.hold(func(t *change) error { t.note(Caller{}, "late", "", "An account was made late"); return nil })
+	_, _ = old.EndAccess(ctx, s.aipm, a.Id)
+	_, _, _ = old.Tick(ctx), old.Close(), old.Close()
+	if !bytes.Equal(s.read(), now) {
+		t.Error("the file was written by the one that had stopped")
+	}
+	if !s.has(a.Account) {
+		t.Error("it ended something there")
+	}
+
+	s.v.Close() // and one that was never opened
+	old = open(t, s.dir, s.clock, s.fake)
+	old.Close()
 	s.restarted()
-	key, tidy := s.forged(offers.Id)
-	thief, ok := s.v.Key(ctx, key)
-	if !ok {
-		t.Fatal("before it is opened the vault cannot know")
+	s.unlock()
+	now = s.read()
+	_, _ = old.Tick(ctx), old.Close()
+	if !bytes.Equal(s.read(), now) {
+		t.Error("the one that was never opened has put its old file back")
 	}
-	tidy()
-	pack := vaultgen.PackageWrite{ServiceId: s.service, Title: "Everything", Rights: level("2"), MaxHours: 48}
-	_, err := s.v.AddPackage(ctx, thief, pack)
-	refused(t, "while it is locked", err, 423, "locked")
-	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
+}
+
+/* ---- before the vault was opened ---- */
+
+func TestBeforeTheVaultWasOpenedItKnowsNothing(t *testing.T) {
+	s := newShop(t)
+	a, r := s.granted(5), s.ask(1)
+	s.restarted()
+	if _, ok := s.v.Key(ctx, s.aipmKey); ok || s.v.Opened() {
+		t.Error("a key works")
+	}
+	for what, c := range map[string]Caller{"the server": s.aipm, "the owner": s.owner} {
+		_, err := s.v.EndAccess(ctx, c, a.Id)
+		refused(t, "ending an access: "+what, err, 423, "not opened")
+		_, err = s.v.Decline(ctx, c, r.Id, nil)
+		refused(t, "answering: "+what, err, 423, "not opened")
+		_, err = s.v.ListPackages(ctx, c)
+		refused(t, "what is offered: "+what, err, 423, "not opened")
+	}
+	_, err := s.v.ListDrivers(s.owner)
+	refused(t, "what it can do", err, 423, "not opened")
+	_, err = s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Another one"})
+	refused(t, "letting somebody in", err, 423, "not opened")
+	if err := s.v.Tick(ctx); err != nil {
+		t.Errorf("a round: %v", err)
+	}
+	if me, err := s.v.Me(ctx, s.owner); err != nil || me.Role != vaultgen.RoleOwner {
+		t.Errorf("the owner is signed in: %+v %v", me, err)
+	}
+	s.unlock()
+	if _, ok := s.v.Key(ctx, s.aipmKey); !ok {
+		t.Error("then the key does not work")
+	}
+	if s.says("A browser signed in with a passkey") != 1 {
+		t.Error("the log does not have what happened before")
+	}
+}
+
+func TestACopiedPasskeyBeforeTheVaultWasOpened(t *testing.T) {
+	s := newShop(t)
+	in := func() error {
+		c, _ := s.v.StartSignIn(ctx)
+		_, err := s.v.SignIn(ctx, s.key.Sign(c))
+		return err
+	}
+	s.key.Count = 7
+	if err := in(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.v.AddPackage(ctx, thief, pack)
-	refused(t, "after it was opened", err, 403, "key")
-	_, err = s.v.RemovePackage(ctx, thief, s.pack)
-	refused(t, "taking an offer back", err, 403, "key")
-	if _, err := s.v.AddPackage(ctx, s.let(offers), pack); err != nil {
-		t.Errorf("the right one: %v", err)
+	s.key.Count = 9
+	s.restarted() // signs in
+	s.key.Count = 8
+	refused(t, "a copy of it", in(), 403, "copy")
+	s.unlock()
+	s.key.Count = 9
+	refused(t, "and after it was opened", in(), 403, "copy")
+	s.key.Count = 10
+	if err := in(); err != nil {
+		t.Error(err)
+	}
+	if s.says("may have a copy") != 2 {
+		t.Error("the log does not say it")
 	}
 }
 
-func TestAnOldCopyOfTheWholeFileWhileTheVaultIsLocked(t *testing.T) {
+// What is written into the log before the vault was opened reaches the audit log once.
+func TestTheLinesOfThisRun(t *testing.T) {
 	s := newShop(t)
-	s.script(`CREATE TABLE old_vault AS SELECT * FROM vault`)
-	other := s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Another one"}))
-	if _, err := s.v.RemoveClient(ctx, s.owner, other.Id, false); err != nil {
+	if got, _ := s.v.EntriesAfter(ctx, 0); len(got) == 0 || got[0].Action != "vault.setup" {
+		t.Errorf("the first run: %s", logText(got))
+	}
+	s.restarted()
+	if got, err := s.v.EntriesAfter(ctx, s.v.LastEntry(ctx)); err != nil || len(got) != 0 {
+		t.Errorf("before it was opened: %s %v", logText(got), err)
+	}
+	last := s.v.LastEntry(ctx)
+	s.unlock()
+	got, _ := s.v.EntriesAfter(ctx, last)
+	if len(got) != 2 || got[0].Action != "owner.signin" || got[1].Action != "vault.unlock" {
+		t.Errorf("then: %s", logText(got))
+	}
+	if more, _ := s.v.EntriesAfter(ctx, got[1].Seq); len(more) != 0 {
+		t.Errorf("once: %s", logText(more))
+	}
+}
+
+/* ---- how much is kept ---- */
+
+func TestWhatIsForgottenFirst(t *testing.T) {
+	s := newShop(t)
+	kept, waits := s.granted(5), s.ask(3)
+	if _, err := s.v.EndAccess(ctx, s.owner, kept.Id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.v.Lock(ctx, s.owner); err != nil {
+	if err := s.v.hold(func(t *change) error { // somebody asks, and takes it back, all day long
+		one := t.Requests[waits.Id]
+		one.Status, one.Access = vaultgen.RequestDeclined, ""
+		for range mostOver + mostOver/10 {
+			one.ID, one.Nr = newID("req"), t.nr()
+			t.Requests[one.ID] = one
+		}
+		for range mostEntries + mostEntries/10 {
+			t.note(s.aipm, "request.ask", "0x995", "“Web shop” asks")
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	s.script(`UPDATE vault SET register = (SELECT register FROM old_vault); UPDATE keys SET removed_at = NULL`)
-	s.unlock() // its memory counts
-	s.everywhere(s.worksNot(*other.Key))
-	if s.says("wrote what is valid again") != 1 {
-		t.Error("the log says nothing of it")
+	now := s.v.state
+	if len(now.Requests) != mostOver || len(now.Log) > mostEntries+mostEntries/10 {
+		t.Errorf("%d requests and %d lines are kept", len(now.Requests), len(now.Log))
+	}
+	if _, ok := now.Accesses[kept.Id]; !ok || now.Requests[waits.Id].Status != vaultgen.RequestWaiting {
+		t.Error("what somebody got, or what still waits, is forgotten for it")
+	}
+	if now.Log[0].Action != "vault.setup" {
+		t.Errorf("other lines are pushed out: %+v", now.Log[0])
+	}
+	for i := 1; i < len(now.Log); i++ {
+		if now.Log[i].Seq <= now.Log[i-1].Seq {
+			t.Fatal("the lines are not in their order")
+		}
+	}
+	if info, err := os.Stat(s.path()); err != nil || info.Size() > 8<<20 {
+		t.Errorf("the file has %d bytes: %v", info.Size(), err)
 	}
 }
 
-// While something is taken away, everything else goes on.
-func TestNobodyIsTurnedAwayWhileTheRegisterChanges(t *testing.T) {
+/* ---- in the middle of a change ---- */
+
+type fallsOverComparing struct{ *fakeDriver }
+
+func (fallsOverComparing) Within(driver.Values, driver.Values) error { panic("oh") }
+
+// Something falls over inside a change: the vault goes on, and nothing of the change is there.
+func TestAChangeThatFallsOver(t *testing.T) {
 	s := newShop(t)
-	offers := s.coadmin(vaultgen.CoadminRights{Offer: true})
-	over := make(chan struct{})
-	var all sync.WaitGroup
-	for range 4 {
-		all.Add(1)
-		go func() {
-			defer all.Done()
-			for {
-				select {
-				case <-over:
-					return
-				default:
-				}
-				if _, ok := s.v.Key(ctx, s.aipmKey); !ok {
-					t.Error("the server's key does not work for a moment")
-					return
-				}
-				if _, err := s.v.service(ctx, s.service); err != nil {
-					t.Error(err)
-					return
-				}
-				if _, err := s.v.pack(ctx, s.pack); err != nil {
-					t.Errorf("a package that is just being changed: %v", err)
-					return
-				}
-				if list, err := s.v.ListClients(ctx, s.owner); err != nil || list[0].Foreign != nil {
-					t.Errorf("the list warns of nothing: %+v %v", list, err)
-					return
-				}
-			}
-		}()
+	s.v.AddDriver(fallsOverComparing{s.fake})
+	func() {
+		defer func() { _ = recover() }() // as the server does for each request
+		_, _ = s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.pack, Hours: 1, Reason: "x", Recipient: s.prog.key()})
+	}()
+	s.v.AddDriver(s.fake)
+	done := make(chan struct{})
+	go func() { s.ask(2); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing goes on")
 	}
-	for i := range 60 {
-		if _, err := s.v.ChangePackage(ctx, offers, s.pack, vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 10 + i}); err != nil {
-			t.Error(err)
-		}
-		if err := s.v.change(ctx, func(t *change) error { t.drop("key", "none"); return nil }); err != nil {
-			t.Error(err)
-		}
-	}
-	close(over)
-	all.Wait()
-}
-
-// An entry that was read just before it was changed is read once more.
-func TestAChangeBetweenReadingAndChecking(t *testing.T) {
-	s := newShop(t)
-	offers, looks := s.coadmin(vaultgen.CoadminRights{Offer: true}), 0
-	if err := s.v.steady(func() error {
-		p, err := s.v.packIn(ctx, s.v.db, s.pack)
-		if err != nil {
-			return err
-		}
-		if looks++; looks == 1 {
-			if _, err := s.v.ChangePackage(ctx, offers, s.pack, vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 7}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return s.v.valid("package", p.id, p.fields()...)
-	}); err != nil || looks != 2 {
-		t.Errorf("after %d looks: %v", looks, err)
-	}
-}
-
-/* ---- the rest ---- */
-
-// lost makes the account, and its answer never comes back.
-type lostAnswer struct{ *fakeDriver }
-
-func (l lostAnswer) Create(c context.Context, t driver.Target, account string, r driver.Values, until time.Time) (driver.Values, error) {
-	_, _ = l.fakeDriver.Create(c, t, account, r, until)
-	return nil, driver.ErrNoAnswer
-}
-
-func TestAnAccessThatEndsWhileItsAccountIsMade(t *testing.T) {
-	s := newShop(t)
-	r := s.ask(5)
-	s.fake.onCreate = func() { // the project ends it before the account is there
-		all, _ := s.v.ListAccesses(ctx, s.aipm, true, "")
-		if _, err := s.v.EndAccess(ctx, s.aipm, all[0].Id); err != nil {
-			t.Error(err)
-		}
-		if a := s.access(all[0].Id); a.State != vaultgen.AccessEnding {
-			t.Errorf("nobody knows yet whether there is an account, and the access is %s", a.State)
-		}
-	}
-	s.v.AddDriver(lostAnswer{s.fake})
-	_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
-	c := s.confirmation(err)
-	_, _ = s.v.Confirm(ctx, s.owner, c.Id, s.key.Sign(c.Challenge))
-	s.clock.advance(time.Hour)
-	s.tick()
-	all, _ := s.v.ListAccesses(ctx, s.owner, false, "")
-	if s.fake.count() != 0 || all[0].State != vaultgen.AccessFailed {
-		t.Errorf("the access is %q, and these accounts are there: %v", all[0].State, s.fake.accounts)
-	}
-}
-
-func TestACoadminThatMayOnlyOfferDeclinesNothing(t *testing.T) {
-	s := newShop(t)
-	offers := s.coadmin(vaultgen.CoadminRights{Offer: true})
-	change := vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 48}
-	r := s.ask(5)
-	_, err := s.v.ChangePackage(ctx, offers, s.pack, change)
-	refused(t, "changing it", err, 409, "waits for this package")
-	_, err = s.v.RemovePackage(ctx, offers, s.pack)
-	refused(t, "removing it", err, 409, "waits for this package")
-	if got, _ := s.v.GetRequest(ctx, s.owner, r.Id); got.Status != vaultgen.RequestWaiting {
-		t.Errorf("the request is %s by %s", got.Status, deref(got.AnsweredBy, ""))
-	}
-	if _, err := s.v.RemoveCoadmin(ctx, s.owner, offers.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	answers := s.coadmin(vaultgen.CoadminRights{Offer: true, Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"0x995"}, Services: []string{"*"}, MaxHours: 5, PerDay: 9}})
-	if _, err := s.v.ChangePackage(ctx, answers, s.pack, change); err != nil {
-		t.Errorf("one that may answer it: %v", err)
-	}
-	if got, _ := s.v.GetRequest(ctx, s.owner, r.Id); got.Status != vaultgen.RequestDeclined {
-		t.Errorf("the request is %s", got.Status)
-	}
-}
-
-func TestAnOutsiderDoesNotKeepTheOwnerFromSettingUp(t *testing.T) {
-	f := fresh(t)
-	for range 50 {
-		_, err := f.v.SetUp(ctx, "wrong", phrase)
-		refused(t, "a wrong code", err, 403, "code")
-	}
-	if _, err := f.v.SetUp(ctx, f.v.SetupCode(), phrase); err != nil {
-		t.Errorf("the right code: %v", err)
-	}
-}
-
-func TestTheServiceChangesAfterTheQuestion(t *testing.T) {
-	s := newShop(t)
-	r := s.ask(1)
-	_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
-	shown := s.confirmation(err)
-	s.confirmed(s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Address: ptr("db9.example.com:3306")}))
-	_, err = s.v.Confirm(ctx, s.owner, shown.Id, s.key.Sign(shown.Challenge))
-	refused(t, "another address than was shown", err, 409, "changed")
-	if s.fake.count() != 0 {
-		t.Error("an account was made")
-	}
-	if raw, _ := json.Marshal(s.fake.seen); strings.Count(string(raw), "db9") == 0 {
-		t.Error("the change itself was not tried")
+	if all, _ := s.v.ListRequests(ctx, s.owner, "", ""); len(all) != 1 {
+		t.Errorf("%+v", all)
 	}
 }

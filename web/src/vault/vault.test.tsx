@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { span } from "../lib/time";
+import { fmtDateTime, span } from "../lib/time";
 import { amberIn, mockApi, renderApp, type Call } from "../test/harness";
 import { VaultApp } from "./App";
 import { b64, bytes } from "./passkey";
@@ -12,7 +12,7 @@ const buffer = (text: string) => new TextEncoder().encode(text).buffer;
 const challenge = { id: "chl_1", challenge: b64(buffer("sign this")), rp_id: "vault.example.com", credentials: [b64(buffer("phone"))], expires_at: at(1) };
 
 const request = {
-  id: "req_1", project: { handle: "0x995", name: "Web shop" }, client_name: "AIPM", package_id: "pkg_1", package_title: "Read the orders",
+  id: "req_1", project: { handle: "0x995", name: "Web shop" }, client_id: "key_1", client_name: "AIPM", package_id: "pkg_1", package_title: "Read the orders",
   service_name: "Main database", gives: ["Read everything in shop"], hours: 12, asked_from: "oldmac", reason: "Find the slow query", status: "waiting", asked_at: at(-0.1),
 };
 const access = {
@@ -50,6 +50,7 @@ const open = {
   "GET /api/v1/me": { json: { role: "owner" } },
   "GET /api/v1/requests": { json: [request] },
   "GET /api/v1/accesses": (c: Call) => ({ json: c.search.get("open") ? [access] : [access, { ...access, id: "acc_0", state: "ended", ended_at: at(-2), ended_by: "time" }] }),
+  "GET /api/v1/standing": { json: [] },
   "GET /api/v1/drivers": { json: drivers },
   "GET /api/v1/services": { json: [service] },
   "GET /api/v1/packages": { json: [pack] },
@@ -86,7 +87,7 @@ describe("a new vault", () => {
     let state = "new", passkeys = false, role = "none";
     const calls = mockApi({
       ...open,
-      "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys } }),
+      "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys, opened: state === "open" } }),
       "GET /api/v1/me": () => ({ json: { role } }),
       "POST /api/v1/setup": () => ((state = "open"), (role = "owner"), { status: 204 }),
       "POST /api/v1/passkeys/challenge": { json: { ...challenge, credentials: [] } },
@@ -256,6 +257,98 @@ describe("what is open", () => {
   });
 });
 
+const stands = {
+  id: "std_1", project: { handle: "0x995", name: "Web shop" }, client_name: "AIPM", asked_from: "oldmac", package_title: "Read the orders", service_name: "Main database",
+  gives: ["Read everything in shop"], max_hours: 12, per_day: 3, granted_today: 2, created_at: at(-24), ends_at: at(24 * 20),
+};
+
+describe("a standing approval", () => {
+  it("is given from what waits, within limits that the owner sets", async () => {
+    const calls = mockApi({
+      ...open,
+      "POST /api/v1/standing": { status: 428, json: { ...confirmation, operation: "AddStanding", summary: "Give a project this access from now on without asking you.", details: [] } },
+      "POST /api/v1/confirmations/cnf_1": { json: { operation: "AddStanding", id: "std_1" } },
+    });
+    phone();
+    renderApp(<VaultApp />);
+    const card = await screen.findByTestId("request");
+    await user.click(await within(card).findByRole("button", { name: "Always allow…" }));
+    const form = within(card).getByTestId("always");
+    expect(form.textContent).toContain("Web shop gets “Read the orders” on Main database without asking you");
+    await user.clear(within(form).getByLabelText("How many a day"));
+    await user.type(within(form).getByLabelText("How many a day"), "5");
+    await user.click(within(form).getByTestId("stand-days"));
+    await user.click(await screen.findByRole("option", { name: "90 days" }));
+    await user.click(within(form).getByRole("button", { name: "Allow it from now on…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    await waitFor(() => expect(screen.queryByTestId("confirm-power")).toBeNull());
+    expect(sent(calls, "POST", "/api/v1/standing")[0]!.body).toEqual({ client_id: "key_1", project: { handle: "0x995", name: "Web shop" }, asked_from: "oldmac", package_id: "pkg_1", max_hours: 12, per_day: 5, days: 90 });
+  });
+
+  it("may be for every machine, and longer than this one request", async () => {
+    const calls = mockApi({ ...open, "POST /api/v1/standing": { status: 400, json: { error: { code: "bad_request", message: "not now" } } } });
+    renderApp(<VaultApp />);
+    const card = await screen.findByTestId("request");
+    await user.click(await within(card).findByRole("button", { name: "Always allow…" }));
+    const form = within(card).getByTestId("always");
+    await user.click(within(form).getByTestId("stand-hours"));
+    await user.click(await screen.findByRole("option", { name: "2 days" })); // the most that the package gives
+    await user.click(within(form).getByRole("checkbox", { name: "Only when it is asked from oldmac" }));
+    await user.click(within(form).getByRole("button", { name: "Allow it from now on…" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/standing")).toHaveLength(1));
+    const body = sent(calls, "POST", "/api/v1/standing")[0]!.body as Record<string, unknown>;
+    expect(body).toMatchObject({ max_hours: 48, per_day: 3, days: 30 });
+    expect("asked_from" in body).toBe(false);
+    expect(within(card).getByTestId("always")).toBeTruthy(); // what was typed is still there
+  });
+
+  it("is not offered where the owner makes each account by hand", async () => {
+    mockApi({ ...open, "GET /api/v1/services": { json: [{ ...service, driver: "by_hand" }] } });
+    renderApp(<VaultApp />);
+    await screen.findByTestId("request");
+    await screen.findByTestId("access");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByRole("button", { name: "Always allow…" })).toBeNull();
+  });
+
+  it("says why something waits all the same", async () => {
+    mockApi({ ...open, "GET /api/v1/requests": { json: [{ ...request, beyond_standing: "it is for 4 hours at most" }] } });
+    renderApp(<VaultApp />);
+    expect((await screen.findByTestId("request")).textContent).toContain("Your standing approval does not cover this: it is for 4 hours at most.");
+  });
+
+  it("is shown with its limits, and is taken back without a passkey", async () => {
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/requests": { json: [] },
+      "GET /api/v1/accesses": { json: [{ ...access, granted_by: "standing approval" }] },
+      "GET /api/v1/standing": { json: [stands, { ...stands, id: "std_2", project: { handle: "0x111", name: "Blog" }, asked_from: undefined, problem: "this is more than the ceiling of the service allows" }] },
+      "DELETE /api/v1/standing/std_1": { json: { id: "std_1" } },
+    });
+    renderApp(<VaultApp />);
+    expect((await screen.findByTestId("access")).textContent).toContain("Granted by your standing approval");
+    const [first, second] = await screen.findAllByTestId("standing");
+    expect(first!.textContent).toContain("Web shop gets “Read the orders” on Main database");
+    expect(first!.textContent).toContain("For 12 hours at most, 3 times a day");
+    expect(first!.textContent).toContain("only from oldmac");
+    expect(first!.textContent).toContain("2 in the last 24 hours");
+    expect(second!.textContent).toContain("Grants nothing now: this is more than the ceiling of the service allows");
+    expect(second!.textContent).not.toContain("only from");
+    expect(amberIn(first!)).toEqual([]);
+    await user.click(within(first!).getByRole("button", { name: "Ask me again" }));
+    await user.click(within(first!).getByLabelText("End what it has granted too"));
+    await user.click(within(first!).getByRole("button", { name: "Take it back now" }));
+    await waitFor(() => expect(sent(calls, "DELETE", "/api/v1/standing/std_1")[0]?.search.get("end_accesses")).toBe("true"));
+  });
+
+  it("takes no room while there is none", async () => {
+    mockApi({ ...open });
+    renderApp(<VaultApp />);
+    await screen.findByTestId("access");
+    expect(screen.queryByRole("heading", { name: "Standing approvals" })).toBeNull();
+  });
+});
+
 describe("a locked vault", () => {
   it("asks for the passphrase on every page and says what waits for it", async () => {
     let state = "locked";
@@ -269,14 +362,39 @@ describe("a locked vault", () => {
     expect(sent(calls, "POST", "/api/v1/unlock")[0]!.body).toEqual({ passphrase: "correct horse battery" });
   });
 
-  it("says after a start that it cannot check yet what it shows", async () => {
-    for (const opened of [false, true]) {
-      mockApi({ ...open, "GET /api/v1/state": { json: { state: "locked", version: "test", passkeys: true, opened } } });
-      const { unmount } = renderApp(<VaultApp />, { route: "/keys" });
-      const card = await screen.findByTestId("locked");
-      expect(within(card).queryByText(/cannot check what stands here/) === null).toBe(opened);
-      unmount();
-    }
+  it("shows nothing but the door after a start, and when its file was written last", async () => {
+    const locked = { status: 423, json: { error: { code: "locked", message: "the vault was not opened since it was started" } } };
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/state": { json: { state: "locked", version: "test", passkeys: true, opened: false } },
+      "GET /api/v1/me": { json: { role: "owner", saved_at: "2026-11-19T10:05:00Z" } },
+      "GET /api/v1/requests": locked, "GET /api/v1/accesses": locked, "GET /api/v1/standing": locked,
+    });
+    renderApp(<VaultApp />);
+    const card = await screen.findByTestId("locked");
+    expect(card.textContent).toContain("knows nothing until you open it");
+    expect(card.textContent).toContain(`Last change in its file: ${fmtDateTime("2026-11-19T10:05:00Z")}.`);
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByTestId("error-note")).toBeNull();
+    expect(calls.filter((c) => /requests|accesses|standing/.test(c.path))).toEqual([]);
+  });
+
+  it("goes on showing what is there when it was only locked", async () => {
+    mockApi({ ...open, "GET /api/v1/state": { json: { state: "locked", version: "test", passkeys: true, opened: true } }, "GET /api/v1/me": { json: { role: "owner", saved_at: at(-1) } } });
+    renderApp(<VaultApp />);
+    expect((await screen.findByTestId("locked")).textContent).not.toContain("Last change");
+    expect(await screen.findByTestId("access")).toBeTruthy();
+  });
+});
+
+describe("a vault that cannot write its file", () => {
+  it("tells its owner on every page", async () => {
+    mockApi({ ...open, "GET /api/v1/me": { json: { role: "owner", problem: "no space left on device" } } });
+    renderApp(<VaultApp />, { route: "/log" });
+    const card = await screen.findByTestId("unsaved");
+    expect(card.textContent).toContain("no space left on device");
+    expect(card.textContent).toContain("lost if it stopped");
+    expect(amberIn(card).length).toBeGreaterThan(0);
   });
 });
 
@@ -462,31 +580,11 @@ describe("who may in", () => {
     expect(sent(two, "POST", "/api/v1/coadmins")[0]!.body).toMatchObject({ rights: { grant: { clients: ["key_2"] } } });
   });
 
-  it("shows a passkey that somebody else wrote into the file", async () => {
-    mockApi({ ...open, "GET /api/v1/passkeys": { json: [{ id: "psk_1", name: "Phone", created_at: at(-99) }, { id: "psk_2", name: "Phone 2", created_at: at(-1), foreign: true }] } });
+  it("does not offer to remove the only passkey", async () => {
+    mockApi({ ...open });
     renderApp(<VaultApp />, { route: "/keys" });
-    const row = await screen.findByTestId("foreign-passkey");
-    expect(row.textContent).toContain("It does not work");
-    expect(within(row).getByRole("button", { name: "Remove Phone 2" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove Phone" })).toBeNull(); // the only one that works
-  });
-
-  it("shows keys that somebody changed in the file, which can only be taken away", async () => {
-    mockApi({
-      ...open,
-      "GET /api/v1/coadmins": { json: [{ id: "key_9", name: "Night shift", rights: { offer: true }, may: ["It may write packages."], granted_today: 0, created_at: at(-99), foreign: true }] },
-      "GET /api/v1/clients": { json: [{ id: "key_1", name: "Home", created_at: at(-99), foreign: true }, { id: "key_2", name: "Office", created_at: at(-9) }] },
-    });
-    renderApp(<VaultApp />, { route: "/keys" });
-    const coadmin = await screen.findByTestId("foreign-coadmin");
-    expect(coadmin.textContent).toContain("It does not work");
-    expect(coadmin.textContent).not.toContain("It may write packages"); // whoever wrote it there says so
-    expect(within(coadmin).queryByRole("button", { name: "Change" })).toBeNull();
-    expect(within(coadmin).getByRole("button", { name: "Take its key away" })).toBeTruthy();
-    const client = await screen.findByTestId("foreign-client");
-    expect(client.textContent).toContain("Home");
-    expect(client.textContent).toContain("It does not work");
-    expect(screen.getByTestId("client").textContent).toContain("Office");
+    expect((await screen.findByTestId("passkey")).textContent).toContain("Phone");
+    expect(screen.queryByRole("button", { name: "Remove Phone" })).toBeNull();
   });
 
   it("lets in an AIPM server and says which command wants the key", async () => {

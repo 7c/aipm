@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"maps"
 	"time"
 
@@ -108,10 +109,14 @@ func (k keyed) List(ctx context.Context, t driver.Target) ([]driver.Account, err
 	return k.Driver.List(ctx, t)
 }
 
-// macOf is a MAC over parts, each with its length, as in sumOf.
+// macOf is a MAC over parts, each with its length, so that nothing moves from one into the next.
 func macOf(key []byte, parts ...string) []byte {
+	h := sha256.New()
+	for _, p := range parts {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(p)))
+		h.Write([]byte(p))
+	}
 	mac := hmac.New(sha256.New, key)
-	h := sumOf(parts...)
-	mac.Write(h[:])
+	mac.Write(h.Sum(nil))
 	return mac.Sum(nil)
 }

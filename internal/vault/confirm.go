@@ -13,7 +13,7 @@ type operation struct {
 	summary string // one sentence for the owner, in the vault's words
 	details []vaultgen.Detail
 	// within says whether a co-admin with these rights may do it. Without it no co-admin may.
-	within func(ctx context.Context, by Caller) error
+	within func(by Caller) error
 	run    func(ctx context.Context, by Caller) (vaultgen.Done, error)
 }
 
@@ -32,11 +32,11 @@ func (v *Vault) perform(ctx context.Context, c Caller, op *operation) (vaultgen.
 	switch {
 	case c.owner():
 		// Only an open vault can write down what is confirmed, so that it is still valid after a start.
-		if _, err := v.dataKey(); err != nil {
-			return vaultgen.Done{}, err
+		if !v.isOpen() {
+			return vaultgen.Done{}, errLocked
 		}
 		id := newID("cnf")
-		chl, err := v.newChallenge(ctx, id, c.browser)
+		chl, err := v.newChallenge(id, c.browser)
 		if err != nil {
 			return vaultgen.Done{}, err
 		}
@@ -54,10 +54,7 @@ func (v *Vault) perform(ctx context.Context, c Caller, op *operation) (vaultgen.
 		}
 		return vaultgen.Done{}, &NeedsConfirmation{vaultgen.Confirmation{Id: id, Operation: op.name, Summary: op.summary, Details: details, Challenge: chl}}
 	case c.Role == vaultgen.RoleCoadmin && op.within != nil:
-		if err := v.sameKey(ctx, v.db, c); err != nil {
-			return vaultgen.Done{}, err
-		}
-		if err := op.within(ctx, c); err != nil {
+		if err := op.within(c); err != nil {
 			return vaultgen.Done{}, err
 		}
 		return op.run(ctx, c)
@@ -86,7 +83,7 @@ func (v *Vault) Confirm(ctx context.Context, c Caller, id string, a vaultgen.Ass
 	if !ok || w.browser != c.browser {
 		return vaultgen.Confirmed{}, notFound("there is nothing to confirm here any more: start again")
 	}
-	passkey, err := v.verify(ctx, a, id, c.browser)
+	passkey, err := v.verify(a, id, c.browser)
 	if err != nil {
 		return vaultgen.Confirmed{}, err
 	}

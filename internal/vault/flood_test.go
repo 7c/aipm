@@ -28,6 +28,18 @@ func TestAskingForManyChallengesKeepsNobodyOut(t *testing.T) {
 	}
 	r := s.ask(1)
 	s.confirmed(s.v.Approve(ctx, s.owner, r.Id, approveAll))
+
+	for range mostChallenges { // those of a signed-in browser it does remember, but not without end
+		if _, err := s.v.StartPasskey(s.owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.v.StartPasskey(s.owner)
+	refused(t, "one more", err, 429, "a few minutes")
+	s.clock.advance(challengeStays + time.Second)
+	if _, err := s.v.StartPasskey(s.owner); err != nil {
+		t.Errorf("a few minutes later: %v", err)
+	}
 }
 
 func TestAChallengeForSigningInIsGoodOnceAndForAWhile(t *testing.T) {
@@ -89,4 +101,15 @@ func TestPassphrasesAreTriedOneAfterTheOther(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestAnOutsiderDoesNotKeepTheOwnerFromSettingUp(t *testing.T) {
+	f := fresh(t)
+	for range 50 {
+		_, err := f.v.SetUp(ctx, "wrong", phrase)
+		refused(t, "a wrong code", err, 403, "code")
+	}
+	if _, err := f.v.SetUp(ctx, f.v.SetupCode(), phrase); err != nil {
+		t.Errorf("the right code: %v", err)
+	}
 }

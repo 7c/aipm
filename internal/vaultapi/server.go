@@ -52,11 +52,17 @@ func (s *Server) Run(ctx context.Context) {
 	last := s.v.LastEntry(ctx)
 	tick := time.NewTicker(s.opts.Every)
 	defer tick.Stop()
+	failed := ""
 	for due := true; ; {
 		if due {
-			if err := s.v.Tick(ctx); err != nil && ctx.Err() == nil {
-				s.audit.Write("vault", map[string]any{"event": "tick_failed", "error": err.Error()})
+			now := ""
+			if err := s.v.Tick(ctx); err != nil {
+				now = err.Error()
 			}
+			if now != "" && now != failed { // and not again with every round
+				s.audit.Write("vault", map[string]any{"event": "tick_failed", "error": now})
+			}
+			failed = now
 		}
 		last = s.auditLog(context.WithoutCancel(ctx), last)
 		select {
@@ -170,8 +176,12 @@ func (s *Server) guarded(next http.Handler) http.Handler {
 		caller, ctx := vault.Caller{Role: vaultgen.RoleNone}, r.Context()
 		if auth := r.Header.Get("Authorization"); auth != "" {
 			key, _ := strings.CutPrefix(auth, "Bearer ")
+			opened := s.v.Opened()
 			c, ok := s.v.Key(ctx, key)
-			if !ok {
+			if !ok && !opened { // the key may be right: nobody can say yet
+				s.writeErr(w, r, vault.ErrNotOpened)
+				return
+			} else if !ok {
 				writeError(w, 401, "unauthorized", "this key is not known here, or it was taken away")
 				return
 			}

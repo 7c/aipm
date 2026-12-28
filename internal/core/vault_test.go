@@ -4,9 +4,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
 	"github.com/7c/aipm/internal/vaultapi/vaultsite"
 )
 
@@ -21,10 +23,10 @@ func wantError(t *testing.T, err error, status int, words string) {
 }
 
 // connected is a server that knows a vault with one package.
-func connected(t *testing.T) (*Service, *vaultsite.Site, gen.Project) {
+func connected(t *testing.T, drivers ...driver.Driver) (*Service, *vaultsite.Site, gen.Project) {
 	t.Helper()
 	s, _ := newTestService(t)
-	site := vaultsite.New(t)
+	site := vaultsite.New(t, drivers...)
 	site.Offer("Statistics", "Look at the numbers", 24)
 	if link, err := s.ConnectVault(ctx, gen.VaultConnect{Address: site.URL, Key: site.Key}); err != nil || !link.Connected || deref(link.State, "") != gen.VaultOpen {
 		t.Fatalf("%+v %v", link, err)
@@ -205,6 +207,95 @@ func TestANoReachesTheProject(t *testing.T) {
 	}
 	if o, _ := s.Overview(ctx); len(o.VaultAsks) != 0 {
 		t.Errorf("nothing waits any more: %+v", o.VaultAsks)
+	}
+}
+
+// until looks again and again: the vault makes an account beside everything else.
+func (s *Service) until(t *testing.T, p gen.Project, code string, wanted gen.VaultAskStatus) gen.VaultAsk {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if a := s.askNow(t, p, code); a.Status == wanted {
+			return a
+		} else if time.Now().After(end) {
+			t.Fatalf("%+v, want %s", a, wanted)
+		}
+	}
+}
+
+func TestWhatTheHumanAllowedBeforehandNeedsNobody(t *testing.T) {
+	s, site, p := connected(t, vaultsite.Itself{})
+	standing := site.Always("Main database", "Read the orders", p.Handle, p.Name)
+	ask := func(hours int) gen.VaultAsk {
+		t.Helper()
+		a, err := s.AskVault(ctx, p.Handle, gen.VaultAskCreate{Package: "read-the-orders", Hours: hours, Reason: "Compare November", Recipient: someKey}, Caller{Session: "claude:abc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := ask(2)
+	if a.Status != gen.AskPreparing || a.NeedsHuman || deref(a.AnsweredBy, "") != "standing approval" || a.AnsweredAt == nil {
+		t.Fatalf("it is granted at once: %+v", a)
+	}
+	if o, _ := s.Overview(ctx); len(o.VaultAsks) != 0 {
+		t.Errorf("nothing waits for the human: %+v", o.VaultAsks)
+	}
+	if got := s.until(t, p, "V1", gen.AskActive); deref(got.AnsweredBy, "") != "standing approval" {
+		t.Errorf("%+v", got)
+	}
+	said := told(t, s, p)
+	if !strings.Contains(said, "The human allowed this beforehand: access V1 for project "+p.Name) || strings.Contains(said, "co-admin") || !strings.Contains(said, "aipm vault run V1 -- ") {
+		t.Errorf("%s", said)
+	}
+
+	if long := ask(3); long.Status != gen.AskWaiting || !long.NeedsHuman || long.AnsweredBy != nil {
+		t.Errorf("what goes beyond it waits: %+v", long)
+	}
+	site.AskAgain(standing)
+	if got := s.until(t, p, "V1", gen.AskEnded); deref(got.AnsweredBy, "") != "standing approval" {
+		t.Errorf("%+v", got)
+	}
+	if said := told(t, s, p); !strings.Contains(said, "The human ended access V1") {
+		t.Errorf("%s", said)
+	}
+	if again := ask(1); again.Status != gen.AskWaiting || !again.NeedsHuman {
+		t.Errorf("%+v", again)
+	}
+}
+
+// Between its start and its first opening the vault knows nothing. That is no answer to anything.
+func TestAVaultThatWasStartedAndNotOpenedYet(t *testing.T) {
+	s, site, p := connected(t)
+	a := askFor(t, s, p, 2)
+	access := site.Approve(a.Id)
+	site.MakeByHand(access, vaultgen.Values{"user": "guest"})
+	waits := askFor(t, s, p, 2)
+	s.askNow(t, p, "V1")
+	told(t, s, p)
+
+	site.Restart()
+	wantError(t, s.SyncVault(ctx), 423, "not opened since it was started")
+	pv, err := s.ProjectVault(ctx, p.Handle)
+	if err != nil || deref(pv.Link.State, "") != gen.VaultLocked || len(pv.Asks) != 2 || pv.Asks[1].Status != gen.AskActive || pv.Asks[0].Status != gen.AskWaiting || len(pv.Packages) != 0 {
+		t.Fatalf("what was known is still shown: %+v %v", pv, err)
+	}
+	_, err = s.AskVault(ctx, p.Handle, gen.VaultAskCreate{Package: "look-at-the-numbers", Hours: 1, Reason: "x", Recipient: someKey}, Caller{})
+	wantError(t, err, 423, "its owner has to open it")
+	_, err = s.EndVaultAsk(ctx, p.Handle, "V1", Caller{})
+	wantError(t, err, 423, "its owner has to open it")
+	if said := told(t, s, p); said != "" {
+		t.Errorf("nothing has happened: %s", said)
+	}
+
+	site.Unlock()
+	if got := s.askNow(t, p, "V1"); got.Status != gen.AskActive || got.Problem != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := s.askNow(t, p, waits.Code); got.Status != gen.AskWaiting {
+		t.Errorf("%+v", got)
+	}
+	if got, err := s.EndVaultAsk(ctx, p.Handle, "V1", Caller{}); err != nil || got.Status != gen.AskEnding {
+		t.Errorf("%+v %v", got, err)
 	}
 }
 

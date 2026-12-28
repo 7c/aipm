@@ -199,8 +199,8 @@ func TestSigningInWithAPasskey(t *testing.T) {
 	f := setUp(t)
 	sign := func(change func(*vaulttest.Passkey)) (string, error) {
 		c, err := f.v.StartSignIn(ctx)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || c.Credentials != nil {
+			t.Fatalf("%v, and anybody may ask, so this is told nobody: %v", err, c.Credentials)
 		}
 		key := *f.key
 		if change != nil {
@@ -216,6 +216,9 @@ func TestSigningInWithAPasskey(t *testing.T) {
 		"from another page":               func(k *vaulttest.Passkey) { k.Origin = "https://vault.example.com.evil.example" },
 		"for another host":                func(k *vaulttest.Passkey) { k.RPID = "example.com" },
 		"nobody was checked":              func(k *vaulttest.Passkey) { k.Verified = false },
+		"nobody was there":                func(k *vaulttest.Passkey) { k.Absent = true },
+		"on a page inside another one":    func(k *vaulttest.Passkey) { k.Framed = true },
+		"an answer to something else":     func(k *vaulttest.Passkey) { k.Kind = "webauthn.create" },
 		"a passkey the vault has not got": func(k *vaulttest.Passkey) { *k = *vaulttest.NewPasskey(k.RPID, k.Origin) },
 		"its id with another key": func(k *vaulttest.Passkey) {
 			other := vaulttest.NewPasskey(k.RPID, k.Origin)

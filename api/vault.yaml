@@ -23,8 +23,12 @@ info:
       vault does exactly what it had stored. Nothing about it can change in between.
     - A co-admin calls the same operation and gets the result, or 403 when it is beyond its limits.
       It never gets a confirmation.
+    - A standing approval is the owner's yes to requests that are still to come: such a request is
+      approved as soon as it is asked for, and its `answered_by` is `standing approval`.
 
-    While the vault is locked every operation that needs a secret answers 423 (`locked`).
+    While the vault is locked every operation that needs a secret answers 423 (`locked`). After a
+    start it knows nothing at all until its owner opens it: then everything answers 423 but `state`,
+    `me` of the owner, signing in and unlocking.
     Times are RFC 3339 UTC. No answer ever holds an admin login.
 servers:
   - url: http://127.0.0.1:7718
@@ -33,6 +37,7 @@ tags:
   - { name: services, description: Databases and servers with their admin logins }
   - { name: packages, description: What can be asked for }
   - { name: requests, description: What projects ask for }
+  - { name: standing, description: What is granted without asking the owner each time }
   - { name: accesses, description: Accounts that were made, and their end }
   - { name: callers, description: Passkeys, co-admins and AIPM servers }
   - { name: log, description: What happened }
@@ -408,6 +413,49 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /api/v1/standing:
+    get:
+      tags: [standing]
+      operationId: listStanding
+      summary: Standing approvals that hold (owner, co-admin)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Standing" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [standing]
+      operationId: addStanding
+      summary: Approve from now on what a project asks for (owner)
+      description: |
+        It holds for one package as it is now, one project of one AIPM server, and until its end.
+        Requests that wait already are approved by it too. One for the same project, package and
+        machine that is there already is replaced. Whatever changes the package ends it, and so does
+        a new address of the service.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StandingAdd" } } }
+      responses:
+        "201": { description: It holds, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/standing/{standing}:
+    parameters:
+      - { name: standing, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [standing]
+      operationId: removeStanding
+      summary: Ask the owner again each time (owner); it counts at once
+      parameters:
+        - { name: end_accesses, in: query, required: false, schema: { type: boolean }, description: Also end what it has granted }
+      responses:
+        "200": { description: It no longer holds, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/accesses:
     get:
       tags: [accesses]
@@ -618,8 +666,8 @@ components:
         opened:
           type: boolean
           description: |
-            The vault was opened since it was started. Until then it cannot check what its file says,
-            and what is taken away counts for certain only once it was opened.
+            The vault was opened since it was started. Until then it knows nothing: a browser can sign in
+            and open it, and everything else answers 423.
 
     Me:
       type: object
@@ -632,6 +680,17 @@ components:
         name: { type: string }
         rights: { $ref: "#/components/schemas/CoadminRights" }
         may: { type: array, items: { type: string }, description: "For a co-admin: its rights, in sentences" }
+        saved_at:
+          type: string
+          format: date-time
+          description: |
+            For the owner: when the vault last wrote its file. The vault cannot tell an older copy that
+            somebody put in the place of its file while it was not running. Its owner can, by this.
+        problem:
+          type: string
+          description: |
+            For the owner: why the vault cannot write its file. It works without it, but what was changed
+            since then is lost when it stops.
         granted_today: { type: integer, description: "For a co-admin: how many requests it has granted in the last 24 hours" }
 
     Setup:
@@ -709,7 +768,6 @@ components:
         name: { type: string }
         created_at: { type: string, format: date-time }
         used_at: { type: string, format: date-time }
-        foreign: { type: boolean, description: "Somebody wrote it into the vault's file. It does not work" }
 
     PasskeyAdd:
       type: object
@@ -875,10 +933,11 @@ components:
 
     Request:
       type: object
-      required: [id, project, client_name, package_id, package_title, service_name, gives, hours, reason, recipient, status, asked_at]
+      required: [id, project, client_id, client_name, package_id, package_title, service_name, gives, hours, reason, recipient, status, asked_at]
       properties:
         id: { type: string }
         project: { $ref: "#/components/schemas/Project" }
+        client_id: { type: string, description: The AIPM server that passed it on }
         client_name: { type: string }
         package_id: { type: string }
         package_title: { type: string }
@@ -894,10 +953,15 @@ components:
         status: { $ref: "#/components/schemas/RequestStatus" }
         asked_at: { type: string, format: date-time }
         answered_at: { type: string, format: date-time }
-        answered_by: { type: string }
+        answered_by: { type: string, description: "`owner`, `standing approval`, or the name of a co-admin or AIPM server" }
         note: { type: string }
         access_id: { type: string }
         barred: { type: string, description: "For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may" }
+        beyond_standing:
+          type: string
+          description: |
+            For the owner, while the request waits: in what it goes beyond the standing approval that
+            this project has for this package. Left out when there is none.
 
     Approve:
       type: object
@@ -908,6 +972,36 @@ components:
       type: object
       properties:
         note: { type: string }
+
+    Standing:
+      type: object
+      required: [id, project, client_name, package_title, service_name, gives, max_hours, per_day, granted_today, created_at, ends_at]
+      properties:
+        id: { type: string }
+        project: { $ref: "#/components/schemas/Project" }
+        client_name: { type: string }
+        asked_from: { type: string, description: "Only for requests from this machine. Left out when it is for all machines" }
+        package_title: { type: string }
+        service_name: { type: string }
+        gives: { type: array, items: { type: string } }
+        max_hours: { type: integer, description: A request for longer than this waits for the owner }
+        per_day: { type: integer, description: How many requests it approves within 24 hours. Those after them wait for the owner }
+        granted_today: { type: integer }
+        created_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        problem: { type: string, description: "Why it approves nothing at the moment, such as a ceiling that is lower now" }
+
+    StandingAdd:
+      type: object
+      required: [client_id, project, package_id, max_hours, per_day, days]
+      properties:
+        client_id: { type: string, description: The AIPM server that passes the requests on }
+        project: { $ref: "#/components/schemas/Project" }
+        asked_from: { type: string, description: "Only for requests from this machine, as `asked_from` of a request names it" }
+        package_id: { type: string }
+        max_hours: { type: integer, minimum: 1, maximum: 8760 }
+        per_day: { type: integer, minimum: 1, maximum: 100 }
+        days: { type: integer, minimum: 1, maximum: 366, description: For how long it holds }
 
     AccessState:
       type: string
@@ -934,7 +1028,7 @@ components:
         account: { type: string }
         state: { $ref: "#/components/schemas/AccessState" }
         needs_owner: { type: boolean, description: The owner has to make or remove this account by hand }
-        granted_by: { type: string }
+        granted_by: { type: string, description: "`owner`, `standing approval`, or the name of a co-admin" }
         created_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
@@ -1010,7 +1104,6 @@ components:
         created_at: { type: string, format: date-time }
         used_at: { type: string, format: date-time }
         granted_today: { type: integer }
-        foreign: { type: boolean, description: "Somebody changed it in the vault's file. Its key does not work" }
 
     ClientAdd:
       type: object
@@ -1026,7 +1119,6 @@ components:
         name: { type: string }
         created_at: { type: string, format: date-time }
         used_at: { type: string, format: date-time }
-        foreign: { type: boolean, description: "Somebody changed it in the vault's file. Its key does not work" }
 
     LogEntry:
       type: object

@@ -657,7 +657,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "vault_ask",
-		Description: "Ask for access to a database or server for a limited time. The human answers at the vault, and you are told as with an answer to a question. Then run what needs it in the shell with: aipm vault run V3 -- <command>, or on a server with: aipm vault ssh V3 -- <command>. " +
+		Description: "Ask for access to a database or server for a limited time. The human answers at the vault, unless they allowed it beforehand, and you are told as with an answer to a question. Then run what needs it in the shell with: aipm vault run V3 -- <command>, or on a server with: aipm vault ssh V3 -- <command>. " +
 			"The login is in the environment of that command alone; do not print it or write it down. End the access with vault_end as soon as you are done." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in vaultAskIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {

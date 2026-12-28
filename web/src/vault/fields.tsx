@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Picker } from "../components/kit";
 import { TextArea, TextField } from "../components/TextField";
+import { Tick } from "../components/Tick";
+import { Button } from "../components/ui";
 import { span } from "../lib/time";
 import type { Driver, Field, Values } from "./api";
 import { lengths } from "./words";
@@ -27,9 +29,41 @@ export function HoursPicker({ label, value, most, onChange, testId, hint }: { la
         value={String(value)}
         onChange={(v) => onChange(Number(v))}
         options={lengths(most, value).map((h) => ({ value: String(h), label: span(h) }))}
-        className="w-full justify-between"
+        className="min-h-11 w-full justify-between"
       />
     </Labelled>
+  );
+}
+
+/** A checkbox with its words beside it, all of which can be pressed. */
+export function Choice({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="-ml-2 flex min-h-11 cursor-pointer items-start gap-1 text-sm">
+      <Tick label={label} checked={checked} onChange={onChange} />
+      <span className="pt-3">
+        <span className="font-medium">{label}</span>
+        {hint && <span className="block text-xs text-muted">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** Taking something back needs no passkey: it only takes power away. */
+export function TakeAway({ says, also, confirm, onCancel, onTake }: { says: string; also: string; confirm: string; onCancel: () => void; onTake: (end: boolean) => Promise<unknown> }) {
+  const [end, setEnd] = useState(false);
+  return (
+    <div className="mt-2 basis-full space-y-2">
+      <p className="text-sm">{says}</p>
+      <Choice label={also} checked={end} onChange={setEnd} />
+      <div className="flex justify-end gap-2">
+        <Button className="min-h-11" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button kind="danger" className="min-h-11" onClick={() => onTake(end)}>
+          {confirm}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -48,7 +82,7 @@ export function DriverFields({ fields, values, onChange, testId }: { fields: Fie
             onChange={set}
             placeholder="Choose…"
             options={f.choices.map((c) => ({ value: c.value, label: c.title }))}
-            className="w-full justify-between"
+            className="min-h-11 w-full justify-between"
           />
         </Labelled>
       );

@@ -108,15 +108,15 @@ func (f *fakeDriver) takes(t driver.Target) error {
 	return nil
 }
 
-func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, rights driver.Values, until time.Time) (driver.Values, error) {
+func (f *fakeDriver) Create(ctx context.Context, t driver.Target, account string, rights driver.Values, until time.Time) (driver.Values, error) {
 	if f.onCreate != nil {
 		f.onCreate()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "create "+account)
-	if f.down != nil {
-		return nil, f.down
+	if err := errors.Join(ctx.Err(), f.down); err != nil {
+		return nil, err
 	}
 	if err := f.takes(t); err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, 
 	return driver.Values{"user": account, "password": "made-for-" + account, "address": t.Address}, nil
 }
 
-func (f *fakeDriver) End(_ context.Context, t driver.Target, account string, _ driver.Values) error {
+func (f *fakeDriver) End(ctx context.Context, t driver.Target, account string, _ driver.Values) error {
 	f.mu.Lock()
 	stall := f.stall
 	f.mu.Unlock()
@@ -136,8 +136,8 @@ func (f *fakeDriver) End(_ context.Context, t driver.Target, account string, _ d
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "end "+account)
-	if f.down != nil {
-		return f.down
+	if err := errors.Join(ctx.Err(), f.down); err != nil {
+		return err
 	}
 	if err := f.takes(t); err != nil {
 		return err

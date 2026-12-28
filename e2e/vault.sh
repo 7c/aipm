@@ -4,7 +4,8 @@
 # Each viewport has a vault of its own, from the first start on: it is set up, a service is added
 # and offered, an AIPM server asks for a project, the owner approves with the passkey, the login
 # arrives sealed, and the access ends. Then a real AIPM server is connected to it: its agent asks, the
-# board shows what waits, and the login reaches a program of the agent.
+# board shows what waits, and the login reaches a program of the agent. At a database (redis.mjs stands
+# in for one) the owner allows something beforehand, and the agent gets in without asking.
 #
 #   ./e2e/vault.sh                    desktop, then phone (Chrome)
 #   AIPM_E2E_VIEWPORT=phone ...       only one of them; with a port of its own (AIPM_E2E_PORT) both
@@ -28,6 +29,7 @@ mkdir -p "$ART"
 cleanup() {
   [ -n "${DEVICE:-}" ] && kill "$DEVICE" 2>/dev/null
   [ -n "${HOSTILE:-}" ] && kill "$HOSTILE" 2>/dev/null
+  [ -n "${CACHE:-}" ] && kill "$CACHE" 2>/dev/null
   ab close >/dev/null 2>&1
   [ -n "${SERVER:-}" ] && kill "$SERVER" 2>/dev/null
   [ -n "${BOARD:-}" ] && kill "$BOARD" 2>/dev/null
@@ -106,6 +108,71 @@ ask() {
 as_agent() { (cd "$SHOP" && AIPM_URL="http://localhost:$BOARDPORT" AIPM_HOME="$WORK/agent-$LABEL" AIPM_SESSION="claude:e2e-shop" "$BIN" "$@" 2>&1); }
 at_board() { URL="http://localhost:$BOARDPORT" go "$1"; }
 
+# beforehand: the owner says yes to what is still to come, and is not asked again.
+beforehand() {
+  node "$ROOT/e2e/redis.mjs" "by-hand-9" >"$WORK/cache-$LABEL" &
+  CACHE=$!
+  for _ in $(seq 1 50); do [ -s "$WORK/cache-$LABEL" ] && break; sleep 0.1; done
+  go /services
+  press "Add a service"
+  choose kind redis
+  field "Name" "Cache" add-service
+  field "Address" "127.0.0.1:$(cat "$WORK/cache-$LABEL")" add-service
+  field "Password" "by-hand-9" add-service
+  choose login-tls unchecked
+  press "Add the service…"
+  confirm "Add “Cache”"
+  press "Set the ceiling"
+  choose ceiling-level read; field "In these keys" "shop:*" ceiling-form; choose ceiling-hours 24
+  press "Set the ceiling…"
+  confirm "Change “Cache”."
+  mark "[...[...document.querySelectorAll('[data-testid=service]')].find(s => s.textContent.includes('Cache')).querySelectorAll('button')].find(b => b.textContent.trim() === 'Offer a package')"
+  tap_at "[data-e2e=\"m$marked\"]" "offer a package there"
+  eventually "the notice at the bottom goes by itself" "document.querySelector('[data-slot=toast-list] li') === null"
+  field "Title" "Read the cache" package-form
+  choose rights-level read; field "Keys" "shop:*" package-form; choose package-hours 24
+  press "Offer it…"
+  confirm "Read the cache"
+
+  contains "the first time the agent asks as ever" "$(as_agent vault ask read-the-cache --hours 2 --reason "Look at the carts")" "The human answers"
+  go /
+  press "Always allow…" request
+  eventually "the owner reads what this means" "$(q always)?.textContent.includes('without asking you, this time and from now on') === true"
+  choose stand-hours 4
+  field "How many a day" "2" always
+  tidy "a standing approval that is given" 18-always request
+  press "Allow it from now on…"
+  confirm "Give a project this access from now on without asking you: for 4 hours at most, 2 times a day at most, and for the next 30 days."
+  eventually "what waited is granted" "$(q request) === null && $(q access)?.textContent.includes('Granted by your standing approval') === true"
+  eventually "and the approval is on the page with its limits" "$(q standing)?.textContent.includes('For 4 hours at most, 2 times a day, only from') === true"
+
+  local out code
+  out=$(as_agent vault ask read-the-cache --hours 4 --reason "Look again")
+  contains "from now on the agent gets it at once" "$out" "The human allowed this beforehand"
+  code=$(echo "$out" | grep -oE 'V[0-9]+' | head -1)
+  for _ in $(seq 1 50); do as_agent vault --json | json ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
+  out=$(as_agent vault run "$code" -- node "$ROOT/e2e/redis.mjs" login)
+  contains "with an account that the vault made for it" "$out" "the database lets it in"
+  contains "more than that waits" "$(as_agent vault ask read-the-cache --hours 1 --reason "Once more")" "The human answers"
+  eventually "and the owner reads why" "$(q request)?.textContent.includes('Your standing approval does not cover this: it grants 2 a day, and has done so.') === true"
+  tidy "standing approvals" 19-standing
+  press "Decline" request
+  press "Decline it" request
+  eventually "declined, it is gone" "$(q request) === null"
+
+  press "Ask me again" standing
+  tick "End what it has granted too"
+  tidy "taking a standing approval back" 20-ask-again standing
+  press "Take it back now" standing
+  eventually "taken back, it is gone with what it granted" "$(q standing) === null && $(q access) === null"
+  contains "the agent hears that it is over" "$(as_agent vault)" "has ended"
+  contains "and the owner is asked again" "$(as_agent vault ask read-the-cache --hours 1 --reason "After that")" "The human answers"
+  press "Decline" request
+  press "Decline it" request
+  eventually "until they say so again" "$(q request) === null"
+  kill "$CACHE"; wait "$CACHE" 2>/dev/null; CACHE=""
+}
+
 # board: AIPM and the vault together, from the page that connects them to the end of an access.
 board() {
   BOARDPORT=$((PORT + 100)) SHOP="$WORK/shop-$LABEL"
@@ -170,6 +237,8 @@ board() {
   tap asks-over
   eventually "and it is among those that are over" "$(q ask-V1)?.dataset.status === 'ended'"
 
+  beforehand
+
   # the server gets a new key. What was opened under the old one is still open at the vault.
   as_agent vault ask look-at-the-numbers --hours 2 --reason "Compare again" >/dev/null
   go /
@@ -209,7 +278,7 @@ board() {
   press "End now" access
   tap confirm-ok
   press "I removed it" access
-  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "$old" "$KEY"
+  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "by-hand-9" "$old" "$KEY"
   at_board /vault
   press "Disconnect" vault-page
   tap confirm-ok
@@ -404,7 +473,7 @@ flows() {
   press "Lock"
   eventually "locked at once" "$(q locked) !== null"
   tidy "a locked vault" 12-locked
-  eventually "locked by its owner it still knows what is right" "!$(q locked)?.textContent.includes('cannot check')"
+  eventually "locked by its owner it still knows what there is" "$(q locked) !== null && !$(q locked).textContent.includes('knows nothing') && document.querySelector('nav') !== null"
   field "Passphrase" "not the right one" locked
   press "Open the vault" locked
   eventually "a wrong passphrase does not open it" "$(q locked)?.textContent.includes('not the passphrase') === true"
@@ -417,11 +486,20 @@ flows() {
   go "/"
   press "Sign in with a passkey"
   eventually "after a new start it is locked again" "$(q locked) !== null"
-  says "and says that it cannot check yet what it shows" "cannot check what stands here"
+  says "and says that it knows nothing yet" "knows nothing until you open it"
+  eventually "when its file was changed last" "$(q locked)?.textContent.includes('Last change in its file: ') === true"
+  eventually "and it shows nothing else" "document.querySelector('nav') === null && !document.body.textContent.includes('Waiting for you')"
+  contains "nor does it know any key" "$(as_aipm GET /api/v1/requests)" '"locked"'
   tidy "a vault that was just started" 13-started
+  field "Passphrase" "$PHRASE" locked
+  press "Open the vault" locked
+  eventually "opened, everything is there again" "$(q locked) === null && document.querySelector('nav') !== null"
+  contains "and the AIPM server gets its answers" "$(as_aipm GET /api/v1/me)" '"role":"client"'
+  press "Services"
+  says "with what the owner had added" "https://stats.example.com"
   press "Sign out"
   eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
-  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "$KEY" "$NIGHT" "November"
+  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "by-hand-9" "$KEY" "$NIGHT" "November"
   if [ -s "$WORK/problems-$LABEL" ]; then ko "the browser has nothing to complain about" "$(sort -u "$WORK/problems-$LABEL" | head -5)"; else ok "the browser has nothing to complain about"; fi
   kill "$SERVER" "$DEVICE" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
   ab close >/dev/null 2>&1

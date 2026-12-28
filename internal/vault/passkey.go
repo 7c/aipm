@@ -40,7 +40,8 @@ type challenge struct {
 	browser string // the signed-in browser it is for
 }
 
-func (v *Vault) newChallenge(ctx context.Context, purpose, browser string) (vaultgen.Challenge, error) {
+// newChallenge makes one for a signed-in browser of the owner.
+func (v *Vault) newChallenge(purpose, browser string) (vaultgen.Challenge, error) {
 	c := &challenge{purpose: purpose, value: base64.RawURLEncoding.EncodeToString([]byte(random(24))), until: v.now().Add(challengeStays), browser: browser}
 	id := newID("chl")
 	v.mu.Lock()
@@ -55,15 +56,11 @@ func (v *Vault) newChallenge(ctx context.Context, purpose, browser string) (vaul
 	}
 	v.challenges[id] = c
 	v.mu.Unlock()
-	out := vaultgen.Challenge{Id: id, Challenge: c.value, RpId: v.rpID, ExpiresAt: c.until}
-	if browser != "" { // only the signed-in owner is told which passkeys there are
-		credentials, err := v.credentials(ctx)
-		if err != nil {
-			return out, err
-		}
-		out.Credentials = &credentials
+	credentials := []string{} // only the signed-in owner is told which passkeys there are
+	for _, d := range v.doors() {
+		credentials = append(credentials, d.Credential)
 	}
-	return out, nil
+	return vaultgen.Challenge{Id: id, Challenge: c.value, RpId: v.rpID, ExpiresAt: c.until, Credentials: &credentials}, nil
 }
 
 // signInChallenge makes the challenge of an id. Anybody may ask for one, so the vault remembers
@@ -96,19 +93,15 @@ func (v *Vault) useChallenge(id, purpose, browser string) (*challenge, error) {
 	return c, nil
 }
 
-func (v *Vault) credentials(ctx context.Context) ([]string, error) {
-	all, err := v.passkeys(ctx, v.db)
-	out := []string{}
-	for _, p := range all {
-		out = append(out, p.credential)
+// doors are the passkeys that count. Before the vault was opened its file says which those are, and
+// they only lead to where the passphrase is asked for.
+func (v *Vault) doors() []door {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.state != nil {
+		return doorsOf(v.state)
 	}
-	return out, err
-}
-
-func (v *Vault) countPasskeys(ctx context.Context) (int, error) {
-	var n int
-	err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM passkeys`).Scan(&n)
-	return n, err
+	return v.header.Doors
 }
 
 var errPasskey = denied("this passkey was not accepted")
@@ -143,20 +136,20 @@ func (v *Vault) checkDevice(auth []byte) (uint32, error) {
 }
 
 // verify checks the answer of a passkey to a challenge, which is used up by it. It returns which
-// passkey answered. Only an open vault can tell whether that one is the owner's.
-func (v *Vault) verify(ctx context.Context, a vaultgen.Assertion, purpose, browser string) (string, error) {
+// passkey answered.
+func (v *Vault) verify(a vaultgen.Assertion, purpose, browser string) (string, error) {
 	c, err := v.useChallenge(a.ChallengeId, purpose, browser)
 	if err != nil {
 		return "", err
 	}
-	if _, err := v.dataKey(); err != nil {
-		return "", err
+	if !v.isOpen() {
+		return "", errLocked
 	}
-	return v.checkAnswer(ctx, a, c)
+	return v.checkAnswer(a, c)
 }
 
 // checkAnswer checks that a passkey signed this challenge, for this page, and returns which one.
-func (v *Vault) checkAnswer(ctx context.Context, a vaultgen.Assertion, c *challenge) (string, error) {
+func (v *Vault) checkAnswer(a vaultgen.Assertion, c *challenge) (string, error) {
 	var err error
 	var parts [3][]byte
 	for i, text := range []string{a.ClientData, a.AuthenticatorData, a.Signature} {
@@ -172,35 +165,50 @@ func (v *Vault) checkAnswer(ctx context.Context, a vaultgen.Assertion, c *challe
 	if err != nil {
 		return "", err
 	}
-	var p passkeyRow
-	right := v.steady(func() error {
-		all, err := v.passkeys(ctx, v.db)
-		if err != nil {
-			return err
-		}
-		i := slices.IndexFunc(all, func(p passkeyRow) bool { return p.credential == a.CredentialId })
-		if i < 0 {
-			return errPasskey
-		}
-		p = all[i]
-		return v.isMine(p)
-	})
+	all := v.doors()
+	i := slices.IndexFunc(all, func(d door) bool { return d.Credential == a.CredentialId })
 	hash := sha256.Sum256(client)
-	if !signed(p.public, append(append([]byte(nil), auth...), hash[:]...), signature) {
+	if i < 0 || !signed(all[i].Public, append(append([]byte(nil), auth...), hash[:]...), signature) {
 		return "", errPasskey
 	}
-	// Before the vault was opened for the first time it cannot know. Such a browser only sees things,
-	// and is signed out when the vault is opened and finds that its passkey is not the owner's.
-	if right != nil && !errors.Is(right, errLocked) {
-		return "", errPasskey
+	if err := v.counted(all[i].ID, count); errors.Is(err, errCopy) {
+		v.say(Caller{}, "passkey.copy", "A passkey answered whose counter did not go up: somebody may have a copy of it")
+		return "", err
+	} else if err != nil {
+		return "", err
 	}
-	last := p.count
-	if (count != 0 || last != 0) && count <= last {
-		_ = v.note(ctx, v.db, Caller{}, "passkey.copy", "", "A passkey answered whose counter did not go up: somebody may have a copy of it")
-		return "", denied("this may be a copy of your passkey: its counter did not go up")
+	return all[i].ID, nil
+}
+
+var errCopy = denied("this may be a copy of your passkey: its counter did not go up")
+
+// counted notes that a passkey has answered. A copy of one is found out by its counter, if it has any.
+func (v *Vault) counted(id string, count uint32) error {
+	stuck := func(last uint32) bool { return (count != 0 || last != 0) && count <= last }
+	err := v.hold(func(t *change) error {
+		p, ok := t.Passkeys[id]
+		if !ok {
+			return errPasskey // it was removed a moment ago
+		} else if stuck(p.Count) {
+			return errCopy
+		}
+		p.Count, p.Used = count, t.at
+		t.Passkeys[id] = p
+		return nil
+	})
+	if !errors.Is(err, ErrNotOpened) {
+		return err
 	}
-	_, err = v.db.ExecContext(ctx, `UPDATE passkeys SET count = ?, used_at = ? WHERE id = ?`, count, ts(v.now()), p.Id)
-	return p.Id, err
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	doors := slices.Clone(v.header.Doors)
+	i := slices.IndexFunc(doors, func(d door) bool { return d.ID == id })
+	if i < 0 || stuck(doors[i].Count) {
+		return errCopy
+	}
+	doors[i].Count = count
+	v.header.Doors = doors
+	return nil
 }
 
 func signed(public, message, signature []byte) bool {
@@ -238,10 +246,8 @@ func strongKey(public []byte) bool {
 }
 
 // StartSignIn gives anybody a challenge to sign.
-func (v *Vault) StartSignIn(ctx context.Context) (vaultgen.Challenge, error) {
-	if n, err := v.countPasskeys(ctx); err != nil {
-		return vaultgen.Challenge{}, err
-	} else if n == 0 {
+func (v *Vault) StartSignIn(context.Context) (vaultgen.Challenge, error) {
+	if len(v.doors()) == 0 {
 		return vaultgen.Challenge{}, conflict("there is no passkey yet")
 	}
 	ends := v.now().Add(challengeStays).Truncate(time.Second)
@@ -250,12 +256,12 @@ func (v *Vault) StartSignIn(ctx context.Context) (vaultgen.Challenge, error) {
 }
 
 // SignIn signs a browser in and returns its token.
-func (v *Vault) SignIn(ctx context.Context, a vaultgen.Assertion) (string, error) {
+func (v *Vault) SignIn(_ context.Context, a vaultgen.Assertion) (string, error) {
 	ends := signInChallengeEnds(a.ChallengeId)
 	if v.now().After(ends) {
 		return "", denied("this took too long: start again")
 	}
-	passkey, err := v.checkAnswer(ctx, a, &challenge{value: v.signInChallenge(a.ChallengeId)})
+	passkey, err := v.checkAnswer(a, &challenge{value: v.signInChallenge(a.ChallengeId)})
 	if err != nil {
 		return "", err
 	}
@@ -272,9 +278,7 @@ func (v *Vault) SignIn(ctx context.Context, a vaultgen.Assertion) (string, error
 	if used {
 		return "", denied("this was used already: start again")
 	}
-	if err := v.note(ctx, v.db, Caller{Role: vaultgen.RoleOwner}, "owner.signin", "", "A browser signed in with a passkey"); err != nil {
-		return "", err
-	}
+	v.say(Caller{Role: vaultgen.RoleOwner}, "owner.signin", "A browser signed in with a passkey")
 	return v.newBrowser(passkey), nil
 }
 
@@ -283,25 +287,23 @@ func (v *Vault) StartPasskey(c Caller) (vaultgen.Challenge, error) {
 	if err := onlyOwner(c); err != nil {
 		return vaultgen.Challenge{}, err
 	}
-	return v.newChallenge(context.Background(), "make a passkey", c.browser)
+	return v.newChallenge("make a passkey", c.browser)
 }
 
 // ListPasskeys lists the owner's passkeys, the oldest first.
-func (v *Vault) ListPasskeys(ctx context.Context, c Caller) ([]vaultgen.Passkey, error) {
+func (v *Vault) ListPasskeys(_ context.Context, c Caller) ([]vaultgen.Passkey, error) {
 	if err := onlyOwner(c); err != nil {
 		return nil, err
 	}
-	var out []vaultgen.Passkey
-	err := v.steady(func() error {
-		all, err := v.passkeys(ctx, v.db)
-		out = []vaultgen.Passkey{}
-		for _, p := range all {
-			p.Foreign = foreign(v.isMine(p))
-			out = append(out, p.Passkey)
-		}
-		return err
-	})
-	return out, err
+	now, err := v.knows()
+	if err != nil {
+		return nil, err
+	}
+	out := []vaultgen.Passkey{}
+	for _, p := range sorted(now.Passkeys, func(p passkey) int64 { return p.Nr }, nil) {
+		out = append(out, vaultgen.Passkey{Id: p.ID, Name: p.Name, CreatedAt: p.Created, UsedAt: someTime(p.Used)})
+	}
+	return out, nil
 }
 
 // AddPasskey adds a passkey. The first one needs no confirmation: there is nothing yet to confirm
@@ -335,27 +337,28 @@ func (v *Vault) AddPasskey(ctx context.Context, c Caller, in vaultgen.PasskeyAdd
 	if auth[32]&flagAttested == 0 || len(auth) < 55+len(id) || int(binary.BigEndian.Uint16(auth[53:55])) != len(id) || string(auth[55:55+len(id)]) != string(id) {
 		return vaultgen.Done{}, errPasskey
 	}
+	first := len(v.doors()) == 0 && c.passkey == ""
 	add := &operation{
 		name: "AddPasskey", summary: fmt.Sprintf("Add the passkey “%s”. It can then confirm everything here.", name),
-		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			done := vaultgen.Done{Id: newID("pky")}
-			return done, v.change(ctx, func(t *change) error {
-				if err := t.put("passkey", done.Id, passkeyRow{Passkey: vaultgen.Passkey{Name: name}, credential: in.CredentialId, public: public}.fields()...); err != nil {
-					return err
+		run: func(_ context.Context, by Caller) (vaultgen.Done, error) {
+			p := passkey{ID: newID("pky"), Credential: in.CredentialId, Public: public, Name: name, Count: count}
+			return vaultgen.Done{Id: p.ID}, v.change(func(t *change) error {
+				if first && len(t.Passkeys) > 0 {
+					return conflict("another passkey was added meanwhile: try again")
 				}
-				if _, err := t.ExecContext(ctx, `INSERT INTO passkeys (id, credential, public_key, name, count, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-					done.Id, in.CredentialId, public, name, count, ts(v.now())); err != nil {
-					return conflict("this passkey is there already")
+				for _, one := range t.Passkeys {
+					if one.Credential == p.Credential {
+						return conflict("this passkey is there already")
+					}
 				}
-				return v.note(ctx, t, by, "passkey.add", "", "Passkey “%s” added", name)
+				p.Nr, p.Created = t.nr(), t.at
+				t.Passkeys[p.ID] = p
+				t.note(by, "passkey.add", "", "Passkey “%s” added", name)
+				return nil
 			})
 		},
 	}
-	n, err := v.countPasskeys(ctx)
-	if err != nil {
-		return vaultgen.Done{}, err
-	}
-	if n > 0 || c.passkey != "" {
+	if !first {
 		return v.perform(ctx, c, add)
 	}
 	done, err := add.run(ctx, c)
@@ -370,45 +373,33 @@ func (v *Vault) RemovePasskey(ctx context.Context, c Caller, id string) (vaultge
 	if err := onlyOwner(c); err != nil {
 		return vaultgen.Done{}, err
 	}
-	// mayGo names it, when another one that works stays.
-	mayGo := func(q querier) (string, error) {
-		all, err := v.passkeys(ctx, q)
-		if err != nil {
-			return "", err
-		}
-		this := func(p passkeyRow) bool { return p.Id == id }
-		i := slices.IndexFunc(all, this)
-		if i < 0 {
-			return "", notFound("there is no such passkey")
-		}
-		good, err := v.mine(all)
-		if err != nil {
-			return "", err
-		}
-		if len(slices.DeleteFunc(good, this)) == 0 {
-			return "", conflict("this is the last passkey: add another one first, or nobody could confirm anything any more")
-		}
-		return all[i].Name, nil
+	now, err := v.knows()
+	if err != nil {
+		return vaultgen.Done{}, err
 	}
-	name, err := mayGo(v.db)
+	mayGo := func(s *state) (passkey, error) {
+		p, ok := s.Passkeys[id]
+		if !ok {
+			return p, notFound("there is no such passkey")
+		} else if len(s.Passkeys) == 1 {
+			return p, conflict("this is the last passkey: add another one first, or nobody could confirm anything any more")
+		}
+		return p, nil
+	}
+	p, err := mayGo(now)
 	if err != nil {
 		return vaultgen.Done{}, err
 	}
 	return v.perform(ctx, c, &operation{
-		name: "RemovePasskey", summary: fmt.Sprintf("Remove the passkey “%s”. It can then no longer sign in or confirm, and whoever signed in with it is signed out.", name),
-		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			err := v.change(ctx, func(t *change) error {
-				if err := t.open(); err != nil {
+		name: "RemovePasskey", summary: fmt.Sprintf("Remove the passkey “%s”. It can then no longer sign in or confirm, and whoever signed in with it is signed out.", p.Name),
+		run: func(_ context.Context, by Caller) (vaultgen.Done, error) {
+			err := v.hold(func(t *change) error {
+				if _, err := mayGo(t.state); err != nil {
 					return err
 				}
-				if _, err := mayGo(t); err != nil {
-					return err
-				}
-				t.drop("passkey", id)
-				if _, err := t.ExecContext(ctx, `DELETE FROM passkeys WHERE id = ?`, id); err != nil {
-					return err
-				}
-				return v.note(ctx, t, by, "passkey.remove", "", "Passkey “%s” removed", name)
+				delete(t.Passkeys, id)
+				t.note(by, "passkey.remove", "", "Passkey “%s” removed", p.Name)
+				return nil
 			})
 			if err == nil {
 				v.signOutAll(id)

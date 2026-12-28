@@ -127,8 +127,10 @@ type Access struct {
 
 	// GivesSaidBy The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them
 	GivesSaidBy *string `json:"gives_said_by,omitempty"`
-	GrantedBy   string  `json:"granted_by"`
-	Id          string  `json:"id"`
+
+	// GrantedBy `owner`, `standing approval`, or the name of a co-admin
+	GrantedBy string `json:"granted_by"`
+	Id        string `json:"id"`
 
 	// NeedsOwner The owner has to make or remove this account by hand
 	NeedsOwner   bool   `json:"needs_owner"`
@@ -217,23 +219,17 @@ type ClientAdd struct {
 
 // ClientInfo defines model for ClientInfo.
 type ClientInfo struct {
-	CreatedAt time.Time `json:"created_at"`
-
-	// Foreign Somebody changed it in the vault's file. Its key does not work
-	Foreign *bool      `json:"foreign,omitempty"`
-	Id      string     `json:"id"`
-	Name    string     `json:"name"`
-	UsedAt  *time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	Id        string     `json:"id"`
+	Name      string     `json:"name"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
 }
 
 // Coadmin defines model for Coadmin.
 type Coadmin struct {
-	CreatedAt time.Time `json:"created_at"`
-
-	// Foreign Somebody changed it in the vault's file. Its key does not work
-	Foreign      *bool  `json:"foreign,omitempty"`
-	GrantedToday int    `json:"granted_today"`
-	Id           string `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	GrantedToday int       `json:"granted_today"`
+	Id           string    `json:"id"`
 
 	// May The rights, in sentences
 	May    []string      `json:"may"`
@@ -398,10 +394,18 @@ type Me struct {
 	GrantedToday *int `json:"granted_today,omitempty"`
 
 	// May For a co-admin: its rights, in sentences
-	May    *[]string      `json:"may,omitempty"`
-	Name   *string        `json:"name,omitempty"`
-	Rights *CoadminRights `json:"rights,omitempty"`
-	Role   MeRole         `json:"role"`
+	May  *[]string `json:"may,omitempty"`
+	Name *string   `json:"name,omitempty"`
+
+	// Problem For the owner: why the vault cannot write its file. It works without it, but what was changed
+	// since then is lost when it stops.
+	Problem *string        `json:"problem,omitempty"`
+	Rights  *CoadminRights `json:"rights,omitempty"`
+	Role    MeRole         `json:"role"`
+
+	// SavedAt For the owner: when the vault last wrote its file. The vault cannot tell an older copy that
+	// somebody put in the place of its file while it was not running. Its owner can, by this.
+	SavedAt *time.Time `json:"saved_at,omitempty"`
 }
 
 // MeRole defines model for Me.Role.
@@ -436,13 +440,10 @@ type PackageWrite struct {
 
 // Passkey defines model for Passkey.
 type Passkey struct {
-	CreatedAt time.Time `json:"created_at"`
-
-	// Foreign Somebody wrote it into the vault's file. It does not work
-	Foreign *bool      `json:"foreign,omitempty"`
-	Id      string     `json:"id"`
-	Name    string     `json:"name"`
-	UsedAt  *time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	Id        string     `json:"id"`
+	Name      string     `json:"name"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
 }
 
 // PasskeyAdd What `navigator.credentials.create` returned, in base64url
@@ -467,14 +468,23 @@ type Project struct {
 type Request struct {
 	AccessId   *string    `json:"access_id,omitempty"`
 	AnsweredAt *time.Time `json:"answered_at,omitempty"`
-	AnsweredBy *string    `json:"answered_by,omitempty"`
-	AskedAt    time.Time  `json:"asked_at"`
+
+	// AnsweredBy `owner`, `standing approval`, or the name of a co-admin or AIPM server
+	AnsweredBy *string   `json:"answered_by,omitempty"`
+	AskedAt    time.Time `json:"asked_at"`
 
 	// AskedFrom The machine it came from, as the AIPM server says
 	AskedFrom *string `json:"asked_from,omitempty"`
 
 	// Barred For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may
-	Barred     *string  `json:"barred,omitempty"`
+	Barred *string `json:"barred,omitempty"`
+
+	// BeyondStanding For the owner, while the request waits: in what it goes beyond the standing approval that
+	// this project has for this package. Left out when there is none.
+	BeyondStanding *string `json:"beyond_standing,omitempty"`
+
+	// ClientId The AIPM server that passed it on
+	ClientId   string   `json:"client_id"`
 	ClientName string   `json:"client_name"`
 	Gives      []string `json:"gives"`
 
@@ -573,10 +583,50 @@ type Setup struct {
 	Passphrase string `json:"passphrase"`
 }
 
+// Standing defines model for Standing.
+type Standing struct {
+	// AskedFrom Only for requests from this machine. Left out when it is for all machines
+	AskedFrom    *string   `json:"asked_from,omitempty"`
+	ClientName   string    `json:"client_name"`
+	CreatedAt    time.Time `json:"created_at"`
+	EndsAt       time.Time `json:"ends_at"`
+	Gives        []string  `json:"gives"`
+	GrantedToday int       `json:"granted_today"`
+	Id           string    `json:"id"`
+
+	// MaxHours A request for longer than this waits for the owner
+	MaxHours     int    `json:"max_hours"`
+	PackageTitle string `json:"package_title"`
+
+	// PerDay How many requests it approves within 24 hours. Those after them wait for the owner
+	PerDay int `json:"per_day"`
+
+	// Problem Why it approves nothing at the moment, such as a ceiling that is lower now
+	Problem     *string `json:"problem,omitempty"`
+	Project     Project `json:"project"`
+	ServiceName string  `json:"service_name"`
+}
+
+// StandingAdd defines model for StandingAdd.
+type StandingAdd struct {
+	// AskedFrom Only for requests from this machine, as `asked_from` of a request names it
+	AskedFrom *string `json:"asked_from,omitempty"`
+
+	// ClientId The AIPM server that passes the requests on
+	ClientId string `json:"client_id"`
+
+	// Days For how long it holds
+	Days      int     `json:"days"`
+	MaxHours  int     `json:"max_hours"`
+	PackageId string  `json:"package_id"`
+	PerDay    int     `json:"per_day"`
+	Project   Project `json:"project"`
+}
+
 // State defines model for State.
 type State struct {
-	// Opened The vault was opened since it was started. Until then it cannot check what its file says,
-	// and what is taken away counts for certain only once it was opened.
+	// Opened The vault was opened since it was started. Until then it knows nothing: a browser can sign in
+	// and open it, and everything else answers 423.
 	Opened bool `json:"opened"`
 
 	// Passkeys At least one passkey is there
@@ -644,6 +694,12 @@ type RemoveServiceParams struct {
 	LeaveAccounts *bool `form:"leave_accounts,omitempty" json:"leave_accounts,omitempty"`
 }
 
+// RemoveStandingParams defines parameters for RemoveStanding.
+type RemoveStandingParams struct {
+	// EndAccesses Also end what it has granted
+	EndAccesses *bool `form:"end_accesses,omitempty" json:"end_accesses,omitempty"`
+}
+
 // EndAccessesJSONRequestBody defines body for EndAccesses for application/json ContentType.
 type EndAccessesJSONRequestBody = EndMany
 
@@ -691,6 +747,9 @@ type SetUpJSONRequestBody = Setup
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = Assertion
+
+// AddStandingJSONRequestBody defines body for AddStanding for application/json ContentType.
+type AddStandingJSONRequestBody = StandingAdd
 
 // UnlockJSONRequestBody defines body for Unlock for application/json ContentType.
 type UnlockJSONRequestBody = Unlock
@@ -922,6 +981,17 @@ type ClientInterface interface {
 
 	// StartSignIn request
 	StartSignIn(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListStanding request
+	ListStanding(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddStandingWithBody request with any body
+	AddStandingWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AddStanding(ctx context.Context, body AddStandingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveStanding request
+	RemoveStanding(ctx context.Context, standing string, params *RemoveStandingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetState request
 	GetState(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1606,6 +1676,54 @@ func (c *Client) SignIn(ctx context.Context, body SignInJSONRequestBody, reqEdit
 
 func (c *Client) StartSignIn(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStartSignInRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListStanding(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListStandingRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddStandingWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddStandingRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddStanding(ctx context.Context, body AddStandingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddStandingRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveStanding(ctx context.Context, standing string, params *RemoveStandingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveStandingRequest(c.Server, standing, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3291,6 +3409,129 @@ func NewStartSignInRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListStandingRequest generates requests for ListStanding
+func NewListStandingRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/standing")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddStandingRequest calls the generic AddStanding builder with application/json body
+func NewAddStandingRequest(server string, body AddStandingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddStandingRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewAddStandingRequestWithBody generates requests for AddStanding with any type of body
+func NewAddStandingRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/standing")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveStandingRequest generates requests for RemoveStanding
+func NewRemoveStandingRequest(server string, standing string, params *RemoveStandingParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "standing", standing, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/standing/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.EndAccesses != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "end_accesses", *params.EndAccesses, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetStateRequest generates requests for GetState
 func NewGetStateRequest(server string) (*http.Request, error) {
 	var err error
@@ -3555,6 +3796,17 @@ type ClientWithResponsesInterface interface {
 
 	// StartSignInWithResponse request
 	StartSignInWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*StartSignInResponse, error)
+
+	// ListStandingWithResponse request
+	ListStandingWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListStandingResponse, error)
+
+	// AddStandingWithBodyWithResponse request with any body
+	AddStandingWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddStandingResponse, error)
+
+	AddStandingWithResponse(ctx context.Context, body AddStandingJSONRequestBody, reqEditors ...RequestEditorFn) (*AddStandingResponse, error)
+
+	// RemoveStandingWithResponse request
+	RemoveStandingWithResponse(ctx context.Context, standing string, params *RemoveStandingParams, reqEditors ...RequestEditorFn) (*RemoveStandingResponse, error)
 
 	// GetStateWithResponse request
 	GetStateWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStateResponse, error)
@@ -4571,6 +4823,81 @@ func (r StartSignInResponse) StatusCode() int {
 	return 0
 }
 
+type ListStandingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]Standing
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListStandingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListStandingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AddStandingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Done
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+	JSON423      *Error
+	JSON428      *Confirm
+}
+
+// Status returns HTTPResponse.Status
+func (r AddStandingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddStandingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RemoveStandingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Done
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveStandingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveStandingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetStateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5112,6 +5439,41 @@ func (c *ClientWithResponses) StartSignInWithResponse(ctx context.Context, reqEd
 		return nil, err
 	}
 	return ParseStartSignInResponse(rsp)
+}
+
+// ListStandingWithResponse request returning *ListStandingResponse
+func (c *ClientWithResponses) ListStandingWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListStandingResponse, error) {
+	rsp, err := c.ListStanding(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListStandingResponse(rsp)
+}
+
+// AddStandingWithBodyWithResponse request with arbitrary body returning *AddStandingResponse
+func (c *ClientWithResponses) AddStandingWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddStandingResponse, error) {
+	rsp, err := c.AddStandingWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddStandingResponse(rsp)
+}
+
+func (c *ClientWithResponses) AddStandingWithResponse(ctx context.Context, body AddStandingJSONRequestBody, reqEditors ...RequestEditorFn) (*AddStandingResponse, error) {
+	rsp, err := c.AddStanding(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddStandingResponse(rsp)
+}
+
+// RemoveStandingWithResponse request returning *RemoveStandingResponse
+func (c *ClientWithResponses) RemoveStandingWithResponse(ctx context.Context, standing string, params *RemoveStandingParams, reqEditors ...RequestEditorFn) (*RemoveStandingResponse, error) {
+	rsp, err := c.RemoveStanding(ctx, standing, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveStandingResponse(rsp)
 }
 
 // GetStateWithResponse request returning *GetStateResponse
@@ -6931,6 +7293,147 @@ func ParseStartSignInResponse(rsp *http.Response) (*StartSignInResponse, error) 
 	return response, nil
 }
 
+// ParseListStandingResponse parses an HTTP response from a ListStandingWithResponse call
+func ParseListStandingResponse(rsp *http.Response) (*ListStandingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListStandingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Standing
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddStandingResponse parses an HTTP response from a AddStandingWithResponse call
+func ParseAddStandingResponse(rsp *http.Response) (*AddStandingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddStandingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Done
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
+		var dest Confirm
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON428 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveStandingResponse parses an HTTP response from a RemoveStandingWithResponse call
+func ParseRemoveStandingResponse(rsp *http.Response) (*RemoveStandingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveStandingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Done
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetStateResponse parses an HTTP response from a GetStateWithResponse call
 func ParseGetStateResponse(rsp *http.Response) (*GetStateResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7122,6 +7625,15 @@ type ServerInterface interface {
 	// Get a challenge for signing in with a passkey
 	// (POST /api/v1/signin/challenge)
 	StartSignIn(w http.ResponseWriter, r *http.Request)
+	// Standing approvals that hold (owner, co-admin)
+	// (GET /api/v1/standing)
+	ListStanding(w http.ResponseWriter, r *http.Request)
+	// Approve from now on what a project asks for (owner)
+	// (POST /api/v1/standing)
+	AddStanding(w http.ResponseWriter, r *http.Request)
+	// Ask the owner again each time (owner); it counts at once
+	// (DELETE /api/v1/standing/{standing})
+	RemoveStanding(w http.ResponseWriter, r *http.Request, standing string, params RemoveStandingParams)
 	// Whether the vault is new, locked or open
 	// (GET /api/v1/state)
 	GetState(w http.ResponseWriter, r *http.Request)
@@ -8025,6 +8537,70 @@ func (siw *ServerInterfaceWrapper) StartSignIn(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListStanding operation middleware
+func (siw *ServerInterfaceWrapper) ListStanding(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListStanding(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddStanding operation middleware
+func (siw *ServerInterfaceWrapper) AddStanding(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddStanding(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveStanding operation middleware
+func (siw *ServerInterfaceWrapper) RemoveStanding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "standing" -------------
+	var standing string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "standing", r.PathValue("standing"), &standing, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "standing", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveStandingParams
+
+	// ------------- Optional query parameter "end_accesses" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "end_accesses", r.URL.Query(), &params.EndAccesses, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "end_accesses", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveStanding(w, r, standing, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetState operation middleware
 func (siw *ServerInterfaceWrapper) GetState(w http.ResponseWriter, r *http.Request) {
 
@@ -8214,6 +8790,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/signin", wrapper.SignOut)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/signin", wrapper.SignIn)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/signin/challenge", wrapper.StartSignIn)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/standing", wrapper.ListStanding)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/standing", wrapper.AddStanding)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/standing/{standing}", wrapper.RemoveStanding)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/state", wrapper.GetState)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/unlock", wrapper.Unlock)
 
@@ -9889,6 +10468,138 @@ func (response StartSignIn409JSONResponse) VisitStartSignInResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListStandingRequestObject struct {
+}
+
+type ListStandingResponseObject interface {
+	VisitListStandingResponse(w http.ResponseWriter) error
+}
+
+type ListStanding200JSONResponse []Standing
+
+func (response ListStanding200JSONResponse) VisitListStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListStanding403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListStanding403JSONResponse) VisitListStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStandingRequestObject struct {
+	Body *AddStandingJSONRequestBody
+}
+
+type AddStandingResponseObject interface {
+	VisitAddStandingResponse(w http.ResponseWriter) error
+}
+
+type AddStanding201JSONResponse Done
+
+func (response AddStanding201JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddStanding400JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding403JSONResponse Error
+
+func (response AddStanding403JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding404JSONResponse Error
+
+func (response AddStanding404JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding409JSONResponse Error
+
+func (response AddStanding409JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding423JSONResponse Error
+
+func (response AddStanding423JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddStanding428JSONResponse struct{ ConfirmJSONResponse }
+
+func (response AddStanding428JSONResponse) VisitAddStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(428)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveStandingRequestObject struct {
+	Standing string `json:"standing"`
+	Params   RemoveStandingParams
+}
+
+type RemoveStandingResponseObject interface {
+	VisitRemoveStandingResponse(w http.ResponseWriter) error
+}
+
+type RemoveStanding200JSONResponse Done
+
+func (response RemoveStanding200JSONResponse) VisitRemoveStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveStanding403JSONResponse struct{ ErrorJSONResponse }
+
+func (response RemoveStanding403JSONResponse) VisitRemoveStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveStanding404JSONResponse Error
+
+func (response RemoveStanding404JSONResponse) VisitRemoveStandingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetStateRequestObject struct {
 }
 
@@ -10073,6 +10784,15 @@ type StrictServerInterface interface {
 	// Get a challenge for signing in with a passkey
 	// (POST /api/v1/signin/challenge)
 	StartSignIn(ctx context.Context, request StartSignInRequestObject) (StartSignInResponseObject, error)
+	// Standing approvals that hold (owner, co-admin)
+	// (GET /api/v1/standing)
+	ListStanding(ctx context.Context, request ListStandingRequestObject) (ListStandingResponseObject, error)
+	// Approve from now on what a project asks for (owner)
+	// (POST /api/v1/standing)
+	AddStanding(ctx context.Context, request AddStandingRequestObject) (AddStandingResponseObject, error)
+	// Ask the owner again each time (owner); it counts at once
+	// (DELETE /api/v1/standing/{standing})
+	RemoveStanding(ctx context.Context, request RemoveStandingRequestObject) (RemoveStandingResponseObject, error)
 	// Whether the vault is new, locked or open
 	// (GET /api/v1/state)
 	GetState(ctx context.Context, request GetStateRequestObject) (GetStateResponseObject, error)
@@ -11245,6 +11965,88 @@ func (sh *strictHandler) StartSignIn(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartSignInResponseObject); ok {
 		if err := validResponse.VisitStartSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListStanding operation middleware
+func (sh *strictHandler) ListStanding(w http.ResponseWriter, r *http.Request) {
+	var request ListStandingRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListStanding(ctx, request.(ListStandingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListStanding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListStandingResponseObject); ok {
+		if err := validResponse.VisitListStandingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddStanding operation middleware
+func (sh *strictHandler) AddStanding(w http.ResponseWriter, r *http.Request) {
+	var request AddStandingRequestObject
+
+	var body AddStandingJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddStanding(ctx, request.(AddStandingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddStanding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddStandingResponseObject); ok {
+		if err := validResponse.VisitAddStandingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveStanding operation middleware
+func (sh *strictHandler) RemoveStanding(w http.ResponseWriter, r *http.Request, standing string, params RemoveStandingParams) {
+	var request RemoveStandingRequestObject
+
+	request.Standing = standing
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveStanding(ctx, request.(RemoveStandingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveStanding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveStandingResponseObject); ok {
+		if err := validResponse.VisitRemoveStandingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

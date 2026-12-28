@@ -36,6 +36,8 @@ type site struct {
 	t      *testing.T
 	v      *vault.Vault
 	srv    *httptest.Server
+	stop   func()
+	dir    string
 	logs   string
 	cookie *http.Cookie
 	phone  *vaulttest.Passkey
@@ -46,24 +48,32 @@ type site struct {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	v, err := vault.Open(vault.Options{Dir: t.TempDir(), Origin: origin, Version: "test", FastKDF: true})
+	s := &site{t: t, dir: t.TempDir(), logs: t.TempDir(), phone: vaulttest.NewPasskey("vault.example.com", origin), host: "vault.example.com"}
+	s.start()
+	t.Cleanup(func() { s.stop() })
+	return s
+}
+
+func (s *site) start() {
+	s.t.Helper()
+	v, err := vault.Open(vault.Options{Dir: s.dir, Origin: origin, Version: "test", FastKDF: true})
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
-	s := &site{t: t, v: v, logs: t.TempDir(), phone: vaulttest.NewPasskey("vault.example.com", origin), host: "vault.example.com"}
 	lg, err := audit.New(s.logs, 7, nil)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	ui := fstest.MapFS{"vault.html": {Data: []byte("<!doctype html><title>Vault</title>")}, "index.html": {Data: []byte("AIPM")}, "assets/vault-abc.js": {Data: []byte("1")}}
 	server := New(v, lg, Options{UI: ui, Spec: apispec.VaultYAML, Every: 20 * time.Millisecond})
-	s.srv = httptest.NewServer(server.Handler())
+	srv := httptest.NewServer(server.Handler())
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { server.Run(ctx); close(done) }()
-	t.Cleanup(func() { s.srv.Close(); stop(); <-done; lg.Close(); v.Close() })
-	return s
+	s.v, s.srv, s.stop = v, srv, func() { srv.Close(); stop(); <-done; lg.Close(); v.Close() }
 }
+
+func (s *site) restart() { s.t.Helper(); s.stop(); s.start() }
 
 type answer struct {
 	*http.Response
@@ -293,6 +303,7 @@ var reaches = map[string][]string{
 	"PUT /api/v1/packages/{package}":             {"coadmin"},
 	"DELETE /api/v1/packages/{package}":          {"coadmin"},
 	"GET /api/v1/log":                            {"coadmin"},
+	"GET /api/v1/standing":                       {"coadmin"},
 }
 
 // body is one that gets past the check of its form.
@@ -453,5 +464,49 @@ func TestTheServerEndsWhatHasRunOut(t *testing.T) {
 	srv.Run(ctx)
 	if ticks < 3 {
 		t.Errorf("it looked %d times", ticks)
+	}
+}
+
+// Between a start and its first opening the vault knows nobody. It says so, and refuses no key.
+func TestBeforeTheVaultIsOpenedAgain(t *testing.T) {
+	s := newSite(t)
+	s.setUp()
+	client := s.confirmed("POST", "/api/v1/clients", vaultgen.ClientAdd{Name: "AIPM"})
+	s.restart()
+	aipm := s.as(*client.Key)
+	for _, path := range []string{"/api/v1/me", "/api/v1/packages", "/api/v1/requests"} {
+		if a := aipm.send("GET", path, nil); a.StatusCode != 423 || !strings.Contains(a.body, "not opened since it was started") {
+			t.Errorf("%s: %d %s", path, a.StatusCode, a.body)
+		}
+	}
+	s.cookie = nil
+	var c vaultgen.Challenge
+	s.want(200, "POST", "/api/v1/signin/challenge", nil).into(t, &c)
+	for _, one := range s.want(204, "POST", "/api/v1/signin", s.phone.Sign(c)).Cookies() {
+		s.cookie = one
+	}
+	var me vaultgen.Me
+	s.want(200, "GET", "/api/v1/me", nil).into(t, &me)
+	if me.Role != vaultgen.RoleOwner || me.SavedAt == nil || time.Since(*me.SavedAt) > time.Minute {
+		t.Errorf("the owner reads when it was last written: %+v", me)
+	}
+	s.want(423, "GET", "/api/v1/services", nil)
+	s.want(423, "GET", "/api/v1/log", nil)
+	s.want(204, "POST", "/api/v1/unlock", vaultgen.Unlock{Passphrase: phrase})
+	s.want(200, "GET", "/api/v1/services", nil)
+	aipm.want(200, "GET", "/api/v1/me", nil)
+	s.as("aipm_vault_other").want(401, "GET", "/api/v1/me", nil)
+
+	// The audit log has each line of the vault's log once, also over a start.
+	time.Sleep(100 * time.Millisecond)
+	files, _ := filepath.Glob(filepath.Join(s.logs, "*.jsonl"))
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, words := range []string{"The vault was set up", "AIPM server “AIPM” let in", "The vault was opened with its passphrase"} {
+		if n := strings.Count(string(raw), words); n != 1 {
+			t.Errorf("%q stands there %d times", words, n)
+		}
 	}
 }

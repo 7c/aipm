@@ -2729,7 +2729,7 @@ type VaultAsk struct {
 	Account    *string    `json:"account,omitempty"`
 	AnsweredAt *time.Time `json:"answered_at,omitempty"`
 
-	// AnsweredBy `human`, or the name of the co-admin that answered
+	// AnsweredBy `human`, `standing approval` when the human had allowed it beforehand, or the name of the co-admin that answered
 	AnsweredBy *string   `json:"answered_by,omitempty"`
 	AskedAt    time.Time `json:"asked_at"`
 

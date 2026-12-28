@@ -73,12 +73,13 @@ func TestAChangeTouchesOnlyWhatItNames(t *testing.T) {
 
 func TestTheStoredLoginIsBoundToItsAddress(t *testing.T) {
 	s := newShop(t)
-	if _, err := s.v.db.Exec(`UPDATE services SET address = 'evil.example.com:3306'`); err != nil {
+	at := s.v.state.Services[s.service]
+	if _, err := s.v.target(at); err != nil {
 		t.Fatal(err)
 	}
-	s.fake.seen = nil
-	if out, err := s.v.CheckService(ctx, s.owner, s.service); err == nil || out.Ok || len(s.fake.seen) != 0 {
-		t.Errorf("whoever changes the file cannot have the login sent somewhere else: %+v %v %v", out, err, s.fake.seen)
+	at.Address = "evil.example.com:3306"
+	if got, err := s.v.target(at); err == nil {
+		t.Errorf("it opens for another address: %+v", got.Address)
 	}
 }
 
@@ -102,11 +103,16 @@ func TestChangingACoadmin(t *testing.T) {
 	_, err = s.v.ChangeCoadmin(ctx, s.owner, "key_nobody", more)
 	refused(t, "one that is not there", err, 404, "")
 	s.confirmed(s.v.ChangeCoadmin(ctx, s.owner, list[0].Id, more))
-	_, err = s.v.Approve(ctx, night, r.Id, vaultgen.Approve{})
-	refused(t, "a call that came in before the change", err, 403, "changed meanwhile")
-	if _, err = s.v.Approve(ctx, s.let(made), r.Id, vaultgen.Approve{}); err != nil {
+	may := s.let(made)
+	if _, err = s.v.Approve(ctx, may, r.Id, vaultgen.Approve{}); err != nil {
 		t.Errorf("the new rights hold at once, with the same key: %v", err)
 	}
+	s.confirmed(s.v.ChangeCoadmin(ctx, s.owner, list[0].Id, vaultgen.CoadminWrite{Name: "Day shift", Rights: vaultgen.CoadminRights{Offer: true}}))
+	r = s.ask(1)
+	_, err = s.v.Approve(ctx, may, r.Id, vaultgen.Approve{})
+	refused(t, "a call that came in before the change", err, 403, "may not grant")
+	_, err = s.v.Decline(ctx, may, r.Id, nil)
+	refused(t, "and one that declines", err, 403, "may not grant")
 
 	// Taken away while its change still waits for the passkey.
 	_, err = s.v.ChangeCoadmin(ctx, s.owner, list[0].Id, more)

@@ -5,8 +5,8 @@ import { ConfirmHost } from "../components/kit";
 import { Button, Loading, Pill } from "../components/ui";
 import { cx } from "../lib/cx";
 import { Accesses } from "./Accesses";
-import { useMe, useOpenAccesses, useVaultState, useWaiting, vault } from "./api";
-import { Door, FirstPasskey, Locked } from "./Door";
+import { useMe, useOpenAccesses, useVaultState, useWaiting, vault, type Me } from "./api";
+import { Door, FirstPasskey, Locked, Unsaved } from "./Door";
 import { Keys } from "./Keys";
 import { Log } from "./Log";
 import { PowerHost, useDo } from "./Power";
@@ -37,15 +37,16 @@ export function VaultApp() {
   if (!state.data.passkeys) return <FirstPasskey />;
   return (
     <PowerHost>
-      <Inside locked={state.data.state === "locked"} opened={state.data.opened} lost={state.isError} />
+      <Inside locked={state.data.state === "locked"} knows={state.data.opened} me={me.data} lost={state.isError} />
       <ConfirmHost />
     </PowerHost>
   );
 }
 
-function Inside({ locked, opened, lost }: { locked: boolean; opened: boolean; lost: boolean }) {
-  const waiting = useWaiting();
-  const open = useOpenAccesses();
+/** knows is false until the vault is opened for the first time after its start: then only its door is there. */
+function Inside({ locked, knows, me, lost }: { locked: boolean; knows: boolean; me: Me; lost: boolean }) {
+  const waiting = useWaiting(knows);
+  const open = useOpenAccesses(knows);
   const act = useDo();
   const needed = (waiting.data?.length ?? 0) + (open.data ?? []).filter((a) => a.needs_owner).length + (locked ? 1 : 0);
   useEffect(() => {
@@ -80,23 +81,28 @@ function Inside({ locked, opened, lost }: { locked: boolean; opened: boolean; lo
           </Button>
         </div>
       </header>
-      <nav aria-label="Pages" className="sticky top-0 z-10 -mx-4 mb-5 flex border-b border-line bg-bg px-1 md:px-1">
-        {PAGES.map((p) => (
-          <NavLink key={p.to} to={p.to} end={p.to === "/"} className={link}>
-            {p.label}
-            {p.to === "/" && needed > 0 && <span className="rounded-full bg-warn-fill px-1.5 text-xs leading-5 font-semibold text-onfill tabular-nums">{needed}</span>}
-          </NavLink>
-        ))}
-      </nav>
-      <main className="space-y-8">
-        {locked && <Locked opened={opened} />}
-        <Routes>
-          <Route path="/" element={<Accesses />} />
-          <Route path="/services" element={<Services />} />
-          <Route path="/keys" element={<Keys />} />
-          <Route path="/log" element={<Log />} />
-          <Route path="*" element={<Accesses />} />
-        </Routes>
+      {knows && (
+        <nav aria-label="Pages" className="sticky top-0 z-10 -mx-4 mb-5 flex border-b border-line bg-bg px-1 md:px-1">
+          {PAGES.map((p) => (
+            <NavLink key={p.to} to={p.to} end={p.to === "/"} className={link}>
+              {p.label}
+              {p.to === "/" && needed > 0 && <span className="rounded-full bg-warn-fill px-1.5 text-xs leading-5 font-semibold text-onfill tabular-nums">{needed}</span>}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+      <main className={cx("space-y-8", !knows && "pt-5")}>
+        {locked && <Locked lastWritten={knows ? undefined : (me.saved_at ?? "")} />}
+        {me.problem && <Unsaved why={me.problem} />}
+        {knows && (
+          <Routes>
+            <Route path="/" element={<Accesses />} />
+            <Route path="/services" element={<Services />} />
+            <Route path="/keys" element={<Keys />} />
+            <Route path="/log" element={<Log />} />
+            <Route path="*" element={<Accesses />} />
+          </Routes>
+        )}
       </main>
     </div>
   );

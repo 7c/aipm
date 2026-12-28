@@ -16,6 +16,8 @@ export type Package = S["Package"];
 export type PackageWrite = S["PackageWrite"];
 export type VaultRequest = S["Request"];
 export type Access = S["Access"];
+export type Standing = S["Standing"];
+export type StandingAdd = S["StandingAdd"];
 export type Coadmin = S["Coadmin"];
 export type CoadminWrite = S["CoadminWrite"];
 export type ClientInfo = S["ClientInfo"];
@@ -37,11 +39,13 @@ const OFTEN = 5_000;
 
 export const useVaultState = () => useQuery({ queryKey: ["state"], queryFn: () => unwrap(vault.GET("/api/v1/state")), refetchInterval: OFTEN });
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => unwrap(vault.GET("/api/v1/me")), refetchInterval: 60_000 });
-export const useWaiting = () =>
-  useQuery({ queryKey: ["requests"], queryFn: () => unwrap(vault.GET("/api/v1/requests", { params: { query: { status: "waiting" } } })), refetchInterval: OFTEN });
-export const useOpenAccesses = () =>
-  useQuery({ queryKey: ["accesses", "open"], queryFn: () => unwrap(vault.GET("/api/v1/accesses", { params: { query: { open: true } } })), refetchInterval: OFTEN });
+/** knows is false between a start of the vault and its first opening: until then there is nothing to ask it. */
+export const useWaiting = (knows = true) =>
+  useQuery({ enabled: knows, queryKey: ["requests"], queryFn: () => unwrap(vault.GET("/api/v1/requests", { params: { query: { status: "waiting" } } })), refetchInterval: OFTEN });
+export const useOpenAccesses = (knows = true) =>
+  useQuery({ enabled: knows, queryKey: ["accesses", "open"], queryFn: () => unwrap(vault.GET("/api/v1/accesses", { params: { query: { open: true } } })), refetchInterval: OFTEN });
 export const useAllAccesses = () => useQuery({ queryKey: ["accesses", "all"], queryFn: () => unwrap(vault.GET("/api/v1/accesses", { params: { query: {} } })) });
+export const useStanding = () => useQuery({ queryKey: ["standing"], queryFn: () => unwrap(vault.GET("/api/v1/standing")), refetchInterval: 30_000 });
 export const useDrivers = () => useQuery({ queryKey: ["drivers"], queryFn: () => unwrap(vault.GET("/api/v1/drivers")), staleTime: Infinity });
 export const useServices = () => useQuery({ queryKey: ["services"], queryFn: () => unwrap(vault.GET("/api/v1/services")), refetchInterval: 30_000 });
 export const usePackages = () => useQuery({ queryKey: ["packages"], queryFn: () => unwrap(vault.GET("/api/v1/packages")), refetchInterval: 30_000 });

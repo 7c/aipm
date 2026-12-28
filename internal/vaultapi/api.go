@@ -312,6 +312,30 @@ func (s *api) MarkRemoved(ctx context.Context, r vaultgen.MarkRemovedRequestObje
 	return vaultgen.MarkRemoved200JSONResponse(out), nil
 }
 
+func (s *api) ListStanding(ctx context.Context, _ vaultgen.ListStandingRequestObject) (vaultgen.ListStandingResponseObject, error) {
+	out, err := s.v.ListStanding(ctx, callerOf(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.ListStanding200JSONResponse(out), nil
+}
+
+func (s *api) AddStanding(ctx context.Context, r vaultgen.AddStandingRequestObject) (vaultgen.AddStandingResponseObject, error) {
+	out, err := s.v.AddStanding(ctx, callerOf(ctx), *r.Body)
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.AddStanding201JSONResponse(out), nil
+}
+
+func (s *api) RemoveStanding(ctx context.Context, r vaultgen.RemoveStandingRequestObject) (vaultgen.RemoveStandingResponseObject, error) {
+	out, err := s.v.RemoveStanding(ctx, callerOf(ctx), r.Standing, or(r.Params.EndAccesses))
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.RemoveStanding200JSONResponse(out), nil
+}
+
 func (s *api) ListCoadmins(ctx context.Context, _ vaultgen.ListCoadminsRequestObject) (vaultgen.ListCoadminsResponseObject, error) {
 	out, err := s.v.ListCoadmins(ctx, callerOf(ctx))
 	if err != nil {

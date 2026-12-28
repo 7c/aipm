@@ -24,6 +24,7 @@ Every other request waits for the human. When you are not sure, leave it to them
    - `aipm vault admin approve req_… --hours 2`
    - `aipm vault admin decline req_… --note "Take read-the-orders, that is enough for a report"`. The agent of the project reads the note.
    - Or leave it, and tell the human why.
+   Some requests never wait for anybody, because the human allowed them beforehand. `aipm vault admin standing` lists what is granted like that. When such an access looks wrong, end it and tell the human.
 5. `aipm vault admin end acc_…` ends an access at once. Do it when you see that one is misused. It is always allowed.
 
 ## If you may offer
