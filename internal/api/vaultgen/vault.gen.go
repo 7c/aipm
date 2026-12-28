@@ -572,6 +572,10 @@ type Setup struct {
 
 // State defines model for State.
 type State struct {
+	// Opened The vault was opened since it was started. Until then it cannot check what its file says,
+	// and what is taken away counts for certain only once it was opened.
+	Opened bool `json:"opened"`
+
 	// Passkeys At least one passkey is there
 	Passkeys bool `json:"passkeys"`
 

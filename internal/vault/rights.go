@@ -73,7 +73,7 @@ func (k keyRow) fields() []string {
 	return []string{k.kind, k.name, hex.EncodeToString(k.hash), k.rights}
 }
 
-func (k keyRow) entry() [32]byte { return hashOf(k.fields()...) }
+func (k keyRow) entry() string { return hashOf(k.fields()...) }
 
 func (v *Vault) isRight(k keyRow) error { return v.valid("key", k.id, k.fields()...) }
 
@@ -204,22 +204,34 @@ func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what 
 
 /* ---- co-admins ---- */
 
-// grantedToday counts what a co-admin has granted in the last 24 hours.
-func (v *Vault) grantedToday(ctx context.Context, key string) (int, error) {
-	var n int
-	since := v.now().Add(-24 * time.Hour)
-	err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accesses WHERE granted_by_key = ? AND created_at > ?`, key, ts(since)).Scan(&n)
+// grantedToday counts what a co-admin has granted in the last 24 hours. Before the vault was opened
+// only the file can say, and nobody can grant.
+func (v *Vault) grantedToday(ctx context.Context, q querier, key string) (int, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.granted[key] = slices.DeleteFunc(v.granted[key], func(at time.Time) bool { return !at.After(since) })
-	return max(n, len(v.granted[key])), err
+	now := v.register
+	v.mu.Unlock()
+	if now != nil {
+		return len(recent(now.Grants[key], v.now())), nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT created_at FROM accesses WHERE granted_by_key = ?`, key)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var all []time.Time
+	for rows.Next() {
+		var at string
+		if err := rows.Scan(&at); err != nil {
+			return 0, err
+		}
+		all = append(all, parseTS(at))
+	}
+	return len(recent(all, v.now())), rows.Err()
 }
 
-// countGrant remembers a grant of a co-admin, so that the limit does not depend on the file alone.
-func (v *Vault) countGrant(key string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.granted[key] = append(v.granted[key], v.now())
+// recent are those of the last 24 hours, in a list of their own.
+func recent(all []time.Time, now time.Time) []time.Time {
+	return slices.DeleteFunc(slices.Clone(all), func(at time.Time) bool { return !at.After(now.Add(-24 * time.Hour)) })
 }
 
 // ListCoadmins lists the agents that may offer or grant.
@@ -237,7 +249,7 @@ func (v *Vault) ListCoadmins(ctx context.Context, c Caller) ([]vaultgen.Coadmin,
 		if json.Unmarshal([]byte(k.rights), &one.Rights) != nil {
 			one.Rights = vaultgen.CoadminRights{} // what cannot be read does not count either
 		}
-		if one.GrantedToday, err = v.grantedToday(ctx, k.id); err != nil {
+		if one.GrantedToday, err = v.grantedToday(ctx, v.db, k.id); err != nil {
 			return nil, err
 		}
 		one.May = v.inSentences(ctx, one.Rights)
@@ -264,9 +276,7 @@ func (v *Vault) barred(ctx context.Context, c Caller, r *requestRow) *string {
 	if c.Role != vaultgen.RoleCoadmin || r.status != string(vaultgen.RequestWaiting) {
 		return nil
 	}
-	v.granting.Lock()
-	defer v.granting.Unlock()
-	if err := v.mayGrant(ctx, c, r, 1); err != nil {
+	if err := v.mayGrant(ctx, v.db, c, r, 1); err != nil {
 		why := err.Error()
 		return &why
 	}
@@ -393,10 +403,7 @@ func (v *Vault) ChangeCoadmin(ctx context.Context, c Caller, id string, in vault
 
 // RemoveCoadmin takes the key of a co-admin away, and ends what it granted if that is wanted.
 func (v *Vault) RemoveCoadmin(ctx context.Context, c Caller, id string, endAccesses bool) (vaultgen.Done, error) {
-	// A grant that is under way is finished first, or it would not be among those that end.
-	v.granting.Lock()
 	done, err := v.removeKey(ctx, c, kindCoadmin, id, "coadmin.remove", "The key of the co-admin “%s” was taken away", nil)
-	v.granting.Unlock()
 	if err == nil && endAccesses {
 		_, err = v.EndAccesses(ctx, c, vaultgen.EndMany{Coadmin: &id})
 	}
@@ -404,8 +411,8 @@ func (v *Vault) RemoveCoadmin(ctx context.Context, c Caller, id string, endAcces
 }
 
 // limits are what a co-admin may grant now.
-func (v *Vault) limits(ctx context.Context, by Caller) (*vaultgen.GrantRight, error) {
-	if err := v.sameKey(ctx, v.db, by); err != nil {
+func (v *Vault) limits(ctx context.Context, q querier, by Caller) (*vaultgen.GrantRight, error) {
+	if err := v.sameKey(ctx, q, by); err != nil {
 		return nil, err
 	}
 	if by.Rights.Grant == nil {
@@ -428,9 +435,9 @@ func itsBusiness(g *vaultgen.GrantRight, r *requestRow) error {
 	return nil
 }
 
-// mayGrant says why a co-admin may not grant this, if it may not. v.granting is held.
-func (v *Vault) mayGrant(ctx context.Context, by Caller, r *requestRow, hours int) error {
-	g, err := v.limits(ctx, by)
+// mayGrant says why a co-admin may not grant this, if it may not.
+func (v *Vault) mayGrant(ctx context.Context, q querier, by Caller, r *requestRow, hours int) error {
+	g, err := v.limits(ctx, q, by)
 	if err != nil {
 		return err
 	}
@@ -440,7 +447,7 @@ func (v *Vault) mayGrant(ctx context.Context, by Caller, r *requestRow, hours in
 	if hours > g.MaxHours {
 		return denied("this co-admin may grant %s at most", span(g.MaxHours))
 	}
-	n, err := v.grantedToday(ctx, by.ID)
+	n, err := v.grantedToday(ctx, q, by.ID)
 	if err != nil {
 		return err
 	}
@@ -487,13 +494,11 @@ func (v *Vault) AddClient(ctx context.Context, c Caller, in vaultgen.ClientAdd) 
 
 // RemoveClient takes the key of an AIPM server away.
 func (v *Vault) RemoveClient(ctx context.Context, c Caller, id string, endAccesses bool) (vaultgen.Done, error) {
-	v.granting.Lock() // as with a co-admin
 	done, err := v.removeKey(ctx, c, kindClient, id, "client.remove", "The key of the AIPM server “%s” was taken away", func(t *change) error {
 		return v.declineWhere(ctx, t, c, "The AIPM server that asked was removed.", `client_id = ?`, id)
 	})
-	v.granting.Unlock()
 	if err == nil && endAccesses {
-		_, err = v.endWhere(ctx, c, `r.client_id = ?`, id)
+		_, err = v.endWhere(ctx, c, func(_ string, a account) bool { return a.Client == id })
 	}
 	return done, err
 }

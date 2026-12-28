@@ -288,7 +288,11 @@ func TestAfterACrashOrWhileLockedNothingIsForgotten(t *testing.T) {
 	a := s.granted(1)
 	// Another one was being made when the power went out.
 	b := s.granted(2)
-	if _, err := s.v.db.Exec(`UPDATE accesses SET state = 'making', made = 0 WHERE id = ?`, b.Id); err != nil {
+	if err := s.v.change(ctx, func(t *change) error {
+		is := t.now.Accounts[b.Id]
+		is.State, is.Made = vaultgen.AccessMaking, false
+		return t.set(ctx, b.Id, is)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	s.v.Close()

@@ -138,7 +138,7 @@ func TestTheVaultIsLockedAfterEveryStart(t *testing.T) {
 	}
 	f.v.Close()
 	again := open(t, f.dir, f.clock, f.fake)
-	if got := again.State(ctx); got.State != vaultgen.StateLocked || !got.Passkeys {
+	if got := again.State(ctx); got.State != vaultgen.StateLocked || !got.Passkeys || got.Opened {
 		t.Fatalf("after a start: %+v", got)
 	}
 	if again.SetupCode() != "" {

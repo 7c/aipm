@@ -61,7 +61,7 @@ type Caller struct {
 	// browser is the signed-in browser of the owner, passkey the one that answered in it last.
 	browser, passkey string
 	// entry is a hash of all that the file said about the key when the call came in.
-	entry [32]byte
+	entry string
 }
 
 func (c Caller) owner() bool { return c.Role == vaultgen.RoleOwner }
@@ -118,21 +118,21 @@ type Vault struct {
 	drivers map[string]driver.Driver
 	order   []string // the kinds, as they were added
 
-	mu         sync.Mutex
-	key        *[32]byte // the data key; nil while the vault is locked
-	register   register  // what is valid, see register.go; nil until the vault was opened once
-	version    uint64    // of the register
-	inFile     uint64    // the version that the file has, as far as the vault wrote it
-	turn       uint64    // counts how often the register changed in here
-	setupCode  string
-	wrong      map[string]guesses        // passphrases that were wrong, by who tried them
-	asked      map[string]askedMeanwhile // requests that came before that
-	dropped    map[string]bool           // what was taken away before that
-	challenges map[string]*challenge
-	signInKey  [32]byte             // makes the challenges for signing in, new after every start
-	signedIn   map[string]time.Time // those that were used, until they end
-	browsers   map[[32]byte]browser
-	granted    map[string][]time.Time // when each co-admin has granted something, for a day
+	mu       sync.Mutex
+	key      *[32]byte // the data key; nil while the vault is locked
+	register *register // what is valid, see register.go; nil until the vault was opened once. A change makes a new one
+	copy     []byte    // of the register, sealed, as the vault wrote it into the file last
+	// registerKey seals that copy, and nothing else. It stays when the vault is locked.
+	registerKey []byte
+	turn        uint64 // counts how often the register changed in here
+	setupCode   string
+	wrong       map[string]guesses        // passphrases that were wrong, by who tried them
+	asked       map[string]askedMeanwhile // requests that came before that
+	dropped     map[string]string         // what was taken away before that, and by whom
+	challenges  map[string]*challenge
+	signInKey   [32]byte             // makes the challenges for signing in, new after every start
+	signedIn    map[string]time.Time // those that were used, until they end
+	browsers    map[[32]byte]browser
 	// confirmations are operations that wait for the owner's passkey.
 	confirmations map[string]waiting
 	making        map[string]bool // accesses whose account this process is making
@@ -141,8 +141,6 @@ type Vault struct {
 	changing sync.Mutex
 	// trying lets one passphrase be tried at a time: each try takes 128 MB on purpose.
 	trying sync.Mutex
-	// granting makes co-admins grant one after the other, so that a number per day holds.
-	granting sync.Mutex
 	// turns keep two rounds of the clean-up from working on the accounts of one service.
 	turns map[string]*sync.Mutex
 	// patience is how long whoever ends something waits for the services.
@@ -188,7 +186,7 @@ func Open(o Options) (*Vault, error) {
 	}
 	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), db: db, now: o.Now, kdf: slowKDF,
 		drivers: map[string]driver.Driver{}, challenges: map[string]*challenge{}, browsers: map[[32]byte]browser{}, confirmations: map[string]waiting{}, making: map[string]bool{}, signedIn: map[string]time.Time{},
-		wrong: map[string]guesses{}, asked: map[string]askedMeanwhile{}, dropped: map[string]bool{}, granted: map[string][]time.Time{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
+		wrong: map[string]guesses{}, asked: map[string]askedMeanwhile{}, dropped: map[string]string{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
 	if _, err := rand.Read(v.signInKey[:]); err != nil {
 		return nil, err
 	}
@@ -206,7 +204,7 @@ func Open(o Options) (*Vault, error) {
 }
 
 // schemaVersion is raised when what the tables hold changes.
-const schemaVersion = 3
+const schemaVersion = 4
 
 func prepare(db *sql.DB) error {
 	var version, tables, used int
@@ -237,14 +235,30 @@ func prepare(db *sql.DB) error {
 
 // noTriggers refuses a file that does things by itself: the vault puts nothing like that into it.
 func noTriggers(db *sql.DB) error {
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger', 'view')`).Scan(&n); err != nil {
+	if found, err := ownWill(context.Background(), db); err != nil {
 		return err
-	}
-	if n > 0 {
+	} else if len(found) > 0 {
 		return errors.New("somebody put a trigger or a view into it, which the vault never does: look into who can write there, and use a copy from before")
 	}
 	return nil
+}
+
+// ownWill gives the statements that take the triggers and views out of a file.
+func ownWill(ctx context.Context, q querier) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT 'DROP ' || type || ' "' || replace(name, '"', '""') || '"' FROM sqlite_master WHERE type IN ('trigger', 'view')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var one string
+		if err := rows.Scan(&one); err != nil {
+			return nil, err
+		}
+		out = append(out, one)
+	}
+	return out, rows.Err()
 }
 
 // AddDriver makes a kind of service known.
@@ -255,8 +269,9 @@ func (v *Vault) AddDriver(d driver.Driver) {
 	v.drivers[d.Kind()] = keyed{Driver: d, v: v}
 }
 
-// Close locks the vault and closes its database.
+// Close locks the vault and closes its database, which has what is valid for the next start.
 func (v *Vault) Close() error {
+	_ = v.change(context.Background(), func(t *change) error { return t.keepCopy(context.Background()) })
 	v.forget()
 	return v.db.Close()
 }
@@ -264,17 +279,20 @@ func (v *Vault) Close() error {
 // State says how the vault is, to anybody.
 func (v *Vault) State(ctx context.Context) vaultgen.State {
 	n, err := v.countPasskeys(ctx)
-	out := vaultgen.State{State: vaultgen.StateLocked, Version: v.Version, Passkeys: n > 0 || err != nil}
-	v.mu.Lock()
-	isOpen := v.key != nil
-	v.mu.Unlock()
+	out := vaultgen.State{State: vaultgen.StateLocked, Version: v.Version, Passkeys: n > 0 || err != nil, Opened: v.knows()}
 	switch {
-	case isOpen:
+	case v.isOpen():
 		out.State = vaultgen.StateOpen
 	case v.isNew(ctx):
 		out.State = vaultgen.StateNew
 	}
 	return out
+}
+
+func (v *Vault) isOpen() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.key != nil
 }
 
 // Me says who the caller is.
@@ -287,7 +305,7 @@ func (v *Vault) Me(ctx context.Context, c Caller) (vaultgen.Me, error) {
 		out.Name = &c.Name
 	}
 	if c.Role == vaultgen.RoleCoadmin {
-		n, err := v.grantedToday(ctx, c.ID)
+		n, err := v.grantedToday(ctx, v.db, c.ID)
 		if err != nil {
 			return out, err
 		}

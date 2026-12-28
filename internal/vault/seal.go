@@ -64,7 +64,7 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if err != nil {
 		return "", err
 	}
-	first, err := sealRegister(key[:], 1, register{})
+	first, err := sealRegister(registerKey(key[:]), newRegister())
 	if err != nil {
 		return "", err
 	}
@@ -79,7 +79,7 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 		return "", err
 	}
 	v.mu.Lock()
-	v.key, v.register, v.version, v.inFile, v.setupCode = key, register{}, 1, 1, ""
+	v.key, v.registerKey, v.register, v.copy, v.setupCode = key, registerKey(key[:]), newRegister(), first, ""
 	v.mu.Unlock()
 	return v.newBrowser(""), nil
 }
@@ -141,25 +141,21 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 	v.tried(who, true)
 	defer clear(raw)
 	if _, err := v.dataKey(); err == nil {
-		return nil // it is open, and what its memory says counts
+		return nil // it is open
 	}
-	version, valid, err := openRegister(raw, sealedRegister)
-	if err != nil {
-		return conflict("somebody changed the vault's file: use a copy from before")
+	var fromFile *register
+	if !v.knows() { // else its memory counts, whatever the file has by now
+		if fromFile, err = openRegister(registerKey(raw), sealedRegister); err != nil {
+			return conflict("somebody changed the vault's file: use a copy from before")
+		}
 	}
-	v.mu.Lock()
-	old := version < v.inFile
-	v.mu.Unlock()
-	if old {
-		return conflict("the vault's file is an old copy, from before something was taken away. Put the newest one back")
-	}
-	if err := v.takeUp(ctx, raw, version, valid); err != nil {
+	if err := v.takeUp(ctx, raw, fromFile); err != nil {
 		return err
 	}
 	return v.note(ctx, v.db, Caller{}, "vault.unlock", "", "The vault was opened with its passphrase")
 }
 
-// Lock forgets the key at once.
+// Lock forgets the key at once, and with it every admin login.
 func (v *Vault) Lock(ctx context.Context, c Caller) error {
 	if err := onlyOwner(c); err != nil {
 		return err

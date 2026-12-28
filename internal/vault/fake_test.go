@@ -30,6 +30,7 @@ type fakeDriver struct {
 	until    time.Time
 	open     map[string]int // connections of each account
 	stuck    []string       // accounts that it cannot remove
+	ended    driver.Values  // the admin login with which one was removed last
 }
 
 var errDown = errors.New("not reachable")
@@ -143,6 +144,7 @@ func (f *fakeDriver) End(_ context.Context, t driver.Target, account string, _ d
 	if slices.Contains(f.stuck, account) {
 		return errors.New("this one holds on")
 	}
+	f.ended = t.Login
 	delete(f.accounts, account)
 	return nil
 }

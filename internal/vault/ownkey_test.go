@@ -64,7 +64,7 @@ func TestTheVaultHasAKeyOfItsOwnForAService(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		target, err := s.v.target(row)
+		target, err := s.v.target(id, row.way())
 		if err != nil {
 			t.Fatal(err)
 		}

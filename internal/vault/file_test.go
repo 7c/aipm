@@ -319,8 +319,12 @@ func TestAnOldCopyOfTheWholeFileWhileTheVaultIsLocked(t *testing.T) {
 	if err := s.v.Lock(ctx, s.owner); err != nil {
 		t.Fatal(err)
 	}
-	s.script(`UPDATE vault SET register = (SELECT register FROM old_vault)`)
-	refused(t, "an older register", s.v.Unlock(ctx, s.owner, phrase), 409, "old copy")
+	s.script(`UPDATE vault SET register = (SELECT register FROM old_vault); UPDATE keys SET removed_at = NULL`)
+	s.unlock() // its memory counts
+	s.everywhere(s.worksNot(*other.Key))
+	if s.says("wrote what is valid again") != 1 {
+		t.Error("the log says nothing of it")
+	}
 }
 
 // While something is taken away, everything else goes on.

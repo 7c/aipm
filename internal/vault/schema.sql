@@ -28,11 +28,11 @@ CREATE TABLE IF NOT EXISTS requests (
   offered_by TEXT NOT NULL, status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_by_status ON requests(status, asked_at);
+-- What was granted, for people to read. Which accounts are to be removed, and when, says the register.
 CREATE TABLE IF NOT EXISTS accesses (
   id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES requests(id), service_id TEXT NOT NULL REFERENCES services(id),
   account TEXT NOT NULL, state TEXT NOT NULL, granted_by TEXT NOT NULL, granted_by_key TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL, ends_at TEXT NOT NULL, ended_at TEXT, ended_by TEXT, problem TEXT, sealed TEXT, made INTEGER NOT NULL DEFAULT 0,
-  tries INTEGER NOT NULL DEFAULT 0, next_try TEXT NOT NULL DEFAULT ''
+  created_at TEXT NOT NULL, ends_at TEXT NOT NULL, ended_at TEXT, ended_by TEXT, problem TEXT, sealed TEXT
 );
 CREATE INDEX IF NOT EXISTS accesses_by_state ON accesses(state, ends_at);
 CREATE TABLE IF NOT EXISTS log (

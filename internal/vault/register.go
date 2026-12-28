@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
 	"github.com/7c/aipm/internal/vault/driver"
@@ -22,17 +24,35 @@ import (
 // list of that: an entry of the file counts only while the register has it, with the same contents.
 //
 // Once the vault was opened, the register is in its memory and only the vault changes it, whatever
-// happens to the file. The file has a sealed copy for the next start. So only an old copy of the
-// whole file, put back while the vault does not run, cannot be told apart from here.
+// happens to the file. The file has a copy for the next start, sealed with a key of its own. That one
+// opens no login, so the vault keeps it when it is locked: what is taken away then holds as well. Only
+// an old copy, put into the file while the vault does not run, cannot be told apart from here.
 //
-// In the register are the owner's passkeys, the keys of co-admins and AIPM servers, services,
-// packages, requests that wait, accesses until they end, and their accounts until they are gone.
-type register map[string][32]byte
+// What the vault itself works with, without looking into the file, is in the register as a whole.
+type register struct {
+	// Valid has the hash of each entry that counts: the owner's passkeys, the keys of co-admins and
+	// AIPM servers, services, packages, requests that wait, accesses that are open, and their logins.
+	Valid    map[string]string      `json:"valid"`
+	Accounts map[string]account     `json:"accounts"` // all that may be there, by their access: see accounts.go
+	Ways     map[string]way         `json:"ways"`     // to each service, by its id
+	Grants   map[string][]time.Time `json:"grants"`   // when each co-admin has granted something, for a day
+}
+
+func newRegister() *register {
+	return &register{Valid: map[string]string{}, Accounts: map[string]account{}, Ways: map[string]way{}, Grants: map[string][]time.Time{}}
+}
+
+func (r *register) clone() *register {
+	if r == nil {
+		return nil
+	}
+	return &register{maps.Clone(r.Valid), maps.Clone(r.Accounts), maps.Clone(r.Ways), maps.Clone(r.Grants)}
+}
 
 func entryOf(kind, id string) string { return kind + "/" + id }
 
-// hashOf is a hash over parts, each with its length, so that nothing moves from one into the next.
-func hashOf(parts ...string) [32]byte {
+// sumOf is a hash over parts, each with its length, so that nothing moves from one into the next.
+func sumOf(parts ...string) [32]byte {
 	h := sha256.New()
 	for _, p := range parts {
 		_ = binary.Write(h, binary.BigEndian, uint64(len(p)))
@@ -41,8 +61,13 @@ func hashOf(parts ...string) [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-func (r register) has(kind, id string, fields ...string) error {
-	if is, ok := r[entryOf(kind, id)]; !ok || is != hashOf(fields...) {
+func hashOf(parts ...string) string {
+	sum := sumOf(parts...)
+	return base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+func (r *register) has(kind, id string, fields ...string) error {
+	if is, ok := r.Valid[entryOf(kind, id)]; !ok || is != hashOf(fields...) {
 		return errForeign
 	}
 	return nil
@@ -55,10 +80,10 @@ var errForeign = fail(409, "foreign", "this entry was not written by the vault: 
 func (v *Vault) valid(kind, id string, fields ...string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	switch {
-	case v.register != nil:
+	if v.register != nil {
 		return v.register.has(kind, id, fields...)
-	case v.dropped[entryOf(kind, id)]:
+	}
+	if _, gone := v.dropped[entryOf(kind, id)]; gone {
 		return errForeign
 	}
 	return errLocked
@@ -79,20 +104,28 @@ func (v *Vault) steady(check func() error) error {
 	}
 }
 
+func (v *Vault) knows() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.register != nil
+}
+
 /* ---- changing it ---- */
 
 // change is a transaction in which entries become valid, or stop being so.
 type change struct {
 	*sql.Tx
-	v   *Vault
-	key []byte // of the vault, if it was open at the beginning: locking it in the middle changes nothing
-	in  register
-	out map[string]bool
+	v       *Vault
+	isOpen  bool              // at the beginning: locking the vault in the middle changes nothing
+	seal    []byte            // the key of the copy
+	now     *register         // as it becomes; nil until the vault was opened once
+	dropped map[string]string // until then: what was taken away, and by whom
+	touched bool
 }
 
-// open is for what only an open vault does: nobody else can write the new register into the file.
+// open is for what only an open vault does.
 func (t *change) open() error {
-	if t.key == nil {
+	if !t.isOpen {
 		return errLocked
 	}
 	return nil
@@ -106,217 +139,161 @@ func (t *change) put(kind, id string, fields ...string) error {
 	return t.keep(kind, id, fields...)
 }
 
-// keep does it also while the vault is locked. Until it is opened only its memory knows: when it
-// stops before that, the entry does not count any more.
+// keep does it also while the vault is locked, if it was open once.
 func (t *change) keep(kind, id string, fields ...string) error {
-	if t.key == nil && !t.v.knows() {
+	if t.now == nil {
 		return errLocked
 	}
-	t.in[entryOf(kind, id)] = hashOf(fields...)
+	t.now.Valid[entryOf(kind, id)], t.touched = hashOf(fields...), true
 	return nil
 }
 
-// drop takes an entry out, with what depends on it: an access has a login, and an account an access.
-func (t *change) drop(kind, id string) {
-	t.out[entryOf(kind, id)] = true
+// drop takes an entry out, whatever the file says about it afterwards.
+func (t *change) drop(kind, id string) { t.dropBy(kind, id, "") }
+
+func (t *change) dropBy(kind, id, by string) {
+	t.touched = true
+	if t.now == nil {
+		t.dropped[entryOf(kind, id)] = by // for when the vault is opened and knows the rest
+		return
+	}
+	delete(t.now.Valid, entryOf(kind, id))
 	switch kind {
-	case "account":
-		t.drop("access", id)
-	case "access":
-		t.drop("sealed", id)
+	case "key":
+		delete(t.now.Grants, id)
+	case "service":
+		delete(t.now.Ways, id)
 	}
 }
 
 // dropAll runs a statement that says which entries it changed, with RETURNING id. They stop being
-// valid, whatever the file says about them afterwards. It returns how many they are.
-func (t *change) dropAll(ctx context.Context, kind, statement string, args ...any) (int, error) {
+// valid.
+func (t *change) dropAll(ctx context.Context, kind, statement string, args ...any) error {
 	rows, err := t.QueryContext(ctx, statement, args...)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer rows.Close()
-	n := 0
-	for ; rows.Next(); n++ {
+	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return 0, err
+			return err
 		}
 		t.drop(kind, id)
 	}
-	return n, rows.Err()
+	return rows.Err()
 }
 
-// ending runs a statement that ends accesses, with RETURNING id, state. Their accounts stay in the
-// register until somebody saw that they are gone. Only where the owner should have made one by hand,
-// and entered no login, there is none. It returns how many accesses they are.
-func (t *change) ending(ctx context.Context, statement string, args ...any) (int, error) {
-	rows, err := t.QueryContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	n := 0
-	for ; rows.Next(); n++ {
-		var id, state string
-		if err := rows.Scan(&id, &state); err != nil {
-			return 0, err
-		}
-		t.drop("access", id)
-		if state == string(vaultgen.AccessEnded) && !t.v.has("sealed", id) {
-			t.drop("account", id)
-		}
-	}
-	return n, rows.Err()
-}
-
-// has says whether something is in the register, whatever the file says of it.
-func (v *Vault) has(kind, id string) bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	_, ok := v.register[entryOf(kind, id)]
-	return ok
-}
-
-// accounts are the accesses whose accounts nobody has seen gone yet.
-func (v *Vault) accounts() []string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	var out []string
-	for name := range v.register {
-		if id, ok := strings.CutPrefix(name, "account/"); ok {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func (v *Vault) knows() bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.register != nil
-}
-
-// change runs fn in a transaction and then changes the register with it: both or none. It goes on
-// when the caller hangs up, since half of it would be worse.
+// change runs fn in a transaction and changes the register with it: both or none. One change goes
+// after the other. It goes on when the caller hangs up, since half of it would be worse.
 func (v *Vault) change(ctx context.Context, fn func(t *change) error) error {
-	ctx = context.WithoutCancel(ctx)
 	v.changing.Lock()
 	defer v.changing.Unlock()
-	tx, err := v.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	t := &change{Tx: tx, v: v, in: register{}, out: map[string]bool{}}
-	if t.key, err = v.dataKey(); err != nil && !errors.Is(err, errLocked) {
-		return errors.Join(err, ignoreDone(tx.Rollback()))
-	}
-	defer clear(t.key)
-	err = fn(t)
-	if err == nil {
-		err = v.enter(ctx, t)
-	}
-	if err != nil {
-		return errors.Join(err, ignoreDone(tx.Rollback()))
-	}
-	return nil
+	v.mu.Lock()
+	t := &change{v: v, isOpen: v.key != nil, seal: v.registerKey, now: v.register.clone()}
+	v.mu.Unlock()
+	return t.run(ctx, fn, nil)
 }
 
-// enter ends a change: the register goes into the file, then into the memory.
-func (v *Vault) enter(ctx context.Context, t *change) error {
-	if len(t.in)+len(t.out) == 0 {
-		return t.Commit()
+// run does fn in a transaction, and then the register is what fn has made of it, in the file and in
+// the memory. If it worked, done says what else is so from now on. v.changing is held.
+func (t *change) run(ctx context.Context, fn func(t *change) error, done func()) (err error) {
+	ctx = context.WithoutCancel(ctx)
+	v := t.v
+	if t.Tx, err = v.db.BeginTx(ctx, nil); err != nil {
+		return err
 	}
-	v.mu.Lock()
-	was, wasDropped, version := v.register, v.dropped, v.version+1
-	v.mu.Unlock()
-	next, dropped := maps.Clone(was), maps.Clone(wasDropped)
-	for name := range t.out {
-		if next == nil {
-			dropped[name] = true // for when the vault is opened and knows the rest
-		}
-		delete(next, name)
+	t.dropped = map[string]string{}
+	var sealed []byte
+	if err = fn(t); err == nil && t.touched && t.now != nil {
+		sealed, err = t.write(ctx)
 	}
-	maps.Copy(next, t.in)
-	if t.key != nil {
-		if err := writeRegister(ctx, t.Tx, t.key, version, next); err != nil {
-			return err
-		}
+	if err != nil {
+		return errors.Join(err, ignoreDone(t.Rollback()))
 	}
 	// Whoever reads the file waits for the end of this transaction, and finds the new register then.
-	v.takes(next, dropped, version)
-	if err := t.Commit(); err != nil {
-		v.takes(was, wasDropped, version)
-		return err
+	v.mu.Lock()
+	was, wasDropped := v.register, v.dropped
+	if t.touched {
+		dropped := maps.Clone(wasDropped)
+		maps.Copy(dropped, t.dropped)
+		v.register, v.dropped = t.now, dropped
+		v.turn++
 	}
-	if t.key != nil {
-		v.mu.Lock()
-		v.inFile = version
-		v.mu.Unlock()
-	}
-	return nil
-}
-
-func (v *Vault) takes(r register, dropped map[string]bool, version uint64) {
+	v.mu.Unlock()
+	err = t.Commit()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.register, v.dropped, v.version = r, dropped, version
-	v.turn++
+	switch {
+	case err != nil && t.touched:
+		v.register, v.dropped = was, wasDropped
+		v.turn++
+	case err == nil && sealed != nil:
+		v.copy = sealed
+	}
+	if err == nil && done != nil {
+		done()
+	}
+	return err
 }
 
 /* ---- the copy in the file ---- */
 
-type sealedRegister struct {
-	Version uint64            `json:"version"`
-	Entries map[string][]byte `json:"entries"`
-}
+func registerKey(key []byte) []byte { return macOf(key, "aipm vault register") }
 
-func sealRegister(key []byte, version uint64, r register) ([]byte, error) {
-	out := sealedRegister{version, make(map[string][]byte, len(r))}
-	for name, hash := range r {
-		out.Entries[name] = hash[:]
-	}
-	raw, err := json.Marshal(out)
+func sealRegister(key []byte, r *register) ([]byte, error) {
+	raw, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
 	}
 	return sealWith(key, "register", raw)
 }
 
-func openRegister(key, sealed []byte) (uint64, register, error) {
+func openRegister(key, sealed []byte) (*register, error) {
 	raw, err := openWith(key, "register", sealed)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
-	var in sealedRegister
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return 0, nil, err
-	}
-	out := register{}
-	for name, hash := range in.Entries {
-		if len(hash) != 32 {
-			return 0, nil, errors.New("the register is damaged")
-		}
-		out[name] = [32]byte(hash)
-	}
-	return in.Version, out, nil
+	out := newRegister()
+	return out, json.Unmarshal(raw, out)
 }
 
-func writeRegister(ctx context.Context, t *sql.Tx, key []byte, version uint64, r register) error {
-	sealed, err := sealRegister(key, version, r)
+func (t *change) write(ctx context.Context) ([]byte, error) {
+	sealed, err := sealRegister(t.seal, t.now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := t.ExecContext(ctx, `UPDATE vault SET register = ?`, sealed); err != nil {
+		return nil, err
+	}
+	if there, err := t.copyThere(ctx); err != nil {
+		return nil, err
+	} else if !bytes.Equal(there, sealed) {
+		return nil, errors.New("the vault's file does not keep what is written into it: look into who can write there")
+	}
+	return sealed, nil
+}
+
+func (t *change) copyThere(ctx context.Context) (sealed []byte, err error) {
+	return sealed, t.QueryRowContext(ctx, `SELECT register FROM vault`).Scan(&sealed)
+}
+
+// keepCopy writes the last copy again when somebody put another one there. The vault does not need
+// it while it runs, but the next start does.
+func (t *change) keepCopy(ctx context.Context) error {
+	t.v.mu.Lock()
+	last := t.v.copy
+	t.v.mu.Unlock()
+	if last == nil {
+		return nil // it was not opened since it was started
+	}
+	if there, err := t.copyThere(ctx); err != nil || bytes.Equal(there, last) {
 		return err
 	}
-	var there []byte
-	if err := t.QueryRowContext(ctx, `SELECT register FROM vault`).Scan(&there); err != nil {
+	if _, err := t.ExecContext(ctx, `UPDATE vault SET register = ?`, last); err != nil {
 		return err
 	}
-	if !bytes.Equal(there, sealed) {
-		return errors.New("the vault's file does not keep what is written into it: look into who can write there")
-	}
-	return nil
+	return t.v.note(ctx, t, Caller{}, "vault.foreign", "", "Somebody changed the list of what is valid in the vault's file. The vault wrote what is valid again: look into who can write there")
 }
 
 /* ---- opening the vault ---- */
@@ -330,36 +307,37 @@ type askedMeanwhile struct {
 
 // takeUp opens the vault with its key: from now on the register is in its memory. If it was there
 // already, that one counts and not the file's. Until everything is looked over, the vault stays locked.
-func (v *Vault) takeUp(ctx context.Context, key []byte, version uint64, fromFile register) error {
-	ctx = context.WithoutCancel(ctx)
+func (v *Vault) takeUp(ctx context.Context, key []byte, fromFile *register) error {
 	v.changing.Lock()
 	defer v.changing.Unlock()
 	if err := noTriggers(v.db); err != nil {
 		return err
 	}
 	v.mu.Lock()
-	next, last := maps.Clone(v.register), v.version
-	dropped, asked := maps.Clone(v.dropped), maps.Clone(v.asked)
+	now, dropped, asked := v.register.clone(), maps.Clone(v.dropped), maps.Clone(v.asked)
 	v.mu.Unlock()
-	if next == nil {
-		next = fromFile
-	}
-	for name := range dropped { // taken away before anybody could look into the register
-		delete(next, name)
+	started := now == nil
+	if started {
+		now = fromFile
 	}
 	good := map[string]bool{"": true} // the browser that set the vault up has no passkey yet
-	version = max(version, last) + 1
-	err := v.tx(ctx, func(t *sql.Tx) error {
+	up := &change{v: v, isOpen: true, seal: registerKey(key), now: now}
+	return up.run(ctx, func(t *change) error {
+		t.touched = true
+		if started {
+			if err := t.takenAway(ctx, dropped); err != nil {
+				return err
+			}
+		} else if err := t.keepCopy(ctx); err != nil {
+			return err
+		}
 		passkeys, err := v.passkeys(ctx, t)
 		if err != nil {
 			return err
 		}
-		if err := takenIn(ctx, t, next); err != nil {
-			return err
-		}
 		strange := 0
 		for _, p := range passkeys {
-			if next.has("passkey", p.Id, p.fields()...) == nil {
+			if now.has("passkey", p.Id, p.fields()...) == nil {
 				good[p.Id] = true
 			} else {
 				strange++
@@ -374,7 +352,7 @@ func (v *Vault) takeUp(ctx context.Context, key []byte, version uint64, fromFile
 		}
 		strange = 0
 		for _, k := range keys {
-			if next.has("key", k.id, k.fields()...) != nil {
+			if now.has("key", k.id, k.fields()...) != nil {
 				strange++
 			}
 		}
@@ -382,65 +360,64 @@ func (v *Vault) takeUp(ctx context.Context, key []byte, version uint64, fromFile
 			return err
 		}
 		for id, one := range asked {
-			if why := v.askedRightly(ctx, t, next, one); why != "" {
+			if why := t.askedRightly(ctx, one); why != "" {
 				if _, err := t.ExecContext(ctx, `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE id = ? AND status = 'waiting'`,
 					ts(v.now()), Caller{}.said(), why, id); err != nil {
 					return err
 				}
-				continue
+			} else if err := t.keep("request", id, one.r.fields()...); err != nil {
+				return err
 			}
-			next[entryOf("request", id)] = hashOf(one.r.fields()...)
 		}
-		return writeRegister(ctx, t, key, version, next)
+		return nil
+	}, func() {
+		v.key, v.registerKey, v.dropped, v.asked = (*[32]byte)(bytes.Clone(key)), up.seal, map[string]string{}, map[string]askedMeanwhile{}
+		for hash, b := range v.browsers {
+			if !good[b.passkey] {
+				delete(v.browsers, hash)
+			}
+		}
 	})
-	if err != nil {
-		return err
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.key, v.register, v.version, v.inFile = (*[32]byte)(bytes.Clone(key)), next, version, version
-	v.dropped, v.asked = map[string]bool{}, map[string]askedMeanwhile{}
-	v.turn++
-	for hash, b := range v.browsers {
-		if !good[b.passkey] {
-			delete(v.browsers, hash)
-		}
-	}
-	return nil
 }
 
-// takenIn takes out of a register what was taken away while the vault was locked, before it stopped:
-// only the file's other tables say so. An access that is over there, though its account may still be
-// there, stays: runOut looks after it.
-func takenIn(ctx context.Context, q querier, r register) error {
-	rows, err := q.QueryContext(ctx, `SELECT 'key', id FROM keys WHERE removed_at IS NOT NULL
-		UNION ALL SELECT 'package', id FROM packages WHERE removed_at IS NOT NULL
-		UNION ALL SELECT 'request', id FROM requests WHERE status <> 'waiting'
-		UNION ALL SELECT 'access', id FROM accesses WHERE state = 'ending'
-		UNION ALL SELECT 'account', a.id FROM accesses a JOIN services s ON s.id = a.service_id WHERE a.state = 'ended' AND s.driver = ?`, driver.ByHand)
+// takenAway is for the first time that the vault is opened after a start. What was taken away since
+// then its memory says. When it stopped and started once more before that, only the file's other
+// tables say what was taken away: they are believed in this one thing.
+func (t *change) takenAway(ctx context.Context, dropped map[string]string) error {
+	gone := maps.Clone(dropped)
+	rows, err := t.QueryContext(ctx, `SELECT 'key/' || id, '' FROM keys WHERE removed_at IS NOT NULL
+		UNION ALL SELECT 'package/' || id, '' FROM packages WHERE removed_at IS NOT NULL
+		UNION ALL SELECT 'request/' || id, '' FROM requests WHERE status <> 'waiting'
+		UNION ALL SELECT 'access/' || id, COALESCE(ended_by, '') FROM accesses WHERE state NOT IN ('making', 'by_hand', 'active')`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var kind, id string
-		if err := rows.Scan(&kind, &id); err != nil {
+		var name, by string
+		if err := rows.Scan(&name, &by); err != nil {
 			return err
 		}
-		_, login := r[entryOf("sealed", id)]
-		if kind == "account" && login {
-			continue // the owner made this one
-		}
-		delete(r, entryOf(kind, id))
-		if kind == "access" || kind == "account" {
-			delete(r, entryOf("access", id))
-			delete(r, entryOf("sealed", id))
+		if _, ok := gone[name]; !ok {
+			gone[name] = driver.OneLine(by)
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for name, by := range gone {
+		kind, id, _ := strings.Cut(name, "/")
+		t.drop(kind, id)
+		if a, ok := t.now.Accounts[id]; ok && kind == "access" && a.open() {
+			if err := t.end(ctx, id, a, by, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-func (v *Vault) noteForeign(ctx context.Context, t *sql.Tx, n int, one, many string) error {
+func (v *Vault) noteForeign(ctx context.Context, t execer, n int, one, many string) error {
 	if n == 0 {
 		return nil
 	}
@@ -449,13 +426,13 @@ func (v *Vault) noteForeign(ctx context.Context, t *sql.Tx, n int, one, many str
 
 // askedRightly says why a request that came while the vault could not tell does not count: only a key
 // of the vault asks, and only for what is offered.
-func (v *Vault) askedRightly(ctx context.Context, t *sql.Tx, r register, one askedMeanwhile) string {
-	k, err := v.anyKey(ctx, t, kindClient, one.by.ID)
-	if err != nil || r.has("key", k.id, k.fields()...) != nil || k.entry() != one.by.entry {
+func (t *change) askedRightly(ctx context.Context, one askedMeanwhile) string {
+	k, err := t.v.anyKey(ctx, t, kindClient, one.by.ID)
+	if err != nil || t.now.has("key", k.id, k.fields()...) != nil || k.entry() != one.by.entry {
 		return "It came while the vault was locked, and not with a key that the vault made."
 	}
-	p, err := v.packIn(ctx, t, one.r.packageID)
-	if err != nil || r.has("package", p.id, p.fields()...) != nil || p.rawRights != one.r.rawRights || p.title != one.r.packageTitle || p.serviceID != one.r.serviceID || p.by != one.r.offeredBy {
+	p, err := t.v.packIn(ctx, t, one.r.packageID)
+	if err != nil || t.now.has("package", p.id, p.fields()...) != nil || !p.offers(one.r) {
 		return "It came while the vault was locked, and the package is another one than the vault offers. Ask again."
 	}
 	return ""

@@ -397,6 +397,7 @@ flows() {
   press "Lock"
   eventually "locked at once" "$(q locked) !== null"
   tidy "a locked vault" 12-locked
+  eventually "locked by its owner it still knows what is right" "!$(q locked)?.textContent.includes('cannot check')"
   field "Passphrase" "not the right one" locked
   press "Open the vault" locked
   eventually "a wrong passphrase does not open it" "$(q locked)?.textContent.includes('not the passphrase') === true"
@@ -409,6 +410,8 @@ flows() {
   go "/"
   press "Sign in with a passkey"
   eventually "after a new start it is locked again" "$(q locked) !== null"
+  says "and says that it cannot check yet what it shows" "cannot check what stands here"
+  tidy "a vault that was just started" 13-started
   press "Sign out"
   eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
   no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "$KEY" "$NIGHT" "November"

@@ -606,7 +606,7 @@ components:
 
     State:
       type: object
-      required: [state, version, passkeys]
+      required: [state, version, passkeys, opened]
       properties:
         state:
           type: string
@@ -615,6 +615,11 @@ components:
           description: "`new` until a passphrase was chosen, `locked` after every start"
         version: { type: string }
         passkeys: { type: boolean, description: At least one passkey is there }
+        opened:
+          type: boolean
+          description: |
+            The vault was opened since it was started. Until then it cannot check what its file says,
+            and what is taken away counts for certain only once it was opened.
 
     Me:
       type: object

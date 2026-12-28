@@ -129,13 +129,19 @@ export function Door({ state }: { state: State }) {
   return <SignIn />;
 }
 
-export function Locked() {
+/** Opened says whether the vault was open since it was started: only then it can check its file. */
+export function Locked({ opened }: { opened: boolean }) {
   const [passphrase, setPassphrase] = useState("");
   const { error, busy, run } = useTry();
   return (
     <section data-testid="locked" className="card-warn rounded-2xl bg-warn-soft p-4">
       <h2 className="text-lg leading-tight font-semibold">The vault is locked</h2>
       <p className="mt-1 text-sm">It locks itself with every start. Until you open it nothing can be approved, and accounts whose time is up stay where they are.</p>
+      {!opened && (
+        <p className="mt-1 text-sm">
+          It has not been opened since its start, so it cannot check what stands here. What you take away before you open it could be brought back by somebody who can write its file.
+        </p>
+      )}
       <form
         className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end"
         onSubmit={(e) => {

@@ -37,13 +37,13 @@ export function VaultApp() {
   if (!state.data.passkeys) return <FirstPasskey />;
   return (
     <PowerHost>
-      <Inside locked={state.data.state === "locked"} lost={state.isError} />
+      <Inside locked={state.data.state === "locked"} opened={state.data.opened} lost={state.isError} />
       <ConfirmHost />
     </PowerHost>
   );
 }
 
-function Inside({ locked, lost }: { locked: boolean; lost: boolean }) {
+function Inside({ locked, opened, lost }: { locked: boolean; opened: boolean; lost: boolean }) {
   const waiting = useWaiting();
   const open = useOpenAccesses();
   const act = useDo();
@@ -89,7 +89,7 @@ function Inside({ locked, lost }: { locked: boolean; lost: boolean }) {
         ))}
       </nav>
       <main className="space-y-8">
-        {locked && <Locked />}
+        {locked && <Locked opened={opened} />}
         <Routes>
           <Route path="/" element={<Accesses />} />
           <Route path="/services" element={<Services />} />

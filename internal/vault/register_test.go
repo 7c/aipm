@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -153,18 +154,13 @@ func TestAnOlderAdminLoginComesBack(t *testing.T) {
 	s.file(`UPDATE services SET login = (SELECT login FROM old_services o WHERE o.id = services.id) WHERE id = ?`, s.service)
 	_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
 	refused(t, "granting with it", err, 409, "changed the service")
-	calls := len(s.fake.calls)
-	if got, _ := s.v.EndAccess(ctx, s.owner, a.Id); got.State != vaultgen.AccessEnding || !strings.Contains(deref(got.Problem, ""), "admin login") {
-		t.Errorf("an account is ended with the older login: %+v", got)
+	if got, _ := s.v.EndAccess(ctx, s.owner, a.Id); got.State != vaultgen.AccessEnded || s.has(a.Account) {
+		t.Errorf("the vault knows the right login all the same: %+v", got)
 	}
-	if len(s.fake.calls) != calls {
-		t.Error("the vault went to the service with the older login")
+	if s.fake.ended["way"] != "checked" {
+		t.Errorf("it went to the service with the older login: %v", s.fake.ended)
 	}
-	_, err = s.v.RemoveService(ctx, s.owner, s.service, true)
-	if c := s.confirmation(err); !strings.Contains(detail(c, "Remove these accounts"), a.Account) {
-		t.Errorf("the owner reads which account stays: %+v", c)
-	}
-	s.confirmed(vaultgen.Done{}, err)
+	s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, false))
 }
 
 func TestLockingTheVaultInTheMiddle(t *testing.T) {
@@ -173,7 +169,7 @@ func TestLockingTheVaultInTheMiddle(t *testing.T) {
 		back := s.keep("services")
 		_, err := s.v.RemoveService(ctx, s.owner, s.service, false)
 		c := s.confirmation(err)
-		s.v.granting.Lock() // a grant is on its way
+		s.v.changing.Lock() // something else is on its way
 		done := make(chan error)
 		go func() {
 			_, err := s.v.Confirm(ctx, s.owner, c.Id, s.key.Sign(c.Challenge))
@@ -181,7 +177,7 @@ func TestLockingTheVaultInTheMiddle(t *testing.T) {
 		}()
 		time.Sleep(100 * time.Millisecond)
 		s.lock()
-		s.v.granting.Unlock()
+		s.v.changing.Unlock()
 		if err := <-done; err != nil {
 			refused(t, "a locked vault removes no service", err, 423, "locked")
 			return
@@ -262,17 +258,8 @@ func TestCallersHangUpWhileTheRegisterChanges(t *testing.T) {
 	if err := s.v.change(gone, func(t *change) error { t.drop("key", s.aipm.ID); return nil }); err != nil {
 		t.Error(err)
 	}
-	key, err := s.v.dataKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sealed []byte
-	if err := s.v.db.QueryRow(`SELECT register FROM vault`).Scan(&sealed); err != nil {
-		t.Fatal(err)
-	}
-	version, valid, err := openRegister(key, sealed)
-	if err != nil || version != s.v.version || len(valid) != len(s.v.register) || valid[entryOf("key", s.aipm.ID)] != [32]byte{} {
-		t.Errorf("the file has version %d with %d entries, the memory %d with %d: %v", version, len(valid), s.v.version, len(s.v.register), err)
+	if there := s.registerInFile(); !reflect.DeepEqual(there, s.v.register) || there.Valid[entryOf("key", s.aipm.ID)] != "" {
+		t.Errorf("the file has %+v, the memory %+v", there, s.v.register)
 	}
 }
 
@@ -426,19 +413,14 @@ func TestWhatWasAnsweredDoesNotWaitAgain(t *testing.T) {
 		s := newShop(t)
 		night := s.coadmin(everything())
 		r := s.ask(1)
-		s.v.granting.Lock()
-		done := make(chan error)
-		go func() {
-			_, err := s.v.Approve(ctx, night, r.Id, approveAll)
-			done <- err
-		}()
-		time.Sleep(100 * time.Millisecond)
-		if _, err := s.v.Decline(ctx, s.owner, r.Id, nil); err != nil {
-			t.Fatal(err)
+		*s.during() = func() {
+			if _, err := s.v.Decline(ctx, s.owner, r.Id, nil); err != nil {
+				t.Error(err)
+			}
+			s.file(again, r.Id)
 		}
-		s.file(again, r.Id)
-		s.v.granting.Unlock()
-		refused(t, "the owner was faster", <-done, 409, "answered meanwhile")
+		_, err := s.v.Approve(ctx, night, r.Id, approveAll)
+		refused(t, "the owner was faster", err, 409, "answered meanwhile")
 	})
 	t.Run("of a server that was removed", func(t *testing.T) {
 		s := newShop(t)
@@ -566,7 +548,7 @@ func TestAnAccessThatTheFileHides(t *testing.T) {
 		if got := s.access(a.Id); got.State != vaultgen.AccessEnded || s.fake.count() != 0 {
 			t.Errorf("written over with %s: it is %s, and %d accounts are there", state, got.State, s.fake.count())
 		}
-		said(s, "the vault had not ended it")
+		said(s, "Somebody changed the access")
 	}
 	t.Run("removed from it", func(t *testing.T) {
 		s := newShop(t)
@@ -578,8 +560,8 @@ func TestAnAccessThatTheFileHides(t *testing.T) {
 		if log, _ := s.v.Log(ctx, s.owner, 0, 10); strings.Count(logText(log), "is missing") != 1 {
 			t.Errorf("it says so once: %s", logText(log))
 		}
-		if got, err := s.v.CheckService(ctx, s.owner, s.service); err != nil || len(got.Leftovers) != 1 || got.Leftovers[0] != a.Account {
-			t.Errorf("the check finds it: %+v %v", got, err)
+		if s.has(a.Account) {
+			t.Error("its account is still there")
 		}
 	})
 	t.Run("under another name", func(t *testing.T) {
@@ -587,8 +569,8 @@ func TestAnAccessThatTheFileHides(t *testing.T) {
 		a := s.granted(5)
 		s.file(`UPDATE accesses SET id = 'acc_other', state = 'nonsense' WHERE id = ?`, a.Id)
 		s.tick()
-		if got, err := s.v.CheckService(ctx, s.owner, s.service); err != nil || len(got.Leftovers) != 1 || got.Leftovers[0] != a.Account {
-			t.Errorf("the check finds it: %+v %v", got, err)
+		if s.has(a.Account) {
+			t.Error("its account is still there")
 		}
 	})
 	t.Run("in the middle of making it", func(t *testing.T) {
@@ -617,14 +599,12 @@ func TestAnAccessThatTheFileHides(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.file(`UPDATE accesses SET account = 'aipm_another' WHERE id = ?`, a.Id)
-		if got, err := s.v.CheckService(ctx, s.owner, s.service); err != nil || len(got.Leftovers) != 1 {
-			t.Errorf("the check finds the right one: %+v %v", got, err)
-		}
+		s.holdsOn()
 		s.clock.advance(time.Minute)
 		s.tick()
-		said(s, "another account may be left")
-		if got := s.access(a.Id); got.State == vaultgen.AccessEnded && !strings.Contains(deref(got.Problem, ""), "another account") {
-			t.Errorf("the owner reads that it is gone: %+v", got)
+		said(s, "Somebody changed the access")
+		if got := s.access(a.Id); got.State != vaultgen.AccessEnded || got.Account != a.Account || s.has(a.Account) {
+			t.Errorf("the right account is removed: %+v", got)
 		}
 	})
 	t.Run("and its service is removed", func(t *testing.T) {
@@ -644,7 +624,7 @@ func TestAnAccessThatTheFileHides(t *testing.T) {
 		s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, true))
 		s.clock.advance(time.Hour)
 		s.tick()
-		if got := s.access(a.Id); got.State != vaultgen.AccessEnded || len(s.v.accounts()) != 0 {
+		if got := s.access(a.Id); got.State != vaultgen.AccessEnded || len(s.v.register.Accounts) != 0 {
 			t.Errorf("the vault goes on trying: %+v", got)
 		}
 	})

@@ -243,12 +243,18 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 		if err != nil {
 			return err
 		}
+		if err := v.stillOffered(ctx, t, row); err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, p.rawRights, in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "“%s” asks for “%s” on “%s” for %s", name, p.title, s.name, span(in.Hours))
 	}); err != nil {
+		v.mu.Lock()
+		delete(v.asked, id)
+		v.mu.Unlock()
 		return none, err
 	}
 	return v.GetRequest(ctx, c, id)
@@ -269,7 +275,7 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 		return none, err
 	}
 	if c.Role == vaultgen.RoleCoadmin {
-		g, err := v.limits(ctx, c)
+		g, err := v.limits(ctx, v.db, c)
 		if err != nil {
 			return none, err
 		}
@@ -309,16 +315,15 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 
 // declineWhere declines all waiting requests that a condition names.
 func (v *Vault) declineWhere(ctx context.Context, t *change, by Caller, why, where string, args ...any) error {
-	_, err := t.dropAll(ctx, "request", `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE status = 'waiting' AND `+where+` RETURNING id`,
+	return t.dropAll(ctx, "request", `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE status = 'waiting' AND `+where+` RETURNING id`,
 		append([]any{ts(v.now()), by.said(), why}, args...)...)
-	return err
 }
 
 // believed says whether a request is still what was asked: above all for whom its login is sealed.
 func (v *Vault) believed(r *requestRow) error {
 	err := v.valid("request", r.id, r.fields()...)
 	if errors.Is(err, errForeign) {
-		return conflict("the vault cannot tell whether this request is still what was asked: it came while the vault was locked, before its last start, or somebody changed the vault's file. Decline it, and let the project ask again")
+		return conflict("the vault cannot tell whether this request is still what was asked: the vault was started twice around it and was not opened in between, or somebody changed the vault's file. Decline it, and let the project ask again")
 	}
 	return err
 }
@@ -385,14 +390,11 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 		name: "Approve", summary: fmt.Sprintf("Give a project this access for %s.", span(hours)),
 		details: append(details, vaultgen.Detail{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes}),
 		within: func(ctx context.Context, by Caller) error {
-			// What it may do is checked with the granting itself, in run. This is the early no.
-			v.granting.Lock()
-			defer v.granting.Unlock()
-			return v.mayGrant(ctx, by, r, hours)
+			return v.mayGrant(ctx, v.db, by, r, hours) // the early no: begin looks again
 		},
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			access, err := v.begin(ctx, by, r, hours, func() error {
-				now, err := v.service(ctx, s.id)
+			access, err := v.begin(ctx, by, r, hours, func(q querier) error {
+				now, err := v.rightService(ctx, q, s.id)
 				if err != nil {
 					return err
 				}

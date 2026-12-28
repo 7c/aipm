@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,9 +33,16 @@ func (s *serviceRow) fields() []string {
 	return []string{s.name, s.kind, s.address, s.by, s.rawCeiling.String, string(s.login)}
 }
 
-// way is what the admin login depends on. It stands in the register for itself, so that accounts are
-// still removed when somebody changed something else.
-func (s *serviceRow) way() []string { return []string{s.kind, s.address, string(s.login)} }
+// way is how the vault gets to a service. The register has it as a whole, so that accounts are removed
+// there whatever somebody makes of the service in the file.
+type way struct {
+	Name    string `json:"name"` // for people
+	Kind    string `json:"kind"`
+	Address string `json:"address"`
+	Login   []byte `json:"login"` // sealed for this address
+}
+
+func (s *serviceRow) way() way { return way{s.name, s.kind, s.address, s.login} }
 
 func (s *serviceRow) set(c *vaultgen.Ceiling) {
 	text, some := ceilingJSON(c).(string)
@@ -43,7 +51,11 @@ func (s *serviceRow) set(c *vaultgen.Ceiling) {
 
 // put makes a service valid as it is now.
 func (t *change) putService(s *serviceRow) error {
-	return errors.Join(t.put("service", s.id, s.fields()...), t.put("login", s.id, s.way()...))
+	if err := t.put("service", s.id, s.fields()...); err != nil {
+		return err
+	}
+	t.now.Ways[s.id] = s.way()
+	return nil
 }
 
 func servicesIn(ctx context.Context, q querier, where string, args ...any) ([]*serviceRow, error) {
@@ -132,14 +144,33 @@ func (v *Vault) sealLogin(id, address string, login driver.Values) ([]byte, erro
 }
 
 // target opens the admin login of a service, for one call of its driver.
-func (v *Vault) target(s *serviceRow) (driver.Target, error) {
-	raw, err := v.unseal(loginLabel(s.id, s.address), s.login)
+func (v *Vault) target(id string, w way) (driver.Target, error) {
+	raw, err := v.unseal(loginLabel(id, w.Address), w.Login)
 	if err != nil {
 		return driver.Target{}, err
 	}
 	defer clear(raw)
-	t := driver.Target{Address: s.address}
+	t := driver.Target{Address: w.Address}
 	return t, json.Unmarshal(raw, &t.Login)
+}
+
+// wayTo gives the driver and the admin login of a service, as the vault itself knows them.
+func (v *Vault) wayTo(service string) (driver.Driver, driver.Target, error) {
+	v.mu.Lock()
+	w, ok := way{}, false
+	if v.register != nil {
+		w, ok = v.register.Ways[service]
+	}
+	v.mu.Unlock()
+	if !ok {
+		return nil, driver.Target{}, notFound("the vault has no admin login for this service")
+	}
+	d, err := v.driver(w.Kind)
+	if err != nil {
+		return nil, driver.Target{}, err
+	}
+	t, err := v.target(service, w)
+	return d, t, err
 }
 
 // ListDrivers lists the kinds of services.
@@ -200,6 +231,14 @@ func (v *Vault) ListServices(ctx context.Context, c Caller) ([]vaultgen.Service,
 	}); err != nil {
 		return nil, err
 	}
+	there, err := v.accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open := map[string]int{}
+	for _, a := range there {
+		open[a.Service]++
+	}
 	out := []vaultgen.Service{}
 	for _, s := range all {
 		allows := []string{}
@@ -209,19 +248,9 @@ func (v *Vault) ListServices(ctx context.Context, c Caller) ([]vaultgen.Service,
 		if s.ceiling != nil {
 			allows = append(v.gives(s.kind, driver.Values(s.ceiling.Rights)), "For "+span(s.ceiling.MaxHours)+" at most")
 		}
-		open, err := v.openAccesses(ctx, s.id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, vaultgen.Service{Id: s.id, Name: s.name, Driver: s.kind, Address: s.address, Ceiling: s.ceiling, Allows: allows, OpenAccesses: open, CreatedAt: parseTS(s.created), CreatedBy: s.by})
+		out = append(out, vaultgen.Service{Id: s.id, Name: s.name, Driver: s.kind, Address: s.address, Ceiling: s.ceiling, Allows: allows, OpenAccesses: open[s.id], CreatedAt: parseTS(s.created), CreatedBy: s.by})
 	}
 	return out, nil
-}
-
-func (v *Vault) openAccesses(ctx context.Context, service string) (int, error) {
-	var n int
-	err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accesses WHERE service_id = ? AND state NOT IN ('ended', 'failed')`, service).Scan(&n)
-	return n, err
 }
 
 func (v *Vault) nameIsFree(ctx context.Context, name, except string) error {
@@ -384,10 +413,10 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 		if address, err = d.Address(*in.Address); err != nil {
 			return none, invalid("%v", err)
 		}
-		if n, err := v.openAccesses(ctx, id); err != nil {
+		if there, err := v.accountsAt(ctx, id); err != nil {
 			return none, err
-		} else if n > 0 && address != s.address {
-			return none, conflict("%d accesses are still open at %s: end them first, or their accounts would stay there", n, s.address)
+		} else if len(there) > 0 && address != s.address {
+			return none, conflict("%d accesses are still open at %s: end them first, or their accounts would stay there", len(there), s.address)
 		}
 		details = append(details, vaultgen.Detail{Label: "New address, which gets the admin login", Text: address})
 	}
@@ -409,7 +438,7 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 	} else if in.Address != nil || in.Ceiling != nil {
 		// A co-admin may have added the service: the owner sees how safe its login is before more
 		// is built on it.
-		t, err := v.target(s)
+		t, err := v.target(id, s.way())
 		if err != nil {
 			return none, err
 		}
@@ -447,7 +476,7 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 			} else if in.Address != nil {
 				// The stored login goes to the new address only now, after the passkey: a signed-in
 				// browser alone must not be able to send it anywhere.
-				t, err := v.target(now)
+				t, err := v.target(id, now.way())
 				if err != nil {
 					return none, err
 				}
@@ -470,14 +499,13 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 				if err := t.putService(&next); err != nil {
 					return err
 				}
-				res, err := t.ExecContext(ctx, `UPDATE services SET name = ?, address = ?, login = ?, ceiling = ? WHERE id = ?
-					AND (address = ? OR NOT EXISTS (SELECT 1 FROM accesses WHERE service_id = services.id AND state NOT IN ('ended', 'failed')))`,
-					next.name, address, next.login, next.rawCeiling, id, address)
-				if err != nil {
-					return err
+				for _, a := range t.now.Accounts {
+					if a.Service == id && now.address != address {
+						return conflict("the service changed meanwhile: an account was made there. Look at it again")
+					}
 				}
-				if n, _ := res.RowsAffected(); n == 0 {
-					return conflict("the service changed meanwhile: look at it again")
+				if _, err := t.ExecContext(ctx, `UPDATE services SET name = ?, address = ?, login = ?, ceiling = ? WHERE id = ?`, next.name, address, next.login, next.rawCeiling, id); err != nil {
+					return err
 				}
 				var what []string
 				for _, one := range details {
@@ -500,57 +528,62 @@ func (v *Vault) RemoveService(ctx context.Context, c Caller, id string, leave bo
 	if err != nil {
 		return none, err
 	}
-	// stay are the accounts that may be there still.
-	stay := func() ([]string, error) {
-		if _, err := v.runOut(ctx); err != nil { // it also finds what the file hides
-			return nil, err
-		}
-		open, err := accessesIn(ctx, v.db, `WHERE a.service_id = ? AND a.state NOT IN ('ended', 'failed') ORDER BY a.account`, id)
-		var accounts []string
-		for _, a := range open {
-			if a.state != string(vaultgen.AccessEnding) {
+	// stay names the accounts that may be there still.
+	stay := func(there map[string]account) ([]string, error) {
+		var names []string
+		for one, a := range there {
+			if a.open() {
 				return nil, conflict("an access on “%s” is still open: end it first", s.name)
 			}
-			accounts = append(accounts, a.account)
+			if v.makes(one) {
+				return nil, conflict("an account on “%s” is being made at this moment: try again when that is over", s.name)
+			}
+			names = append(names, a.Name)
 		}
-		if err == nil && len(accounts) > 0 && !leave {
-			err = fail(409, "accounts_left", "the vault has not been able to remove what it made on “%s”: %s. It goes on trying, and needs the admin login for that", s.name, strings.Join(accounts, ", "))
+		slices.Sort(names)
+		if len(names) > 0 && !leave {
+			return names, fail(409, "accounts_left", "the vault has not been able to remove what it made on “%s”: %s. It goes on trying, and needs the admin login for that", s.name, strings.Join(names, ", "))
 		}
-		return accounts, err
+		return names, nil
 	}
-	accounts, err := stay()
+	_ = v.lookOver(ctx) // what has run out is not open any more
+	there, err := v.accountsAt(ctx, id)
+	if err != nil {
+		return none, err
+	}
+	names, err := stay(there)
 	if err != nil {
 		return none, err
 	}
 	op := &operation{name: "RemoveService", summary: fmt.Sprintf("Remove “%s” with its packages. The vault forgets its admin login.", s.name)}
-	left := ""
-	if len(accounts) > 0 {
-		left = strings.Join(accounts, ", ")
+	left := strings.Join(names, ", ")
+	if left != "" {
 		op.summary = fmt.Sprintf("Remove “%s” with its packages, although accounts may still be there. The vault forgets its admin login and can never remove them.", s.name)
 		op.details = []vaultgen.Detail{{Label: "Remove these accounts there yourself, if it still runs", Text: left}}
 	}
 	op.run = func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-		v.granting.Lock() // no access may begin there in between
-		defer v.granting.Unlock()
-		if now, err := stay(); err != nil {
-			return none, err
-		} else if slices.ContainsFunc(now, func(name string) bool { return !slices.Contains(accounts, name) }) {
-			return none, conflict("other accounts are left there now: look at it again")
-		}
 		return vaultgen.Done{Id: id}, v.change(ctx, func(t *change) error {
 			if err := t.open(); err != nil {
 				return err
 			}
-			t.drop("service", id)
-			t.drop("login", id)
-			if _, err := t.dropAll(ctx, "account", `UPDATE accesses SET state = 'ended', ended_at = ?, sealed = NULL, problem = 'The service was removed. The account may still be there.'
-					WHERE service_id = ? AND state = 'ending' RETURNING id`, ts(v.now()), id); err != nil {
+			there := maps.Clone(t.now.Accounts)
+			maps.DeleteFunc(there, func(_ string, a account) bool { return a.Service != id })
+			if now, err := stay(there); err != nil {
 				return err
+			} else if slices.ContainsFunc(now, func(name string) bool { return !slices.Contains(names, name) }) {
+				return conflict("other accounts are left there now: look at it again")
+			}
+			t.drop("service", id)
+			for one, a := range there {
+				a.Problem = "The service was removed. The account may still be there."
+				if err := t.over(ctx, one, a, vaultgen.AccessEnded); err != nil {
+					return err
+				}
 			}
 			if _, err := t.ExecContext(ctx, `UPDATE services SET removed_at = ?, login = x'' WHERE id = ?`, ts(v.now()), id); err != nil {
 				return err
 			}
-			if _, err := t.dropAll(ctx, "package", `UPDATE packages SET removed_at = ? WHERE service_id = ? AND removed_at IS NULL RETURNING id`, ts(v.now()), id); err != nil {
+			if err := t.dropAll(ctx, "package", `UPDATE packages SET removed_at = ? WHERE service_id = ? AND removed_at IS NULL RETURNING id`, ts(v.now()), id); err != nil {
 				return err
 			}
 			if err := v.declineWhere(ctx, t, by, "The service was removed.", `service_id = ?`, id); err != nil {
@@ -579,7 +612,7 @@ func (v *Vault) CheckService(ctx context.Context, c Caller, id string) (vaultgen
 	if err != nil {
 		return out, err
 	}
-	t, err := v.target(s)
+	t, err := v.target(id, s.way())
 	if err != nil {
 		return out, err
 	}
@@ -594,9 +627,13 @@ func (v *Vault) CheckService(ctx context.Context, c Caller, id string) (vaultgen
 		out.Message = err.Error()
 		return out, nil
 	}
-	known, err := v.accountsOf(ctx, id)
+	accounts, err := v.accountsAt(ctx, id)
 	if err != nil {
 		return out, err
+	}
+	known := map[string]string{} // to the project of each
+	for _, a := range accounts {
+		known[a.Name] = a.ProjectName
 	}
 	slices.SortFunc(there, func(a, b driver.Account) int { return strings.Compare(a.Name, b.Name) })
 	for _, account := range there {
@@ -614,18 +651,6 @@ func (v *Vault) CheckService(ctx context.Context, c Caller, id string) (vaultgen
 	return out, nil
 }
 
-// accountsOf names the accounts of the accesses that have not ended.
-func (v *Vault) accountsOf(ctx context.Context, service string) (map[string]string, error) {
-	all, err := v.accesses(ctx, `WHERE a.service_id = ? AND a.state NOT IN ('ended', 'failed')`, service)
-	out := map[string]string{}
-	for _, a := range all {
-		if !errors.Is(v.valid("account", a.id, a.fields()...), errForeign) {
-			out[a.account] = a.projectName
-		}
-	}
-	return out, err
-}
-
 /* ---- packages ---- */
 
 type packageRow struct {
@@ -639,6 +664,11 @@ type packageRow struct {
 // fields are what is offered.
 func (p *packageRow) fields() []string {
 	return []string{p.serviceID, p.title, p.rawRights, strconv.Itoa(p.maxHours), p.by}
+}
+
+// offers says whether a request asks for just what the package gives now.
+func (p *packageRow) offers(r *requestRow) bool {
+	return p.serviceID == r.serviceID && p.title == r.packageTitle && p.rawRights == r.rawRights && p.by == r.offeredBy && r.hours <= p.maxHours
 }
 
 const packageCols = `id, service_id, title, rights, max_hours, created_by, changed_at`
@@ -675,9 +705,13 @@ func (v *Vault) packIn(ctx context.Context, q querier, id string) (*packageRow, 
 
 // pack finds one that counts.
 func (v *Vault) pack(ctx context.Context, id string) (*packageRow, error) {
+	return v.rightPack(ctx, v.db, id)
+}
+
+func (v *Vault) rightPack(ctx context.Context, q querier, id string) (*packageRow, error) {
 	var p *packageRow
 	err := v.steady(func() (err error) {
-		if p, err = v.packIn(ctx, v.db, id); err == nil {
+		if p, err = v.packIn(ctx, q, id); err == nil {
 			err = v.valid("package", p.id, p.fields()...)
 		}
 		return err
@@ -688,6 +722,19 @@ func (v *Vault) pack(ctx context.Context, id string) (*packageRow, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// stillOffered looks at a request once more in the change that answers it, or that writes it down:
+// what it asks for may have been taken back a moment ago.
+func (v *Vault) stillOffered(ctx context.Context, t *change, r *requestRow) error {
+	p, err := v.rightPack(ctx, t, r.packageID)
+	if e := (*Error)(nil); err != nil && !errors.As(err, &e) {
+		return err
+	}
+	if err != nil || !p.offers(r) {
+		return conflict("“%s” is not offered any more as it was when this was asked for: ask for it again", r.packageTitle)
+	}
+	return nil
 }
 
 // ListPackages lists what can be asked for. A client sees it too: its projects choose from it.
@@ -821,6 +868,18 @@ func (v *Vault) writePackage(ctx context.Context, c Caller, id string, in vaultg
 				if err := v.sameKey(ctx, t, by); err != nil {
 					return err
 				}
+			}
+			if id != "" { // it may have been taken back meanwhile
+				if _, err := v.rightPack(ctx, t, id); err != nil {
+					return err
+				}
+			}
+			at, err := v.rightService(ctx, t, s.id)
+			if err != nil {
+				return err
+			}
+			if err := underCeiling(at, d, rights, in.MaxHours); err != nil {
+				return err
 			}
 			if err := t.put("package", p.id, p.fields()...); err != nil {
 				return err

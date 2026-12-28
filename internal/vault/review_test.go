@@ -409,10 +409,13 @@ func TestWhatIsAskedWhileTheVaultIsLocked(t *testing.T) {
 	unlock()
 	s.confirmed(s.v.Approve(ctx, s.owner, fine.Id, vaultgen.Approve{}))
 	lock()
-	late := s.ask(7) // only the memory knows, and the vault stops
+	kept := s.ask(5) // the vault stops, and has written it down
 	s.restarted()
-	first, second := s.ask(5), other(s.ask(6)) // it has not been open yet
+	late := s.ask(7) // it has not been open yet, and stops once more
+	s.restarted()
+	first, second := s.ask(5), other(s.ask(6))
 	unlock()
+	s.confirmed(s.v.Approve(ctx, s.owner, kept.Id, vaultgen.Approve{}))
 	s.confirmed(s.v.Approve(ctx, s.owner, first.Id, vaultgen.Approve{}))
 	for _, r := range []vaultgen.Request{changed, late, second} {
 		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})

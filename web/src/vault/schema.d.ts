@@ -637,6 +637,11 @@ export interface components {
             version: string;
             /** @description At least one passkey is there */
             passkeys: boolean;
+            /**
+             * @description The vault was opened since it was started. Until then it cannot check what its file says,
+             *     and what is taken away counts for certain only once it was opened.
+             */
+            opened: boolean;
         };
         Me: {
             /** @enum {string} */

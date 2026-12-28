@@ -46,7 +46,7 @@ const confirmation = {
 };
 
 const open = {
-  "GET /api/v1/state": { json: { state: "open", version: "test", passkeys: true } },
+  "GET /api/v1/state": { json: { state: "open", version: "test", passkeys: true, opened: true } },
   "GET /api/v1/me": { json: { role: "owner" } },
   "GET /api/v1/requests": { json: [request] },
   "GET /api/v1/accesses": (c: Call) => ({ json: c.search.get("open") ? [access] : [access, { ...access, id: "acc_0", state: "ended", ended_at: at(-2), ended_by: "time" }] }),
@@ -259,7 +259,7 @@ describe("what is open", () => {
 describe("a locked vault", () => {
   it("asks for the passphrase on every page and says what waits for it", async () => {
     let state = "locked";
-    const calls = mockApi({ ...open, "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys: true } }), "POST /api/v1/unlock": () => ((state = "open"), { status: 204 }) });
+    const calls = mockApi({ ...open, "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys: true, opened: true } }), "POST /api/v1/unlock": () => ((state = "open"), { status: 204 }) });
     renderApp(<VaultApp />, { route: "/log" });
     const card = await screen.findByTestId("locked");
     expect(amberIn(card).length).toBeGreaterThan(0);
@@ -267,6 +267,16 @@ describe("a locked vault", () => {
     await user.click(within(card).getByRole("button", { name: "Open the vault" }));
     await waitFor(() => expect(screen.queryByTestId("locked")).toBeNull());
     expect(sent(calls, "POST", "/api/v1/unlock")[0]!.body).toEqual({ passphrase: "correct horse battery" });
+  });
+
+  it("says after a start that it cannot check yet what it shows", async () => {
+    for (const opened of [false, true]) {
+      mockApi({ ...open, "GET /api/v1/state": { json: { state: "locked", version: "test", passkeys: true, opened } } });
+      const { unmount } = renderApp(<VaultApp />, { route: "/keys" });
+      const card = await screen.findByTestId("locked");
+      expect(within(card).queryByText(/cannot check what stands here/) === null).toBe(opened);
+      unmount();
+    }
   });
 });
 
