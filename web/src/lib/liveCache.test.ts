@@ -199,6 +199,9 @@ describe("isFreshVaultAsk", () => {
     const now = Date.parse("2026-11-19T10:01:00Z");
     const asked = { type: "vault.asked", ts: "2026-11-19T10:00:30Z" };
     expect(isFreshVaultAsk(makeEvent(asked), now)).toBe(true);
+    // It was refused because nobody has opened the vault: only the human can do that.
+    expect(isFreshVaultAsk(makeEvent({ ...asked, type: "vault.shut" }), now)).toBe(true);
+    expect(isFreshVaultAsk(makeEvent({ ...asked, type: "vault.opened" }), now)).toBe(false);
     expect(isFreshVaultAsk(makeEvent({ ...asked, type: "vault.changed" }), now)).toBe(false);
     expect(isFreshVaultAsk(makeEvent({ ...asked, ts: "2026-11-19T09:00:00Z" }), now)).toBe(false);
   });

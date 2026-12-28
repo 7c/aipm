@@ -846,6 +846,9 @@ func (s *Service) Overview(ctx context.Context) (gen.Overview, error) {
 	if out.VaultAsks, err = s.waitingAsks(ctx); err != nil {
 		return out, err
 	}
+	if out.VaultShut, err = s.vaultShut(ctx); err != nil {
+		return out, err
+	}
 	cutoff := ts(s.now().Add(-24 * time.Hour))
 	untracked, err := s.sessionsWhere(ctx, s.db,
 		`project_id IS NULL AND state != 'ended' AND last_seen > ? ORDER BY last_seen DESC LIMIT 50`, cutoff)

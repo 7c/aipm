@@ -1716,6 +1716,9 @@ paths:
         The human decides on the vault's own page, or an agent there that the human gave this
         right. The answer reaches the project as a message of the kind `vault`. What the human
         allowed beforehand is granted at once: its status is `preparing` in this answer already.
+        423 means that nobody has opened the vault since it was started. The human then sees that
+        the project waits for it (`vault_shut` in the overview), and the project gets a message once
+        the vault takes requests again.
       parameters:
         - { $ref: "#/components/parameters/SessionHeader" }
       requestBody:
@@ -1726,6 +1729,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /api/v1/projects/{project}/vault/asks/{ask}/login:
@@ -3552,6 +3556,12 @@ components:
           type: array
           description: What waits for the human on the vault's own page, oldest first
           items: { $ref: "#/components/schemas/VaultAsk" }
+        vault_shut:
+          type: array
+          description: >
+            Projects whose agents asked for access while nobody had opened the vault since it was
+            started, longest first. It takes no requests until then. Left out when there are none
+          items: { $ref: "#/components/schemas/VaultShut" }
         untracked_sessions:
           type: array
           description: Live sessions in directories that are not registered as projects
@@ -3572,6 +3582,16 @@ components:
       description: "`locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more"
       enum: [open, locked, unreachable, refused]
       x-enum-varnames: [VaultOpen, VaultLocked, VaultUnreachable, VaultRefused]
+
+    VaultShut:
+      type: object
+      required: [vault, project_id, project_handle, project_name, since]
+      properties:
+        vault: { type: string, description: "Where its page is, such as https://vault.example.com" }
+        project_id: { type: string }
+        project_handle: { type: string }
+        project_name: { type: string }
+        since: { type: string, format: date-time, description: When an agent of the project was refused first }
 
     VaultConnect:
       type: object

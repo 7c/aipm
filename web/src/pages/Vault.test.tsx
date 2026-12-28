@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import type { Overview, VaultAsk, VaultLink } from "../api/client";
+import type { Overview, VaultAsk, VaultLink, VaultShut } from "../api/client";
 import { routes } from "../router";
 import { makeAsk, makeDetail, makeProject } from "../test/fixtures";
 import { amberIn, mockApi, newQueryClient, type Call } from "../test/harness";
@@ -13,9 +13,10 @@ const ADDRESS = "https://vault.example.com";
 const link: VaultLink = { connected: true, address: ADDRESS, state: "open" };
 const pack = { id: "pkg_1", slug: "read-the-orders", title: "Read the orders", service_name: "Main database", gives: ["Read everything in shop"], max_hours: 48 };
 const project = makeProject({ attention: "idle", now: null });
+const waits: VaultShut = { vault: ADDRESS, project_id: "p1", project_handle: "0x995", project_name: "payments-api", since: at(-2) };
 
-function open(route: string, { asks = [], all = asks, vault = link, more = {} }: { asks?: VaultAsk[]; all?: VaultAsk[]; vault?: VaultLink; more?: Parameters<typeof mockApi>[0] } = {}) {
-  const overview: Overview = { projects: [project], decisions: [], waiting: [], vault_asks: asks, untracked_sessions: [], last_seq: 3 };
+function open(route: string, { asks = [], all = asks, shut, vault = link, more = {} }: { asks?: VaultAsk[]; all?: VaultAsk[]; shut?: VaultShut[]; vault?: VaultLink; more?: Parameters<typeof mockApi>[0] } = {}) {
+  const overview: Overview = { projects: [project], decisions: [], waiting: [], vault_asks: asks, vault_shut: shut, untracked_sessions: [], last_seq: 3 };
   const calls = mockApi({
     "GET /api/v1/overview": { json: overview },
     "GET /api/v1/projects/0x995": { json: makeDetail({ project }) },
@@ -120,6 +121,24 @@ describe("what a project asked the vault for, on the home page", () => {
     expect(text(await screen.findByTestId("vault-state"))).toContain("cannot be reached: timeout");
   });
 
+  it("says that nobody has opened the vault since it was started, once an agent was refused for that", async () => {
+    open("/", { shut: [waits] });
+    const strip = await screen.findByTestId("needs-you");
+    expect(strip.getAttribute("data-count")).toBe("1");
+    const card = within(strip).getByTestId("vault-shut");
+    expect(text(card)).toContain("The vault waits to be opened");
+    expect(text(card)).toContain("payments-api");
+    expect(text(card)).toContain("nobody has opened the vault since it was started");
+    expect(text(card)).toMatch(/for 2 ?h/);
+    expect(amberIn(card).length).toBeGreaterThan(0);
+    const there = within(card).getByRole("link", { name: /Open the vault/ });
+    expect(there.getAttribute("href")).toBe(ADDRESS);
+    expect(there.getAttribute("target")).toBe("_blank");
+    expect(there.getAttribute("rel")).toContain("noreferrer");
+    expect(text(within(screen.getByTestId("project-0x995")).getByTestId("vault-line"))).toBe("1 request for access waits on you");
+    expect(screen.getByTestId("needs-you-count").getAttribute("title")).toBe("1 request for access waiting for you");
+  });
+
   it("asks the server about the vault only when something waits there", async () => {
     const { calls } = open("/", {});
     await screen.findByTestId("needs-you-empty");
@@ -133,6 +152,15 @@ describe("the access of a project", () => {
     const tab = await screen.findByTestId("tab-access");
     expect(text(tab)).toBe("Access1");
     expect(amberIn(tab).length).toBeGreaterThan(0);
+  });
+
+  it("shows there too that the vault waits to be opened, and says it once", async () => {
+    const locked: VaultLink = { ...link, state: "locked" };
+    open("/p/0x995/access", { shut: [waits, { ...waits, project_id: "p2", project_handle: "0x111", project_name: "search" }], vault: locked });
+    const card = await screen.findByTestId("vault-shut");
+    expect(text(card)).toContain("The vault waits to be opened");
+    expect(text(await screen.findByTestId("tab-access"))).toBe("Access1");
+    expect(screen.queryByTestId("vault-state")).toBeNull();
   });
 
   it("has none without a vault", async () => {
@@ -254,6 +282,8 @@ describe("the vault in the settings", () => {
       now = { ...link, state: "locked" };
       await act(() => vi.advanceTimersByTimeAsync(11_000));
       await waitFor(() => expect(screen.getByTestId("vault-link").dataset.state).toBe("locked"));
+      // It does not have the logins then that it needs to remove an account.
+      expect(text(screen.getByTestId("vault-link"))).toContain("accounts whose time is up stay where they are");
     } finally {
       vi.useRealTimers();
     }

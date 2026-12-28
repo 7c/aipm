@@ -6,7 +6,7 @@ import { SignIn } from "../pages/SignIn";
 import { dropAsked } from "../lib/askIn";
 import { takeLoginLink } from "../lib/loginLink";
 import { useNotifyToggle, useTheme, type ThemeChoice } from "../lib/prefs";
-import { needsFirst, needsOf, sortProjects } from "../lib/projects";
+import { atVault, needsFirst, needsOf, sortProjects } from "../lib/projects";
 import { openOtherTabs } from "../lib/tabs";
 import { applyPageTheme, isThemeName, rememberThemes } from "../lib/themes";
 import { NAVIGATE_EVENT, useLiveState } from "../live";
@@ -82,7 +82,7 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
   const waiting = overview.data?.waiting ?? [];
   const answeredTodos = waiting.filter((w) => w.kind === "todo_answered").length;
   const waitingItems = waiting.length - answeredTodos;
-  const asks = overview.data?.vault_asks.length ?? 0;
+  const asks = atVault(overview.data).length;
   const needsYou = questions + waiting.length + asks;
   // Who asks to be let in. A server in local mode lets nobody in and is not asked.
   const pairings = usePairings(remote && listRequests);

@@ -9,6 +9,7 @@ import { askConfirm, Picker, toast } from "../components/kit";
 import { NoteBox } from "../components/NoteBox";
 import { SessionChip } from "../components/SessionChip";
 import { Button, buttonClass, Empty, ErrorNote, formatTitled, Loading, Panel, Pill, Ref, StackChips, TAP, Titled } from "../components/ui";
+import { atVault } from "../lib/projects";
 import { cx } from "../lib/cx";
 import { pickPlan } from "../lib/items";
 import { archivedWords, finishedWords, PLAN_GROUPS, planGroup, planHint, plansInOrder } from "../lib/plans";
@@ -409,7 +410,8 @@ export function ProjectLayout() {
   const { data: detail, isPending, isError, error } = useProject(handle);
   const [noteOpen, setNoteOpen] = useState(false);
   const vault = useVaultLink();
-  const asks = useOverview().data?.vault_asks.filter((a) => a.project_handle === detail?.project.handle).length ?? 0;
+  const overview = useOverview().data;
+  const asks = detail ? atVault(overview, detail.project.handle).length : 0;
 
   // The route owns the selected tab; local state lets the tab list answer a press at once.
   const routeTab = tabOfPath(location.pathname);

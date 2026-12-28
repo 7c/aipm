@@ -88,6 +88,9 @@ func (s *Service) DisconnectVault(ctx context.Context) (gen.VaultLink, error) {
 		return link, nil
 	}
 	return link, s.write(ctx, func(t *txn) error {
+		if _, err := t.ExecContext(ctx, `UPDATE projects SET vault_shut = NULL WHERE vault_shut IS NOT NULL`); err != nil {
+			return err
+		}
 		return t.emit(ctx, evt{Type: "vault.disconnected", Actor: ownerHuman, Summary: "Disconnected from the vault at " + was})
 	})
 }
@@ -261,7 +264,7 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 	defer s.vaultSync.Unlock()
 	packs, err := s.vault.Packages(ctx)
 	if err != nil {
-		return none, fromVault(err)
+		return none, s.waitForVault(ctx, p, session, err)
 	}
 	pack, err := findPackage(packageList(packs), in.Package)
 	if err != nil {
@@ -273,12 +276,12 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 		if e := (*vaultlink.Error)(nil); !errors.As(err, &e) || e.Status == http.StatusServiceUnavailable {
 			s.vaultLost = append(s.vaultLost, in.Recipient) // it may have arrived there all the same
 		}
-		return none, fromVault(err)
+		return none, s.waitForVault(ctx, p, session, err)
 	}
 	gives, _ := json.Marshal(r.Gives)
 	err = s.write(ctx, func(t *txn) error {
 		var n int
-		if err := t.QueryRowContext(ctx, `UPDATE projects SET vault_seq = vault_seq + 1 WHERE id = ? RETURNING vault_seq`, p.ID).Scan(&n); err != nil {
+		if err := t.QueryRowContext(ctx, `UPDATE projects SET vault_seq = vault_seq + 1, vault_shut = NULL WHERE id = ? RETURNING vault_seq`, p.ID).Scan(&n); err != nil {
 			return err
 		}
 		code := fmt.Sprintf("V%d", n)
@@ -305,6 +308,85 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 	}
 	a, err := s.ask(ctx, p, r.Id)
 	return a.VaultAsk, err
+}
+
+// waitForVault gives the error of an ask that failed. If nobody has opened the vault since it was started,
+// the human is shown until then that the project waits for that.
+func (s *Service) waitForVault(ctx context.Context, p *projectRow, session string, failed error) error {
+	var e *vaultlink.Error
+	if !errors.As(failed, &e) || e.Status != http.StatusLocked {
+		return fromVault(failed)
+	}
+	err := s.write(ctx, func(t *txn) error {
+		done, err := t.ExecContext(ctx, `UPDATE projects SET vault_shut = ? WHERE id = ? AND vault_shut IS NULL`, ts(s.now()), p.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := done.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return t.emit(ctx, evt{Type: "vault.shut", Project: p, Session: sessionField(session), Actor: actorOf(session), Summary: "Access is needed, but nobody has opened the vault since it was started"})
+	})
+	if err != nil {
+		return err
+	}
+	return &Error{e.Status, e.Code, e.Message + ". The human sees on the board that you need it, and you are told when it is open: ask again then"}
+}
+
+// vaultShut are the projects that wait for the vault to be opened, longest first.
+func (s *Service) vaultShut(ctx context.Context) (*[]gen.VaultShut, error) {
+	address := s.vault.Address()
+	if address == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, handle, name, vault_shut FROM projects WHERE vault_shut IS NOT NULL AND archived = 0 ORDER BY vault_shut, rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []gen.VaultShut
+	for rows.Next() {
+		one, since := gen.VaultShut{Vault: address}, ""
+		if err := rows.Scan(&one.ProjectId, &one.ProjectHandle, &one.ProjectName, &since); err != nil {
+			return nil, err
+		}
+		one.Since = parseTS(since)
+		out = append(out, one)
+	}
+	if len(out) == 0 {
+		return nil, rows.Err()
+	}
+	return &out, rows.Err()
+}
+
+// vaultOpened tells the projects that waited for it that the vault takes requests again, if it does.
+func (s *Service) vaultOpened(ctx context.Context) error {
+	shut, err := s.vaultShut(ctx)
+	if err != nil || shut == nil {
+		return err
+	}
+	if _, err := s.vault.Packages(ctx); err != nil {
+		return fromVault(err)
+	}
+	return s.write(ctx, func(t *txn) error {
+		for _, one := range *shut {
+			p, err := s.projectByRef(ctx, t, one.ProjectId)
+			if err != nil {
+				return err
+			}
+			if _, err := t.ExecContext(ctx, `UPDATE projects SET vault_shut = NULL WHERE id = ?`, p.ID); err != nil {
+				return err
+			}
+			if err := t.emit(ctx, evt{Type: "vault.opened", Project: p, Actor: "system", Summary: "The vault is open again"}); err != nil {
+				return err
+			}
+			if _, err := s.queueMessage(ctx, t, p, "system", kindVault, "", "", "The vault is open again",
+				fmt.Sprintf("[AIPM] The vault is open again. If you still need access for project %s, ask for it now. What there is: aipm vault", p.label()), ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func hoursWords(n int) string {
@@ -539,6 +621,9 @@ func (s *Service) SyncVault(ctx context.Context) error {
 	if address == "" {
 		return nil
 	}
+	if err := s.vaultOpened(ctx); err != nil {
+		return err
+	}
 	open, err := s.asksWhere(ctx, s.db, `WHERE v.vault = ? AND v.status IN `+askOpen, address)
 	if err != nil || len(open)+len(s.vaultLost) == 0 {
 		return err
@@ -727,7 +812,8 @@ func (s *Service) RunVault(ctx context.Context) {
 			return
 		case at := <-tick.C:
 			var busy bool
-			_ = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM vault_asks WHERE vault = ? AND status IN ('waiting', 'preparing', 'ending'))`, s.vault.Address()).Scan(&busy)
+			_ = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM vault_asks WHERE vault = ? AND status IN ('waiting', 'preparing', 'ending'))
+				OR EXISTS (SELECT 1 FROM projects WHERE vault_shut IS NOT NULL AND archived = 0)`, s.vault.Address()).Scan(&busy)
 			if rhythm.due(at, busy) {
 				rhythm.looked(at, busy, s.SyncVault(ctx))
 			}

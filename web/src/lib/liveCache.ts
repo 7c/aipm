@@ -60,9 +60,9 @@ export function isFreshTodoAnswer(ev: AipmEvent, now: number, maxAgeMs = 60_000)
   return ev.type === "todo.replied" && ev.data?.answers_human === true && isFresh(ev, now, maxAgeMs);
 }
 
-/** So is a project that asks for access. */
+/** So is a project that asks for access, also one that was refused because nobody has opened the vault. */
 export function isFreshVaultAsk(ev: AipmEvent, now: number, maxAgeMs = 60_000): boolean {
-  return ev.type === "vault.asked" && isFresh(ev, now, maxAgeMs);
+  return (ev.type === "vault.asked" || ev.type === "vault.shut") && isFresh(ev, now, maxAgeMs);
 }
 
 function isFresh(ev: AipmEvent, now: number, maxAgeMs: number): boolean {

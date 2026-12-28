@@ -13,13 +13,13 @@ import { Fold } from "../components/kit";
 import { ProjectRow } from "../components/ProjectRow";
 import { SessionChip } from "../components/SessionChip";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
-import { VaultAsks } from "../components/VaultAsks";
+import { VaultAsks, VaultWaits } from "../components/VaultAsks";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, Ref, SectionTitle, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
 import { useGrouped } from "../lib/prefs";
-import { byPresence, sortProjects, stackCounts, needsFirst, needsOf } from "../lib/projects";
+import { atVault, byPresence, sortProjects, stackCounts, needsFirst, needsOf } from "../lib/projects";
 import { agentLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { fmtDuration, Since } from "../lib/time";
@@ -397,7 +397,7 @@ export function Home() {
 
   const decisions = data.decisions;
   const waiting = data.waiting ?? [];
-  const needs = decisions.length + waiting.length + data.vault_asks.length + terminalWaits.length;
+  const needs = decisions.length + waiting.length + atVault(data).length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
   const needsList = (
@@ -411,6 +411,7 @@ export function Home() {
           theme={projects.find((p) => p.handle === d.project_handle)?.theme}
         />
       ))}
+      <VaultWaits shut={data.vault_shut ?? []} />
       <VaultAsks asks={data.vault_asks} />
       <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
       {answered.shown.length > 0 && (
@@ -451,7 +452,7 @@ export function Home() {
   const rows = (some: Project[]) => (
     <Panel className="divide-y divide-line overflow-hidden">
       {some.map((p) => (
-        <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} asks={data.vault_asks.filter((a) => a.project_handle === p.handle).length} />
+        <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} asks={atVault(data, p.handle).length} />
       ))}
     </Panel>
   );

@@ -153,7 +153,8 @@ func (a *app) vaultList(args []string) error {
 	switch {
 	case len(pv.Packages) > 0:
 	case state == gen.VaultLocked:
-		fmt.Fprintln(out, st.dim("  not known until the human opens the vault"))
+		fmt.Fprintln(out, st.dim("  not known until the human opens the vault. Ask all the same if you need something: they see then that you wait for it"))
+		fmt.Fprintln(out, "  "+st.command(`aipm vault ask "what you need" --hours 2 --reason "what it is for"`))
 	default:
 		fmt.Fprintln(out, st.dim("  nothing"))
 	}

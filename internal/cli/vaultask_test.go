@@ -70,8 +70,8 @@ func TestAVaultThatWasStartedAndNotOpenedYetOnTheCommandLine(t *testing.T) {
 	f, site := withVault(t)
 	site.Restart()
 	out := f.ok("vault")
-	contains(t, out, "locked", "not known until the human opens the vault")
-	f.refused("its owner has to open it", "vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "x")
+	contains(t, out, "locked", "not known until the human opens the vault", "Ask all the same", "aipm vault ask")
+	f.refused("The human sees on the board that you need it, and you are told when it is open", "vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "x")
 	site.Unlock()
 	contains(t, f.ok("vault"), "look-at-the-numbers")
 }

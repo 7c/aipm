@@ -9,7 +9,7 @@ import { ToVault } from "../components/VaultAsks";
 
 const STATE: Record<NonNullable<VaultLink["state"]>, { label: string; tone: Tone; about: string }> = {
   open: { label: "open", tone: "ok", about: "What projects ask for waits there for you." },
-  locked: { label: "locked", tone: "neutral", about: "Nothing can be granted until you open it there with your passphrase. What is open still ends in time." },
+  locked: { label: "locked", tone: "neutral", about: "Until you open it there with your passphrase nothing can be granted, and accounts whose time is up stay where they are." },
   unreachable: { label: "cannot be reached", tone: "bad", about: "" },
   refused: { label: "refuses this server", tone: "bad", about: "" },
 };

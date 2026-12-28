@@ -367,6 +367,25 @@ board() {
   press "End now" access
   tap confirm-ok
   press "I removed it" access
+
+  # the vault starts again, and nobody has opened it when an agent needs something
+  kill "$SERVER"; wait "$SERVER" 2>/dev/null
+  start_vault
+  at_board /
+  contains "a vault that was just started takes no request, and the agent hears what comes next" "$(as_agent vault ask look-at-the-numbers --hours 2 --reason "Compare")" "The human sees on the board that you need it"
+  eventually "the board shows by itself that somebody waits for it" "$(q vault-shut)?.textContent.includes('nobody has opened the vault') === true && $(q needs-you)?.dataset.count === '1'"
+  eventually "with the way to the vault" "$(q vault-shut)?.querySelector('a[target=_blank]')?.href === 'http://localhost:$PORT/'"
+  tidy "a vault that waits to be opened, on the board" 18-shut vault-shut
+  at_board "/p/$handle/access"
+  eventually "the project's page says so too" "$(q vault-shut)?.textContent.includes('nobody has opened the vault') === true"
+  go /
+  press "Sign in with a passkey"
+  field "Passphrase" "$PHRASE" locked
+  press "Open the vault" locked
+  eventually "the owner opens it" "$(q locked) === null && document.querySelector('nav') !== null"
+  at_board /
+  eventually "then nobody waits any more" "$(q needs-you-empty) !== null && $(q vault-shut) === null" 45
+  contains "and the agent is told that it can ask again" "$(as_agent inbox)" "The vault is open again"
   no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "by-hand-7" "by-hand-9" "$NEW" "$old" "$KEY"
   at_board /vault
   press "Disconnect" vault-page

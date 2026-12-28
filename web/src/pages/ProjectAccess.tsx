@@ -1,9 +1,9 @@
 import { Link } from "react-router-dom";
 import { errorMessage, type VaultAsk } from "../api/client";
-import { useEndAccess, useProjectVault } from "../api/queries";
+import { useEndAccess, useOverview, useProjectVault } from "../api/queries";
 import { askConfirm, Fold, toast } from "../components/kit";
 import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Ref, Rows, SectionTitle, Titled } from "../components/ui";
-import { accessTitle, AgentReason, ToVault, VaultAsks, vaultTrouble } from "../components/VaultAsks";
+import { accessTitle, AgentReason, ToVault, VaultAsks, vaultTrouble, VaultWaits } from "../components/VaultAsks";
 import { fmtDateTime, fmtDuration, span, useNow } from "../lib/time";
 import { useProjectContext } from "./ProjectLayout";
 
@@ -79,6 +79,7 @@ function outcome(a: VaultAsk): string {
 export function ProjectAccess() {
   const { detail, handle } = useProjectContext();
   const { data, isPending, isError, error } = useProjectVault(handle);
+  const shut = useOverview().data?.vault_shut?.filter((s) => s.project_handle === detail.project.handle) ?? [];
   if (isPending) return <Loading />;
   if (isError && !data) return <ErrorNote>{errorMessage(error)}</ErrorNote>;
   if (!data.link.connected) {
@@ -101,11 +102,12 @@ export function ProjectAccess() {
   const trouble = vaultTrouble(data.link);
   return (
     <div data-testid="access-page" className="space-y-8">
-      {waiting.length > 0 ? (
-        <section aria-label="Waiting for you">
-          <SectionTitle count={waiting.length} tone="warn">
+      {waiting.length + shut.length > 0 ? (
+        <section aria-label="Waiting for you" className="space-y-2.5">
+          <SectionTitle count={waiting.length + shut.length} tone="warn">
             Waiting for you
           </SectionTitle>
+          <VaultWaits shut={shut} inProject />
           <VaultAsks asks={waiting} inProject />
         </section>
       ) : (

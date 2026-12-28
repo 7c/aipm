@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { errorMessage, type VaultAsk, type VaultLink } from "../api/client";
+import { errorMessage, type VaultAsk, type VaultLink, type VaultShut } from "../api/client";
 import { useEndAccess, useVaultLink } from "../api/queries";
 import { Since, span } from "../lib/time";
 import { AgentFace } from "./Bot";
@@ -66,6 +66,47 @@ function MarkEnded({ ask: a }: { ask: VaultAsk }) {
   );
 }
 
+/** That a card is about a project, when that is not clear from where it stands. */
+function InProject({ handle, name }: { handle: string; name: string }) {
+  return (
+    <Link to={`/p/${handle}/access`} className="inline-flex items-baseline gap-1.5 hover:underline max-md:min-h-11 max-md:items-center">
+      <span className="text-muted">in</span> {name} <Ref>{handle}</Ref>
+    </Link>
+  );
+}
+
+/** Agents were refused because nobody has opened the vault since it was started: it knows nothing until then. */
+export function VaultWaits({ shut, inProject }: { shut: VaultShut[]; inProject?: boolean }) {
+  if (shut.length === 0) return null;
+  return (
+    <ul className="space-y-2.5">
+      {shut.map((s) => (
+        <li key={s.project_id} data-testid="vault-shut" data-project={s.project_handle} className="card-warn space-y-2 rounded-2xl bg-panel px-3.5 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <AgentFace mood="asking" size={26} />
+              <span className="min-w-0 font-semibold wrap-anywhere">The vault waits to be opened</span>
+            </span>
+            <Pill tone="warn">waiting on you</Pill>
+            {!inProject && <InProject handle={s.project_handle} name={s.project_name} />}
+            <span className="ml-auto text-xs font-semibold text-warn">
+              for <Since iso={s.since} />
+            </span>
+          </div>
+          <p>
+            An agent asked for access and was refused: nobody has opened the vault since it was started. Accounts whose time is up stay where they are until then. The agent is told when it is open.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <ToVault address={s.vault} kind="primary">
+              Open the vault
+            </ToVault>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What waits for the human at the vault. It is answered there and not here: only there is the passkey. */
 export function VaultAsks({ asks, inProject }: { asks: VaultAsk[]; inProject?: boolean }) {
   const link = useVaultLink(asks.length > 0).data;
@@ -92,11 +133,7 @@ export function VaultAsks({ asks, inProject }: { asks: VaultAsk[]; inProject?: b
                   </span>
                 </span>
                 <Pill tone="warn">waiting on you</Pill>
-                {!inProject && (
-                  <Link to={`/p/${a.project_handle}/access`} className="inline-flex items-baseline gap-1.5 hover:underline max-md:min-h-11 max-md:items-center">
-                    <span className="text-muted">in</span> {a.project_name} <Ref>{a.project_handle}</Ref>
-                  </Link>
-                )}
+                {!inProject && <InProject handle={a.project_handle} name={a.project_name} />}
                 {since && (
                   <span className="ml-auto text-xs font-semibold text-warn">
                     for <Since iso={since} />

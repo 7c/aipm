@@ -1534,6 +1534,9 @@ type Overview struct {
 	// VaultAsks What waits for the human on the vault's own page, oldest first
 	VaultAsks []VaultAsk `json:"vault_asks"`
 
+	// VaultShut Projects whose agents asked for access while nobody had opened the vault since it was started, longest first. It takes no requests until then. Left out when there are none
+	VaultShut *[]VaultShut `json:"vault_shut,omitempty"`
+
 	// Waiting What waits on the human with no question to answer; the same as the rounds' stops of these kinds. First the modules and phases that wait (`waiting`), longest first: one the human replied to after the agent last updated it is left out until the agent writes to it again. Then the open todos for the human on which an agent answered them (`todo_answered`), until they write again or finish it; one that a listed module or phase waits on is only listed there.
 	Waiting []RoundStop `json:"waiting"`
 }
@@ -2829,6 +2832,19 @@ type VaultPackage struct {
 type VaultSealedLogin struct {
 	// Sealed A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password
 	Sealed string `json:"sealed"`
+}
+
+// VaultShut defines model for VaultShut.
+type VaultShut struct {
+	ProjectHandle string `json:"project_handle"`
+	ProjectId     string `json:"project_id"`
+	ProjectName   string `json:"project_name"`
+
+	// Since When an agent of the project was refused first
+	Since time.Time `json:"since"`
+
+	// Vault Where its page is, such as https://vault.example.com
+	Vault string `json:"vault"`
 }
 
 // VaultState `locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more
@@ -11572,6 +11588,7 @@ type AskVaultResponse struct {
 	JSON400      *Error
 	JSON404      *Error
 	JSON409      *Error
+	JSON423      *Error
 	JSON503      *Error
 }
 
@@ -15944,6 +15961,13 @@ func ParseAskVaultResponse(rsp *http.Response) (*AskVaultResponse, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
@@ -22496,6 +22520,15 @@ type AskVault409JSONResponse Error
 func (response AskVault409JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVault423JSONResponse Error
+
+func (response AskVault423JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }

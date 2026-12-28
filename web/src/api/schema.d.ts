@@ -1433,7 +1433,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for access
-         * @description The human decides on the vault's own page, or an agent there that the human gave this right. The answer reaches the project as a message of the kind `vault`. What the human allowed beforehand is granted at once: its status is `preparing` in this answer already.
+         * @description The human decides on the vault's own page, or an agent there that the human gave this right. The answer reaches the project as a message of the kind `vault`. What the human allowed beforehand is granted at once: its status is `preparing` in this answer already. 423 means that nobody has opened the vault since it was started. The human then sees that the project waits for it (`vault_shut` in the overview), and the project gets a message once the vault takes requests again.
          */
         post: operations["askVault"];
         delete?: never;
@@ -3051,6 +3051,8 @@ export interface components {
             waiting: components["schemas"]["RoundStop"][];
             /** @description What waits for the human on the vault's own page, oldest first */
             vault_asks: components["schemas"]["VaultAsk"][];
+            /** @description Projects whose agents asked for access while nobody had opened the vault since it was started, longest first. It takes no requests until then. Left out when there are none */
+            vault_shut?: components["schemas"]["VaultShut"][];
             /** @description Live sessions in directories that are not registered as projects */
             untracked_sessions: components["schemas"]["Session"][];
             /** Format: int64 */
@@ -3069,6 +3071,18 @@ export interface components {
          * @enum {string}
          */
         VaultState: "open" | "locked" | "unreachable" | "refused";
+        VaultShut: {
+            /** @description Where its page is, such as https://vault.example.com */
+            vault: string;
+            project_id: string;
+            project_handle: string;
+            project_name: string;
+            /**
+             * Format: date-time
+             * @description When an agent of the project was refused first
+             */
+            since: string;
+        };
         VaultConnect: {
             address: string;
             /** @description Never logged and never shown again */
@@ -5755,6 +5769,7 @@ export interface operations {
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

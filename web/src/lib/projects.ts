@@ -1,4 +1,4 @@
-import type { Overview, Project } from "../api/client";
+import type { Overview, Project, VaultAsk, VaultShut } from "../api/client";
 import { ATTENTION_ORDER } from "./status";
 
 /**
@@ -14,10 +14,15 @@ export function sortProjects(projects: Project[]): Project[] {
   );
 }
 
+/** What waits for the human at the vault: access asked for, also by those whom it refused because nobody has opened it. */
+export function atVault(overview: Pick<Overview, "vault_asks" | "vault_shut"> | undefined, handle?: string): (VaultAsk | VaultShut)[] {
+  return [...(overview?.vault_asks ?? []), ...(overview?.vault_shut ?? [])].filter((a) => handle === undefined || a.project_handle === handle);
+}
+
 /** How many things wait on the human in each project: questions, work that waits, todos an agent answered, access asked for. */
-export function needsOf(overview: Pick<Overview, "decisions" | "waiting" | "vault_asks"> | undefined): Map<string, number> {
+export function needsOf(overview: Pick<Overview, "decisions" | "waiting" | "vault_asks" | "vault_shut"> | undefined): Map<string, number> {
   const needs = new Map<string, number>();
-  for (const n of [...(overview?.decisions ?? []), ...(overview?.waiting ?? []), ...(overview?.vault_asks ?? [])]) {
+  for (const n of [...(overview?.decisions ?? []), ...(overview?.waiting ?? []), ...atVault(overview)]) {
     needs.set(n.project_handle, (needs.get(n.project_handle) ?? 0) + 1);
   }
   return needs;
