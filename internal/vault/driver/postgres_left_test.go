@@ -137,6 +137,28 @@ func TestWhoUsesWhatIsToGoOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
+// Somebody gives an account something at the very moment at which it goes, and does not finish either. The
+// vault cuts nobody for that.
+func TestWhoGivesSomethingAtTheEndOnARealPostgreSQL(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		const account = "aipm_gets_live0027"
+		_, app := besidesPostgres(t, target, root)
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		if _, err := d.Create(bg, target, account, rights, soon()); err != nil {
+			t.Fatal(err)
+		}
+		app.must("CREATE TABLE app.gift (id int)", "BEGIN", "GRANT SELECT ON app.gift TO "+account)
+		if err := d.End(bg, target, account, rights); err == nil || !strings.Contains(err.Error(), "can no longer sign in") || !strings.Contains(err.Error(), appOfShop+" (SELECT") {
+			t.Errorf("it does not say who: %v", err)
+		}
+		app.must("COMMIT")
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Error(err)
+		}
+		root.gone()
+	})
+}
+
 // Those whom it let act as itself can let in others, and so on.
 func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
