@@ -22,6 +22,9 @@ func (s *Service) Needs(ctx context.Context) (gen.Needs, error) {
 	for _, w := range o.Waiting {
 		of[w.ProjectHandle]++
 	}
+	for _, a := range o.VaultAsks {
+		of[a.ProjectHandle]++
+	}
 	inTerminal := func(sessions []gen.Session) int {
 		n := 0
 		for _, sess := range sessions {

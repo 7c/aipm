@@ -66,7 +66,7 @@ func twoProjects(e *testEnv) (shop, blog string, ids map[string]string) {
 		e.t.Fatalf("setting up the blog: %+v %+v %+v", plan, d, todo)
 	}
 	return s.Project.Handle, b.Project.Handle, map[string]string{"project": b.Project.Handle, "plan": plan.Id, "item": plan.Items[0].Id,
-		"decision": d.Id, "todo": todo.Id}
+		"decision": d.Id, "todo": todo.Id, "ask": "V1"}
 }
 
 func TestEveryOperationSaysHowFarItReaches(t *testing.T) {

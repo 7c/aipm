@@ -235,6 +235,7 @@ const (
 	MessageKindNote     MessageKind = "note"
 	MessageKindReviewed MessageKind = "reviewed"
 	MessageKindTodo     MessageKind = "todo"
+	MessageKindVault    MessageKind = "vault"
 )
 
 // Valid indicates whether the value is a known member of the MessageKind enum.
@@ -249,6 +250,8 @@ func (e MessageKind) Valid() bool {
 	case MessageKindReviewed:
 		return true
 	case MessageKindTodo:
+		return true
+	case MessageKindVault:
 		return true
 	default:
 		return false
@@ -744,6 +747,66 @@ func (e UnheededAction) Valid() bool {
 	case LetBe:
 		return true
 	case SendAgain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VaultAskStatus.
+const (
+	AskActive    VaultAskStatus = "active"
+	AskDeclined  VaultAskStatus = "declined"
+	AskEnded     VaultAskStatus = "ended"
+	AskEnding    VaultAskStatus = "ending"
+	AskFailed    VaultAskStatus = "failed"
+	AskPreparing VaultAskStatus = "preparing"
+	AskTakenBack VaultAskStatus = "taken_back"
+	AskWaiting   VaultAskStatus = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the VaultAskStatus enum.
+func (e VaultAskStatus) Valid() bool {
+	switch e {
+	case AskActive:
+		return true
+	case AskDeclined:
+		return true
+	case AskEnded:
+		return true
+	case AskEnding:
+		return true
+	case AskFailed:
+		return true
+	case AskPreparing:
+		return true
+	case AskTakenBack:
+		return true
+	case AskWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VaultState.
+const (
+	VaultLocked      VaultState = "locked"
+	VaultOpen        VaultState = "open"
+	VaultRefused     VaultState = "refused"
+	VaultUnreachable VaultState = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the VaultState enum.
+func (e VaultState) Valid() bool {
+	switch e {
+	case VaultLocked:
+		return true
+	case VaultOpen:
+		return true
+	case VaultRefused:
+		return true
+	case VaultUnreachable:
 		return true
 	default:
 		return false
@@ -1384,7 +1447,7 @@ type Message struct {
 	ItemPath         *string    `json:"item_path,omitempty"`
 	ItemTitle        *string    `json:"item_title,omitempty"`
 
-	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
+	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 	Kind          MessageKind `json:"kind"`
 	ProjectHandle string      `json:"project_handle"`
 	ProjectId     string      `json:"project_id"`
@@ -1401,7 +1464,7 @@ type Message struct {
 	Unheeded *Unheeded `json:"unheeded,omitempty"`
 }
 
-// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
+// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 type MessageKind string
 
 // Needs defines model for Needs.
@@ -1467,6 +1530,9 @@ type Overview struct {
 
 	// UntrackedSessions Live sessions in directories that are not registered as projects
 	UntrackedSessions []Session `json:"untracked_sessions"`
+
+	// VaultAsks What waits for the human on the vault's own page, oldest first
+	VaultAsks []VaultAsk `json:"vault_asks"`
 
 	// Waiting What waits on the human with no question to answer; the same as the rounds' stops of these kinds. First the modules and phases that wait (`waiting`), longest first: one the human replied to after the agent last updated it is left out until the agent writes to it again. Then the open todos for the human on which an agent answered them (`todo_answered`), until they write again or finish it; one that a listed module or phase waits on is only listed there.
 	Waiting []RoundStop `json:"waiting"`
@@ -1868,6 +1934,16 @@ type ProjectRulesPatch struct {
 
 	// TakeIn Code of a rule that applies here again
 	TakeIn *string `json:"take_in,omitempty"`
+}
+
+// ProjectVault defines model for ProjectVault.
+type ProjectVault struct {
+	// Asks Newest first
+	Asks []VaultAsk `json:"asks"`
+	Link VaultLink  `json:"link"`
+
+	// Packages Empty while the vault cannot be reached
+	Packages []VaultPackage `json:"packages"`
 }
 
 // Queue Up next: what the human lined up for a project, handed to the agent one at a time
@@ -2647,6 +2723,108 @@ type UnheededSettle struct {
 	Action UnheededAction `json:"action"`
 }
 
+// VaultAsk defines model for VaultAsk.
+type VaultAsk struct {
+	// Account The name of the account that was made
+	Account    *string    `json:"account,omitempty"`
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+
+	// AnsweredBy `human`, or the name of the co-admin that answered
+	AnsweredBy *string   `json:"answered_by,omitempty"`
+	AskedAt    time.Time `json:"asked_at"`
+
+	// Code Its name in the project, such as V3
+	Code    string     `json:"code"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	EndsAt  *time.Time `json:"ends_at,omitempty"`
+	Gives   []string   `json:"gives"`
+	Hours   int        `json:"hours"`
+	Id      string     `json:"id"`
+
+	// NeedsHuman It waits for the human on the vault's page: for an answer, or for an account that is made or removed by hand
+	NeedsHuman bool `json:"needs_human"`
+
+	// Note What came with a no
+	Note         *string `json:"note,omitempty"`
+	PackageTitle string  `json:"package_title"`
+
+	// Problem Why the account could not be made or is not removed yet
+	Problem       *string `json:"problem,omitempty"`
+	ProjectHandle string  `json:"project_handle"`
+	ProjectId     string  `json:"project_id"`
+	ProjectName   string  `json:"project_name"`
+
+	// Reason The agent's words
+	Reason      string `json:"reason"`
+	ServiceName string `json:"service_name"`
+
+	// Session The session that asked
+	Session *string `json:"session,omitempty"`
+
+	// Status `waiting`: nobody has answered; `preparing`: granted, and the account is being made; `active`: the login can be collected; `ending`: the vault is removing the account; `failed`: it was granted, but the account could not be made
+	Status VaultAskStatus `json:"status"`
+}
+
+// VaultAskCreate defines model for VaultAskCreate.
+type VaultAskCreate struct {
+	Hours int `json:"hours"`
+
+	// Package The id, slug or title of a package
+	Package string `json:"package"`
+
+	// Reason What it is for, in one sentence. The human sees it as the words of the agent
+	Reason string `json:"reason"`
+
+	// Recipient A public X25519 key in base64url, made for this ask alone. The login comes back sealed for it
+	Recipient string `json:"recipient"`
+}
+
+// VaultAskStatus `waiting`: nobody has answered; `preparing`: granted, and the account is being made; `active`: the login can be collected; `ending`: the vault is removing the account; `failed`: it was granted, but the account could not be made
+type VaultAskStatus string
+
+// VaultConnect defines model for VaultConnect.
+type VaultConnect struct {
+	Address string `json:"address"`
+
+	// Key Never logged and never shown again
+	Key string `json:"key"`
+}
+
+// VaultLink defines model for VaultLink.
+type VaultLink struct {
+	// Address Where its page is, such as https://vault.example.com
+	Address   *string `json:"address,omitempty"`
+	Connected bool    `json:"connected"`
+
+	// Problem Why it cannot be reached or does not let this server in
+	Problem *string `json:"problem,omitempty"`
+
+	// State `locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more
+	State *VaultState `json:"state,omitempty"`
+}
+
+// VaultPackage defines model for VaultPackage.
+type VaultPackage struct {
+	// Gives What the account may do
+	Gives       []string `json:"gives"`
+	Id          string   `json:"id"`
+	MaxHours    int      `json:"max_hours"`
+	ServiceName string   `json:"service_name"`
+
+	// Slug The title as a command takes it, such as read-the-orders
+	Slug  string `json:"slug"`
+	Title string `json:"title"`
+}
+
+// VaultSealedLogin defines model for VaultSealedLogin.
+type VaultSealedLogin struct {
+	// Sealed A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password
+	Sealed string `json:"sealed"`
+}
+
+// VaultState `locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more
+type VaultState string
+
 // WakeResult defines model for WakeResult.
 type WakeResult struct {
 	Command string `json:"command"`
@@ -2670,6 +2848,9 @@ type ProjectRef = string
 
 // SessionHeader defines model for SessionHeader.
 type SessionHeader = string
+
+// VaultAskRef defines model for VaultAskRef.
+type VaultAskRef = string
 
 // ListDecisionsParams defines parameters for ListDecisions.
 type ListDecisionsParams struct {
@@ -2884,6 +3065,24 @@ type SyncTodosParams struct {
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
 }
 
+// AskVaultParams defines parameters for AskVault.
+type AskVaultParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// EndVaultAskParams defines parameters for EndVaultAsk.
+type EndVaultAskParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // ResolveParams defines parameters for Resolve.
 type ResolveParams struct {
 	Q string `form:"q" json:"q"`
@@ -3039,6 +3238,9 @@ type CreateTodoJSONRequestBody = TodoCreate
 // SyncTodosJSONRequestBody defines body for SyncTodos for application/json ContentType.
 type SyncTodosJSONRequestBody = TodoSync
 
+// AskVaultJSONRequestBody defines body for AskVault for application/json ContentType.
+type AskVaultJSONRequestBody = VaultAskCreate
+
 // PatchQueueEntryJSONRequestBody defines body for PatchQueueEntry for application/json ContentType.
 type PatchQueueEntryJSONRequestBody = QueueEntryPatch
 
@@ -3059,6 +3261,9 @@ type UpdateTodoJSONRequestBody = TodoPatch
 
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = TokenCreate
+
+// ConnectVaultJSONRequestBody defines body for ConnectVault for application/json ContentType.
+type ConnectVaultJSONRequestBody = VaultConnect
 
 // RequestEditorFn  is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -3384,6 +3589,20 @@ type ClientInterface interface {
 
 	SyncTodos(ctx context.Context, project ProjectRef, params *SyncTodosParams, body SyncTodosJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetProjectVault request
+	GetProjectVault(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AskVaultWithBody request with any body
+	AskVaultWithBody(ctx context.Context, project ProjectRef, params *AskVaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AskVault(ctx context.Context, project ProjectRef, params *AskVaultParams, body AskVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EndVaultAsk request
+	EndVaultAsk(ctx context.Context, project ProjectRef, ask VaultAskRef, params *EndVaultAskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CollectVaultLogin request
+	CollectVaultLogin(ctx context.Context, project ProjectRef, ask VaultAskRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RemoveQueueEntry request
 	RemoveQueueEntry(ctx context.Context, entry string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3478,6 +3697,17 @@ type ClientInterface interface {
 
 	// ListUnheeded request
 	ListUnheeded(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DisconnectVault request
+	DisconnectVault(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVault request
+	GetVault(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConnectVaultWithBody request with any body
+	ConnectVaultWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ConnectVault(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) GetBoard(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4608,6 +4838,66 @@ func (c *Client) SyncTodos(ctx context.Context, project ProjectRef, params *Sync
 	return c.Client.Do(req)
 }
 
+func (c *Client) GetProjectVault(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectVaultRequest(c.Server, project)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskVaultWithBody(ctx context.Context, project ProjectRef, params *AskVaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskVaultRequestWithBody(c.Server, project, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskVault(ctx context.Context, project ProjectRef, params *AskVaultParams, body AskVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskVaultRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) EndVaultAsk(ctx context.Context, project ProjectRef, ask VaultAskRef, params *EndVaultAskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndVaultAskRequest(c.Server, project, ask, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CollectVaultLogin(ctx context.Context, project ProjectRef, ask VaultAskRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCollectVaultLoginRequest(c.Server, project, ask)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) RemoveQueueEntry(ctx context.Context, entry string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRemoveQueueEntryRequest(c.Server, entry)
 	if err != nil {
@@ -5006,6 +5296,54 @@ func (c *Client) RevokeToken(ctx context.Context, token string, reqEditors ...Re
 
 func (c *Client) ListUnheeded(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListUnheededRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DisconnectVault(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDisconnectVaultRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetVault(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVaultRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ConnectVaultWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConnectVaultRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ConnectVault(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConnectVaultRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7941,6 +8279,199 @@ func NewSyncTodosRequestWithBody(server string, project ProjectRef, params *Sync
 	return req, nil
 }
 
+// NewGetProjectVaultRequest generates requests for GetProjectVault
+func NewGetProjectVaultRequest(server string, project ProjectRef) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/vault", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAskVaultRequest calls the generic AskVault builder with application/json body
+func NewAskVaultRequest(server string, project ProjectRef, params *AskVaultParams, body AskVaultJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAskVaultRequestWithBody(server, project, params, "application/json", bodyReader)
+}
+
+// NewAskVaultRequestWithBody generates requests for AskVault with any type of body
+func NewAskVaultRequestWithBody(server string, project ProjectRef, params *AskVaultParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/vault/asks", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewEndVaultAskRequest generates requests for EndVaultAsk
+func NewEndVaultAskRequest(server string, project ProjectRef, ask VaultAskRef, params *EndVaultAskParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "ask", ask, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/vault/asks/%s/end", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewCollectVaultLoginRequest generates requests for CollectVaultLogin
+func NewCollectVaultLoginRequest(server string, project ProjectRef, ask VaultAskRef) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "ask", ask, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/vault/asks/%s/login", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewRemoveQueueEntryRequest generates requests for RemoveQueueEntry
 func NewRemoveQueueEntryRequest(server string, entry string) (*http.Request, error) {
 	var err error
@@ -9007,6 +9538,100 @@ func NewListUnheededRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewDisconnectVaultRequest generates requests for DisconnectVault
+func NewDisconnectVaultRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/vault")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetVaultRequest generates requests for GetVault
+func NewGetVaultRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/vault")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewConnectVaultRequest calls the generic ConnectVault builder with application/json body
+func NewConnectVaultRequest(server string, body ConnectVaultJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConnectVaultRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewConnectVaultRequestWithBody generates requests for ConnectVault with any type of body
+func NewConnectVaultRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/vault")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -9301,6 +9926,20 @@ type ClientWithResponsesInterface interface {
 
 	SyncTodosWithResponse(ctx context.Context, project ProjectRef, params *SyncTodosParams, body SyncTodosJSONRequestBody, reqEditors ...RequestEditorFn) (*SyncTodosResponse, error)
 
+	// GetProjectVaultWithResponse request
+	GetProjectVaultWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectVaultResponse, error)
+
+	// AskVaultWithBodyWithResponse request with any body
+	AskVaultWithBodyWithResponse(ctx context.Context, project ProjectRef, params *AskVaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskVaultResponse, error)
+
+	AskVaultWithResponse(ctx context.Context, project ProjectRef, params *AskVaultParams, body AskVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*AskVaultResponse, error)
+
+	// EndVaultAskWithResponse request
+	EndVaultAskWithResponse(ctx context.Context, project ProjectRef, ask VaultAskRef, params *EndVaultAskParams, reqEditors ...RequestEditorFn) (*EndVaultAskResponse, error)
+
+	// CollectVaultLoginWithResponse request
+	CollectVaultLoginWithResponse(ctx context.Context, project ProjectRef, ask VaultAskRef, reqEditors ...RequestEditorFn) (*CollectVaultLoginResponse, error)
+
 	// RemoveQueueEntryWithResponse request
 	RemoveQueueEntryWithResponse(ctx context.Context, entry string, reqEditors ...RequestEditorFn) (*RemoveQueueEntryResponse, error)
 
@@ -9395,6 +10034,17 @@ type ClientWithResponsesInterface interface {
 
 	// ListUnheededWithResponse request
 	ListUnheededWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListUnheededResponse, error)
+
+	// DisconnectVaultWithResponse request
+	DisconnectVaultWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DisconnectVaultResponse, error)
+
+	// GetVaultWithResponse request
+	GetVaultWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVaultResponse, error)
+
+	// ConnectVaultWithBodyWithResponse request with any body
+	ConnectVaultWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error)
+
+	ConnectVaultWithResponse(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error)
 }
 
 type GetBoardResponse struct {
@@ -10883,6 +11533,105 @@ func (r SyncTodosResponse) StatusCode() int {
 	return 0
 }
 
+type GetProjectVaultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ProjectVault
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectVaultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectVaultResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AskVaultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *VaultAsk
+	JSON400      *Error
+	JSON404      *Error
+	JSON409      *Error
+	JSON503      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AskVaultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AskVaultResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type EndVaultAskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VaultAsk
+	JSON404      *Error
+	JSON409      *Error
+	JSON503      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r EndVaultAskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndVaultAskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CollectVaultLoginResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VaultSealedLogin
+	JSON404      *Error
+	JSON409      *Error
+	JSON503      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r CollectVaultLoginResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CollectVaultLoginResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type RemoveQueueEntryResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -11508,6 +12257,76 @@ func (r ListUnheededResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListUnheededResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DisconnectVaultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VaultLink
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DisconnectVaultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DisconnectVaultResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetVaultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VaultLink
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVaultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVaultResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ConnectVaultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VaultLink
+	JSON400      *Error
+	JSON403      *Error
+	JSON503      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ConnectVaultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ConnectVaultResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -12329,6 +13148,50 @@ func (c *ClientWithResponses) SyncTodosWithResponse(ctx context.Context, project
 	return ParseSyncTodosResponse(rsp)
 }
 
+// GetProjectVaultWithResponse request returning *GetProjectVaultResponse
+func (c *ClientWithResponses) GetProjectVaultWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectVaultResponse, error) {
+	rsp, err := c.GetProjectVault(ctx, project, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectVaultResponse(rsp)
+}
+
+// AskVaultWithBodyWithResponse request with arbitrary body returning *AskVaultResponse
+func (c *ClientWithResponses) AskVaultWithBodyWithResponse(ctx context.Context, project ProjectRef, params *AskVaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskVaultResponse, error) {
+	rsp, err := c.AskVaultWithBody(ctx, project, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskVaultResponse(rsp)
+}
+
+func (c *ClientWithResponses) AskVaultWithResponse(ctx context.Context, project ProjectRef, params *AskVaultParams, body AskVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*AskVaultResponse, error) {
+	rsp, err := c.AskVault(ctx, project, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskVaultResponse(rsp)
+}
+
+// EndVaultAskWithResponse request returning *EndVaultAskResponse
+func (c *ClientWithResponses) EndVaultAskWithResponse(ctx context.Context, project ProjectRef, ask VaultAskRef, params *EndVaultAskParams, reqEditors ...RequestEditorFn) (*EndVaultAskResponse, error) {
+	rsp, err := c.EndVaultAsk(ctx, project, ask, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndVaultAskResponse(rsp)
+}
+
+// CollectVaultLoginWithResponse request returning *CollectVaultLoginResponse
+func (c *ClientWithResponses) CollectVaultLoginWithResponse(ctx context.Context, project ProjectRef, ask VaultAskRef, reqEditors ...RequestEditorFn) (*CollectVaultLoginResponse, error) {
+	rsp, err := c.CollectVaultLogin(ctx, project, ask, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCollectVaultLoginResponse(rsp)
+}
+
 // RemoveQueueEntryWithResponse request returning *RemoveQueueEntryResponse
 func (c *ClientWithResponses) RemoveQueueEntryWithResponse(ctx context.Context, entry string, reqEditors ...RequestEditorFn) (*RemoveQueueEntryResponse, error) {
 	rsp, err := c.RemoveQueueEntry(ctx, entry, reqEditors...)
@@ -12626,6 +13489,41 @@ func (c *ClientWithResponses) ListUnheededWithResponse(ctx context.Context, reqE
 		return nil, err
 	}
 	return ParseListUnheededResponse(rsp)
+}
+
+// DisconnectVaultWithResponse request returning *DisconnectVaultResponse
+func (c *ClientWithResponses) DisconnectVaultWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DisconnectVaultResponse, error) {
+	rsp, err := c.DisconnectVault(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDisconnectVaultResponse(rsp)
+}
+
+// GetVaultWithResponse request returning *GetVaultResponse
+func (c *ClientWithResponses) GetVaultWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVaultResponse, error) {
+	rsp, err := c.GetVault(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVaultResponse(rsp)
+}
+
+// ConnectVaultWithBodyWithResponse request with arbitrary body returning *ConnectVaultResponse
+func (c *ClientWithResponses) ConnectVaultWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error) {
+	rsp, err := c.ConnectVaultWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConnectVaultResponse(rsp)
+}
+
+func (c *ClientWithResponses) ConnectVaultWithResponse(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error) {
+	rsp, err := c.ConnectVault(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConnectVaultResponse(rsp)
 }
 
 // ParseGetBoardResponse parses an HTTP response from a GetBoardWithResponse call
@@ -14963,6 +15861,187 @@ func ParseSyncTodosResponse(rsp *http.Response) (*SyncTodosResponse, error) {
 	return response, nil
 }
 
+// ParseGetProjectVaultResponse parses an HTTP response from a GetProjectVaultWithResponse call
+func ParseGetProjectVaultResponse(rsp *http.Response) (*GetProjectVaultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectVaultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectVault
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAskVaultResponse parses an HTTP response from a AskVaultWithResponse call
+func ParseAskVaultResponse(rsp *http.Response) (*AskVaultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AskVaultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VaultAsk
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEndVaultAskResponse parses an HTTP response from a EndVaultAskWithResponse call
+func ParseEndVaultAskResponse(rsp *http.Response) (*EndVaultAskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndVaultAskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VaultAsk
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCollectVaultLoginResponse parses an HTTP response from a CollectVaultLoginWithResponse call
+func ParseCollectVaultLoginResponse(rsp *http.Response) (*CollectVaultLoginResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CollectVaultLoginResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VaultSealedLogin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRemoveQueueEntryResponse parses an HTTP response from a RemoveQueueEntryWithResponse call
 func ParseRemoveQueueEntryResponse(rsp *http.Response) (*RemoveQueueEntryResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -15906,6 +16985,112 @@ func ParseListUnheededResponse(rsp *http.Response) (*ListUnheededResponse, error
 	return response, nil
 }
 
+// ParseDisconnectVaultResponse parses an HTTP response from a DisconnectVaultWithResponse call
+func ParseDisconnectVaultResponse(rsp *http.Response) (*DisconnectVaultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DisconnectVaultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VaultLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVaultResponse parses an HTTP response from a GetVaultWithResponse call
+func ParseGetVaultResponse(rsp *http.Response) (*GetVaultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVaultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VaultLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseConnectVaultResponse parses an HTTP response from a ConnectVaultWithResponse call
+func ParseConnectVaultResponse(rsp *http.Response) (*ConnectVaultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ConnectVaultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VaultLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -16097,6 +17282,18 @@ type ServerInterface interface {
 	// Mirror a todo list in one call (the TODO.md an agent keeps)
 	// (PUT /api/v1/projects/{project}/todos)
 	SyncTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params SyncTodosParams)
+	// What the project can ask the vault for, and what it asked for
+	// (GET /api/v1/projects/{project}/vault)
+	GetProjectVault(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Ask for access
+	// (POST /api/v1/projects/{project}/vault/asks)
+	AskVault(w http.ResponseWriter, r *http.Request, project ProjectRef, params AskVaultParams)
+	// End an access now, or take a request back that still waits
+	// (POST /api/v1/projects/{project}/vault/asks/{ask}/end)
+	EndVaultAsk(w http.ResponseWriter, r *http.Request, project ProjectRef, ask VaultAskRef, params EndVaultAskParams)
+	// The login of an open access, sealed for the program that asked
+	// (GET /api/v1/projects/{project}/vault/asks/{ask}/login)
+	CollectVaultLogin(w http.ResponseWriter, r *http.Request, project ProjectRef, ask VaultAskRef)
 	// Take an instruction off the list
 	// (DELETE /api/v1/queue/{entry})
 	RemoveQueueEntry(w http.ResponseWriter, r *http.Request, entry string)
@@ -16178,6 +17375,15 @@ type ServerInterface interface {
 	// What the human said that an agent has not acknowledged, though it went on
 	// (GET /api/v1/unheeded)
 	ListUnheeded(w http.ResponseWriter, r *http.Request)
+	// Forget the vault and its key (human only)
+	// (DELETE /api/v1/vault)
+	DisconnectVault(w http.ResponseWriter, r *http.Request)
+	// The vault that this server passes requests on to, and how it is
+	// (GET /api/v1/vault)
+	GetVault(w http.ResponseWriter, r *http.Request)
+	// Connect this server to a vault (human only)
+	// (PUT /api/v1/vault)
+	ConnectVault(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -18084,6 +19290,172 @@ func (siw *ServerInterfaceWrapper) SyncTodos(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectVault operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectVault(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AskVault operation middleware
+func (siw *ServerInterfaceWrapper) AskVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AskVaultParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AskVault(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndVaultAsk operation middleware
+func (siw *ServerInterfaceWrapper) EndVaultAsk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ask" -------------
+	var ask VaultAskRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ask", r.PathValue("ask"), &ask, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ask", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EndVaultAskParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndVaultAsk(w, r, project, ask, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CollectVaultLogin operation middleware
+func (siw *ServerInterfaceWrapper) CollectVaultLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ask" -------------
+	var ask VaultAskRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ask", r.PathValue("ask"), &ask, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ask", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CollectVaultLogin(w, r, project, ask)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RemoveQueueEntry operation middleware
 func (siw *ServerInterfaceWrapper) RemoveQueueEntry(w http.ResponseWriter, r *http.Request) {
 
@@ -18699,6 +20071,48 @@ func (siw *ServerInterfaceWrapper) ListUnheeded(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// DisconnectVault operation middleware
+func (siw *ServerInterfaceWrapper) DisconnectVault(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisconnectVault(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVault operation middleware
+func (siw *ServerInterfaceWrapper) GetVault(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVault(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConnectVault operation middleware
+func (siw *ServerInterfaceWrapper) ConnectVault(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConnectVault(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -18882,6 +20296,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.ListTodos)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.CreateTodo)
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.SyncTodos)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/vault", wrapper.GetProjectVault)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/vault/asks", wrapper.AskVault)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/vault/asks/{ask}/end", wrapper.EndVaultAsk)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/vault/asks/{ask}/login", wrapper.CollectVaultLogin)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/queue/{entry}", wrapper.RemoveQueueEntry)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/queue/{entry}", wrapper.PatchQueueEntry)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/resolve", wrapper.Resolve)
@@ -18909,6 +20327,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/tokens", wrapper.CreateToken)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/tokens/{token}", wrapper.RevokeToken)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/unheeded", wrapper.ListUnheeded)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/vault", wrapper.DisconnectVault)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/vault", wrapper.GetVault)
+	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/vault", wrapper.ConnectVault)
 
 	return m
 }
@@ -20998,6 +22419,178 @@ func (response SyncTodos404JSONResponse) VisitSyncTodosResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetProjectVaultRequestObject struct {
+	Project ProjectRef `json:"project"`
+}
+
+type GetProjectVaultResponseObject interface {
+	VisitGetProjectVaultResponse(w http.ResponseWriter) error
+}
+
+type GetProjectVault200JSONResponse ProjectVault
+
+func (response GetProjectVault200JSONResponse) VisitGetProjectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectVault404JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetProjectVault404JSONResponse) VisitGetProjectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVaultRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  AskVaultParams
+	Body    *AskVaultJSONRequestBody
+}
+
+type AskVaultResponseObject interface {
+	VisitAskVaultResponse(w http.ResponseWriter) error
+}
+
+type AskVault201JSONResponse VaultAsk
+
+func (response AskVault201JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVault400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AskVault400JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVault404JSONResponse Error
+
+func (response AskVault404JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVault409JSONResponse Error
+
+func (response AskVault409JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskVault503JSONResponse Error
+
+func (response AskVault503JSONResponse) VisitAskVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type EndVaultAskRequestObject struct {
+	Project ProjectRef  `json:"project"`
+	Ask     VaultAskRef `json:"ask"`
+	Params  EndVaultAskParams
+}
+
+type EndVaultAskResponseObject interface {
+	VisitEndVaultAskResponse(w http.ResponseWriter) error
+}
+
+type EndVaultAsk200JSONResponse VaultAsk
+
+func (response EndVaultAsk200JSONResponse) VisitEndVaultAskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type EndVaultAsk404JSONResponse struct{ ErrorJSONResponse }
+
+func (response EndVaultAsk404JSONResponse) VisitEndVaultAskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type EndVaultAsk409JSONResponse Error
+
+func (response EndVaultAsk409JSONResponse) VisitEndVaultAskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type EndVaultAsk503JSONResponse Error
+
+func (response EndVaultAsk503JSONResponse) VisitEndVaultAskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CollectVaultLoginRequestObject struct {
+	Project ProjectRef  `json:"project"`
+	Ask     VaultAskRef `json:"ask"`
+}
+
+type CollectVaultLoginResponseObject interface {
+	VisitCollectVaultLoginResponse(w http.ResponseWriter) error
+}
+
+type CollectVaultLogin200JSONResponse VaultSealedLogin
+
+func (response CollectVaultLogin200JSONResponse) VisitCollectVaultLoginResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CollectVaultLogin404JSONResponse struct{ ErrorJSONResponse }
+
+func (response CollectVaultLogin404JSONResponse) VisitCollectVaultLoginResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CollectVaultLogin409JSONResponse Error
+
+func (response CollectVaultLogin409JSONResponse) VisitCollectVaultLoginResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CollectVaultLogin503JSONResponse Error
+
+func (response CollectVaultLogin503JSONResponse) VisitCollectVaultLoginResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type RemoveQueueEntryRequestObject struct {
 	Entry string `json:"entry"`
 }
@@ -21789,6 +23382,91 @@ func (response ListUnheeded200JSONResponse) VisitListUnheededResponse(w http.Res
 	return json.NewEncoder(w).Encode(response)
 }
 
+type DisconnectVaultRequestObject struct {
+}
+
+type DisconnectVaultResponseObject interface {
+	VisitDisconnectVaultResponse(w http.ResponseWriter) error
+}
+
+type DisconnectVault200JSONResponse VaultLink
+
+func (response DisconnectVault200JSONResponse) VisitDisconnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DisconnectVault403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DisconnectVault403JSONResponse) VisitDisconnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetVaultRequestObject struct {
+}
+
+type GetVaultResponseObject interface {
+	VisitGetVaultResponse(w http.ResponseWriter) error
+}
+
+type GetVault200JSONResponse VaultLink
+
+func (response GetVault200JSONResponse) VisitGetVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ConnectVaultRequestObject struct {
+	Body *ConnectVaultJSONRequestBody
+}
+
+type ConnectVaultResponseObject interface {
+	VisitConnectVaultResponse(w http.ResponseWriter) error
+}
+
+type ConnectVault200JSONResponse VaultLink
+
+func (response ConnectVault200JSONResponse) VisitConnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ConnectVault400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ConnectVault400JSONResponse) VisitConnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ConnectVault403JSONResponse Error
+
+func (response ConnectVault403JSONResponse) VisitConnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ConnectVault503JSONResponse Error
+
+func (response ConnectVault503JSONResponse) VisitConnectVaultResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -21980,6 +23658,18 @@ type StrictServerInterface interface {
 	// Mirror a todo list in one call (the TODO.md an agent keeps)
 	// (PUT /api/v1/projects/{project}/todos)
 	SyncTodos(ctx context.Context, request SyncTodosRequestObject) (SyncTodosResponseObject, error)
+	// What the project can ask the vault for, and what it asked for
+	// (GET /api/v1/projects/{project}/vault)
+	GetProjectVault(ctx context.Context, request GetProjectVaultRequestObject) (GetProjectVaultResponseObject, error)
+	// Ask for access
+	// (POST /api/v1/projects/{project}/vault/asks)
+	AskVault(ctx context.Context, request AskVaultRequestObject) (AskVaultResponseObject, error)
+	// End an access now, or take a request back that still waits
+	// (POST /api/v1/projects/{project}/vault/asks/{ask}/end)
+	EndVaultAsk(ctx context.Context, request EndVaultAskRequestObject) (EndVaultAskResponseObject, error)
+	// The login of an open access, sealed for the program that asked
+	// (GET /api/v1/projects/{project}/vault/asks/{ask}/login)
+	CollectVaultLogin(ctx context.Context, request CollectVaultLoginRequestObject) (CollectVaultLoginResponseObject, error)
 	// Take an instruction off the list
 	// (DELETE /api/v1/queue/{entry})
 	RemoveQueueEntry(ctx context.Context, request RemoveQueueEntryRequestObject) (RemoveQueueEntryResponseObject, error)
@@ -22061,6 +23751,15 @@ type StrictServerInterface interface {
 	// What the human said that an agent has not acknowledged, though it went on
 	// (GET /api/v1/unheeded)
 	ListUnheeded(ctx context.Context, request ListUnheededRequestObject) (ListUnheededResponseObject, error)
+	// Forget the vault and its key (human only)
+	// (DELETE /api/v1/vault)
+	DisconnectVault(ctx context.Context, request DisconnectVaultRequestObject) (DisconnectVaultResponseObject, error)
+	// The vault that this server passes requests on to, and how it is
+	// (GET /api/v1/vault)
+	GetVault(ctx context.Context, request GetVaultRequestObject) (GetVaultResponseObject, error)
+	// Connect this server to a vault (human only)
+	// (PUT /api/v1/vault)
+	ConnectVault(ctx context.Context, request ConnectVaultRequestObject) (ConnectVaultResponseObject, error)
 }
 
 type StrictHandlerFunc = strictnethttp.StrictHTTPHandlerFunc
@@ -23940,6 +25639,121 @@ func (sh *strictHandler) SyncTodos(w http.ResponseWriter, r *http.Request, proje
 	}
 }
 
+// GetProjectVault operation middleware
+func (sh *strictHandler) GetProjectVault(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request GetProjectVaultRequestObject
+
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProjectVault(ctx, request.(GetProjectVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProjectVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectVaultResponseObject); ok {
+		if err := validResponse.VisitGetProjectVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AskVault operation middleware
+func (sh *strictHandler) AskVault(w http.ResponseWriter, r *http.Request, project ProjectRef, params AskVaultParams) {
+	var request AskVaultRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	var body AskVaultJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AskVault(ctx, request.(AskVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AskVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AskVaultResponseObject); ok {
+		if err := validResponse.VisitAskVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndVaultAsk operation middleware
+func (sh *strictHandler) EndVaultAsk(w http.ResponseWriter, r *http.Request, project ProjectRef, ask VaultAskRef, params EndVaultAskParams) {
+	var request EndVaultAskRequestObject
+
+	request.Project = project
+	request.Ask = ask
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndVaultAsk(ctx, request.(EndVaultAskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndVaultAsk")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndVaultAskResponseObject); ok {
+		if err := validResponse.VisitEndVaultAskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CollectVaultLogin operation middleware
+func (sh *strictHandler) CollectVaultLogin(w http.ResponseWriter, r *http.Request, project ProjectRef, ask VaultAskRef) {
+	var request CollectVaultLoginRequestObject
+
+	request.Project = project
+	request.Ask = ask
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CollectVaultLogin(ctx, request.(CollectVaultLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CollectVaultLogin")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CollectVaultLoginResponseObject); ok {
+		if err := validResponse.VisitCollectVaultLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RemoveQueueEntry operation middleware
 func (sh *strictHandler) RemoveQueueEntry(w http.ResponseWriter, r *http.Request, entry string) {
 	var request RemoveQueueEntryRequestObject
@@ -24660,6 +26474,85 @@ func (sh *strictHandler) ListUnheeded(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListUnheededResponseObject); ok {
 		if err := validResponse.VisitListUnheededResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DisconnectVault operation middleware
+func (sh *strictHandler) DisconnectVault(w http.ResponseWriter, r *http.Request) {
+	var request DisconnectVaultRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DisconnectVault(ctx, request.(DisconnectVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisconnectVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DisconnectVaultResponseObject); ok {
+		if err := validResponse.VisitDisconnectVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVault operation middleware
+func (sh *strictHandler) GetVault(w http.ResponseWriter, r *http.Request) {
+	var request GetVaultRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVault(ctx, request.(GetVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVaultResponseObject); ok {
+		if err := validResponse.VisitGetVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConnectVault operation middleware
+func (sh *strictHandler) ConnectVault(w http.ResponseWriter, r *http.Request) {
+	var request ConnectVaultRequestObject
+
+	var body ConnectVaultJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConnectVault(ctx, request.(ConnectVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConnectVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConnectVaultResponseObject); ok {
+		if err := validResponse.VisitConnectVaultResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

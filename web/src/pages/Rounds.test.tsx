@@ -777,7 +777,7 @@ describe("the round of open todos", () => {
     const w = start([], undoMs, {
       "GET /api/v1/rounds/todos": () => ({ json: { stops: left, snoozed: 0, todos: left.length } }),
       "GET /api/v1/overview": {
-        json: { projects: Object.entries(names).map(([handle, name]) => makeProject({ id: handle, handle, name })), decisions: [], waiting: [], untracked_sessions: [], last_seq: 1 },
+        json: { projects: Object.entries(names).map(([handle, name]) => makeProject({ id: handle, handle, name })), decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 1 },
       },
       ...Object.fromEntries(
         ids.map((id) => [

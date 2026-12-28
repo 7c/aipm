@@ -94,6 +94,13 @@ Server
   aipm token                                                     print where the admin token is stored (whoever has it is the human)
   aipm token add <name> | list | revoke <id>                     agent tokens by hand; usually a machine asks with aipm connect
 
+The vault: admin logins of databases and servers, and small, temporary accounts for projects
+  aipm vault serve [--addr 127.0.0.1:7718] [--data DIR] [--logs DIR]  run it, on a machine where no agents work
+             --public-url https://vault.example.com              the address of its page: its passkeys are bound to it
+             [--tls-cert C.pem --tls-key K.pem] [--plain-http]   its own certificate, or a TLS proxy in front
+  aipm vault connect https://vault.example.com                   on the AIPM server: let projects ask that vault (it wants the key the vault showed)
+  aipm vault disconnect                                          forget the vault
+
 On another machine than the server
   aipm connect <address> [--name N] [--ca CERT.pem]              ask to be let in: it shows a code, you approve it in AIPM
   aipm connect <address> --token TOKEN                           the same with a token made by hand
@@ -118,6 +125,10 @@ For agents (run inside the project directory)
   aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
   aipm rules [sync]                                              the house rules that hold here; sync writes them into the repository, where the human wants that
   aipm ground [server]                                           who else works on a server, before you change something there
+  aipm vault                                                     what can be asked for: access to databases and servers, for a limited time
+  aipm vault ask <what> --hours N --reason "what it is for"      ask for it; the human answers at the vault, and you are told
+  aipm vault run V3 [--env NAME=part]... -- <command>            run a command with the login in its environment (ACCESS_USER, ACCESS_PASSWORD, ...)
+  aipm vault end V3                                              end an access as soon as you are done, or take a request back
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
@@ -193,7 +204,7 @@ func Run(e Env) int {
 		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
-		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine,
+		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine, "vault": a.cmdVault,
 	}
 	switch cmd {
 	case "help", "-h", "--help":

@@ -21,7 +21,7 @@ const todos: Todo[] = [
 
 const project = makeProject({ todos_open: 4, todos_human: 1 });
 const detail: ProjectDetail = makeDetail({ project, todos });
-const overview: Overview = { projects: [project], decisions: [], waiting: [], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 };
 
 function open(extra: Parameters<typeof mockApi>[0] = {}, data: ProjectDetail = detail) {
   const calls = mockApi({

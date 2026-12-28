@@ -59,10 +59,11 @@ deps: ## Download Go modules and install web dependencies
 	@cd web && npm install --no-audit --no-fund
 
 .PHONY: gen
-gen: ## Regenerate Go API code and TypeScript types from api/openapi.yaml
+gen: ## Regenerate Go API code and TypeScript types from api/openapi.yaml and api/vault.yaml
 	@$(call need,go,$(GET_GO))
 	$(call say,"Go server and client and types")
 	@$(OAPI) -config api/oapi-codegen.yaml api/openapi.yaml
+	@$(OAPI) -config api/vault-codegen.yaml api/vault.yaml
 	$(call say,"TypeScript types")
 	@if [ -d web/node_modules ]; then cd web && npm run --silent gen; else printf "  $(Y)skipped$(N): run make deps first\n"; fi
 
@@ -192,10 +193,14 @@ test-e2e-client: ## Unit tests of the WebDriver client the Firefox and Safari ru
 	$(call say,"WebDriver client tests")
 	@node --test e2e/wd.test.mjs
 
+.PHONY: test-mysql
+test-mysql: ## The vault's MySQL driver against real MariaDB and MySQL servers in containers (needs docker)
+	@scripts/test-mysql.sh
+
 .PHONY: e2e
 e2e: build ## Real-browser tests against bin/aipm, desktop and phone (Chrome)
 	$(call say,"Real-browser tests")
-	@./e2e/run.sh
+	@./e2e/run.sh && ./e2e/vault.sh
 
 .PHONY: e2e-firefox
 e2e-firefox: build ## The same real-browser tests in Firefox (needs geckodriver)

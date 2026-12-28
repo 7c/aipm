@@ -105,8 +105,10 @@ contains() { case "$2" in *"$3"*) ok "$1" ;; *) ko "$1" "expected to find: $3 â€
 # is under the navigation at the bottom of a phone, and presses it once it stands still. A menu
 # opens small and grows to its size (its library marks it data-starting-style until that begins);
 # pressed before it is open, the entry beside the one that was meant is hit.
-tap() {
-  local place=$(q "$1") now last try _
+tap() { tap_at "[data-testid=\"$1\"]" "tap $1"; }
+# tap_at <css selector> <name of the step>: the same for a control without a testid.
+tap_at() {
+  local place="document.querySelector('$1')" now last try _
   # Twice: a list above it that is filled at that moment pushes it away, under a bar perhaps. A
   # person scrolls after it. What stays covered fails the second time too.
   for try in 1 2; do
@@ -123,9 +125,9 @@ tap() {
       case "$now" in *moving*) ;; "$last") break ;; esac
       last=$now
     done
-    now=$(ab click "[data-testid=\"$1\"]" 2>&1) && return 0
+    now=$(ab click "$1" 2>&1) && return 0
   done
-  ko "tap $1" "$(tail -1 <<<"$now")"
+  ko "$2" "$(tail -1 <<<"$now")"
   return 1
 }
 # tap_until <testid> <boolean js expression>: taps, and once more when the tap went beside it, as it

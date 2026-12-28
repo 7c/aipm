@@ -8,7 +8,7 @@ import { makeDetail, makeMessage, makeProject, makeSession } from "../test/fixtu
 import { amberIn, mockApi, newQueryClient } from "../test/harness";
 
 const project = makeProject();
-const overview: Overview = { projects: [project], decisions: [], waiting: [], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 };
 const detail: ProjectDetail = makeDetail({
   project,
   sessions: [

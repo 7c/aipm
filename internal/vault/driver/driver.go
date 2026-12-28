@@ -1,0 +1,149 @@
+// Package driver has what the vault knows about each kind of service. Every driver does the same
+// few things, so that the page, the approval and the log are the same for all of them.
+package driver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Prefix begins the name of every account that the vault makes. A driver touches no other one.
+const Prefix = "aipm_"
+
+// ByHand is the kind of a service whose accounts a person makes and removes.
+const ByHand = "by_hand"
+
+// Values are the values of a driver's fields.
+type Values map[string]string
+
+// Choice is one value a field may have.
+type Choice struct{ Value, Title string }
+
+// Field is something to fill in: a part of the admin login, or of what a package gives.
+type Field struct {
+	Name, Title, Help string
+	Secret, Required  bool
+	Choices           []Choice
+}
+
+// Target is a service with its admin login.
+type Target struct {
+	Address string
+	Login   Values
+}
+
+// Driver knows one kind of service.
+type Driver interface {
+	Kind() string
+	Title() string
+	LoginFields() []Field
+	RightsFields() []Field
+	CeilingFields() []Field
+
+	// Address checks an address and gives it in one form.
+	Address(string) (string, error)
+	// Rights checks what a package is to give, and Ceiling the most that packages may give.
+	Rights(Values) (Values, error)
+	Ceiling(Values) (Values, error)
+	// Within says why rights are more than a ceiling allows.
+	Within(rights, ceiling Values) error
+	// Gives says in sentences what rights or a ceiling give.
+	Gives(Values) []string
+
+	// Check tries the admin login, and whether it can do what the vault needs.
+	Check(context.Context, Target) error
+	// Create makes the account and returns the login for whoever asked.
+	Create(ctx context.Context, t Target, account string, rights Values) (Values, error)
+	// End cuts the account's connections, removes it, and returns nil only when it has seen that
+	// it is gone. An account that is not there has ended.
+	End(ctx context.Context, t Target, account string, rights Values) error
+	// List names the accounts there that begin with Prefix.
+	List(context.Context, Target) ([]string, error)
+}
+
+// Fill checks values against the fields: nothing missing, nothing unknown, and only choices that
+// there are. It returns them without the spaces around them and without the empty ones.
+func Fill(fields []Field, in Values) (Values, error) {
+	out := Values{}
+	for name := range in {
+		if !slices.ContainsFunc(fields, func(f Field) bool { return f.Name == name }) {
+			return nil, fmt.Errorf("%q is not known here", name)
+		}
+	}
+	for _, f := range fields {
+		value := in[f.Name]
+		if !f.Secret { // a password may begin with a space
+			value = strings.TrimSpace(value)
+		}
+		if value == "" {
+			if f.Required {
+				return nil, fmt.Errorf("%s is missing", f.Title)
+			}
+			continue
+		}
+		if len(f.Choices) > 0 && !slices.ContainsFunc(f.Choices, func(c Choice) bool { return c.Value == value }) {
+			return nil, fmt.Errorf("%s cannot be %q", f.Title, value)
+		}
+		if len(value) > 4096 || strings.ContainsRune(value, 0) {
+			return nil, fmt.Errorf("%s is not usable", f.Title)
+		}
+		out[f.Name] = value
+	}
+	return out, nil
+}
+
+// Manual is for everything without a driver of its own: a person makes the account and removes it,
+// and the vault keeps the time.
+type Manual struct{}
+
+var errManual = errors.New("accounts of this service are made and removed by hand")
+
+func (Manual) Kind() string  { return ByHand }
+func (Manual) Title() string { return "By hand" }
+
+func (Manual) LoginFields() []Field { return nil }
+
+func (Manual) RightsFields() []Field {
+	return []Field{{Name: "what", Title: "What the project gets", Required: true,
+		Help: "In your words, such as: read access to the statistics. You make the account yourself, and the vault reminds you to remove it"}}
+}
+
+func (Manual) CeilingFields() []Field { return nil }
+
+func (Manual) Address(a string) (string, error) {
+	a = strings.TrimSpace(a)
+	if a == "" || len(a) > 200 || strings.ContainsAny(a, "\n\r\t") {
+		return "", errors.New("say where the service is, such as https://stats.example.com")
+	}
+	return a, nil
+}
+
+func (m Manual) Rights(v Values) (Values, error) {
+	out, err := Fill(m.RightsFields(), v)
+	if err == nil && len(out["what"]) > 300 {
+		err = errors.New("What the project gets is longer than 300 characters")
+	}
+	return out, err
+}
+
+// Ceiling of a service by hand is only a time: a person makes each account and sees what it is for.
+func (Manual) Ceiling(v Values) (Values, error) { return Fill(nil, v) }
+
+func (Manual) Within(Values, Values) error { return nil }
+
+func (Manual) Gives(v Values) []string {
+	if v["what"] == "" {
+		return []string{"Whatever you make by hand"}
+	}
+	return []string{v["what"]}
+}
+
+func (Manual) Check(context.Context, Target) error { return nil }
+func (Manual) Create(context.Context, Target, string, Values) (Values, error) {
+	return nil, errManual
+}
+func (Manual) End(context.Context, Target, string, Values) error { return errManual }
+func (Manual) List(context.Context, Target) ([]string, error)    { return nil, nil }

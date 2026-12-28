@@ -19,5 +19,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // Two pages: the board, and the vault's own one, which aipm vault serve shows.
+    rollupOptions: { input: { index: "index.html", vault: "vault.html" } },
   },
 });

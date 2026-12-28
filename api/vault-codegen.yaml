@@ -1,0 +1,8 @@
+package: vaultgen
+output: internal/api/vaultgen/vault.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  client: true
+  embedded-spec: false

@@ -42,6 +42,7 @@ var reaches = map[string]scope{
 	"GetInbox": inProject, "AckInbox": inProject, "ListMessages": inProject, "GetQueue": inProject,
 	"GetProjectRules": inProject, "ReportRulesFiles": inProject,
 	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "DeleteTodo": inProject,
+	"GetProjectVault": inProject, "AskVault": inProject, "CollectVaultLogin": inProject, "EndVaultAsk": inProject,
 
 	"ListProjects": narrowed, "EnsureProject": narrowed, "ListSessions": narrowed, "ListDecisions": narrowed,
 	"ListEvents": narrowed, "StreamEvents": narrowed, "Resolve": narrowed, "ListServers": narrowed,
@@ -55,6 +56,8 @@ var reaches = map[string]scope{
 	"GetRules": noProject, "ListRuleVersions": noProject,
 	// The status line counts what waits for the human, by project. The human switches it on.
 	"GetNeeds": noProject,
+	// Whether there is a vault to ask, and how it is. What is asked there is in the projects.
+	"GetVault": noProject,
 	// A hook tells what a session does and gets what is for the project of that session.
 	"IngestHook": noProject,
 }

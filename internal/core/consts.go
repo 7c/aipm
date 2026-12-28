@@ -35,6 +35,7 @@ const (
 	kindClosed = "closed"   // a question was closed without an answer in AIPM
 	kindReview = "reviewed" // the human accepted a module or phase in review, or sent it back
 	kindTodo   = "todo"     // the human ticked off a todo that a module or phase waits on
+	kindVault  = "vault"    // what became of an access that the project asked the vault for
 )
 
 var itemStatuses = map[string]bool{

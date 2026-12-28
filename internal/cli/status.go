@@ -284,11 +284,11 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 	}
 }
 
-func deref(p *string) string {
-	if p == nil {
-		return ""
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *p
+	return v
 }
 
 func clipText(v string, n int) string {

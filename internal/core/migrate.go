@@ -131,6 +131,18 @@ var migrations = []string{
 	 ALTER TABLE messages ADD COLUMN let_be INTEGER NOT NULL DEFAULT 0;
 	 UPDATE messages SET let_be = 1 WHERE status = 'delivered';
 	 ALTER TABLE sessions ADD COLUMN turn_ended_at TEXT;`,
+	// What projects asked the vault for: vault is its address, id and access_id are the vault's own.
+	`CREATE TABLE IF NOT EXISTS vault_asks (
+	   id TEXT PRIMARY KEY,
+	   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	   code TEXT NOT NULL, vault TEXT NOT NULL,
+	   service TEXT NOT NULL, package TEXT NOT NULL, gives TEXT NOT NULL, hours INTEGER NOT NULL, reason TEXT NOT NULL, session TEXT,
+	   status TEXT NOT NULL, needs_owner INTEGER NOT NULL DEFAULT 0,
+	   asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT, note TEXT,
+	   access_id TEXT, account TEXT, ends_at TEXT, ended_at TEXT, problem TEXT,
+	   UNIQUE (project_id, code));
+	 CREATE INDEX IF NOT EXISTS idx_vault_asks_open ON vault_asks (vault, status);
+	 ALTER TABLE projects ADD COLUMN vault_seq INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

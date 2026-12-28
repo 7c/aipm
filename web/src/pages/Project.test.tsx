@@ -62,7 +62,7 @@ const detail: ProjectDetail = makeDetail({
   messages: [makeMessage({ id: "m2", decision_id: "d2", decision_code: "D2", body: "Postgres 17", status: "delivered", delivered_via: "stop_gate", delivered_to: session.id })],
 });
 
-const overview: Overview = { projects: [project], decisions: [gate], waiting: [], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [gate], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 };
 
 function open(route: string, extra: Parameters<typeof mockApi>[0] = {}) {
   const calls = mockApi({

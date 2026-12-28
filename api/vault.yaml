@@ -1,0 +1,959 @@
+openapi: 3.0.3
+info:
+  title: AIPM Vault API
+  version: 0.12.0
+  description: |
+    The vault keeps the admin logins of databases and servers, and makes small, temporary accounts
+    for projects. No agent ever sees an admin login. It is a program of its own (`aipm vault
+    serve`) and belongs on a machine where no agents run.
+
+    Who may call
+    - **owner**: the human, in a browser that is signed in with a passkey.
+    - **co-admin**: an agent with a key that the owner let in. It may offer, grant or add services,
+      each within limits that only the owner sets.
+    - **client**: an AIPM server with a key. It passes on the requests of its projects.
+    - Everybody else sees only `GET /api/v1/state`, and may try to unlock or to sign in.
+
+    Keys are sent as `Authorization: Bearer <key>`.
+
+    Confirmations
+    - An operation that hands out power is not done at once when the owner calls it. The answer is
+      428 with a `Confirmation`: a sentence that says what will happen, and a challenge. A passkey
+      signs the challenge, `POST /api/v1/confirmations/{confirmation}` brings the signature, and the
+      vault does exactly what it had stored. Nothing about it can change in between.
+    - A co-admin calls the same operation and gets the result, or 403 when it is beyond its limits.
+      It never gets a confirmation.
+
+    While the vault is locked every operation that needs a secret answers 423 (`locked`).
+    Times are RFC 3339 UTC. No answer ever holds an admin login.
+servers:
+  - url: http://127.0.0.1:7718
+tags:
+  - { name: vault, description: "The vault itself: setting it up, unlocking, signing in" }
+  - { name: services, description: Databases and servers with their admin logins }
+  - { name: packages, description: What can be asked for }
+  - { name: requests, description: What projects ask for }
+  - { name: accesses, description: Accounts that were made, and their end }
+  - { name: callers, description: Passkeys, co-admins and AIPM servers }
+  - { name: log, description: What happened }
+paths:
+  /api/v1/state:
+    get:
+      tags: [vault]
+      operationId: getState
+      summary: Whether the vault is new, locked or open
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/State" } } } }
+
+  /api/v1/me:
+    get:
+      tags: [vault]
+      operationId: getMe
+      summary: Who the caller is and what it may do
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+
+  /api/v1/setup:
+    post:
+      tags: [vault]
+      operationId: setUp
+      summary: Choose the passphrase of a new vault
+      description: |
+        Possible once, with the code that `aipm vault serve` prints in its terminal. It signs this
+        browser in, so that it can add the first passkey.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Setup" } } }
+      responses:
+        "204": { description: The vault is open and this browser is signed in }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/unlock:
+    post:
+      tags: [vault]
+      operationId: unlock
+      summary: Open the vault with its passphrase
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Unlock" } } }
+      responses:
+        "204": { description: The vault is open }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/lock:
+    post:
+      tags: [vault]
+      operationId: lock
+      summary: Lock the vault at once
+      description: Accounts that end while it is locked are removed when it is open again.
+      responses:
+        "204": { description: Locked }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/signin/challenge:
+    post:
+      tags: [vault]
+      operationId: startSignIn
+      summary: Get a challenge for signing in with a passkey
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Challenge" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/signin:
+    post:
+      tags: [vault]
+      operationId: signIn
+      summary: Sign this browser in with a passkey
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Assertion" } } }
+      responses:
+        "204": { description: Signed in }
+        "403": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [vault]
+      operationId: signOut
+      summary: Sign this browser out
+      responses:
+        "204": { description: Signed out }
+
+  /api/v1/confirmations/{confirmation}:
+    parameters:
+      - { name: confirmation, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [vault]
+      operationId: confirm
+      summary: Confirm an operation with a passkey, which does it
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Assertion" } } }
+      responses:
+        "200": { description: Done, content: { application/json: { schema: { $ref: "#/components/schemas/Confirmed" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+
+  /api/v1/passkeys:
+    get:
+      tags: [callers]
+      operationId: listPasskeys
+      summary: The owner's passkeys
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Passkey" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [callers]
+      operationId: addPasskey
+      summary: Add a passkey
+      description: The first one is added right after the setup. Every further one is confirmed with one that is there.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PasskeyAdd" } } }
+      responses:
+        "201": { description: Added, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/passkeys/challenge:
+    post:
+      tags: [callers]
+      operationId: startPasskey
+      summary: Get a challenge for making a passkey
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Challenge" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/passkeys/{passkey}:
+    parameters:
+      - { name: passkey, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [callers]
+      operationId: removePasskey
+      summary: Remove a passkey; the last one stays
+      responses:
+        "200": { description: Removed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/drivers:
+    get:
+      tags: [services]
+      operationId: listDrivers
+      summary: The kinds of services the vault knows, and what can be set for each
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Driver" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/services:
+    get:
+      tags: [services]
+      operationId: listServices
+      summary: All services, without their admin logins
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Service" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [services]
+      operationId: addService
+      summary: Add a database or a server
+      description: |
+        The admin login is tried before it is kept. A co-admin needs the right `add_services`; a
+        service that it adds has no ceiling yet, so nothing can be offered there until the owner
+        sets one.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ServiceAdd" } } }
+      responses:
+        "201": { description: Added, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/services/{service}:
+    parameters:
+      - { name: service, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [services]
+      operationId: changeService
+      summary: Change the name, the address, the admin login or the ceiling (owner)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ServiceChange" } } }
+      responses:
+        "200": { description: Changed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+    delete:
+      tags: [services]
+      operationId: removeService
+      summary: Remove a service that has no access left (owner)
+      responses:
+        "200": { description: Removed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/services/{service}/check:
+    parameters:
+      - { name: service, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [services]
+      operationId: checkService
+      summary: Try the admin login, and look for accounts that were left over
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceCheck" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+
+  /api/v1/packages:
+    get:
+      tags: [packages]
+      operationId: listPackages
+      summary: What can be asked for
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Package" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [packages]
+      operationId: addPackage
+      summary: Offer a package (owner, or a co-admin with the right to offer)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PackageWrite" } } }
+      responses:
+        "201": { description: Offered, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/packages/{package}:
+    parameters:
+      - { name: package, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [packages]
+      operationId: changePackage
+      summary: Change a package; accesses that exist stay as they were made
+      description: Requests that still wait for this package are declined, since they were for something else.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PackageWrite" } } }
+      responses:
+        "200": { description: Changed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+    delete:
+      tags: [packages]
+      operationId: removePackage
+      summary: No longer offer a package
+      responses:
+        "200": { description: Removed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: Requests, newest first; a client sees only its own
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: "#/components/schemas/RequestStatus" } }
+        - { name: project, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Request" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [requests]
+      operationId: ask
+      summary: Ask for a package for a project (client)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Ask" } } }
+      responses:
+        "201": { description: Asked, content: { application/json: { schema: { $ref: "#/components/schemas/Request" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/requests/{request_id}:
+    parameters:
+      - { name: request_id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: One request
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Request" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/requests/{request_id}/approve:
+    parameters:
+      - { name: request_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [requests]
+      operationId: approve
+      summary: Approve a request (owner, or a co-admin with the right to grant), which makes the account
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Approve" } } }
+      responses:
+        "200": { description: Approved, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/requests/{request_id}/decline:
+    parameters:
+      - { name: request_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [requests]
+      operationId: decline
+      summary: Decline a request; the client that asked can take it back the same way
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Decline" } } }
+      responses:
+        "200": { description: Declined, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/accesses:
+    get:
+      tags: [accesses]
+      operationId: listAccesses
+      summary: Accesses, newest first; a client sees only those of its own requests
+      parameters:
+        - { name: open, in: query, required: false, schema: { type: boolean }, description: Only those that have not ended }
+        - { name: project, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Access" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/accesses/end:
+    post:
+      tags: [accesses]
+      operationId: endAccesses
+      summary: End many accesses at once
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/EndMany" } } }
+      responses:
+        "200": { description: They are ending, content: { application/json: { schema: { $ref: "#/components/schemas/Ended" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/accesses/{access}/end:
+    parameters:
+      - { name: access, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [accesses]
+      operationId: endAccess
+      summary: End an access now
+      responses:
+        "200": { description: It is ending, content: { application/json: { schema: { $ref: "#/components/schemas/Access" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/accesses/{access}/login:
+    parameters:
+      - { name: access, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [accesses]
+      operationId: collectLogin
+      summary: The login, sealed for the program that asked (client)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SealedLogin" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [accesses]
+      operationId: enterLogin
+      summary: Enter the login of an account you made by hand (owner)
+      description: It is sealed for the program that asked at once, and not kept in any other form.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/LoginByHand" } } }
+      responses:
+        "200": { description: The access is active, content: { application/json: { schema: { $ref: "#/components/schemas/Access" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/accesses/{access}/removed:
+    parameters:
+      - { name: access, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [accesses]
+      operationId: markRemoved
+      summary: Say that you removed an account you had made by hand (owner)
+      responses:
+        "200": { description: Ended, content: { application/json: { schema: { $ref: "#/components/schemas/Access" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/coadmins:
+    get:
+      tags: [callers]
+      operationId: listCoadmins
+      summary: Agents that may offer or grant
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Coadmin" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [callers]
+      operationId: addCoadmin
+      summary: Let in a co-admin (owner); its key is shown once
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CoadminWrite" } } }
+      responses:
+        "201": { description: Let in, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/coadmins/{coadmin}:
+    parameters:
+      - { name: coadmin, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [callers]
+      operationId: changeCoadmin
+      summary: Change what a co-admin may do (owner)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CoadminWrite" } } }
+      responses:
+        "200": { description: Changed, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+    delete:
+      tags: [callers]
+      operationId: removeCoadmin
+      summary: Take the key of a co-admin away, at once (owner)
+      parameters:
+        - { name: end_accesses, in: query, required: false, schema: { type: boolean }, description: End everything it granted too }
+      responses:
+        "200": { description: Its key no longer works, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/clients:
+    get:
+      tags: [callers]
+      operationId: listClients
+      summary: AIPM servers that may pass on requests
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ClientInfo" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [callers]
+      operationId: addClient
+      summary: Let in an AIPM server (owner); its key is shown once
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ClientAdd" } } }
+      responses:
+        "201": { description: Let in, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
+  /api/v1/clients/{client}:
+    parameters:
+      - { name: client, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [callers]
+      operationId: removeClient
+      summary: Take the key of an AIPM server away, at once (owner)
+      parameters:
+        - { name: end_accesses, in: query, required: false, schema: { type: boolean }, description: End everything its projects have too }
+      responses:
+        "200": { description: Its key no longer works, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/log:
+    get:
+      tags: [log]
+      operationId: listLog
+      summary: Who did what, newest first
+      parameters:
+        - { name: before, in: query, required: false, schema: { type: integer, format: int64 }, description: Only entries older than this number }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/LogEntry" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+components:
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Confirm:
+      description: The owner has to confirm this with a passkey
+      content: { application/json: { schema: { $ref: "#/components/schemas/Confirmation" } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+
+    State:
+      type: object
+      required: [state, version, passkeys]
+      properties:
+        state:
+          type: string
+          enum: [new, locked, open]
+          x-enum-varnames: [StateNew, StateLocked, StateOpen]
+          description: "`new` until a passphrase was chosen, `locked` after every start"
+        version: { type: string }
+        passkeys: { type: boolean, description: At least one passkey is there }
+
+    Me:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [owner, coadmin, client, none]
+          x-enum-varnames: [RoleOwner, RoleCoadmin, RoleClient, RoleNone]
+        name: { type: string }
+        rights: { $ref: "#/components/schemas/CoadminRights" }
+
+    Setup:
+      type: object
+      required: [code, passphrase]
+      properties:
+        code: { type: string, description: The code from the terminal of the vault }
+        passphrase: { type: string, minLength: 12 }
+
+    Unlock:
+      type: object
+      required: [passphrase]
+      properties:
+        passphrase: { type: string }
+
+    Challenge:
+      type: object
+      required: [id, challenge, rp_id, expires_at]
+      properties:
+        id: { type: string }
+        challenge: { type: string, description: base64url }
+        rp_id: { type: string, description: The host name that passkeys of this vault are for }
+        credentials: { type: array, items: { type: string }, description: The passkeys that may answer }
+        expires_at: { type: string, format: date-time }
+
+    Assertion:
+      type: object
+      description: What `navigator.credentials.get` returned, in base64url
+      required: [challenge_id, credential_id, client_data, authenticator_data, signature]
+      properties:
+        challenge_id: { type: string }
+        credential_id: { type: string }
+        client_data: { type: string }
+        authenticator_data: { type: string }
+        signature: { type: string }
+
+    Confirmation:
+      type: object
+      required: [id, operation, summary, details, challenge]
+      properties:
+        id: { type: string }
+        operation: { type: string }
+        summary: { type: string, description: One sentence that says what will happen }
+        details: { type: array, items: { $ref: "#/components/schemas/Detail" } }
+        challenge: { $ref: "#/components/schemas/Challenge" }
+
+    Detail:
+      type: object
+      required: [label, text]
+      properties:
+        label: { type: string }
+        text: { type: string }
+        said_by_agent: { type: boolean, description: These are the words of an agent and not of the vault }
+
+    Confirmed:
+      type: object
+      required: [operation, id]
+      properties:
+        operation: { type: string }
+        id: { type: string }
+        key: { type: string, description: The key of a new co-admin or client; it is shown this once }
+
+    Done:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        key: { type: string }
+
+    Passkey:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        used_at: { type: string, format: date-time }
+
+    PasskeyAdd:
+      type: object
+      description: What `navigator.credentials.create` returned, in base64url
+      required: [name, challenge_id, credential_id, public_key, client_data, authenticator_data]
+      properties:
+        name: { type: string }
+        challenge_id: { type: string }
+        credential_id: { type: string }
+        public_key: { type: string, description: The answer of `getPublicKey()` }
+        client_data: { type: string }
+        authenticator_data: { type: string }
+
+    Driver:
+      type: object
+      required: [kind, title, login, rights, ceiling]
+      properties:
+        kind: { type: string }
+        title: { type: string }
+        login: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What the admin login consists of }
+        rights: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a package can say }
+        ceiling: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a ceiling can say }
+
+    Field:
+      type: object
+      required: [name, title]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        help: { type: string }
+        secret: { type: boolean }
+        required: { type: boolean }
+        choices: { type: array, items: { $ref: "#/components/schemas/Choice" } }
+
+    Choice:
+      type: object
+      required: [value, title]
+      properties:
+        value: { type: string }
+        title: { type: string }
+
+    Values:
+      type: object
+      description: A value for each field that the driver names
+      additionalProperties: { type: string }
+
+    Ceiling:
+      type: object
+      description: The most that any package of the service may contain
+      required: [rights, max_hours]
+      properties:
+        rights: { $ref: "#/components/schemas/Values" }
+        max_hours: { type: integer, minimum: 1, maximum: 8760 }
+
+    Service:
+      type: object
+      required: [id, name, driver, address, allows, created_at, created_by, open_accesses]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        driver: { type: string }
+        address: { type: string }
+        ceiling: { $ref: "#/components/schemas/Ceiling" }
+        allows: { type: array, items: { type: string }, description: "The ceiling, in sentences; empty while there is none" }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        open_accesses: { type: integer }
+
+    ServiceAdd:
+      type: object
+      required: [name, driver, address, login]
+      properties:
+        name: { type: string }
+        driver: { type: string }
+        address: { type: string, description: "Host and port, such as db1.example.com:3306" }
+        login: { $ref: "#/components/schemas/Values" }
+        ceiling: { $ref: "#/components/schemas/Ceiling" }
+
+    ServiceChange:
+      type: object
+      properties:
+        name: { type: string }
+        address: { type: string }
+        login: { $ref: "#/components/schemas/Values" }
+        ceiling: { $ref: "#/components/schemas/Ceiling" }
+
+    ServiceCheck:
+      type: object
+      required: [ok, message, leftovers]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        leftovers: { type: array, items: { type: string }, description: Accounts with the vault's names that it does not know }
+
+    Package:
+      type: object
+      required: [id, service_id, service_name, title, rights, gives, max_hours, created_by, changed_at]
+      properties:
+        id: { type: string }
+        service_id: { type: string }
+        service_name: { type: string }
+        title: { type: string }
+        rights: { $ref: "#/components/schemas/Values" }
+        gives: { type: array, items: { type: string }, description: "The rights, in sentences" }
+        max_hours: { type: integer }
+        created_by: { type: string }
+        changed_at: { type: string, format: date-time }
+
+    PackageWrite:
+      type: object
+      required: [service_id, title, rights, max_hours]
+      properties:
+        service_id: { type: string }
+        title: { type: string }
+        rights: { $ref: "#/components/schemas/Values" }
+        max_hours: { type: integer, minimum: 1, maximum: 8760 }
+
+    Project:
+      type: object
+      required: [handle, name]
+      properties:
+        handle: { type: string }
+        name: { type: string }
+
+    RequestStatus:
+      type: string
+      enum: [waiting, approved, declined]
+      x-enum-varnames: [RequestWaiting, RequestApproved, RequestDeclined]
+
+    Ask:
+      type: object
+      required: [project, package_id, hours, reason, recipient]
+      properties:
+        project: { $ref: "#/components/schemas/Project" }
+        package_id: { type: string }
+        hours: { type: integer, minimum: 1, maximum: 8760 }
+        reason: { type: string, description: The agent's words }
+        recipient: { type: string, description: "Public key (X25519, base64url) that the login is sealed for" }
+
+    Request:
+      type: object
+      required: [id, project, client_name, package_id, package_title, service_name, gives, hours, reason, status, asked_at]
+      properties:
+        id: { type: string }
+        project: { $ref: "#/components/schemas/Project" }
+        client_name: { type: string }
+        package_id: { type: string }
+        package_title: { type: string }
+        service_name: { type: string }
+        gives: { type: array, items: { type: string } }
+        hours: { type: integer }
+        reason: { type: string }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        asked_at: { type: string, format: date-time }
+        answered_at: { type: string, format: date-time }
+        answered_by: { type: string }
+        note: { type: string }
+        access_id: { type: string }
+
+    Approve:
+      type: object
+      properties:
+        hours: { type: integer, minimum: 1, maximum: 8760, description: A shorter time than was asked for }
+
+    Decline:
+      type: object
+      properties:
+        note: { type: string }
+
+    AccessState:
+      type: string
+      description: |
+        `making` while the account is made; `by_hand` until the owner has made it and entered its
+        login; `active`; `ending` from its end until the vault has seen that the account is gone;
+        `ended`; `failed` when it could not be made.
+      enum: [making, by_hand, active, ending, ended, failed]
+      x-enum-varnames: [AccessMaking, AccessByHand, AccessActive, AccessEnding, AccessEnded, AccessFailed]
+
+    Access:
+      type: object
+      required: [id, request_id, project, service_name, package_title, gives, account, state, needs_owner, granted_by, created_at, ends_at]
+      properties:
+        id: { type: string }
+        request_id: { type: string }
+        project: { $ref: "#/components/schemas/Project" }
+        service_name: { type: string }
+        package_title: { type: string }
+        gives: { type: array, items: { type: string } }
+        account: { type: string }
+        state: { $ref: "#/components/schemas/AccessState" }
+        needs_owner: { type: boolean, description: The owner has to make or remove this account by hand }
+        granted_by: { type: string }
+        created_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        ended_by: { type: string }
+        problem: { type: string, description: Why the account could not be made or is not removed yet }
+
+    EndMany:
+      type: object
+      description: Exactly one of these
+      properties:
+        project: { type: string }
+        service: { type: string }
+        coadmin: { type: string }
+        all: { type: boolean }
+
+    Ended:
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer }
+
+    SealedLogin:
+      type: object
+      required: [sealed]
+      properties:
+        sealed: { type: string, description: "base64url of an anonymous box for the recipient of the request; inside is a JSON object with the fields of the login" }
+
+    LoginByHand:
+      type: object
+      required: [login]
+      properties:
+        login: { $ref: "#/components/schemas/Values" }
+
+    GrantRight:
+      type: object
+      description: A co-admin that may grant does so only within all of these
+      required: [projects, services, max_hours, per_day]
+      properties:
+        projects: { type: array, items: { type: string }, description: "Handles, or `*` for every project" }
+        services: { type: array, items: { type: string }, description: "Ids, or `*` for every service" }
+        max_hours: { type: integer, minimum: 1, maximum: 8760 }
+        per_day: { type: integer, minimum: 1, maximum: 1000 }
+
+    CoadminRights:
+      type: object
+      required: [offer, add_services]
+      properties:
+        offer: { type: boolean, description: "Write packages, never above the ceiling of a service" }
+        add_services: { type: boolean }
+        grant: { $ref: "#/components/schemas/GrantRight" }
+
+    CoadminWrite:
+      type: object
+      required: [name, rights]
+      properties:
+        name: { type: string }
+        rights: { $ref: "#/components/schemas/CoadminRights" }
+
+    Coadmin:
+      type: object
+      required: [id, name, rights, may, created_at, granted_today]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        rights: { $ref: "#/components/schemas/CoadminRights" }
+        may: { type: array, items: { type: string }, description: "The rights, in sentences" }
+        created_at: { type: string, format: date-time }
+        used_at: { type: string, format: date-time }
+        granted_today: { type: integer }
+
+    ClientAdd:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+
+    ClientInfo:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        used_at: { type: string, format: date-time }
+
+    LogEntry:
+      type: object
+      required: [seq, at, by, action, summary]
+      properties:
+        seq: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        by: { type: string }
+        action: { type: string }
+        summary: { type: string }
+        project: { type: string }

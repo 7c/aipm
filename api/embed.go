@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed openapi.yaml
 var YAML []byte
+
+// VaultYAML is the OpenAPI contract of the vault's API.
+//
+//go:embed vault.yaml
+var VaultYAML []byte

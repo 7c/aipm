@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vaultapi/vaultsite"
 )
 
 var always = map[string]string{"AIPM_COLOR": "always"}
@@ -88,7 +90,7 @@ func TestCommandsInASentence(t *testing.T) {
 func TestPaintingChangesNoLetter(t *testing.T) {
 	texts := []string{usage, "", " ", "aipm", "aipm ", "  aipm", "[", "<", `"`, "`", "``", "`a", "--", "-", "a  b", "\n\n", "aipm item <path", `aipm say "open`,
 		"aipm ask `x` <ä ö> [--ü]…", "Environment:", "Item statuses:", "Item statuses: nonsense, done",
-		renameUsage, installUsage, loginUsage, connectUsage, serveUsage, serviceUsage, todoUsage,
+		renameUsage, installUsage, loginUsage, connectUsage, serveUsage, serviceUsage, todoUsage, vaultUsage,
 		"[AIPM] The human answered decision D1 for project \"Shop\" (0x1).\nQuestion: a?\nAnswer: b\n\nMessage id: msg_1. Act on it."}
 	rnd := rand.New(rand.NewSource(7))
 	pieces := []string{"aipm", " ", "  ", "   ", "\n", "[", "]", "<", ">", "|", " | ", "...", "--flag", "-m", `"`, "`", "word", "WORD", "0x12", "a/b", "é", "=", ":", "(", ")", "\t", "[AIPM]", "Answer:"}
@@ -209,7 +211,7 @@ var changing = []struct {
 	re *regexp.Regexp
 	by string
 }{
-	{regexp.MustCompile(`127\.0\.0\.1:\d+`), "ADDRESS"},
+	{regexp.MustCompile(`(127\.0\.0\.1|localhost):\d+`), "ADDRESS"},
 	{regexp.MustCompile(`0x[0-9a-f]+`), "HANDLE"},
 	{regexp.MustCompile(`/[^\s']*/(TestEveryCommand[^/\s']*)/\d+`), "DIR"},
 	{regexp.MustCompile(`\b(msg|tok|agt|prj|plan)_[0-9a-zA-Z]+`), "ID"},
@@ -333,6 +335,24 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "todo", "rm", "T1")
 	run(0, "todo", "--all")
 	run(0, "todo", "sync", "-f", file("todos.json", `{"todos":[{"ref":"a","title":"Write the notes"}]}`))
+	run(0, "vault")
+	site := vaultsite.New(t)
+	site.Offer("Statistics", "Look at the numbers", 48)
+	if _, err := f.svc.ConnectVault(ctx, gen.VaultConnect{Address: site.URL, Key: site.Key}); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "Compare November")
+	run(0, "vault", "ask", "look-at-the-numbers", "--hours", "2", "--reason", "Compare November")
+	asked, err := f.svc.ProjectVault(ctx, projects[0].Handle)
+	if err != nil || len(asked.Asks) != 2 {
+		t.Fatalf("%+v %v", asked, err)
+	}
+	site.MakeByHand(site.Approve(asked.Asks[1].Id), vaultgen.Values{"user": "guest"})
+	run(0, "vault")
+	run(0, "vault", "end", "V1")
+	run(0, "vault", "end", "V2")
+	run(0, "vault")
+	run(2, "vault", "run", "V1")
 	f.dir = filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.MkdirAll(filepath.Join(f.dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -427,6 +447,14 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	m.signals <- os.Interrupt
 	m.ends(0)
 	keep("serve", 0, 0, m.out.String(), "")
+
+	m = r.machine("vault", "serve", "--addr", freeAddr(t), "--data", t.TempDir(), "--logs", t.TempDir())
+	m.env["AIPM_COLOR"] = colour
+	m.start()
+	eventually(t, "the vault's banner", func() bool { return strings.Contains(m.out.String(), "ACTIVITY") })
+	m.signals <- os.Interrupt
+	m.ends(0)
+	keep("vault serve", 0, 0, m.out.String(), "")
 	return steps
 }
 

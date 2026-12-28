@@ -203,7 +203,11 @@ func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room
 		end = ("This project has no stack tags yet. Call project_open with stacks set to its one to three dominant stacks " +
 			"(what it is mainly built with, for example go or react), not every file type you find in it.\n")
 	}
-	end += Protocol
+	vault, err := s.vaultAtStart(ctx, db, proj)
+	if err != nil {
+		return "", err
+	}
+	end += vault + Protocol
 	// A few at a time: a project with many old plans would otherwise fill the start of every session.
 	text := ""
 	for _, most := range []struct{ plans, questions int }{{reviewsAtStart, questionsAtStart}, {1, questionsAtStart}, {1, 3}, {1, 1}, {0, 1}, {0, 0}} {

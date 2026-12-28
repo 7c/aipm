@@ -129,6 +129,7 @@ func (a *app) cmdServe(args []string) error {
 	root = srv.Handler()
 
 	go srv.AuditEvents(ctx)
+	go svc.RunVault(ctx)
 	go func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()

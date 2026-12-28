@@ -5,14 +5,17 @@ go 1.24.0
 toolchain go1.24.3
 
 require (
+	github.com/go-sql-driver/mysql v1.10.0
 	github.com/mattn/go-isatty v0.0.20
 	github.com/modelcontextprotocol/go-sdk v1.4.0
 	github.com/oapi-codegen/runtime v1.8.0
+	golang.org/x/crypto v0.47.0
 	golang.org/x/sys v0.40.0
 	modernc.org/sqlite v1.46.1
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/jsonschema-go v0.4.2 // indirect

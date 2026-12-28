@@ -47,6 +47,11 @@ tags:
   - name: todos
   - name: rules
     description: The human's own rules for every agent, with versions.
+  - name: vault
+    description: >
+      Access to databases and servers for a limited time. The vault is a program of its own
+      (api/vault.yaml) on a machine without agents. AIPM passes on what projects ask for and shows
+      how it stands; it cannot approve anything, and it cannot read the logins that come back.
   - name: human
     description: Human-only actions.
 paths:
@@ -1657,6 +1662,102 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/vault:
+    get:
+      tags: [vault]
+      operationId: getVault
+      summary: The vault that this server passes requests on to, and how it is
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VaultLink" } } } }
+    put:
+      tags: [vault, human]
+      operationId: connectVault
+      summary: Connect this server to a vault (human only)
+      description: >
+        The key comes from the vault's own page ("Let in an AIPM server"). It is tried first and
+        kept only when the vault knows it, in a file of its own in the data directory that no
+        backup of the database holds. With this key requests can be made, but nothing approved.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/VaultConnect" } } }
+      responses:
+        "200": { description: Connected, content: { application/json: { schema: { $ref: "#/components/schemas/VaultLink" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [vault, human]
+      operationId: disconnectVault
+      summary: Forget the vault and its key (human only)
+      description: What is open there stays open, and ends there when its time is up.
+      responses:
+        "200": { description: Forgotten, content: { application/json: { schema: { $ref: "#/components/schemas/VaultLink" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/vault:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    get:
+      tags: [vault]
+      operationId: getProjectVault
+      summary: What the project can ask the vault for, and what it asked for
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ProjectVault" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/vault/asks:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    post:
+      tags: [vault]
+      operationId: askVault
+      summary: Ask for access
+      description: >
+        The human decides on the vault's own page, or an agent there that the human gave this
+        right. The answer reaches the project as a message of the kind `vault`.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/VaultAskCreate" } } }
+      responses:
+        "201": { description: It waits for an answer, content: { application/json: { schema: { $ref: "#/components/schemas/VaultAsk" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/vault/asks/{ask}/login:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+      - { $ref: "#/components/parameters/VaultAskRef" }
+    get:
+      tags: [vault]
+      operationId: collectVaultLogin
+      summary: The login of an open access, sealed for the program that asked
+      description: Only the private half of the key that the ask came with opens it. AIPM keeps no copy.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VaultSealedLogin" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/vault/asks/{ask}/end:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+      - { $ref: "#/components/parameters/VaultAskRef" }
+    post:
+      tags: [vault]
+      operationId: endVaultAsk
+      summary: End an access now, or take a request back that still waits
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VaultAsk" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /api/v1/sessions:
     get:
       tags: [sessions]
@@ -1762,6 +1863,12 @@ paths:
 
 components:
   parameters:
+    VaultAskRef:
+      name: ask
+      in: path
+      required: true
+      description: The code of the ask in its project, such as V3, or its id
+      schema: { type: string }
     ProjectRef:
       name: project
       in: path
@@ -3263,8 +3370,8 @@ components:
 
     MessageKind:
       type: string
-      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back"
-      enum: [answer, note, closed, todo, reviewed]
+      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended"
+      enum: [answer, note, closed, todo, reviewed, vault]
 
     DeliveryAttempt:
       type: object
@@ -3421,7 +3528,7 @@ components:
 
     Overview:
       type: object
-      required: [projects, decisions, waiting, untracked_sessions, last_seq]
+      required: [projects, decisions, waiting, vault_asks, untracked_sessions, last_seq]
       properties:
         projects:
           type: array
@@ -3440,11 +3547,112 @@ components:
             (`todo_answered`), until they write again or finish it; one that a listed module or
             phase waits on is only listed there.
           items: { $ref: "#/components/schemas/RoundStop" }
+        vault_asks:
+          type: array
+          description: What waits for the human on the vault's own page, oldest first
+          items: { $ref: "#/components/schemas/VaultAsk" }
         untracked_sessions:
           type: array
           description: Live sessions in directories that are not registered as projects
           items: { $ref: "#/components/schemas/Session" }
         last_seq: { type: integer, format: int64 }
+
+    VaultLink:
+      type: object
+      required: [connected]
+      properties:
+        connected: { type: boolean }
+        address: { type: string, description: "Where its page is, such as https://vault.example.com" }
+        state: { $ref: "#/components/schemas/VaultState" }
+        problem: { type: string, description: Why it cannot be reached or does not let this server in }
+
+    VaultState:
+      type: string
+      description: "`locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more"
+      enum: [open, locked, unreachable, refused]
+      x-enum-varnames: [VaultOpen, VaultLocked, VaultUnreachable, VaultRefused]
+
+    VaultConnect:
+      type: object
+      required: [address, key]
+      properties:
+        address: { type: string }
+        key: { type: string, description: Never logged and never shown again }
+
+    VaultPackage:
+      type: object
+      required: [id, slug, title, service_name, gives, max_hours]
+      properties:
+        id: { type: string }
+        slug: { type: string, description: "The title as a command takes it, such as read-the-orders" }
+        title: { type: string }
+        service_name: { type: string }
+        gives: { type: array, items: { type: string }, description: What the account may do }
+        max_hours: { type: integer }
+
+    ProjectVault:
+      type: object
+      required: [link, packages, asks]
+      properties:
+        link: { $ref: "#/components/schemas/VaultLink" }
+        packages:
+          type: array
+          description: Empty while the vault cannot be reached
+          items: { $ref: "#/components/schemas/VaultPackage" }
+        asks:
+          type: array
+          description: Newest first
+          items: { $ref: "#/components/schemas/VaultAsk" }
+
+    VaultAskCreate:
+      type: object
+      required: [package, hours, reason, recipient]
+      properties:
+        package: { type: string, description: "The id, slug or title of a package" }
+        hours: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500, description: "What it is for, in one sentence. The human sees it as the words of the agent" }
+        recipient: { type: string, description: "A public X25519 key in base64url, made for this ask alone. The login comes back sealed for it" }
+
+    VaultAskStatus:
+      type: string
+      description: >
+        `waiting`: nobody has answered; `preparing`: granted, and the account is being made;
+        `active`: the login can be collected; `ending`: the vault is removing the account;
+        `failed`: it was granted, but the account could not be made
+      enum: [waiting, declined, taken_back, preparing, active, ending, ended, failed]
+      x-enum-varnames: [AskWaiting, AskDeclined, AskTakenBack, AskPreparing, AskActive, AskEnding, AskEnded, AskFailed]
+
+    VaultAsk:
+      type: object
+      required: [id, code, project_id, project_handle, project_name, service_name, package_title, gives, hours, reason, status, needs_human, asked_at]
+      properties:
+        id: { type: string }
+        code: { type: string, description: "Its name in the project, such as V3" }
+        project_id: { type: string }
+        project_handle: { type: string }
+        project_name: { type: string }
+        service_name: { type: string }
+        package_title: { type: string }
+        gives: { type: array, items: { type: string } }
+        hours: { type: integer }
+        reason: { type: string, description: The agent's words }
+        session: { type: string, description: The session that asked }
+        status: { $ref: "#/components/schemas/VaultAskStatus" }
+        needs_human: { type: boolean, description: "It waits for the human on the vault's page: for an answer, or for an account that is made or removed by hand" }
+        asked_at: { type: string, format: date-time }
+        answered_at: { type: string, format: date-time }
+        answered_by: { type: string, description: "`human`, or the name of the co-admin that answered" }
+        note: { type: string, description: What came with a no }
+        account: { type: string, description: The name of the account that was made }
+        ends_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        problem: { type: string, description: Why the account could not be made or is not removed yet }
+
+    VaultSealedLogin:
+      type: object
+      required: [sealed]
+      properties:
+        sealed: { type: string, description: "A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password" }
 
     Heatmap:
       type: object

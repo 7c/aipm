@@ -1,0 +1,328 @@
+package driver
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+func TestAddressesOfMySQL(t *testing.T) {
+	for in, want := range map[string]string{
+		"db1.example.com": "db1.example.com:3306", " db1.example.com:3307 ": "db1.example.com:3307",
+		"192.0.2.7": "192.0.2.7:3306", "[2001:db8::7]:3307": "[2001:db8::7]:3307", "2001:db8::7": "[2001:db8::7]:3306",
+	} {
+		if got, err := (MySQL{}).Address(in); err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "mysql://db1.example.com", "db1.example.com:0", "db1.example.com:99999", "db1/x", "user@db1.example.com", "db1 example", "unix(/tmp/s)", ":3306"} {
+		if got, err := (MySQL{}).Address(in); err == nil {
+			t.Errorf("%q is taken as %q", in, got)
+		}
+	}
+}
+
+func TestRightsOnMySQL(t *testing.T) {
+	d := MySQL{}
+	got, err := d.Rights(Values{"level": "read", "databases": " shop , stats,shop "})
+	if err != nil || got["databases"] != "shop, stats" {
+		t.Fatalf("%v %v", got, err)
+	}
+	for name, in := range map[string]Values{
+		"no level":             {"databases": "shop"},
+		"no database":          {"level": "read"},
+		"a pattern":            {"level": "read", "databases": "shop_*"},
+		"a wildcard":           {"level": "read", "databases": "%"},
+		"quotes":               {"level": "read", "databases": "shop`.* TO x"},
+		"the accounts":         {"level": "read", "databases": "MySQL"},
+		"the schema":           {"level": "read", "databases": "shop, information_schema"},
+		"somebody's own one":   {"level": "read", "databases": "aipm_web_shop_abcdefgh"},
+		"own and another one":  {"level": "own", "databases": "shop"},
+		"a level there is not": {"level": "all", "databases": "shop"},
+		"something else":       {"level": "read", "databases": "shop", "grant": "yes"},
+	} {
+		if got, err := d.Rights(in); err == nil {
+			t.Errorf("%s: taken as %v", name, got)
+		}
+	}
+	if _, err := d.Rights(Values{"level": "own"}); err != nil {
+		t.Errorf("a database of its own: %v", err)
+	}
+}
+
+func TestTheCeilingOnMySQL(t *testing.T) {
+	d := MySQL{}
+	for name, in := range map[string]Values{
+		"nothing":            {},
+		"a level alone":      {"level": "read"},
+		"databases alone":    {"databases": "shop"},
+		"own as a level":     {"level": "own"},
+		"only system tables": {"level": "read", "databases": "mysql"},
+		"a wildcard of SQL":  {"level": "read", "databases": "shop%"},
+	} {
+		if got, err := d.Ceiling(in); err == nil {
+			t.Errorf("%s: taken as %v", name, got)
+		}
+	}
+	ceiling, err := d.Ceiling(Values{"level": "write", "databases": "shop_*, stats", "own": "yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		level, databases, says string
+	}{
+		{"read", "shop_eu", ""}, {"write", "shop_eu, stats", ""}, {"own", "", ""},
+		{"change", "stats", "change"}, {"read", "shop", "shop"}, {"read", "stats2", "stats2"}, {"read", "stats, hr", "hr"},
+	} {
+		rights := Values{"level": c.level}
+		if c.databases != "" {
+			rights["databases"] = c.databases
+		}
+		err := d.Within(rights, ceiling)
+		if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s on %q: %v", c.level, c.databases, err)
+		}
+	}
+	if err := d.Within(Values{"level": "own"}, Values{"level": "change", "databases": "*"}); err == nil {
+		t.Error("a database of its own has to be allowed")
+	}
+	if err := d.Within(Values{"level": "read", "databases": "shop"}, Values{"own": "yes"}); err == nil {
+		t.Error("only databases of their own were allowed")
+	}
+}
+
+func TestWhatRightsOnMySQLGive(t *testing.T) {
+	d := MySQL{}
+	for want, in := range map[string]Values{
+		"Read everything in shop":                                                                                                       {"level": "read", "databases": "shop"},
+		"Read, add, change and delete rows in shop and stats":                                                                           {"level": "write", "databases": "shop, stats"},
+		"Read, add, change and delete rows, and create, change and delete tables, in a, b and c":                                        {"level": "change", "databases": "a, b, c"},
+		"A new, empty database of its own. It is deleted with everything in it when the access ends":                                    {"level": "own"},
+		"Read everything in every database, A new, empty database of its own. It is deleted with everything in it when the access ends": {"level": "read", "databases": "*", "own": "yes"},
+	} {
+		if got := strings.Join(d.Gives(in), ", "); got != want {
+			t.Errorf("%v:\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
+/* ---- against real servers: make test-mysql ---- */
+
+// servers are the addresses of test servers, whose root password is in AIPM_TEST_MYSQL_PASSWORD.
+func servers(t *testing.T) []Target {
+	list := os.Getenv("AIPM_TEST_MYSQL")
+	if list == "" {
+		t.Skip("no test server: run make test-mysql")
+	}
+	var out []Target
+	for _, a := range strings.Split(list, ",") {
+		out = append(out, Target{Address: a, Login: Values{"user": "root", "password": os.Getenv("AIPM_TEST_MYSQL_PASSWORD")}})
+	}
+	return out
+}
+
+func connect(t *testing.T, address, user, password, database string) *sql.DB {
+	t.Helper()
+	c := mysql.NewConfig()
+	c.Net, c.Addr, c.User, c.Passwd, c.DBName, c.TLSConfig, c.Timeout = "tcp", address, user, password, database, "preferred", 5*time.Second
+	c.Logger = &mysql.NopLogger{}
+	connector, err := mysql.NewConnector(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(connector)
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func must(t *testing.T, db *sql.DB, statements ...string) {
+	t.Helper()
+	for _, s := range statements {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+}
+
+func onEach(t *testing.T, fn func(t *testing.T, target Target, root *sql.DB)) {
+	for _, target := range servers(t) {
+		t.Run(target.Address, func(t *testing.T) {
+			root := connect(t, target.Address, "root", target.Login["password"], "")
+			must(t, root, "DROP DATABASE IF EXISTS shop_eu", "DROP DATABASE IF EXISTS shopxeu", "CREATE DATABASE shop_eu", "CREATE DATABASE shopxeu",
+				"CREATE TABLE shop_eu.orders (id INT PRIMARY KEY)", "INSERT INTO shop_eu.orders VALUES (1), (2)", "CREATE TABLE shopxeu.secret (id INT)")
+			fn(t, target, root)
+		})
+	}
+}
+
+var bg = context.Background()
+
+func TestAnAccountOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		d := MySQL{}
+		if err := d.Check(bg, target); err != nil {
+			t.Fatalf("root can do everything: %v", err)
+		}
+		account := "aipm_web_shop_live0001"
+		if err := d.End(bg, target, account, Values{"level": "read", "databases": "shop_eu"}); err != nil {
+			t.Fatalf("an account that is not there has ended: %v", err)
+		}
+		login, err := d.Create(bg, target, account, Values{"level": "read", "databases": "shop_eu"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if login["user"] != account || login["database"] != "shop_eu" || login["host"]+":"+login["port"] != target.Address || len(login["password"]) < 24 {
+			t.Errorf("the login: user %q, database %q, host %q, port %q", login["user"], login["database"], login["host"], login["port"])
+		}
+		db := connect(t, target.Address, login["user"], login["password"], "shop_eu")
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM orders").Scan(&n); err != nil || n != 2 {
+			t.Fatalf("it reads: %d %v", n, err)
+		}
+		for _, no := range []string{"INSERT INTO orders VALUES (3)", "SELECT * FROM shopxeu.secret", "SELECT * FROM mysql.user", "CREATE TABLE more (id INT)", "CREATE USER x@'%'", "GRANT SELECT ON shop_eu.* TO root@'%'"} {
+			if _, err := db.Exec(no); err == nil {
+				t.Errorf("it may not: %s", no)
+			}
+		}
+		if there, err := d.List(bg, target); err != nil || !slices.Contains(there, account) || slices.Contains(there, "root") {
+			t.Errorf("the accounts of the vault: %v %v", there, err)
+		}
+		if _, err := d.Create(bg, target, account, Values{"level": "write", "databases": "shop_eu"}); err == nil {
+			t.Error("the same account twice")
+		}
+
+		// A program that is connected and in the middle of something loses its connection.
+		stopped := make(chan error, 1)
+		go func() { _, err := db.Exec("SELECT SLEEP(30)"); stopped <- err }()
+		time.Sleep(300 * time.Millisecond)
+		began := time.Now()
+		if err := d.End(bg, target, account, Values{"level": "read", "databases": "shop_eu"}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-stopped:
+			if time.Since(began) > 10*time.Second {
+				t.Error("it took too long to cut the connection")
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("its connection still runs")
+		}
+		if err := connect(t, target.Address, login["user"], login["password"], "").Ping(); err == nil {
+			t.Error("the login still works")
+		}
+		if there, _ := d.List(bg, target); slices.Contains(there, account) {
+			t.Error("the account is still there")
+		}
+	})
+}
+
+func TestTheLevelsOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		d := MySQL{}
+		for _, c := range []struct {
+			level    string
+			yes, not []string
+		}{
+			{"write", []string{"INSERT INTO orders VALUES (7)", "UPDATE orders SET id = 8 WHERE id = 7", "DELETE FROM orders WHERE id = 8"}, []string{"DROP TABLE orders", "ALTER TABLE orders ADD x INT", "CREATE TABLE more (id INT)"}},
+			// What would stay behind with an account that is gone, such as a view or a trigger, is not given.
+			{"change", []string{"CREATE TABLE more (id INT)", "ALTER TABLE more ADD x INT", "INSERT INTO more VALUES (1, 2)", "DROP TABLE more"}, []string{"CREATE VIEW v AS SELECT 1", "CREATE TRIGGER tr BEFORE INSERT ON orders FOR EACH ROW SET NEW.id = 1", "DROP DATABASE shopxeu"}},
+		} {
+			account, rights := "aipm_level_"+c.level, Values{"level": c.level, "databases": "shop_eu"}
+			login, err := d.Create(bg, target, account, rights)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := connect(t, target.Address, login["user"], login["password"], "shop_eu")
+			must(t, db, c.yes...)
+			for _, no := range c.not {
+				if _, err := db.Exec(no); err == nil {
+					t.Errorf("%s may not: %s", c.level, no)
+				}
+			}
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := d.Create(bg, target, "aipm_nowhere", Values{"level": "read", "databases": "not_there"}); err == nil || !strings.Contains(err.Error(), "not_there") {
+			t.Errorf("a database that is not there: %v", err)
+		}
+		if there, _ := d.List(bg, target); slices.Contains(there, "aipm_nowhere") {
+			t.Error("then nothing is made")
+		}
+	})
+}
+
+func TestADatabaseOfItsOwnOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		d, account, rights := MySQL{}, "aipm_own_live0002", Values{"level": "own"}
+		login, err := d.Create(bg, target, account, rights)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db := connect(t, target.Address, login["user"], login["password"], login["database"])
+		must(t, db, "CREATE TABLE a (id INT)", "CREATE VIEW v AS SELECT * FROM a", "CREATE PROCEDURE p() SELECT 1")
+		// With a binary log, MySQL gives triggers only to who has SUPER, unless it is told otherwise.
+		if _, err := db.Exec("CREATE TRIGGER tr BEFORE INSERT ON a FOR EACH ROW SET NEW.id = 1"); err != nil && !mysqlError(err, 1419) {
+			t.Error(err)
+		}
+		if _, err := db.Exec("SELECT * FROM shop_eu.orders"); err == nil {
+			t.Error("it sees only its own")
+		}
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := root.QueryRow("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?", login["database"]).Scan(&n); err != nil || n != 0 {
+			t.Errorf("its database is deleted: %d %v", n, err)
+		}
+	})
+}
+
+func TestAnAdminLoginThatCannotEndAnythingIsRefused(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		must(t, root, "DROP USER IF EXISTS weak@'%'", "CREATE USER weak@'%' IDENTIFIED BY 'Weak-pass-123'")
+		defer must(t, root, "DROP USER weak@'%'")
+		weak := Target{Address: target.Address, Login: Values{"user": "weak", "password": "Weak-pass-123"}}
+		for _, step := range []struct{ grant, says string }{
+			{"GRANT CREATE USER ON *.* TO weak@'%'", "accounts"},
+			{"GRANT SELECT ON mysql.* TO weak@'%'", "PROCESS"},
+			{"GRANT PROCESS ON *.* TO weak@'%'", "SUPER"},
+		} {
+			must(t, root, step.grant)
+			if err := (MySQL{}).Check(bg, weak); err == nil || !strings.Contains(err.Error(), step.says) {
+				t.Errorf("after %s: %v, want %q", step.grant, err, step.says)
+			}
+		}
+		must(t, root, "GRANT SUPER ON *.* TO weak@'%'")
+		if err := (MySQL{}).Check(bg, weak); err != nil {
+			t.Errorf("now it has all it takes: %v", err)
+		}
+		if there, _ := (MySQL{}).List(bg, target); slices.ContainsFunc(there, func(a string) bool { return strings.Contains(a, "check") }) {
+			t.Errorf("the trial account is still there: %v", there)
+		}
+		weak.Login["password"] = "wrong"
+		if err := (MySQL{}).Check(bg, weak); err == nil || strings.Contains(err.Error(), "wrong") {
+			t.Errorf("a wrong password: %v", err)
+		}
+	})
+}
+
+// A driver never touches an account that the vault did not make, whatever it is asked for.
+func TestTheDriverTouchesOnlyAccountsOfTheVault(t *testing.T) {
+	nowhere := Target{Address: "127.0.0.1:1", Login: Values{"user": "root", "password": "x"}}
+	for _, account := range []string{"root", "", "aipm_", "aipm_x'@'%", "aipm_X y", "aipm_" + strings.Repeat("x", 40), "Aipm_x"} {
+		if err := (MySQL{}).End(bg, nowhere, account, Values{"level": "own"}); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
+			t.Errorf("ending %q: %v", account, err)
+		}
+		if _, err := (MySQL{}).Create(bg, nowhere, account, Values{"level": "own"}); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
+			t.Errorf("making %q: %v", account, err)
+		}
+	}
+}

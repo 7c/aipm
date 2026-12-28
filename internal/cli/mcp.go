@@ -343,6 +343,18 @@ type closeIn struct {
 	Project   string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
+type vaultAskIn struct {
+	Package string `json:"package" jsonschema:"What to ask for, as the vault tool names it, for example read-the-orders"`
+	Hours   int    `json:"hours" jsonschema:"For how long, in hours: no longer than you need"`
+	Reason  string `json:"reason" jsonschema:"What it is for, in one sentence. The human reads it when they decide"`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
+type vaultEndIn struct {
+	Access  string `json:"access" jsonschema:"The code of the access, for example V3"`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
 type waitIn struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to wait, 1 to 540 seconds; default 240. In Antigravity, which stops a tool after 3 minutes, at most 170; default 150"`
 	Project        string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
@@ -636,6 +648,27 @@ func NewMCPServer(env Env) *mcp.Server {
 				}
 				return a.cmdTodo(append(args, flagArgs(in.Project)...))
 			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "vault",
+		Description: "What access to databases and servers the project can ask for, and what it has now. Look here before you ask the human for a login or use one you found."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.vaultList(flagArgs(in.Project)) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "vault_ask",
+		Description: "Ask for access to a database or server for a limited time. The human answers at the vault, and you are told as with an answer to a question. Then run what needs it in the shell with: aipm vault run V3 -- <command>. " +
+			"The login is in the environment of that command alone; do not print it or write it down. End the access with vault_end as soon as you are done." + noPrivate},
+		func(ctx context.Context, req *mcp.CallToolRequest, in vaultAskIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				return a.vaultAsk(append([]string{"--hours=" + strconv.Itoa(in.Hours), "--reason=" + in.Reason, in.Package}, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "vault_end",
+		Description: "End an access that vault_ask got, or take a request back that still waits. Its account is removed at once."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in vaultEndIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error { return a.vaultEnd(append([]string{in.Access}, flagArgs(in.Project)...)) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",

@@ -1,0 +1,361 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { amberIn, mockApi, renderApp, type Call } from "../test/harness";
+import { VaultApp } from "./App";
+import { b64, bytes } from "./passkey";
+import { span } from "./words";
+
+const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const buffer = (text: string) => new TextEncoder().encode(text).buffer;
+
+const challenge = { id: "chl_1", challenge: b64(buffer("sign this")), rp_id: "vault.example.com", credentials: [b64(buffer("phone"))], expires_at: at(1) };
+
+const request = {
+  id: "req_1", project: { handle: "0x995", name: "Web shop" }, client_name: "AIPM", package_id: "pkg_1", package_title: "Read the orders",
+  service_name: "Main database", gives: ["Read everything in shop"], hours: 12, reason: "Find the slow query", status: "waiting", asked_at: at(-0.1),
+};
+const access = {
+  id: "acc_1", request_id: "req_0", project: { handle: "0x995", name: "Web shop" }, service_name: "Main database", package_title: "Read the orders",
+  gives: ["Read everything in shop"], account: "aipm_web_shop_abcd2345", state: "active", needs_owner: false, granted_by: "owner", created_at: at(-1), ends_at: at(3),
+};
+const service = {
+  id: "srv_1", name: "Main database", driver: "mysql", address: "db1.example.com:3306", ceiling: { rights: { level: "write", databases: "shop" }, max_hours: 72 },
+  allows: ["Read, add, change and delete rows in shop", "For 72 hours (3 days) at most"], created_at: at(-99), created_by: "owner", open_accesses: 1,
+};
+const drivers = [
+  {
+    kind: "mysql", title: "MySQL or MariaDB",
+    login: [{ name: "user", title: "Admin user", required: true }, { name: "password", title: "Password", secret: true, required: true }],
+    rights: [{ name: "level", title: "What it may do", required: true, choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "Databases" }],
+    ceiling: [{ name: "level", title: "The most a package may give", choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "In these databases" }],
+  },
+];
+const pack = {
+  id: "pkg_1", service_id: "srv_1", service_name: "Main database", title: "Read the orders", rights: { level: "read", databases: "shop" }, gives: ["Read everything in shop"],
+  max_hours: 48, created_by: "owner", changed_at: at(-50),
+};
+const confirmation = {
+  id: "cnf_1", operation: "Approve", summary: "Give Web shop “Read the orders” on Main database for 12 hours.",
+  details: [{ label: "It gets", text: "Read everything in shop" }, { label: "Its agent says", text: "Find the slow query", said_by_agent: true }], challenge,
+};
+
+const open = {
+  "GET /api/v1/state": { json: { state: "open", version: "test", passkeys: true } },
+  "GET /api/v1/me": { json: { role: "owner" } },
+  "GET /api/v1/requests": { json: [request] },
+  "GET /api/v1/accesses": (c: Call) => ({ json: c.search.get("open") ? [access] : [access, { ...access, id: "acc_0", state: "ended", ended_at: at(-2), ended_by: "time" }] }),
+  "GET /api/v1/drivers": { json: drivers },
+  "GET /api/v1/services": { json: [service] },
+  "GET /api/v1/packages": { json: [pack] },
+  "GET /api/v1/coadmins": { json: [] },
+  "GET /api/v1/clients": { json: [{ id: "key_1", name: "AIPM", created_at: at(-99) }] },
+  "GET /api/v1/passkeys": { json: [{ id: "psk_1", name: "Phone", created_at: at(-99) }] },
+  "GET /api/v1/log": { json: [{ seq: 3, at: at(-1), by: "owner", action: "access.grant", summary: "Web shop got “Read the orders” on Main database for 4 hours", project: "0x995" }] },
+};
+
+/** A phone that agrees; asked is what it was asked to sign. */
+function phone() {
+  const asked: PublicKeyCredentialRequestOptions[] = [];
+  const get = vi.fn(async ({ publicKey }: { publicKey: PublicKeyCredentialRequestOptions }) => {
+    asked.push(publicKey);
+    return { rawId: buffer("phone"), response: { clientDataJSON: buffer("client"), authenticatorData: buffer("device"), signature: buffer("signed") } };
+  });
+  const create = vi.fn(async (_: { publicKey: PublicKeyCredentialCreationOptions }) => ({
+    rawId: buffer("phone"),
+    response: { clientDataJSON: buffer("client"), getAuthenticatorData: () => buffer("device"), getPublicKey: () => buffer("public") },
+  }));
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get, create } });
+  return { asked, get, create };
+}
+
+const sent = (calls: Call[], method: string, path: string) => calls.filter((c) => c.method === method && c.path === path);
+
+let user: ReturnType<typeof userEvent.setup>;
+beforeEach(() => {
+  user = userEvent.setup();
+});
+
+describe("a new vault", () => {
+  it("is set up with the code from the terminal, a passphrase and a passkey", async () => {
+    let state = "new", passkeys = false, role = "none";
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys } }),
+      "GET /api/v1/me": () => ({ json: { role } }),
+      "POST /api/v1/setup": () => ((state = "open"), (role = "owner"), { status: 204 }),
+      "POST /api/v1/passkeys/challenge": { json: { ...challenge, credentials: [] } },
+      "POST /api/v1/passkeys": () => ((passkeys = true), { status: 201, json: { id: "psk_1" } }),
+    });
+    const device = phone();
+    renderApp(<VaultApp />);
+    await user.type(await screen.findByLabelText("Code from the terminal"), " 1a2b3c4d5e ");
+    await user.type(screen.getByLabelText("Passphrase"), "correct horse battery");
+    await user.type(screen.getByLabelText("The same again"), "correct horse batery");
+    await user.click(screen.getByRole("button", { name: "Set up the vault" }));
+    expect((await screen.findByTestId("error-note")).textContent).toContain("not the same");
+    expect(sent(calls, "POST", "/api/v1/setup")).toHaveLength(0);
+    await user.clear(screen.getByLabelText("The same again"));
+    await user.type(screen.getByLabelText("The same again"), "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Set up the vault" }));
+    await user.click(await screen.findByRole("button", { name: "Add a passkey" }));
+    expect(sent(calls, "POST", "/api/v1/setup")[0]!.body).toEqual({ code: "1a2b3c4d5e", passphrase: "correct horse battery" });
+    expect(await screen.findByRole("heading", { name: "Waiting for you" })).toBeTruthy();
+    const options = device.create.mock.calls[0]![0].publicKey;
+    expect(options.rp.id).toBe("vault.example.com");
+    expect(options.authenticatorSelection).toMatchObject({ userVerification: "required", residentKey: "required" });
+    expect(sent(calls, "POST", "/api/v1/passkeys")[0]!.body).toMatchObject({ challenge_id: "chl_1", public_key: b64(buffer("public")) });
+  });
+});
+
+describe("a browser that is not signed in", () => {
+  it("signs in with a passkey and sees nothing before", async () => {
+    let role = "none";
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/me": () => ({ json: { role } }),
+      "POST /api/v1/signin/challenge": { json: { ...challenge, credentials: undefined } },
+      "POST /api/v1/signin": () => ((role = "owner"), { status: 204 }),
+    });
+    phone();
+    renderApp(<VaultApp />);
+    await user.click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
+    expect(await screen.findByRole("heading", { name: "Waiting for you" })).toBeTruthy();
+    expect(sent(calls, "GET", "/api/v1/requests").length).toBeGreaterThan(0);
+    const first = calls.findIndex((c) => c.path === "/api/v1/requests");
+    expect(calls.findIndex((c) => c.path === "/api/v1/signin")).toBeLessThan(first);
+  });
+
+  it("says so when the passkey is not taken", async () => {
+    mockApi({ ...open, "GET /api/v1/me": { json: { role: "none" } }, "POST /api/v1/signin/challenge": { json: challenge }, "POST /api/v1/signin": { status: 403, json: { error: { code: "forbidden", message: "this passkey was not accepted" } } } });
+    phone();
+    renderApp(<VaultApp />);
+    await user.click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
+    expect((await screen.findByTestId("error-note")).textContent).toContain("this passkey was not accepted");
+  });
+});
+
+describe("what waits", () => {
+  it("is approved only by a passkey, after the vault has said what will happen", async () => {
+    const calls = mockApi({
+      ...open,
+      "POST /api/v1/requests/req_1/approve": { status: 428, json: confirmation },
+      "POST /api/v1/confirmations/cnf_1": { json: { operation: "Approve", id: "acc_2" } },
+    });
+    const device = phone();
+    renderApp(<VaultApp />);
+    const card = await screen.findByTestId("request");
+    expect((card).textContent).toContain("Web shop wants “Read the orders”");
+    expect((card).textContent).toContain("Read everything in shop");
+    expect(amberIn(card).length).toBeGreaterThan(0);
+    await user.click(within(card).getByRole("button", { name: "Approve…" }));
+    const dialog = await screen.findByTestId("confirm-power");
+    expect((dialog).textContent).toContain("Give Web shop “Read the orders” on Main database for 12 hours.");
+    // The agent's words are marked as its own.
+    expect((within(dialog).getByTestId("agent-words")).textContent).toContain("Find the slow query");
+    expect(sent(calls, "POST", "/api/v1/requests/req_1/approve")[0]!.body).toEqual({ hours: 12 });
+    expect(device.get).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Confirm with a passkey" }));
+    await waitFor(() => expect(screen.queryByTestId("confirm-power")).toBeNull());
+    expect(new Uint8Array(device.asked[0]!.challenge as ArrayBuffer)).toEqual(new Uint8Array(buffer("sign this")));
+    expect(device.asked[0]!.userVerification).toBe("required");
+    expect(sent(calls, "POST", "/api/v1/confirmations/cnf_1")[0]!.body).toEqual({
+      challenge_id: "chl_1", credential_id: b64(buffer("phone")), client_data: b64(buffer("client")), authenticator_data: b64(buffer("device")), signature: b64(buffer("signed")),
+    });
+  });
+
+  it("stays when the owner thinks better of it", async () => {
+    const calls = mockApi({ ...open, "POST /api/v1/requests/req_1/approve": { status: 428, json: confirmation } });
+    const device = phone();
+    renderApp(<VaultApp />);
+    await user.click(await screen.findByRole("button", { name: "Approve…" }));
+    const dialog = await screen.findByTestId("confirm-power");
+    device.get.mockRejectedValueOnce(new DOMException("The operation was cancelled", "NotAllowedError"));
+    await user.click(within(dialog).getByRole("button", { name: "Confirm with a passkey" }));
+    expect((await within(dialog).findByTestId("error-note")).textContent).toContain("Nothing has happened");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("confirm-power")).toBeNull());
+    expect(calls.some((c) => c.path.startsWith("/api/v1/confirmations"))).toBe(false);
+    expect(screen.getByTestId("request")).toBeTruthy();
+  });
+
+  it("is asked anew when the vault did not take the answer, since each one counts once", async () => {
+    let n = 0;
+    const calls = mockApi({
+      ...open,
+      "POST /api/v1/requests/req_1/approve": () => ({ status: 428, json: { ...confirmation, id: `cnf_${++n}` } }),
+      "POST /api/v1/confirmations/cnf_1": { status: 403, json: { error: { code: "forbidden", message: "this was used or took too long: start again" } } },
+      "POST /api/v1/confirmations/cnf_2": { json: { operation: "Approve", id: "acc_2" } },
+    });
+    phone();
+    renderApp(<VaultApp />);
+    await user.click(await screen.findByRole("button", { name: "Approve…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    expect((await screen.findByTestId("error-note")).textContent).toContain("took too long");
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    await waitFor(() => expect(screen.queryByTestId("confirm-power")).toBeNull());
+    expect(sent(calls, "POST", "/api/v1/confirmations/cnf_2")).toHaveLength(1);
+  });
+
+  it("can be declined with a word for the agent", async () => {
+    const calls = mockApi({ ...open, "POST /api/v1/requests/req_1/decline": { json: { id: "req_1" } } });
+    renderApp(<VaultApp />);
+    await user.click(await screen.findByRole("button", { name: "Decline" }));
+    await user.type(screen.getByLabelText("Why not (optional)"), "Use the copy instead");
+    await user.click(screen.getByRole("button", { name: "Decline it" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/requests/req_1/decline")[0]?.body).toEqual({ note: "Use the copy instead" }));
+  });
+});
+
+describe("what is open", () => {
+  it("is ended at once after a question, without a passkey", async () => {
+    const calls = mockApi({ ...open, "GET /api/v1/requests": { json: [] }, "POST /api/v1/accesses/acc_1/end": { json: { ...access, state: "ended" } } });
+    renderApp(<VaultApp />);
+    const row = await screen.findByTestId("access");
+    expect((row).textContent).toContain("Web shop");
+    expect((row).textContent).toContain("aipm_web_shop_abcd2345");
+    expect(amberIn(row)).toEqual([]);
+    await user.click(within(row).getByRole("button", { name: "End now" }));
+    await user.click(await screen.findByTestId("confirm-ok"));
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/accesses/acc_1/end")).toHaveLength(1));
+  });
+
+  it("says why an account is not removed yet", async () => {
+    mockApi({ ...open, "GET /api/v1/accesses": { json: [{ ...access, state: "ending", ended_by: "time", problem: "dial tcp: connection refused" }] } });
+    renderApp(<VaultApp />);
+    const row = await screen.findByTestId("access");
+    expect((row).textContent).toContain("The account is not removed yet");
+    expect((row).textContent).toContain("connection refused");
+  });
+
+  it("needs the owner where an account is made by hand", async () => {
+    const calls = mockApi({ ...open, "GET /api/v1/requests": { json: [] }, "GET /api/v1/accesses": { json: [{ ...access, state: "by_hand", needs_owner: true }] }, "PUT /api/v1/accesses/acc_1/login": { json: access } });
+    renderApp(<VaultApp />);
+    const row = await screen.findByTestId("access");
+    expect(amberIn(row).length).toBeGreaterThan(0);
+    expect(row.textContent).toContain("Web shop waits for “Read the orders” on Main database"); // it has nothing yet
+    expect(row.textContent).toContain("Granted by you");
+    await user.type(within(row).getByLabelText("User"), "guest");
+    await user.type(within(row).getByLabelText("Password"), "by-hand");
+    await user.click(within(row).getByRole("button", { name: "The account is made" }));
+    await waitFor(() => expect(sent(calls, "PUT", "/api/v1/accesses/acc_1/login")[0]?.body).toEqual({ login: { user: "guest", password: "by-hand" } }));
+  });
+});
+
+describe("a locked vault", () => {
+  it("asks for the passphrase on every page and says what waits for it", async () => {
+    let state = "locked";
+    const calls = mockApi({ ...open, "GET /api/v1/state": () => ({ json: { state, version: "test", passkeys: true } }), "POST /api/v1/unlock": () => ((state = "open"), { status: 204 }) });
+    renderApp(<VaultApp />, { route: "/log" });
+    const card = await screen.findByTestId("locked");
+    expect(amberIn(card).length).toBeGreaterThan(0);
+    await user.type(within(card).getByLabelText("Passphrase"), "correct horse battery");
+    await user.click(within(card).getByRole("button", { name: "Open the vault" }));
+    await waitFor(() => expect(screen.queryByTestId("locked")).toBeNull());
+    expect(sent(calls, "POST", "/api/v1/unlock")[0]!.body).toEqual({ passphrase: "correct horse battery" });
+  });
+});
+
+describe("services", () => {
+  it("show their ceiling and packages, and a new one asks for what its kind needs", async () => {
+    const calls = mockApi({ ...open, "POST /api/v1/services": { status: 428, json: { ...confirmation, operation: "AddService", summary: "Add Second at db2.example.com:3306.", details: [] } } });
+    renderApp(<VaultApp />, { route: "/services" });
+    const card = await screen.findByTestId("service");
+    expect((card).textContent).toContain("Main database");
+    expect((card).textContent).toContain("Read, add, change and delete rows in shop");
+    expect((within(card).getByTestId("package")).textContent).toContain("Read the orders");
+    await user.click(screen.getByRole("button", { name: "Add a service" }));
+    const form = await screen.findByTestId("add-service");
+    await user.type(within(form).getByLabelText("Name"), "Second");
+    await user.type(within(form).getByLabelText("Address"), "db2.example.com:3306");
+    await user.type(within(form).getByLabelText("Admin user"), "vault");
+    const secret = within(form).getByLabelText("Password");
+    expect(secret.getAttribute("type")).toBe("password");
+    expect(secret.getAttribute("autocomplete")).toBe("off");
+    await user.type(secret, "admin-pass");
+    await user.click(within(form).getByRole("button", { name: "Add the service…" }));
+    expect((await screen.findByTestId("confirm-power")).textContent).toContain("Add Second at db2.example.com:3306.");
+    expect(sent(calls, "POST", "/api/v1/services")[0]!.body).toEqual({ name: "Second", driver: "mysql", address: "db2.example.com:3306", login: { user: "vault", password: "admin-pass" } });
+  });
+
+  it("need the owner while they have no ceiling", async () => {
+    mockApi({ ...open, "GET /api/v1/services": { json: [{ ...service, ceiling: undefined, allows: [], created_by: "Helper (co-admin)" }] }, "GET /api/v1/packages": { json: [] } });
+    renderApp(<VaultApp />, { route: "/services" });
+    const card = await screen.findByTestId("service");
+    expect((card).textContent).toContain("No ceiling yet");
+    expect(amberIn(card).length).toBeGreaterThan(0);
+    expect(within(card).queryByRole("button", { name: "Offer a package" })).toBeNull();
+  });
+});
+
+describe("who may in", () => {
+  it("shows the key of a co-admin once, until the owner has it", async () => {
+    const calls = mockApi({
+      ...open,
+      "POST /api/v1/coadmins": { status: 428, json: { ...confirmation, operation: "AddCoadmin", summary: "Let in the co-admin “Night shift”.", details: [] } },
+      "POST /api/v1/confirmations/cnf_1": { json: { operation: "AddCoadmin", id: "key_9", key: "aipm_vault_0123456789abcdef" } },
+    });
+    phone();
+    renderApp(<VaultApp />, { route: "/keys" });
+    await user.click(await screen.findByRole("button", { name: "Let in a co-admin" }));
+    const form = await screen.findByTestId("coadmin-form");
+    await user.type(within(form).getByLabelText("Name"), "Night shift");
+    await user.click(within(form).getByLabelText("Approve requests without you"));
+    await user.type(within(form).getByLabelText("Projects"), "0x995, 0x111");
+    await user.click(within(form).getByRole("button", { name: "Let it in…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    const shown = await screen.findByTestId("new-key");
+    expect((shown).textContent).toContain("aipm_vault_0123456789abcdef");
+    expect(sent(calls, "POST", "/api/v1/coadmins")[0]!.body).toEqual({
+      name: "Night shift", rights: { offer: false, add_services: false, grant: { projects: ["0x995", "0x111"], services: ["*"], max_hours: 8, per_day: 10 } },
+    });
+    await user.click(screen.getByRole("button", { name: "I have it" }));
+    await waitFor(() => expect(screen.queryByTestId("new-key")).toBeNull());
+    expect(document.body.textContent).not.toContain("aipm_vault_0123456789abcdef");
+  });
+
+  it("lets in an AIPM server and says which command wants the key", async () => {
+    mockApi({ ...open, "POST /api/v1/clients": { status: 428, json: confirmation }, "POST /api/v1/confirmations/cnf_1": { json: { operation: "AddClient", id: "key_3", key: "aipm_vault_00ff" } } });
+    phone();
+    renderApp(<VaultApp />, { route: "/keys" });
+    await user.click(await screen.findByRole("button", { name: "Let in an AIPM server" }));
+    await user.click(screen.getByRole("button", { name: "Let it in…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    const shown = await screen.findByTestId("new-key");
+    expect(shown.textContent).toContain("aipm_vault_00ff");
+    expect(within(shown).getByTestId("key-command").textContent).toBe(`aipm vault connect ${window.location.origin}`);
+  });
+
+  it("takes a key away, and ends what it granted if that is wanted", async () => {
+    const coadmin = { id: "key_9", name: "Night shift", rights: { offer: true, add_services: false }, may: ["It may write packages."], created_at: at(-9), granted_today: 0 };
+    const calls = mockApi({ ...open, "GET /api/v1/coadmins": { json: [coadmin] }, "DELETE /api/v1/coadmins/key_9": { json: { id: "key_9" } } });
+    renderApp(<VaultApp />, { route: "/keys" });
+    const row = await screen.findByTestId("coadmin");
+    await user.click(within(row).getByRole("button", { name: "Take its key away" }));
+    await user.click(within(row).getByLabelText("End what it has granted too"));
+    await user.click(within(row).getByRole("button", { name: "Take it away now" }));
+    await waitFor(() => expect(sent(calls, "DELETE", "/api/v1/coadmins/key_9")[0]?.search.get("end_accesses")).toBe("true"));
+  });
+});
+
+describe("the log", () => {
+  it("tells who did what, and goes back in time", async () => {
+    const line = (seq: number) => ({ seq, at: at(-seq), by: "vault", action: "x", summary: `Line ${seq}` });
+    const calls = mockApi({ ...open, "GET /api/v1/log": (c) => ({ json: c.search.get("before") ? [line(1)] : Array.from({ length: 50 }, (_, i) => line(100 - i)) }) });
+    renderApp(<VaultApp />, { route: "/log" });
+    expect(await screen.findByText("Line 100")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show older" }));
+    expect(await screen.findByText("Line 1")).toBeTruthy();
+    expect(sent(calls, "GET", "/api/v1/log").at(-1)!.search.get("before")).toBe("51");
+  });
+});
+
+it("writes bytes the way the vault reads them", () => {
+  const raw = new Uint8Array([0, 251, 255, 62, 63, 1]);
+  expect(b64(raw.buffer)).toBe("APv_Pj8B");
+  expect(new Uint8Array(bytes("APv_Pj8B"))).toEqual(raw);
+});
+
+it("says hours as people do", () => {
+  expect([1, 5, 24, 48, 72, 168, 100].map(span)).toEqual(["1 hour", "5 hours", "24 hours", "2 days", "3 days", "7 days", "100 hours"]);
+});

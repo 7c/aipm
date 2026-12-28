@@ -44,6 +44,7 @@ const overview: Overview = {
     makeDecision(),
   ],
   waiting: [],
+  vault_asks: [],
   untracked_sessions: [stuck],
   last_seq: 12,
 };
@@ -364,7 +365,7 @@ describe("home", () => {
   });
 
   it("says all clear and explains how projects appear when there is nothing yet", async () => {
-    open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 });
+    open({ projects: [], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 0 });
     await screen.findByTestId("needs-you-empty");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nothing needs you");
     expect(screen.getByTestId("empty-state").textContent).toContain("No projects yet");
@@ -406,7 +407,7 @@ describe("home", () => {
   });
 
   it("counts the steps to a first project without calling for the human", async () => {
-    open({ projects: [], decisions: [], waiting: [], untracked_sessions: [], last_seq: 0 }, { "GET /api/v1/me": { json: { role: "human", auth_required: true } }, "GET /api/v1/pairings": { json: [] } });
+    open({ projects: [], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 0 }, { "GET /api/v1/me": { json: { role: "human", auth_required: true } }, "GET /api/v1/pairings": { json: [] } });
     const steps = await screen.findByText("On the machine your agent runs on:");
     expect(amberIn(steps.closest("ol")!)).toEqual([]);
   });

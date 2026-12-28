@@ -1,0 +1,299 @@
+package vault
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
+	"golang.org/x/crypto/nacl/box"
+)
+
+var projectRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+
+// mostWaiting is how many requests of one project may wait at a time.
+const mostWaiting = 20
+
+type requestRow struct {
+	id, clientID, clientName, project, projectName string
+	packageID, packageTitle, serviceID, service    string
+	kind                                           string
+	rights                                         driver.Values
+	hours                                          int
+	reason, recipient, status, asked               string
+	answered, answeredBy, note, access             sql.NullString
+}
+
+const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_name, r.package_id, r.package_title, r.service_id, s.name, s.driver,
+	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id
+	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
+
+func scanRequest(sc interface{ Scan(...any) error }) (*requestRow, error) {
+	var r requestRow
+	var rights string
+	if err := sc.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
+		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access); err != nil {
+		return nil, err
+	}
+	return &r, json.Unmarshal([]byte(rights), &r.rights)
+}
+
+func (v *Vault) gives(kind string, rights driver.Values) []string {
+	if d := v.drivers[kind]; d != nil {
+		return d.Gives(rights)
+	}
+	return []string{}
+}
+
+func (v *Vault) buildRequest(r *requestRow) vaultgen.Request {
+	return vaultgen.Request{Id: r.id, Project: vaultgen.Project{Handle: r.project, Name: r.projectName}, ClientName: r.clientName,
+		PackageId: r.packageID, PackageTitle: r.packageTitle, ServiceName: r.service, Gives: v.gives(r.kind, r.rights), Hours: r.hours, Reason: r.reason,
+		Status: vaultgen.RequestStatus(r.status), AskedAt: parseTS(r.asked), AnsweredAt: timePtr(r.answered), AnsweredBy: textPtr(r.answeredBy),
+		Note: textPtr(r.note), AccessId: textPtr(r.access)}
+}
+
+// request finds one that the caller may see: an AIPM server sees only its own.
+func (v *Vault) request(ctx context.Context, c Caller, id string) (*requestRow, error) {
+	if c.Role != vaultgen.RoleClient {
+		if err := ownerOrCoadmin(c); err != nil {
+			return nil, err
+		}
+	}
+	r, err := scanRequest(v.db.QueryRowContext(ctx, requestQuery+`WHERE r.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) || err == nil && c.Role == vaultgen.RoleClient && r.clientID != c.ID {
+		return nil, notFound("there is no such request")
+	}
+	return r, err
+}
+
+// GetRequest reads one request.
+func (v *Vault) GetRequest(ctx context.Context, c Caller, id string) (vaultgen.Request, error) {
+	r, err := v.request(ctx, c, id)
+	if err != nil {
+		return vaultgen.Request{}, err
+	}
+	return v.buildRequest(r), nil
+}
+
+// ListRequests lists the newest requests first.
+func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.RequestStatus, project string) ([]vaultgen.Request, error) {
+	where, args := `WHERE (? = '' OR r.status = ?) AND (? = '' OR r.project = ?)`, []any{string(status), string(status), project, project}
+	if c.Role == vaultgen.RoleClient {
+		where, args = where+` AND r.client_id = ?`, append(args, c.ID)
+	} else if err := ownerOrCoadmin(c); err != nil {
+		return nil, err
+	}
+	rows, err := v.db.QueryContext(ctx, requestQuery+where+` ORDER BY r.asked_at DESC, r.rowid DESC LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []vaultgen.Request{}
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v.buildRequest(r))
+	}
+	return out, rows.Err()
+}
+
+// recipientKey reads the public key that a login is sealed for.
+func recipientKey(text string) (*[32]byte, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil || len(raw) != 32 || [32]byte(raw) == [32]byte{} {
+		return nil, invalid("the recipient has to be a public key: 32 bytes in base64url")
+	}
+	return (*[32]byte)(raw), nil
+}
+
+// sealFor seals a login for the program that asked. The vault cannot open it again.
+func sealFor(recipient string, login driver.Values) (string, error) {
+	key, err := recipientKey(recipient)
+	if err != nil {
+		return "", err
+	}
+	raw, _ := json.Marshal(login)
+	defer clear(raw)
+	sealed, err := box.SealAnonymous(nil, raw, key, rand.Reader)
+	return base64.RawURLEncoding.EncodeToString(sealed), err
+}
+
+// Ask is a project's wish for a package, passed on by its AIPM server.
+func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Request, error) {
+	none := vaultgen.Request{}
+	if c.Role != vaultgen.RoleClient {
+		return none, denied("projects ask through their AIPM server")
+	}
+	if !projectRe.MatchString(in.Project.Handle) {
+		return none, invalid("say which project asks")
+	}
+	name, err := title("the name of the project", in.Project.Name, 80)
+	if err != nil {
+		return none, err
+	}
+	reason, err := title("the reason", in.Reason, 500)
+	if err != nil {
+		return none, err
+	}
+	if _, err := recipientKey(in.Recipient); err != nil {
+		return none, err
+	}
+	p, err := v.pack(ctx, in.PackageId)
+	if err != nil {
+		return none, err
+	}
+	s, err := v.service(ctx, p.serviceID)
+	if err != nil {
+		return none, err
+	}
+	d, err := v.driver(s.kind)
+	if err != nil {
+		return none, err
+	}
+	if in.Hours < 1 || in.Hours > p.maxHours {
+		return none, invalid("“%s” can be had for %s at most", p.title, span(p.maxHours))
+	}
+	if err := underCeiling(s, d, p.rights, in.Hours); err != nil {
+		return none, err
+	}
+	var n int
+	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests WHERE client_id = ? AND project = ? AND status = 'waiting'`, c.ID, in.Project.Handle).Scan(&n); err != nil {
+		return none, err
+	}
+	if n >= mostWaiting {
+		return none, conflict("%d requests of this project wait already: take some back first", n)
+	}
+	id := newID("req")
+	raw, _ := json.Marshal(p.rights)
+	if err := v.tx(ctx, func(t *sql.Tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, status, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, ts(v.now())); err != nil {
+			return err
+		}
+		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "%s asks for “%s” on %s for %s", name, p.title, s.name, span(in.Hours))
+	}); err != nil {
+		return none, err
+	}
+	return v.GetRequest(ctx, c, id)
+}
+
+func stillWaits(r *requestRow) error {
+	if r.status != string(vaultgen.RequestWaiting) {
+		return conflict("this request is %s already", r.status)
+	}
+	return nil
+}
+
+// Decline says no to a request. The AIPM server that passed it on takes it back the same way.
+func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) (vaultgen.Done, error) {
+	none := vaultgen.Done{}
+	r, err := v.request(ctx, c, id)
+	if err != nil {
+		return none, err
+	}
+	if c.Role == vaultgen.RoleCoadmin && c.Rights.Grant == nil {
+		return none, denied("this co-admin may not answer requests")
+	}
+	if err := stillWaits(r); err != nil {
+		return none, err
+	}
+	why := ""
+	if note != nil && strings.TrimSpace(*note) != "" {
+		if why, err = title("the note", *note, 500); err != nil {
+			return none, err
+		}
+	}
+	return vaultgen.Done{Id: id}, v.tx(ctx, func(t *sql.Tx) error {
+		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE id = ? AND status = 'waiting'`,
+			ts(v.now()), c.said(), nullable(why), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return conflict("this request was answered meanwhile")
+		}
+		what := "The request of %s for “%s” was declined"
+		if c.Role == vaultgen.RoleClient {
+			what = "%s took back its request for “%s”"
+		}
+		return v.note(ctx, t, c, "request.decline", r.project, what, r.projectName, r.packageTitle)
+	})
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// Approve gives a project what it asked for, for as long as it asked or shorter.
+func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Approve) (vaultgen.Done, error) {
+	none := vaultgen.Done{}
+	if err := ownerOrCoadmin(c); err != nil {
+		return none, denied("only the owner of the vault approves, or a co-admin with that right")
+	}
+	r, err := v.request(ctx, c, id)
+	if err != nil {
+		return none, err
+	}
+	if err := stillWaits(r); err != nil {
+		return none, err
+	}
+	hours := deref(in.Hours, r.hours)
+	if hours < 1 || hours > r.hours {
+		return none, invalid("it asked for %s: you can give that or a shorter time", span(r.hours))
+	}
+	allowed := func(ctx context.Context) (*serviceRow, driver.Driver, error) {
+		s, err := v.service(ctx, r.serviceID)
+		if err != nil {
+			return nil, nil, err
+		}
+		d, err := v.driver(s.kind)
+		if err != nil {
+			return nil, nil, err
+		}
+		return s, d, underCeiling(s, d, r.rights, hours)
+	}
+	s, d, err := allowed(ctx)
+	if err != nil {
+		return none, err
+	}
+	if _, err := v.dataKey(); err != nil {
+		return none, err
+	}
+	yes := true
+	return v.perform(ctx, c, &operation{
+		name: "Approve", summary: fmt.Sprintf("Give %s “%s” on %s for %s.", r.projectName, r.packageTitle, s.name, span(hours)),
+		details: []vaultgen.Detail{
+			{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")},
+			{Label: "Project", Text: r.projectName + " (" + r.project + ") of " + r.clientName},
+			{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes},
+		},
+		within: func(ctx context.Context, by Caller) error {
+			// What it may do is checked with the granting itself, in run. This is the early no.
+			v.granting.Lock()
+			defer v.granting.Unlock()
+			return v.mayGrant(ctx, by, r, hours)
+		},
+		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
+			access, err := v.begin(ctx, by, r, hours, func() error {
+				_, _, err := allowed(ctx) // the ceiling may be lower by now
+				return err
+			})
+			if err != nil {
+				return none, err
+			}
+			return vaultgen.Done{Id: access}, v.make(ctx, access)
+		},
+	})
+}

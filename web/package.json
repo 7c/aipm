@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "gen": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts && node scripts/spec-json.mjs",
+    "gen": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts && openapi-typescript ../api/vault.yaml -o src/vault/schema.d.ts && node scripts/spec-json.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

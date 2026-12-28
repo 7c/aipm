@@ -19,6 +19,7 @@ const overview: Overview = {
   ],
   decisions: [makeDecision(), makeDecision({ id: "d5", code: "D5" })],
   waiting: [],
+  vault_asks: [],
   untracked_sessions: [],
   last_seq: 12,
 };

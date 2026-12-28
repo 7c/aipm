@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Real-browser tests of the vault: aipm vault serve, its page and a passkey (in software).
+#
+# Each viewport has a vault of its own, from the first start on: it is set up, a service is added
+# and offered, an AIPM server asks for a project, the owner approves with the passkey, the login
+# arrives sealed, and the access ends.
+#
+#   ./e2e/vault.sh                    desktop, then phone (Chrome)
+#   AIPM_E2E_VIEWPORT=phone ...       only one of them; with a port of its own (AIPM_E2E_PORT) both
+#                                     can run at the same time
+#   AIPM_E2E_KEEP=1 ...               keep the work directory
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN="$ROOT/bin/aipm"
+BROWSER=chrome
+PORT=${AIPM_E2E_PORT:-7796}
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/aipm-vault-e2e.XXXXXX")
+SESSION="aipm-vault-$$"
+ART="$ROOT/e2e/artifacts"
+PHRASE="correct horse battery staple"
+export NO_COLOR=1
+
+[ -x "$BIN" ] || { echo "bin/aipm is missing; run make build"; exit 2; }
+mkdir -p "$ART"
+
+cleanup() {
+  [ -n "${DEVICE:-}" ] && kill "$DEVICE" 2>/dev/null
+  ab close >/dev/null 2>&1
+  [ -n "${SERVER:-}" ] && kill "$SERVER" 2>/dev/null
+  wait 2>/dev/null
+  if [ -n "${AIPM_E2E_KEEP:-}" ] || [ "$fail" -gt 0 ]; then echo "${D}work directory kept: $WORK${N}"; else rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+. "$ROOT/e2e/lib.sh"
+
+# The page is used the way a person reads it: buttons by their words, fields by their labels.
+SEEN="const seen = e => e.getClientRects().length > 0;"
+marked=0
+# mark <js expression for an element>: gives it a name for the browser's driver.
+mark() {
+  marked=$((marked + 1))
+  local deadline=$((SECONDS + 10)) out
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    out=$(js "(() => { $SEEN const e = $1; if (!e) return 'none'; e.dataset.e2e = 'm$marked'; e.scrollIntoView({ block: 'center' }); return 'ok'; })()")
+    case "$out" in *ok*) return 0 ;; esac
+    sleep 0.2
+  done
+  return 1
+}
+# press <name of the button> [testid of the part it is in]
+press() {
+  local in="document"; [ -n "${2:-}" ] && in="($(q "$2") ?? document.createElement('p'))"
+  mark "[...$in.querySelectorAll('button, a')].filter(seen).find(b => !b.disabled && (b.getAttribute('aria-label') ?? b.textContent).trim() === $(quoted "$1"))" || { ko "press $1" "there is no such button"; ab screenshot "$ART/fail-vault-$marked.png" >/dev/null 2>&1; return 1; }
+  tap_at "[data-e2e=\"m$marked\"]" "press $1"
+}
+# field <label> <text> [testid of the part it is in]
+field() {
+  local in="document"; [ -n "${3:-}" ] && in="($(q "$3") ?? document.createElement('p'))"
+  mark "(l => l && document.getElementById(l.htmlFor))([...$in.querySelectorAll('label[for]')].filter(seen).find(l => l.textContent.trim() === $(quoted "$1")))" || { ko "fill in $1" "there is no such field"; return 1; }
+  ab fill "[data-e2e=\"m$marked\"]" "$2" >/dev/null 2>&1 || ko "fill in $1" "it cannot be filled in"
+}
+# choose <testid of a select> <value>
+choose() { tap "$1" && tap "$1-option-$2"; }
+# tick <label of a checkbox>
+tick() {
+  mark "[...document.querySelectorAll('[role=checkbox]')].filter(seen).find(b => b.getAttribute('aria-label') === $(quoted "$1"))" || { ko "tick $1" "there is no such checkbox"; return 1; }
+  tap_at "[data-e2e=\"m$marked\"]" "tick $1"
+}
+says() { eventually "$1" "document.body.textContent.includes($(quoted "$2"))" "${3:-10}"; }
+json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=eval("("+s+")")'"$1"';console.log(typeof v==="string"?v:JSON.stringify(v))})'; }
+
+# confirm <words the question must have>: the owner reads what will happen and uses the passkey.
+confirm() {
+  eventually "the vault asks: $1" "$(q confirm-power)?.textContent.includes($(quoted "$1")) === true"
+  press "Confirm with a passkey" confirm-power
+  eventually "and does it once the passkey has answered" "$(q confirm-power) === null"
+}
+# tidy <page>: what every page has to be on every screen.
+tidy() {
+  no_sideways_scroll "$1"
+  if [ "$PHONE" = 1 ]; then
+    eventually "$1: every control is large enough for a finger" "(() => { $SEEN
+      const small = [...document.querySelectorAll('button, input, a, [role=combobox]')].filter(seen).filter(e => { const r = (e.closest('label') ?? e).getBoundingClientRect(); return r.height < 43.5; });
+      return small.length === 0 || small.map(e => (e.getAttribute('aria-label') ?? e.textContent).trim() + ' ' + e.getBoundingClientRect().height).join('; '); })()" 5
+  fi
+  ab screenshot "$ART/$LABEL-vault-$2.png" >/dev/null 2>&1
+}
+start_vault() {
+  : >"$DATA.out"
+  (cd "$WORK" && HOME="$WORK/$LABEL" exec "$BIN" vault serve --addr "127.0.0.1:$PORT" --data "$DATA" >"$DATA.out" 2>&1) &
+  SERVER=$!
+  for _ in $(seq 1 50); do curl -fsS "$URL/api/v1/state" >/dev/null 2>&1 && return; sleep 0.1; done
+  ko "the vault starts" "$(tail -3 "$DATA.out")"
+}
+# as_aipm <method> <path> [body]: what an AIPM server sends with its key.
+as_aipm() { curl -sS -X "$1" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" ${3:+-d "$3"} "$URL$2"; }
+ask() {
+  as_aipm POST /api/v1/requests "{\"project\":{\"handle\":\"0x995\",\"name\":\"Web shop\"},\"package_id\":\"$PACK\",\"hours\":$1,\"reason\":\"$2\",\"recipient\":\"$PUBLIC\"}" | json .id
+}
+
+flows() {
+  LABEL=$1 PHONE=$([ "$1" = phone ] && echo 1 || echo 0) DATA="$WORK/vault-$1"
+  URL="http://localhost:$PORT"
+  mkdir -p "$WORK/$LABEL"
+  section "Vault, $LABEL (${2}x${3})"
+  start_vault
+  ab set viewport "$2" "$3" >/dev/null 2>&1
+  go "/"
+  node "$ROOT/e2e/passkey.mjs" "$(ab get cdp-url | tail -1)" "$WORK/problems-$LABEL" >"$WORK/device" 2>&1 &
+  DEVICE=$!
+  for _ in $(seq 1 50); do grep -qs ready "$WORK/device" && break; sleep 0.1; done
+  contains "the browser has a passkey device" "$(cat "$WORK/device")" ready
+
+  # --- setting it up
+  says "a new vault says what it is" "This vault is new"
+  tidy "the first page" 1-new
+  field "Code from the terminal" "0000000000"
+  field "Passphrase" "$PHRASE"; field "The same again" "$PHRASE"
+  press "Set up the vault"
+  says "a wrong code is not taken" "not the code that the vault shows"
+  sleep 2.2 # after a wrong one it wants a moment
+  field "Code from the terminal" "$(sed -nE 's/^  code +([0-9a-f]+).*/\1/p' "$DATA.out")"
+  press "Set up the vault"
+  says "then it wants a passkey" "One more thing: a passkey"
+  field "Name of this passkey" "Test device"
+  press "Add a passkey"
+  says "and the owner is in" "Waiting for you"
+  eventually "the vault is open" "$(q vault-state)?.textContent === 'Open'"
+  tidy "the empty first page" 2-empty
+
+  # --- a service, its ceiling and a package
+  press "Services"
+  press "Add a service"
+  choose kind by_hand
+  field "Name" "Statistics" add-service
+  field "Address" "https://stats.example.com" add-service
+  tidy "the form for a service" 3-add-service
+  press "Add the service…"
+  confirm "Add Statistics at https://stats.example.com."
+  says "it needs a ceiling before anything can be offered" "No ceiling yet"
+  press "Set the ceiling"
+  choose ceiling-hours 24
+  press "Set the ceiling…"
+  confirm "Change Statistics."
+  press "Offer a package"
+  field "Title" "Look at the numbers" package-form
+  field "What the project gets" "Read access to the statistics" package-form
+  choose package-hours 12
+  press "Offer it…"
+  confirm "Look at the numbers"
+  eventually "the package is offered" "$(q package)?.textContent.includes('for 12 hours at most') === true"
+  tidy "the services" 4-services
+
+  # --- an AIPM server gets in
+  press "Keys"
+  press "Let in an AIPM server"
+  press "Let it in…"
+  confirm "Let in the AIPM server “AIPM”"
+  eventually "its key is shown" "/aipm_vault_[0-9a-f]+/.test($(q new-key)?.textContent)"
+  tidy "the new key" 5-key
+  KEY=$(js "$(q new-key).textContent.match(/aipm_vault_[0-9a-f]+/)[0]" | tr -d '"')
+  press "I have it"
+  eventually "and never again" "!document.body.textContent.includes('aipm_vault_')"
+  contains "the key works" "$(as_aipm GET /api/v1/me)" '"role":"client"'
+  PACK=$(as_aipm GET /api/v1/packages | json '[0].id')
+
+  # --- a project asks, the owner approves
+  press "Access"
+  PUBLIC=$(node -e 'const c=require("crypto");console.log(c.generateKeyPairSync("x25519").publicKey.export({format:"jwk"}).x)')
+  REQUEST=$(ask 12 "Compare the numbers of <b>November</b>")
+  eventually "what a project asks for appears by itself" "$(q request)?.textContent.includes('Web shop wants “Look at the numbers” on Statistics') === true"
+  eventually "the words of its agent are shown as they are" "$(q request)?.textContent.includes('Compare the numbers of <b>November</b>') === true"
+  eventually "the tab counts what waits" "document.title.startsWith('(1)')"
+  eventually "the words of the tabs stand on one line" "[...document.querySelectorAll('nav a')].every(a => { const r = document.createRange(); r.selectNode(a.firstChild); return r.getClientRects().length === 1; })" 3
+  tidy "a request" 6-request
+  choose hours 2
+  press "Approve…"
+  eventually "the question says for how long" "$(q confirm-power)?.textContent.includes('Give Web shop “Look at the numbers” on Statistics for 2 hours.') === true"
+  eventually "and marks what the agent said as its words" "$(q agent-words)?.textContent.includes('not checked by the vault') === true"
+  tidy "the question" 7-confirm
+  press "Cancel" confirm-power
+  eventually "cancelling gives nothing" "$(q confirm-power) === null && $(q request) !== null"
+  contains "the project still has nothing" "$(as_aipm GET "/api/v1/requests/$REQUEST")" '"status":"waiting"'
+  press "Approve…"
+  confirm "for 2 hours."
+  eventually "the owner is told to make this account" "$(q access)?.textContent.includes('Make this account yourself') === true"
+  tidy "an account by hand" 8-by-hand
+  field "User" "guest" access; field "Password" "by-hand-1" access
+  press "The account is made" access
+  eventually "the access runs" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
+  ACCESS=$(as_aipm GET "/api/v1/requests/$REQUEST" | json .access_id)
+  contains "the AIPM server collects the sealed login" "$(as_aipm GET "/api/v1/accesses/$ACCESS/login")" '"sealed":"'
+  press "End now" access
+  tap confirm-ok
+  eventually "ended, the owner is told to remove the account" "$(q access)?.textContent.includes('Remove the account you made') === true"
+  press "I removed it" access
+  says "nobody has access any more" "No project has access to anything"
+
+  # --- declining
+  REQUEST=$(ask 1 "Once more")
+  press "Decline"
+  field "Why not (optional)" "Not today"
+  press "Decline it"
+  eventually "declined, it is gone" "$(q request) === null"
+  contains "and the project reads why" "$(as_aipm GET "/api/v1/requests/$REQUEST")" '"note":"Not today"'
+
+  # --- a co-admin approves by itself, within its limits
+  press "Keys"
+  press "Let in a co-admin"
+  field "Name" "Night shift" coadmin-form
+  tick "Approve requests without you"
+  field "Projects" "0x995" coadmin-form
+  choose grant-hours 2
+  tidy "the form for a co-admin" 9-coadmin
+  press "Let it in…"
+  confirm "Let in the co-admin “Night shift”."
+  eventually "its key is shown too" "$(q new-key) !== null"
+  NIGHT=$(js "$(q new-key).textContent.match(/aipm_vault_[0-9a-f]+/)[0]" | tr -d '"')
+  press "I have it"
+  as_night() { KEY=$NIGHT as_aipm "$@"; }
+  REQUEST=$(ask 4 "At night")
+  contains "longer than it may is refused" "$(as_night POST "/api/v1/requests/$REQUEST/approve" '{}')" "may grant 2 hours at most"
+  contains "what is within its limits is done without the owner" "$(as_night POST "/api/v1/requests/$REQUEST/approve" '{"hours":2}')" '"id":"acc_'
+  contains "it cannot raise its own limits" "$(as_night GET /api/v1/coadmins)" '"forbidden"'
+  eventually "the owner sees that it did" "$(q coadmin)?.textContent.includes('approved 1 in the last 24 hours') === true || (window.dispatchEvent(new Event('visibilitychange')), false)" 70
+  tidy "the keys" 10-keys
+  press "Take its key away" coadmin
+  tick "End what it has granted too"
+  press "Take it away now" coadmin
+  eventually "its key is gone" "$(q coadmin) === null"
+  contains "and works no longer" "$(as_night GET /api/v1/me)" '"unauthorized"'
+
+  # --- the log, locking, a new start
+  press "Log"
+  says "the log says who did it" "Web shop got “Look at the numbers” on Statistics for 2 hours"
+  tidy "the log" 11-log
+  press "Lock"
+  eventually "locked at once" "$(q locked) !== null"
+  tidy "a locked vault" 12-locked
+  field "Passphrase" "not the right one" locked
+  press "Open the vault" locked
+  eventually "a wrong passphrase does not open it" "$(q locked)?.textContent.includes('not the passphrase') === true"
+  field "Passphrase" "$PHRASE" locked
+  press "Open the vault" locked
+  eventually "the right one does" "$(q locked) === null"
+  kill "$SERVER"; wait "$SERVER" 2>/dev/null
+  start_vault
+  go "/"
+  press "Sign in with a passkey"
+  eventually "after a new start it is locked again" "$(q locked) !== null"
+  press "Sign out"
+  eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
+  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-1" "$KEY" "$NIGHT" "November"
+  if [ -s "$WORK/problems-$LABEL" ]; then ko "the browser has nothing to complain about" "$(sort -u "$WORK/problems-$LABEL" | head -5)"; else ok "the browser has nothing to complain about"; fi
+  kill "$SERVER" "$DEVICE" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
+  ab close >/dev/null 2>&1
+}
+
+VIEWPORT=${AIPM_E2E_VIEWPORT:-}
+[ "$VIEWPORT" = phone ] || flows desktop 1280 800
+[ "$VIEWPORT" = desktop ] || flows phone 375 720
+
+section "Result"
+printf "  %s passed, %s failed\n" "$pass" "$fail"
+for f in "${failed[@]:-}"; do [ -n "$f" ] && printf "  ${R}✘ %s${N}\n" "$f"; done
+[ "$fail" = 0 ]

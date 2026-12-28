@@ -26,7 +26,7 @@ const archived = makePlan({
 
 const project = makeProject({ active_plan: { id: "pl2", code: "PL2", title: "Refund flow", status: "active", progress: { done: 2, total: 5 } } });
 const detail: ProjectDetail = makeDetail({ project, plans: [completed, active, dropped, archived] });
-const overview: Overview = { projects: [project], decisions: [], waiting: [], untracked_sessions: [], last_seq: 3 };
+const overview: Overview = { projects: [project], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 };
 
 function open(route: string, data: ProjectDetail = detail) {
   const calls = mockApi({

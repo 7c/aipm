@@ -78,6 +78,7 @@ var humanOnly = map[string]bool{
 	"ListBrowsers": true, "SignOutBrowser": true,
 	"SaveRules": true, "RestoreRules": true, "TellRules": true, "PatchProjectRules": true,
 	"ListRuleSuggestions": true, "DismissRuleSuggestion": true,
+	"ConnectVault": true, "DisconnectVault": true,
 }
 
 type ctxKey int
@@ -408,7 +409,10 @@ func hookForLog(body []byte, room int) any {
 // signing in, and asking to be let in. It goes by the start of the path, so that a path that
 // is only nearly right, and refused, does not put a secret in the log either.
 func holdsSecrets(method, path string) bool {
-	return method != http.MethodGet && (strings.HasPrefix(path, "/api/v1/login") || strings.HasPrefix(path, "/api/v1/pairings"))
+	if strings.HasPrefix(path, "/api/v1/projects/") {
+		return strings.Contains(path, "/vault/asks/") && strings.HasSuffix(path, "/login")
+	}
+	return method != http.MethodGet && (strings.HasPrefix(path, "/api/v1/login") || strings.HasPrefix(path, "/api/v1/pairings") || path == "/api/v1/vault")
 }
 
 // note adds a field to the audit record of the request being handled. Handlers use it to say
@@ -708,7 +712,8 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-	if info, err := fs.Stat(s.opts.UI, name); err == nil && !info.IsDir() { // "/index.html" is sent on to "/"
+	// The binary holds the page of the vault too, which only the vault itself serves.
+	if info, err := fs.Stat(s.opts.UI, name); err == nil && !info.IsDir() && name != "vault.html" { // "/index.html" is sent on to "/"
 		if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {

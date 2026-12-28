@@ -21,6 +21,7 @@ const overview: Overview = {
   ],
   decisions: [],
   waiting: [],
+  vault_asks: [],
   untracked_sessions: [],
   last_seq: 10,
 };

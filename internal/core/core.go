@@ -22,6 +22,7 @@ import (
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/integrations"
+	"github.com/7c/aipm/internal/vaultlink"
 )
 
 //go:embed schema.sql
@@ -78,6 +79,9 @@ type Service struct {
 	credsChanged chan struct{}
 
 	pairings pairings
+
+	vault     *vaultlink.Link
+	vaultSync sync.Mutex // one look at the vault at a time
 
 	// Exec starts an external command for wake and queue delivery, and LookPath finds the
 	// agent CLIs; both are replaceable in tests.
@@ -138,6 +142,7 @@ func Open(opts Options) (*Service, error) {
 		LookPath:     findAgent,
 		Output:       runForOutput,
 		credsChanged: make(chan struct{}),
+		vault:        vaultlink.Open(opts.DataDir),
 	}
 	s.pairings.init()
 	if s.now == nil {

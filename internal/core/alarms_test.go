@@ -393,7 +393,7 @@ func TestAnUpdateListsNoOldMessages(t *testing.T) {
 		t.Fatalf("listed without an update: %+v", got)
 	}
 	for _, q := range []string{`ALTER TABLE messages DROP COLUMN reply`, `ALTER TABLE messages DROP COLUMN reminded_to`, `ALTER TABLE messages DROP COLUMN let_be`,
-		`ALTER TABLE sessions DROP COLUMN turn_ended_at`, `PRAGMA user_version = 19`} {
+		`ALTER TABLE sessions DROP COLUMN turn_ended_at`, `ALTER TABLE projects DROP COLUMN vault_seq`, `PRAGMA user_version = 19`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}

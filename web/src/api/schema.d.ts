@@ -1374,6 +1374,121 @@ export interface paths {
         patch: operations["updateTodo"];
         trace?: never;
     };
+    "/api/v1/vault": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The vault that this server passes requests on to, and how it is */
+        get: operations["getVault"];
+        /**
+         * Connect this server to a vault (human only)
+         * @description The key comes from the vault's own page ("Let in an AIPM server"). It is tried first and kept only when the vault knows it, in a file of its own in the data directory that no backup of the database holds. With this key requests can be made, but nothing approved.
+         */
+        put: operations["connectVault"];
+        post?: never;
+        /**
+         * Forget the vault and its key (human only)
+         * @description What is open there stays open, and ends there when its time is up.
+         */
+        delete: operations["disconnectVault"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/vault": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        /** What the project can ask the vault for, and what it asked for */
+        get: operations["getProjectVault"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/vault/asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for access
+         * @description The human decides on the vault's own page, or an agent there that the human gave this right. The answer reaches the project as a message of the kind `vault`.
+         */
+        post: operations["askVault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/vault/asks/{ask}/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description The code of the ask in its project, such as V3, or its id */
+                ask: components["parameters"]["VaultAskRef"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The login of an open access, sealed for the program that asked
+         * @description Only the private half of the key that the ask came with opens it. AIPM keeps no copy.
+         */
+        get: operations["collectVaultLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/vault/asks/{ask}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description The code of the ask in its project, such as V3, or its id */
+                ask: components["parameters"]["VaultAskRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End an access now, or take a request back that still waits */
+        post: operations["endVaultAsk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -2786,10 +2901,10 @@ export interface components {
             note?: string;
         };
         /**
-         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back
+         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed";
+        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -2934,10 +3049,100 @@ export interface components {
             decisions: components["schemas"]["Decision"][];
             /** @description What waits on the human with no question to answer; the same as the rounds' stops of these kinds. First the modules and phases that wait (`waiting`), longest first: one the human replied to after the agent last updated it is left out until the agent writes to it again. Then the open todos for the human on which an agent answered them (`todo_answered`), until they write again or finish it; one that a listed module or phase waits on is only listed there. */
             waiting: components["schemas"]["RoundStop"][];
+            /** @description What waits for the human on the vault's own page, oldest first */
+            vault_asks: components["schemas"]["VaultAsk"][];
             /** @description Live sessions in directories that are not registered as projects */
             untracked_sessions: components["schemas"]["Session"][];
             /** Format: int64 */
             last_seq: number;
+        };
+        VaultLink: {
+            connected: boolean;
+            /** @description Where its page is, such as https://vault.example.com */
+            address?: string;
+            state?: components["schemas"]["VaultState"];
+            /** @description Why it cannot be reached or does not let this server in */
+            problem?: string;
+        };
+        /**
+         * @description `locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more
+         * @enum {string}
+         */
+        VaultState: "open" | "locked" | "unreachable" | "refused";
+        VaultConnect: {
+            address: string;
+            /** @description Never logged and never shown again */
+            key: string;
+        };
+        VaultPackage: {
+            id: string;
+            /** @description The title as a command takes it, such as read-the-orders */
+            slug: string;
+            title: string;
+            service_name: string;
+            /** @description What the account may do */
+            gives: string[];
+            max_hours: number;
+        };
+        ProjectVault: {
+            link: components["schemas"]["VaultLink"];
+            /** @description Empty while the vault cannot be reached */
+            packages: components["schemas"]["VaultPackage"][];
+            /** @description Newest first */
+            asks: components["schemas"]["VaultAsk"][];
+        };
+        VaultAskCreate: {
+            /** @description The id, slug or title of a package */
+            package: string;
+            hours: number;
+            /** @description What it is for, in one sentence. The human sees it as the words of the agent */
+            reason: string;
+            /** @description A public X25519 key in base64url, made for this ask alone. The login comes back sealed for it */
+            recipient: string;
+        };
+        /**
+         * @description `waiting`: nobody has answered; `preparing`: granted, and the account is being made; `active`: the login can be collected; `ending`: the vault is removing the account; `failed`: it was granted, but the account could not be made
+         * @enum {string}
+         */
+        VaultAskStatus: "waiting" | "declined" | "taken_back" | "preparing" | "active" | "ending" | "ended" | "failed";
+        VaultAsk: {
+            id: string;
+            /** @description Its name in the project, such as V3 */
+            code: string;
+            project_id: string;
+            project_handle: string;
+            project_name: string;
+            service_name: string;
+            package_title: string;
+            gives: string[];
+            hours: number;
+            /** @description The agent's words */
+            reason: string;
+            /** @description The session that asked */
+            session?: string;
+            status: components["schemas"]["VaultAskStatus"];
+            /** @description It waits for the human on the vault's page: for an answer, or for an account that is made or removed by hand */
+            needs_human: boolean;
+            /** Format: date-time */
+            asked_at: string;
+            /** Format: date-time */
+            answered_at?: string;
+            /** @description `human`, or the name of the co-admin that answered */
+            answered_by?: string;
+            /** @description What came with a no */
+            note?: string;
+            /** @description The name of the account that was made */
+            account?: string;
+            /** Format: date-time */
+            ends_at?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** @description Why the account could not be made or is not removed yet */
+            problem?: string;
+        };
+        VaultSealedLogin: {
+            /** @description A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password */
+            sealed: string;
         };
         Heatmap: {
             /** Format: date-time */
@@ -3074,6 +3279,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The code of the ask in its project, such as V3, or its id */
+        VaultAskRef: string;
         /** @description Project id or handle (for example `0x995`) */
         ProjectRef: string;
         PlanId: string;
@@ -5412,6 +5619,201 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    getVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultLink"];
+                };
+            };
+        };
+    };
+    connectVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultConnect"];
+            };
+        };
+        responses: {
+            /** @description Connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultLink"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    disconnectVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultLink"];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    getProjectVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectVault"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    askVault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultAskCreate"];
+            };
+        };
+        responses: {
+            /** @description It waits for an answer */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultAsk"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    collectVaultLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description The code of the ask in its project, such as V3, or its id */
+                ask: components["parameters"]["VaultAskRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultSealedLogin"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    endVaultAsk: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description The code of the ask in its project, such as V3, or its id */
+                ask: components["parameters"]["VaultAskRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultAsk"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listSessions: {

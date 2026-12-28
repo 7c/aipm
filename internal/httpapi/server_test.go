@@ -50,6 +50,7 @@ func newEnvAt(t *testing.T, change func(*Options), now func() time.Time) *testEn
 	ui := fstest.MapFS{
 		"index.html":    {Data: []byte("<html><head><title>AIPM</title></head><body>AIPM UI</body></html>")},
 		"assets/app.js": {Data: []byte("console.log('aipm')")},
+		"vault.html":    {Data: []byte("<title>Vault</title>")},
 	}
 	opts := Options{Loopback: true, UI: ui, Spec: []byte("openapi: 3.0.3\n"), AdminToken: "secret-token"}
 	if change != nil {
@@ -396,7 +397,7 @@ func TestServesTheEmbeddedUIWithSPAFallback(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, string(b), res.Header.Get("Content-Type")
 	}
-	for _, path := range []string{"/", "/p/0x995", "/p/0x995/decisions?d=D4", "/board"} {
+	for _, path := range []string{"/", "/p/0x995", "/p/0x995/decisions?d=D4", "/board", "/vault.html"} {
 		if code, body, ct := fetch(path); code != 200 || !strings.Contains(body, "AIPM UI") || !strings.HasPrefix(ct, "text/html") {
 			t.Fatalf("%s should serve the app shell: %d %q %s", path, code, body, ct)
 		}
