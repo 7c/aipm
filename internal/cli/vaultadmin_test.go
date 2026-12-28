@@ -12,6 +12,7 @@ import (
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
 	"github.com/7c/aipm/internal/vaultapi/vaultsite"
 )
 
@@ -139,6 +140,39 @@ func TestACoadminEndsAccessAndReadsItAll(t *testing.T) {
 	contains(t, f.ok("vault", "admin", "end", all.Open[0].Id), "ended")
 	site.Lock()
 	contains(t, f.ok("vault", "admin"), "locked")
+}
+
+func TestACoadminLetsTheVaultInAtAServer(t *testing.T) {
+	f := newFixture(t)
+	site := vaultsite.New(t, driver.SSH{})
+	key := site.CoAdminWith("Night shift", vaultgen.CoadminRights{AddServices: true})
+	if code, out, errOut := f.run(key+"\n", "vault", "admin", "connect", site.URL); code != 0 {
+		t.Fatalf("connect: %d %s%s", code, out, errOut)
+	}
+	out := f.ok("vault", "admin", "key", "ssh", "web1.example.com")
+	contains(t, out, "web1.example.com:22", "authorized_keys", "restrict ssh-ed25519 ", "aipm vault admin add")
+	var got vaultgen.ServiceKey
+	if err := json.Unmarshal([]byte(f.ok("vault", "admin", "key", "ssh", "web1.example.com:22", "--json")), &got); err != nil || !strings.Contains(out, got.LetIn) {
+		t.Errorf("always the same: %+v %v", got, err)
+	}
+	f.refused("takes an admin login", "vault", "admin", "key", "by_hand", "https://mail.example.com")
+	f.refused("aipm vault admin key", "vault", "admin", "key", "ssh")
+	contains(t, f.ok("vault", "admin", "services"), "Linux server (SSH)", "aipm vault admin key ssh")
+}
+
+func TestACoadminChecksAService(t *testing.T) {
+	f, _, _ := nightShift(t, vaultgen.CoadminRights{Offer: true})
+	f.refused("no service", "vault", "admin", "check", "Nothing")
+	out := f.ok("vault", "admin", "check", "statistics")
+	contains(t, out, "Statistics")
+	var got vaultgen.ServiceCheck
+	if err := json.Unmarshal([]byte(f.ok("vault", "admin", "check", "Statistics", "--json")), &got); err != nil || !got.Ok {
+		t.Errorf("%+v %v", got, err)
+	}
+	var text strings.Builder
+	sayCheck(&text, style{}, "Main server", vaultgen.ServiceCheck{Ok: true, Message: "The admin login works.", Leftovers: []string{"aipm_old_x"},
+		Connected: []vaultgen.Connected{{Account: "aipm_web_shop_x", Project: ptr("Web shop"), Connections: 2}, {Account: "aipm_old_x", Connections: 1}}})
+	contains(t, text.String(), "Main server", "The admin login works.", "Web shop (aipm_web_shop_x), 2 connections", "nobody that the vault knows (aipm_old_x), 1 connection", "aipm_old_x")
 }
 
 func TestTheKeyOfAnAIPMServerIsNoneOfACoadmin(t *testing.T) {

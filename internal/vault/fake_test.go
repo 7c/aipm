@@ -2,10 +2,12 @@ package vault
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/7c/aipm/internal/vault/driver"
 )
@@ -22,6 +24,10 @@ type fakeDriver struct {
 	onCreate func()
 	calls    []string
 	seen     []string // the addresses that were given an admin login
+	keyed    bool     // it has no password: the vault signs in with a key of its own
+	keys     map[string]string
+	until    time.Time
+	open     map[string]int // connections of each account
 }
 
 var errDown = errors.New("not reachable")
@@ -40,6 +46,12 @@ func (*fakeDriver) LoginFields() []driver.Field {
 }
 func (f *fakeDriver) Login(v driver.Values) (driver.Values, error) {
 	return driver.Fill(f.LoginFields(), v)
+}
+func (f *fakeDriver) Key(seed []byte) (driver.Values, string) {
+	if !f.keyed {
+		return nil, ""
+	}
+	return driver.Values{"key": hex.EncodeToString(seed)}, "let in " + hex.EncodeToString(seed[:4])
 }
 func (*fakeDriver) Connects(v driver.Values) string { return "By way of " + v["way"] }
 func (*fakeDriver) RightsFields() []driver.Field {
@@ -69,10 +81,30 @@ func (f *fakeDriver) Check(_ context.Context, t driver.Target) error {
 	if t.Login["password"] != "admin-pass" {
 		return errors.New("access denied")
 	}
+	return f.takes(t)
+}
+
+// takes checks the vault's own key: it is always the same one for an address.
+func (f *fakeDriver) takes(t driver.Target) error {
+	switch key := t.Login["key"]; {
+	case !f.keyed && key != "":
+		return errors.New("a key that nobody asked for")
+	case !f.keyed:
+		return nil
+	case len(key) != 64:
+		return errors.New("no key")
+	case f.keys[t.Address] == "":
+		if f.keys == nil {
+			f.keys = map[string]string{}
+		}
+		f.keys[t.Address] = key
+	case f.keys[t.Address] != key:
+		return errors.New("another key than before")
+	}
 	return nil
 }
 
-func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, rights driver.Values) (driver.Values, error) {
+func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, rights driver.Values, until time.Time) (driver.Values, error) {
 	if f.onCreate != nil {
 		f.onCreate()
 	}
@@ -82,11 +114,15 @@ func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, 
 	if f.down != nil {
 		return nil, f.down
 	}
+	if err := f.takes(t); err != nil {
+		return nil, err
+	}
+	f.until = until
 	f.accounts[account] = rights["level"]
 	return driver.Values{"user": account, "password": "made-for-" + account, "address": t.Address}, nil
 }
 
-func (f *fakeDriver) End(_ context.Context, _ driver.Target, account string, _ driver.Values) error {
+func (f *fakeDriver) End(_ context.Context, t driver.Target, account string, _ driver.Values) error {
 	f.mu.Lock()
 	stall := f.stall
 	f.mu.Unlock()
@@ -99,20 +135,23 @@ func (f *fakeDriver) End(_ context.Context, _ driver.Target, account string, _ d
 	if f.down != nil {
 		return f.down
 	}
+	if err := f.takes(t); err != nil {
+		return err
+	}
 	delete(f.accounts, account)
 	return nil
 }
 
-func (f *fakeDriver) List(context.Context, driver.Target) ([]string, error) {
+func (f *fakeDriver) List(_ context.Context, t driver.Target) ([]driver.Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []string
+	var out []driver.Account
 	for name := range f.accounts {
 		if strings.HasPrefix(name, driver.Prefix) {
-			out = append(out, name)
+			out = append(out, driver.Account{Name: name, Connections: f.open[name]})
 		}
 	}
-	return out, f.down
+	return out, errors.Join(f.down, f.takes(t))
 }
 
 func (f *fakeDriver) count() int {

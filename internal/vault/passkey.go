@@ -173,21 +173,26 @@ func (v *Vault) checkAnswer(ctx context.Context, a vaultgen.Assertion, c *challe
 	if err != nil {
 		return "", err
 	}
-	all, err := v.passkeys(ctx, v.db)
-	if err != nil {
-		return "", err
-	}
-	i := slices.IndexFunc(all, func(p passkeyRow) bool { return p.credential == a.CredentialId })
-	if i < 0 {
-		return "", errPasskey
-	}
-	p, hash := all[i], sha256.Sum256(client)
+	var p passkeyRow
+	genuine := v.steady(func() error {
+		all, err := v.passkeys(ctx, v.db)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(all, func(p passkeyRow) bool { return p.credential == a.CredentialId })
+		if i < 0 {
+			return errPasskey
+		}
+		p = all[i]
+		return v.isGenuine(p)
+	})
+	hash := sha256.Sum256(client)
 	if !signed(p.public, append(append([]byte(nil), auth...), hash[:]...), signature) {
 		return "", errPasskey
 	}
 	// While it is locked the vault cannot know. Such a browser only sees things, and is signed out
 	// when the vault is opened and finds that its passkey is not the owner's.
-	if err := v.isGenuine(p); err != nil && !errors.Is(err, errLocked) {
+	if genuine != nil && !errors.Is(genuine, errLocked) {
 		return "", errPasskey
 	}
 	last := p.count
@@ -287,19 +292,17 @@ func (v *Vault) ListPasskeys(ctx context.Context, c Caller) ([]vaultgen.Passkey,
 	if err := onlyOwner(c); err != nil {
 		return nil, err
 	}
-	all, err := v.passkeys(ctx, v.db)
-	if err != nil {
-		return nil, err
-	}
-	out := []vaultgen.Passkey{}
-	for _, p := range all {
-		if errors.Is(v.isGenuine(p), errForeign) {
-			yes := true
-			p.Foreign = &yes
+	var out []vaultgen.Passkey
+	err := v.steady(func() error {
+		all, err := v.passkeys(ctx, v.db)
+		out = []vaultgen.Passkey{}
+		for _, p := range all {
+			p.Foreign = foreign(v.isGenuine(p))
+			out = append(out, p.Passkey)
 		}
-		out = append(out, p.Passkey)
-	}
-	return out, nil
+		return err
+	})
+	return out, err
 }
 
 // AddPasskey adds a passkey. The first one needs no confirmation: there is nothing yet to confirm
@@ -337,11 +340,11 @@ func (v *Vault) AddPasskey(ctx context.Context, c Caller, in vaultgen.PasskeyAdd
 		name: "AddPasskey", summary: fmt.Sprintf("Add the passkey “%s”. It can then confirm everything here.", name),
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
 			done := vaultgen.Done{Id: newID("pky")}
-			stamp, err := v.stamp("passkey", passkeyFields(done.Id, in.CredentialId, name, public)...)
-			if err != nil {
-				return vaultgen.Done{}, err
-			}
 			return done, v.tx(ctx, func(t *sql.Tx) error {
+				stamp, err := v.stamp("passkey", passkeyRow{Passkey: vaultgen.Passkey{Id: done.Id, Name: name}, credential: in.CredentialId, public: public}.fields()...)
+				if err != nil {
+					return err
+				}
 				if _, err := t.ExecContext(ctx, `INSERT INTO passkeys (id, credential, public_key, name, count, created_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 					done.Id, in.CredentialId, public, name, count, ts(v.now()), stamp); err != nil {
 					return conflict("this passkey is there already")
@@ -396,7 +399,7 @@ func (v *Vault) RemovePasskey(ctx context.Context, c Caller, id string) (vaultge
 	return v.perform(ctx, c, &operation{
 		name: "RemovePasskey", summary: fmt.Sprintf("Remove the passkey “%s”. It can then no longer sign in or confirm, and whoever signed in with it is signed out.", name),
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			err := v.tx(ctx, func(t *sql.Tx) error {
+			err := v.takeAway(ctx, func(t *sql.Tx) error {
 				if _, err := mayGo(t); err != nil {
 					return err
 				}

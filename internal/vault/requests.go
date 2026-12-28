@@ -48,10 +48,27 @@ const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_nam
 	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from, r.offered_by, r.stamp
 	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
 
-func scanRequest(sc interface{ Scan(...any) error }) (*requestRow, error) {
+func requestsIn(ctx context.Context, q querier, where string, args ...any) ([]*requestRow, error) {
+	rows, err := q.QueryContext(ctx, requestQuery+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*requestRow
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func scanRequest(rows *sql.Rows) (*requestRow, error) {
 	var r requestRow
 	var rights string
-	if err := sc.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
+	if err := rows.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
 		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from, &r.offeredBy, &r.stamp); err != nil {
 		return nil, err
 	}
@@ -88,11 +105,14 @@ func (v *Vault) request(ctx context.Context, c Caller, id string) (*requestRow, 
 			return nil, err
 		}
 	}
-	r, err := scanRequest(v.db.QueryRowContext(ctx, requestQuery+`WHERE r.id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) || err == nil && c.Role == vaultgen.RoleClient && r.clientID != c.ID {
-		return nil, notFound("there is no such request")
+	found, err := requestsIn(ctx, v.db, `WHERE r.id = ?`, id)
+	if err == nil && (len(found) == 0 || c.Role == vaultgen.RoleClient && found[0].clientID != c.ID) {
+		err = notFound("there is no such request")
 	}
-	return r, err
+	if err != nil {
+		return nil, err
+	}
+	return found[0], nil
 }
 
 // GetRequest reads one request.
@@ -112,23 +132,10 @@ func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.Requ
 	} else if err := ownerOrCoadmin(c); err != nil {
 		return nil, err
 	}
-	rows, err := v.db.QueryContext(ctx, requestQuery+where+` ORDER BY r.status = 'waiting' DESC, r.asked_at DESC, r.rowid DESC LIMIT 500`, args...)
+	found, err := requestsIn(ctx, v.db, where+` ORDER BY r.status = 'waiting' DESC, r.asked_at DESC, r.rowid DESC LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var found []*requestRow
-	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		found = append(found, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close() // there is one connection to the database, and building may need it
 	out := make([]vaultgen.Request, len(found))
 	for i, r := range found {
 		out[i] = v.buildRequest(ctx, c, r)
@@ -215,16 +222,19 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 	raw, _ := json.Marshal(p.rights)
 	row := &requestRow{id: id, clientID: c.ID, project: in.Project.Handle, projectName: name, packageID: p.id, packageTitle: p.title, serviceID: s.id, rights: p.rights,
 		hours: in.Hours, reason: reason, recipient: in.Recipient, from: sql.NullString{String: from}, offeredBy: p.by}
-	stamp, err := v.stamp("request", row.fields()...)
-	if errors.Is(err, errLocked) { // it gets its stamp when the vault is opened
-		v.mu.Lock()
-		v.asked[id] = row.fields()
-		v.mu.Unlock()
-		stamp = []byte{}
-	} else if err != nil {
-		return none, err
-	}
 	if err := v.tx(ctx, func(t *sql.Tx) error {
+		stamp, err := v.stamp("request", row.fields()...)
+		if err == nil {
+			err = v.sameKey(ctx, t, c)
+		} else if errors.Is(err, errLocked) { // it gets its stamp when the vault is opened
+			v.mu.Lock()
+			v.asked[id] = askedMeanwhile{row.fields(), c}
+			v.mu.Unlock()
+			stamp, err = []byte{}, nil
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at, stamp)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now()), stamp); err != nil {
 			return err
@@ -312,22 +322,23 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 	if hours < 1 || hours > r.hours {
 		return none, invalid("it asked for %s: you can give that or a shorter time", span(r.hours))
 	}
-	allowed := func(ctx context.Context) (*serviceRow, driver.Driver, error) {
-		s, err := v.service(ctx, r.serviceID)
-		if err != nil {
-			return nil, nil, err
-		}
-		d, err := v.driver(s.kind)
-		if err != nil {
-			return nil, nil, err
-		}
-		return s, d, underCeiling(s, d, r.rights, hours)
+	if err := v.believed(ctx, r); err != nil {
+		return none, err
 	}
-	s, d, err := allowed(ctx)
+	s, err := v.service(ctx, r.serviceID)
 	if err != nil {
 		return none, err
 	}
-	if err := v.believed(r); err != nil {
+	asks, err := v.rightKey(ctx, v.db, kindClient, r.clientID)
+	if err != nil {
+		return none, err
+	}
+	r.clientName, r.service, r.kind = asks.name, s.name, s.kind // only r itself was checked so far
+	d, err := v.driver(s.kind)
+	if err != nil {
+		return none, err
+	}
+	if err := underCeiling(s, d, r.rights, hours); err != nil {
 		return none, err
 	}
 	// The sentence is the vault's own. What others have named, or said, stands below it.
@@ -356,13 +367,19 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 		},
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
 			access, err := v.begin(ctx, by, r, hours, func() error {
-				_, _, err := allowed(ctx) // the ceiling may be lower by now
-				return err
+				now, err := v.service(ctx, s.id)
+				if err != nil {
+					return err
+				}
+				if now.name != s.name || now.address != s.address {
+					return conflict("the service “%s” was changed meanwhile: look at the request again", s.name)
+				}
+				return underCeiling(now, d, r.rights, hours) // it may be lower by now
 			})
 			if err != nil {
 				return none, err
 			}
-			return vaultgen.Done{Id: access}, v.make(ctx, access)
+			return vaultgen.Done{Id: access.id}, v.make(ctx, access)
 		},
 	})
 }

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"testing"
 	"time"
 
@@ -124,6 +126,26 @@ func (s *Site) Offer(service, title string, hours int) (serviceID, packageID str
 		Ceiling: &vaultgen.Ceiling{Rights: vaultgen.Values{}, MaxHours: hours}}).Id
 	packageID = s.Confirm("POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: serviceID, Title: title, Rights: vaultgen.Values{"what": "Read access"}, MaxHours: hours}).Id
 	return serviceID, packageID
+}
+
+// OfferServer adds a Linux server whose host key the owner takes from the refusal, as the page has them
+// do it, with one package. The vault has to be let in there first, with the line of ServerKey.
+func (s *Site) OfferServer(service, address, title string, rights vaultgen.Values, hours int) {
+	s.t.Helper()
+	add := vaultgen.ServiceAdd{Name: service, Driver: "ssh", Address: address, Login: vaultgen.Values{}, Ceiling: &vaultgen.Ceiling{Rights: rights, MaxHours: hours}}
+	var refusal vaultgen.Error
+	s.owner(400, "POST", "/api/v1/services", add, &refusal)
+	add.Login["host_key"] = regexp.MustCompile(`SHA256:[A-Za-z0-9+/]{43}`).FindString(refusal.Error.Message)
+	id := s.Confirm("POST", "/api/v1/services", add).Id
+	s.Confirm("POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: id, Title: title, Rights: rights, MaxHours: hours})
+}
+
+// ServerKey is the line that lets the vault in at a server.
+func (s *Site) ServerKey(address string) string {
+	s.t.Helper()
+	var key vaultgen.ServiceKey
+	s.owner(200, "GET", "/api/v1/drivers/ssh/key?address="+url.QueryEscape(address), nil, &key)
+	return key.LetIn
 }
 
 // Approve says yes to a request, for as long as it asked for, and gives the id of the access.

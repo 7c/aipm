@@ -28,7 +28,7 @@ import (
 // The program of these tests is the one that speaks to a service too, as aipm is.
 func TestMain(m *testing.M) {
 	if os.Getenv("AIPM_TEST_DRIVER") != "" {
-		if err := Serve(os.Stdin, os.Stdout, MySQL{}, oddDriver{}); err != nil {
+		if err := Serve(os.Stdin, os.Stdout, MySQL{}, SSH{}, oddDriver{}); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -380,8 +380,8 @@ func TestAServerThatNeverStops(t *testing.T) {
 type oddDriver struct{ Manual }
 
 func (oddDriver) Kind() string { return "odd" }
-func (oddDriver) Create(_ context.Context, t Target, account string, rights Values) (Values, error) {
-	return Values{"user": account, "password": "of " + t.Address, "level": rights["level"]}, nil
+func (oddDriver) Create(_ context.Context, t Target, account string, rights Values, until time.Time) (Values, error) {
+	return Values{"user": account, "password": "of " + t.Address, "level": rights["level"], "until": until.UTC().Format(time.RFC3339)}, nil
 }
 func (oddDriver) End(_ context.Context, t Target, _ string, _ Values) error {
 	switch t.Login["user"] {
@@ -399,20 +399,28 @@ func (oddDriver) End(_ context.Context, t Target, _ string, _ Values) error {
 	}
 	return nil
 }
-func (oddDriver) List(ctx context.Context, _ Target) ([]string, error) {
-	return []string{"aipm_a", "aipm_b"}, nil
+func (oddDriver) List(ctx context.Context, _ Target) ([]Account, error) {
+	return []Account{{"aipm_a", 2}, {"aipm_b", 0}}, nil
 }
 func (oddDriver) Check(ctx context.Context, _ Target) error { <-ctx.Done(); return ctx.Err() }
+
+func TestWhatACallMayAnswerIsLimited(t *testing.T) {
+	to := &limited{left: 100}
+	n, err := io.Copy(to, strings.NewReader(strings.Repeat("x", 1000)))
+	if err == nil || len(to.Bytes()) > 100 {
+		t.Errorf("%d bytes were kept: %v", n, err)
+	}
+}
 
 func TestACallInAProgramOfItsOwn(t *testing.T) {
 	d := apart(oddDriver{})
 	as := func(user string) Target {
 		return Target{Address: "db1.example.com", Login: Values{"user": user, "password": "S3cret"}}
 	}
-	if login, err := d.Create(bg, as("x"), "aipm_shop", Values{"level": "read"}); err != nil || login["user"] != "aipm_shop" || login["password"] != "of db1.example.com" || login["level"] != "read" {
+	if login, err := d.Create(bg, as("x"), "aipm_shop", Values{"level": "read"}, time.Unix(1893456000, 0)); err != nil || login["user"] != "aipm_shop" || login["password"] != "of db1.example.com" || login["level"] != "read" || login["until"] != "2030-01-01T00:00:00Z" {
 		t.Errorf("made: %v %v", login, err)
 	}
-	if all, err := d.List(bg, as("x")); err != nil || !slices.Equal(all, []string{"aipm_a", "aipm_b"}) {
+	if all, err := d.List(bg, as("x")); err != nil || !slices.Equal(all, []Account{{"aipm_a", 2}, {"aipm_b", 0}}) {
 		t.Errorf("listed: %v %v", all, err)
 	}
 	if err := d.End(bg, as("x"), "aipm_shop", nil); err != nil {

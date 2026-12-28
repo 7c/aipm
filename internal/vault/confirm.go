@@ -54,6 +54,9 @@ func (v *Vault) perform(ctx context.Context, c Caller, op *operation) (vaultgen.
 		}
 		return vaultgen.Done{}, &NeedsConfirmation{vaultgen.Confirmation{Id: id, Operation: op.name, Summary: op.summary, Details: details, Challenge: chl}}
 	case c.Role == vaultgen.RoleCoadmin && op.within != nil:
+		if err := v.sameKey(ctx, v.db, c); err != nil {
+			return vaultgen.Done{}, err
+		}
 		if err := op.within(ctx, c); err != nil {
 			return vaultgen.Done{}, err
 		}

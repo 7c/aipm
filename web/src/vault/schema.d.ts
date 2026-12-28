@@ -224,6 +224,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drivers/{driver}/key": {
+        parameters: {
+            query: {
+                /** @description Address of the service */
+                address: string;
+            };
+            header?: never;
+            path: {
+                driver: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The vault's own key for a service, to let it in there (owner, or a co-admin that may add services)
+         * @description For drivers with `own_key`. Nobody types an admin login in there: the vault makes a key for
+         *     each address, always the same one, and shows only its public half.
+         */
+        get: operations["serviceKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/services": {
         parameters: {
             query?: never;
@@ -696,6 +722,8 @@ export interface components {
         Driver: {
             kind: string;
             title: string;
+            /** @description The vault signs in with a key of its own */
+            own_key: boolean;
             /** @description What the admin login consists of */
             login: components["schemas"]["Field"][];
             /** @description What a package can say */
@@ -753,11 +781,25 @@ export interface components {
             login?: components["schemas"]["Values"];
             ceiling?: components["schemas"]["Ceiling"];
         };
+        ServiceKey: {
+            /** @description The address in the form in which the vault keeps it */
+            address: string;
+            /** @description What lets the vault in there, such as a line for the file authorized_keys of its admin user */
+            let_in: string;
+        };
         ServiceCheck: {
             ok: boolean;
             message: string;
             /** @description Accounts with the vault's names that it does not know */
             leftovers: string[];
+            /** @description Accounts that are connected right now */
+            connected: components["schemas"]["Connected"][];
+        };
+        Connected: {
+            account: string;
+            /** @description Name of the project it was made for; missing when the vault does not know the account */
+            project?: string;
+            connections: number;
         };
         Package: {
             id: string;
@@ -912,6 +954,8 @@ export interface components {
             /** Format: date-time */
             used_at?: string;
             granted_today: number;
+            /** @description Somebody changed it in the vault's file. Its key does not work */
+            foreign?: boolean;
         };
         ClientAdd: {
             name: string;
@@ -923,6 +967,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             used_at?: string;
+            /** @description Somebody changed it in the vault's file. Its key does not work */
+            foreign?: boolean;
         };
         LogEntry: {
             /** Format: int64 */
@@ -1279,6 +1325,35 @@ export interface operations {
                 };
             };
             403: components["responses"]["Error"];
+        };
+    };
+    serviceKey: {
+        parameters: {
+            query: {
+                /** @description Address of the service */
+                address: string;
+            };
+            header?: never;
+            path: {
+                driver: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            423: components["responses"]["Error"];
         };
     };
     listServices: {

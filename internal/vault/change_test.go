@@ -84,7 +84,8 @@ func TestTheStoredLoginIsBoundToItsAddress(t *testing.T) {
 
 func TestChangingACoadmin(t *testing.T) {
 	s := newShop(t)
-	night := s.coadmin(vaultgen.CoadminRights{AddServices: true})
+	made := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: vaultgen.CoadminRights{AddServices: true}}))
+	night := s.let(made)
 	r := s.ask(1)
 	_, err := s.v.Approve(ctx, night, r.Id, vaultgen.Approve{})
 	refused(t, "it may not grant yet", err, 403, "may not grant")
@@ -101,7 +102,9 @@ func TestChangingACoadmin(t *testing.T) {
 	_, err = s.v.ChangeCoadmin(ctx, s.owner, "key_nobody", more)
 	refused(t, "one that is not there", err, 404, "")
 	s.confirmed(s.v.ChangeCoadmin(ctx, s.owner, list[0].Id, more))
-	if _, err = s.v.Approve(ctx, night, r.Id, vaultgen.Approve{}); err != nil {
+	_, err = s.v.Approve(ctx, night, r.Id, vaultgen.Approve{})
+	refused(t, "a call that came in before the change", err, 403, "changed meanwhile")
+	if _, err = s.v.Approve(ctx, s.let(made), r.Id, vaultgen.Approve{}); err != nil {
 		t.Errorf("the new rights hold at once, with the same key: %v", err)
 	}
 

@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { copyText } from "../components/ConnectCommand";
 import { errorMessage, unwrap } from "../api/client";
 import { askConfirm, Picker } from "../components/kit";
 import { TextField } from "../components/TextField";
 import { Button, Empty, ErrorNote, Loading, Panel, Rows, SectionTitle } from "../components/ui";
 import { span } from "../lib/time";
-import { useDrivers, usePackages, useServices, vault, type Ceiling, type Driver, type Package, type Service, type Values } from "./api";
+import { useDrivers, usePackages, useServices, vault, type Ceiling, type Driver, type Package, type Service, type ServiceCheck, type Values } from "./api";
 import { DriverFields, filled, HoursPicker, kindOf, Labelled, missing } from "./fields";
 import { useDo, useKept, usePower } from "./Power";
 
@@ -19,6 +21,68 @@ function Buttons({ save, onCancel, disabled }: { save: string; onCancel: () => v
       <Button type="submit" kind="primary" className="min-h-11" disabled={disabled}>
         {save}
       </Button>
+    </div>
+  );
+}
+
+/** What a value was half a second after it last changed. */
+function useSettled(value: string) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), 500);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return settled;
+}
+
+/** Some services take no admin login: the vault has a key of its own there, which the owner lets in first. */
+function OwnKey({ driver, address }: { driver: Driver; address: string }) {
+  const at = useSettled(address.trim());
+  const key = useQuery({
+    queryKey: ["own-key", driver.kind, at],
+    queryFn: () => unwrap(vault.GET("/api/v1/drivers/{driver}/key", { params: { path: { driver: driver.kind }, query: { address: at } } })),
+    enabled: at !== "",
+    retry: false,
+    staleTime: Infinity,
+  });
+  const line = at !== "" && at === address.trim() ? key.data : undefined;
+  return (
+    <div data-testid="own-key" className="space-y-2 rounded-xl border border-line px-3 py-3 text-sm">
+      <p className="font-medium">Let the vault in</p>
+      {line ? (
+        <>
+          <p>
+            The vault signs in with a key of its own, another one for each server. Put this line into the file <span className="font-mono break-all">~/.ssh/authorized_keys</span> of the admin user on <span className="font-mono break-all">{line.address}</span>:
+          </p>
+          <p className="rounded-xl border border-line bg-bg px-2.5 py-2 font-mono break-all text-fg select-all">{line.let_in}</p>
+          <Button className="min-h-11" onClick={() => copyText(line.let_in, "Line")}>
+            Copy the line
+          </Button>
+        </>
+      ) : key.error && at === address.trim() ? (
+        <p className="text-bad">{errorMessage(key.error)}</p>
+      ) : (
+        <p className="text-muted">{address.trim() === "" ? "Type the address first. Then the line that lets the vault in there is shown here." : "The line for this server comes in a moment…"}</p>
+      )}
+    </div>
+  );
+}
+
+const example: Record<string, string> = { by_hand: "https://stats.example.com", ssh: "web1.example.com" };
+
+/** Who uses a service at this moment. */
+function Connected({ check }: { check: ServiceCheck }) {
+  if (check.connected.length === 0) return null;
+  return (
+    <div className="mt-1">
+      <p>Connected right now:</p>
+      <ul>
+        {check.connected.map((c) => (
+          <li key={c.account} className="break-words">
+            {c.project ?? "Nobody the vault knows"}, as <span className="font-mono break-all">{c.account}</span>, with {c.connections === 1 ? "1 connection" : `${c.connections} connections`}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -51,9 +115,10 @@ function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void
           <Picker label="Kind" testId="kind" value={kind} onChange={(k) => (setKind(k), setLogin({}))} options={drivers.map((d) => ({ value: d.kind, label: d.title }))} className="w-full justify-between" />
         </Labelled>
         <TextField label="Name" hint="As you speak of it, such as: Main database" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} required />
-        <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={kind === "by_hand" ? "https://stats.example.com" : "db1.example.com:3306"} value={address} onChange={(e) => setAddress(e.target.value)} required />
+        <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={example[kind] ?? "db1.example.com:3306"} value={address} onChange={(e) => setAddress(e.target.value)} required />
+        {driver.own_key && <OwnKey driver={driver} address={address} />}
         <DriverFields fields={driver.login} values={login} onChange={setLogin} testId="login" />
-        {driver.login.length > 0 && <p className="text-xs text-muted">The vault tries this login before it keeps it. No agent and no page ever shows it again.</p>}
+        {driver.login.length > 0 && !driver.own_key && <p className="text-xs text-muted">The vault tries this login before it keeps it. No agent and no page ever shows it again.</p>}
         {error && <ErrorNote>{error}</ErrorNote>}
         <Buttons save="Add the service…" onCancel={onDone} disabled={missing(driver.login, login)} />
       </form>
@@ -111,6 +176,7 @@ function LoginForm({ service: s, driver, onDone }: { service: Service; driver: D
     >
       <TextField label="Name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} required />
       <TextField label="Address" hint="The admin login goes to this address." mono autoComplete="off" autoCapitalize="none" spellCheck={false} value={address} onChange={(e) => setAddress(e.target.value)} required />
+      {driver.own_key && <OwnKey driver={driver} address={address} />}
       {driver.login.length > 0 && (
         <>
           <p className="text-sm">Leave the login empty to keep the one that is there. A new one replaces all of it.</p>
@@ -197,7 +263,7 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
   const power = usePower();
   const act = useDo();
   const [form, setForm] = useState<"ceiling" | "login" | "package" | null>(null);
-  const [check, setCheck] = useState<{ ok: boolean; message: string; leftovers: string[] } | null>(null);
+  const [check, setCheck] = useState<ServiceCheck | null>(null);
   const close = () => setForm(null);
   return (
     <Panel data-testid="service" className={s.ceiling ? "p-4" : "card-warn p-4"}>
@@ -241,6 +307,7 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
         <div role="status" data-testid="check" className={`mt-3 rounded-xl px-3 py-2 text-sm ${check.ok ? "bg-ok-soft text-ok" : "bg-bad-soft text-bad"}`}>
           {check.message}
           {check.leftovers.length > 0 && ` These accounts look like the vault's but it does not know them: ${check.leftovers.join(", ")}.`}
+          <Connected check={check} />
         </div>
       )}
       {form === null && (
@@ -300,7 +367,7 @@ export function Services() {
           <ServiceCard key={s.id} service={s} packages={packages.data.filter((p) => p.service_id === s.id)} driver={kindOf(drivers.data, s.driver)} />
         ))}
         {list.length === 0 && !adding && (
-          <Empty title="No service yet">Add a database with its admin login, set the most that may be given there, and offer packages that projects can ask for.</Empty>
+          <Empty title="No service yet">Add a database or a server, set the most that may be given there, and offer packages that projects can ask for.</Empty>
         )}
       </div>
     </section>

@@ -285,6 +285,7 @@ var reaches = map[string][]string{
 	"POST /api/v1/accesses/{access}/end":         {"client", "coadmin"},
 	"GET /api/v1/accesses/{access}/login":        {"client"},
 	"GET /api/v1/drivers":                        {"coadmin"},
+	"GET /api/v1/drivers/{driver}/key":           {"coadmin"},
 	"GET /api/v1/services":                       {"coadmin"},
 	"POST /api/v1/services":                      {"coadmin"},
 	"POST /api/v1/services/{service}/check":      {"coadmin"},
@@ -323,6 +324,9 @@ func TestWhoReachesWhat(t *testing.T) {
 	for _, op := range known {
 		method, path, _ := strings.Cut(op, " ")
 		path = regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(path, "not_there")
+		if strings.HasSuffix(path, "/key") {
+			path += "?address=x"
+		}
 		for who, c := range callers {
 			a := c.send(method, path, body(op))
 			may := slices.Contains(reaches[op], who)

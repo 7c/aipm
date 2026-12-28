@@ -1,7 +1,7 @@
 -- A stamp says that the vault itself wrote what an entry says, see stamp.go.
 CREATE TABLE IF NOT EXISTS vault (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  kdf TEXT NOT NULL, salt BLOB NOT NULL, sealed_key BLOB NOT NULL, created_at TEXT NOT NULL
+  kdf TEXT NOT NULL, salt BLOB NOT NULL, sealed_key BLOB NOT NULL, epoch BLOB NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS passkeys (
   id TEXT PRIMARY KEY, credential TEXT NOT NULL UNIQUE, public_key BLOB NOT NULL, name TEXT NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS accesses (
   id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES requests(id), service_id TEXT NOT NULL REFERENCES services(id),
   account TEXT NOT NULL, state TEXT NOT NULL, granted_by TEXT NOT NULL, granted_by_key TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, ends_at TEXT NOT NULL, ended_at TEXT, ended_by TEXT, problem TEXT, sealed TEXT, made INTEGER NOT NULL DEFAULT 0,
-  tries INTEGER NOT NULL DEFAULT 0, next_try TEXT NOT NULL DEFAULT ''
+  tries INTEGER NOT NULL DEFAULT 0, next_try TEXT NOT NULL DEFAULT '', stamp BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS accesses_by_state ON accesses(state, ends_at);
 CREATE TABLE IF NOT EXISTS log (

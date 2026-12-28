@@ -352,7 +352,7 @@ func TestWhatElseIsWrittenIntoTheFileIsNotBelieved(t *testing.T) {
 		r := s.ask(5)
 		s.file(`UPDATE keys SET rights = ? WHERE id = ?`, everything, c.ID)
 		_, err := s.v.Approve(ctx, c, r.Id, vaultgen.Approve{})
-		refused(t, "granting with them", err, 409, "somebody changed")
+		refused(t, "granting with them", err, 403, "none that the vault made")
 		client := s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Second"}))
 		if _, err := s.v.RemoveClient(ctx, s.owner, client.Id, false); err != nil {
 			t.Fatal(err)

@@ -11,6 +11,7 @@ export type Driver = S["Driver"];
 export type Values = S["Values"];
 export type Ceiling = S["Ceiling"];
 export type Service = S["Service"];
+export type ServiceCheck = S["ServiceCheck"];
 export type Package = S["Package"];
 export type PackageWrite = S["PackageWrite"];
 export type VaultRequest = S["Request"];

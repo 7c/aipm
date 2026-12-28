@@ -194,6 +194,24 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Driver" } } } } }
         "403": { $ref: "#/components/responses/Error" }
 
+  /api/v1/drivers/{driver}/key:
+    parameters:
+      - { name: driver, in: path, required: true, schema: { type: string } }
+      - { name: address, in: query, required: true, schema: { type: string }, description: Address of the service }
+    get:
+      tags: [services]
+      operationId: serviceKey
+      summary: The vault's own key for a service, to let it in there (owner, or a co-admin that may add services)
+      description: |
+        For drivers with `own_key`. Nobody types an admin login in there: the vault makes a key for
+        each address, always the same one, and shows only its public half.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceKey" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+
   /api/v1/services:
     get:
       tags: [services]
@@ -702,10 +720,11 @@ components:
 
     Driver:
       type: object
-      required: [kind, title, login, rights, ceiling]
+      required: [kind, title, own_key, login, rights, ceiling]
       properties:
         kind: { type: string }
         title: { type: string }
+        own_key: { type: boolean, description: The vault signs in with a key of its own, which has to be let in there first }
         login: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What the admin login consists of }
         rights: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a package can say }
         ceiling: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a ceiling can say }
@@ -774,13 +793,29 @@ components:
         login: { $ref: "#/components/schemas/Values" }
         ceiling: { $ref: "#/components/schemas/Ceiling" }
 
+    ServiceKey:
+      type: object
+      required: [address, let_in]
+      properties:
+        address: { type: string, description: The address in the form in which the vault keeps it }
+        let_in: { type: string, description: "What lets the vault in there, such as a line for the file authorized_keys of its admin user" }
+
     ServiceCheck:
       type: object
-      required: [ok, message, leftovers]
+      required: [ok, message, leftovers, connected]
       properties:
         ok: { type: boolean }
         message: { type: string }
         leftovers: { type: array, items: { type: string }, description: Accounts with the vault's names that it does not know }
+        connected: { type: array, items: { $ref: "#/components/schemas/Connected" }, description: Accounts that are connected right now }
+
+    Connected:
+      type: object
+      required: [account, connections]
+      properties:
+        account: { type: string }
+        project: { type: string, description: "Name of the project it was made for; missing when the vault does not know the account" }
+        connections: { type: integer }
 
     Package:
       type: object
@@ -969,6 +1004,7 @@ components:
         created_at: { type: string, format: date-time }
         used_at: { type: string, format: date-time }
         granted_today: { type: integer }
+        foreign: { type: boolean, description: "Somebody changed it in the vault's file. Its key does not work" }
 
     ClientAdd:
       type: object
@@ -984,6 +1020,7 @@ components:
         name: { type: string }
         created_at: { type: string, format: date-time }
         used_at: { type: string, format: date-time }
+        foreign: { type: boolean, description: "Somebody changed it in the vault's file. Its key does not work" }
 
     LogEntry:
       type: object

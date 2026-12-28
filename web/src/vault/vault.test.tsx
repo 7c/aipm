@@ -31,6 +31,11 @@ const drivers = [
     ceiling: [{ name: "level", title: "The most a package may give", choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "In these databases" }],
   },
 ];
+const linux = {
+  kind: "ssh", title: "Linux server (SSH)", own_key: true,
+  login: [{ name: "user", title: "Admin user", help: "root when you leave this empty" }, { name: "host_key", title: "Host key of the server" }],
+  rights: [{ name: "groups", title: "Groups" }], ceiling: [{ name: "groups", title: "Groups" }],
+};
 const pack = {
   id: "pkg_1", service_id: "srv_1", service_name: "Main database", title: "Read the orders", rights: { level: "read", databases: "shop" }, gives: ["Read everything in shop"],
   max_hours: 48, created_by: "owner", changed_at: at(-50),
@@ -308,6 +313,54 @@ describe("services", () => {
     expect(sent(calls, "POST", "/api/v1/services")[1]!.body).toMatchObject({ login: { user: "vault", password: "admin-pass", certificate: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" } });
   });
 
+  it("show the line that lets the vault in at a server, for the address that was typed", async () => {
+    const line = "restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB aipm-vault";
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/drivers": { json: [...drivers, linux] },
+      "GET /api/v1/drivers/ssh/key": (c: Call) => (c.search.get("address") === "web1.example.com" ? { json: { address: "web1.example.com:22", let_in: line } } : { status: 400, json: { error: { code: "bad_request", message: "this is no address of a server" } } }),
+      "POST /api/v1/services": { status: 400, json: { error: { code: "bad_request", message: "this admin login cannot be used: the server is not known to be the right one. It showed SHA256:abc" } } },
+    });
+    renderApp(<VaultApp />, { route: "/services" });
+    await user.click(await screen.findByRole("button", { name: "Add a service" }));
+    const form = await screen.findByTestId("add-service");
+    expect(within(form).queryByTestId("own-key")).toBeNull(); // a database takes a login
+    await user.click(within(form).getByTestId("kind"));
+    await user.click(await screen.findByRole("option", { name: "Linux server (SSH)" }));
+    const box = within(form).getByTestId("own-key");
+    expect(box.textContent).toContain("Type the address first");
+    await user.type(within(form).getByLabelText("Name"), "Web server");
+    await user.type(within(form).getByLabelText("Address"), "web1.example.com");
+    expect(box.textContent).toContain("in a moment");
+    await waitFor(() => expect(box.textContent).toContain(line));
+    expect(box.textContent).toContain("web1.example.com:22");
+    expect(box.textContent).toContain("~/.ssh/authorized_keys");
+    expect(sent(calls, "GET", "/api/v1/drivers/ssh/key").length).toBeLessThan(4); // not one for every letter
+    await user.click(within(box).getByRole("button", { name: "Copy the line" }));
+    expect(await navigator.clipboard.readText()).toBe(line);
+    await user.click(within(form).getByRole("button", { name: "Add the service…" }));
+    expect((await within(form).findByTestId("error-note")).textContent).toContain("SHA256:abc");
+    expect(sent(calls, "POST", "/api/v1/services")[0]!.body).toEqual({ name: "Web server", driver: "ssh", address: "web1.example.com", login: {} });
+    await user.clear(within(form).getByLabelText("Address"));
+    await user.type(within(form).getByLabelText("Address"), "no address");
+    await waitFor(() => expect(box.textContent).toContain("this is no address of a server"));
+    expect(box.textContent).not.toContain(line);
+  });
+
+  it("say who is connected right now when their login is tried", async () => {
+    mockApi({
+      ...open,
+      "POST /api/v1/services/srv_1/check": { json: { ok: true, message: "The admin login works.", leftovers: ["aipm_old_x"], connected: [{ account: "aipm_web_shop_x", project: "Web shop", connections: 2 }, { account: "aipm_old_x", connections: 1 }] } },
+    });
+    renderApp(<VaultApp />, { route: "/services" });
+    await user.click(await screen.findByRole("button", { name: "Try the login" }));
+    const check = await screen.findByTestId("check");
+    expect(check.textContent).toContain("The admin login works.");
+    expect(check.textContent).toContain("Web shop, as aipm_web_shop_x, with 2 connections");
+    expect(check.textContent).toContain("Nobody the vault knows, as aipm_old_x, with 1 connection");
+    expect(check.textContent).toContain("it does not know them: aipm_old_x");
+  });
+
   it("can be let go of when the vault cannot remove what it made there", async () => {
     const calls = mockApi({
       ...open,
@@ -399,6 +452,24 @@ describe("who may in", () => {
     expect(row.textContent).toContain("It does not work");
     expect(within(row).getByRole("button", { name: "Remove Phone 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove Phone" })).toBeNull(); // the only one that works
+  });
+
+  it("shows keys that somebody changed in the file, which can only be taken away", async () => {
+    mockApi({
+      ...open,
+      "GET /api/v1/coadmins": { json: [{ id: "key_9", name: "Night shift", rights: { offer: true }, may: ["It may write packages."], granted_today: 0, created_at: at(-99), foreign: true }] },
+      "GET /api/v1/clients": { json: [{ id: "key_1", name: "Home", created_at: at(-99), foreign: true }, { id: "key_2", name: "Office", created_at: at(-9) }] },
+    });
+    renderApp(<VaultApp />, { route: "/keys" });
+    const coadmin = await screen.findByTestId("foreign-coadmin");
+    expect(coadmin.textContent).toContain("It does not work");
+    expect(coadmin.textContent).not.toContain("It may write packages"); // whoever wrote it there says so
+    expect(within(coadmin).queryByRole("button", { name: "Change" })).toBeNull();
+    expect(within(coadmin).getByRole("button", { name: "Take its key away" })).toBeTruthy();
+    const client = await screen.findByTestId("foreign-client");
+    expect(client.textContent).toContain("Home");
+    expect(client.textContent).toContain("It does not work");
+    expect(screen.getByTestId("client").textContent).toContain("Office");
   });
 
   it("lets in an AIPM server and says which command wants the key", async () => {

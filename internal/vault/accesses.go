@@ -24,22 +24,28 @@ type accessRow struct {
 	id, requestID, clientID, project, projectName, packageTitle string
 	serviceID, service, kind, recipient, offeredBy              string
 	rights                                                      driver.Values
-	account, state, grantedBy, created, ends                    string
+	account, state, grantedBy, grantedByKey, created, ends      string
 	ended, endedBy, problem, sealed                             sql.NullString
 	made                                                        bool
 	tries                                                       int
 	nextTry                                                     string
+	stamp                                                       []byte
+}
+
+// fields are what was granted. The rest is in the request.
+func (a *accessRow) fields() []string {
+	return []string{a.id, a.requestID, a.serviceID, a.account, a.grantedBy, a.grantedByKey, a.created, a.ends}
 }
 
 const accessQuery = `SELECT a.id, a.request_id, r.client_id, r.project, r.project_name, r.package_title, a.service_id, s.name, s.driver, r.recipient, r.offered_by, r.rights,
-	a.account, a.state, a.granted_by, a.created_at, a.ends_at, a.ended_at, a.ended_by, a.problem, a.sealed, a.made, a.tries, a.next_try
+	a.account, a.state, a.granted_by, a.granted_by_key, a.created_at, a.ends_at, a.ended_at, a.ended_by, a.problem, a.sealed, a.made, a.tries, a.next_try, a.stamp
 	FROM accesses a JOIN requests r ON r.id = a.request_id JOIN services s ON s.id = a.service_id `
 
-func scanAccess(sc interface{ Scan(...any) error }) (*accessRow, error) {
+func scanAccess(rows *sql.Rows) (*accessRow, error) {
 	var a accessRow
 	var rights string
-	if err := sc.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &a.offeredBy, &rights,
-		&a.account, &a.state, &a.grantedBy, &a.created, &a.ends, &a.ended, &a.endedBy, &a.problem, &a.sealed, &a.made, &a.tries, &a.nextTry); err != nil {
+	if err := rows.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &a.offeredBy, &rights,
+		&a.account, &a.state, &a.grantedBy, &a.grantedByKey, &a.created, &a.ends, &a.ended, &a.endedBy, &a.problem, &a.sealed, &a.made, &a.tries, &a.nextTry, &a.stamp); err != nil {
 		return nil, err
 	}
 	return &a, json.Unmarshal([]byte(rights), &a.rights)
@@ -53,8 +59,8 @@ func (v *Vault) buildAccess(a *accessRow) vaultgen.Access {
 		CreatedAt: parseTS(a.created), EndsAt: parseTS(a.ends), EndedAt: timePtr(a.ended), EndedBy: textPtr(a.endedBy), Problem: textPtr(a.problem)}
 }
 
-func (v *Vault) accessesWhere(ctx context.Context, where string, args ...any) ([]*accessRow, error) {
-	rows, err := v.db.QueryContext(ctx, accessQuery+where, args...)
+func accessesIn(ctx context.Context, q querier, where string, args ...any) ([]*accessRow, error) {
+	rows, err := q.QueryContext(ctx, accessQuery+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -77,11 +83,14 @@ func (v *Vault) access(ctx context.Context, c Caller, id string) (*accessRow, er
 			return nil, err
 		}
 	}
-	a, err := scanAccess(v.db.QueryRowContext(ctx, accessQuery+`WHERE a.id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) || err == nil && c.Role == vaultgen.RoleClient && a.clientID != c.ID {
-		return nil, notFound("there is no such access")
+	found, err := accessesIn(ctx, v.db, `WHERE a.id = ?`, id)
+	if err == nil && (len(found) == 0 || c.Role == vaultgen.RoleClient && found[0].clientID != c.ID) {
+		err = notFound("there is no such access")
 	}
-	return a, err
+	if err != nil {
+		return nil, err
+	}
+	return found[0], nil
 }
 
 // ListAccesses lists the newest accesses first.
@@ -95,7 +104,7 @@ func (v *Vault) ListAccesses(ctx context.Context, c Caller, open bool, project s
 	} else if err := ownerOrCoadmin(c); err != nil {
 		return nil, err
 	}
-	rows, err := v.accessesWhere(ctx, where+` ORDER BY a.created_at DESC, a.rowid DESC LIMIT 500`, args...)
+	rows, err := accessesIn(ctx, v.db, where+` ORDER BY a.created_at DESC, a.rowid DESC LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -130,80 +139,103 @@ func accountName(project string) string {
 }
 
 // begin writes an access down, before anything is made. The limits of a co-admin are checked here,
-// one grant after the other.
-func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, allowed func() error) (string, error) {
+// one grant after the other. What it returns is what was confirmed, and make works with that: the
+// file is not asked again what was granted, and for whom.
+func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, allowed func() error) (*accessRow, error) {
 	v.granting.Lock()
 	defer v.granting.Unlock()
 	if err := allowed(); err != nil {
-		return "", err
+		return nil, err
 	}
-	byKey := ""
+	now := v.now()
+	a := &accessRow{id: newID("acc"), requestID: r.id, clientID: r.clientID, project: r.project, projectName: r.projectName, packageTitle: r.packageTitle,
+		serviceID: r.serviceID, service: r.service, kind: r.kind, recipient: r.recipient, offeredBy: r.offeredBy, rights: r.rights,
+		account: accountName(r.projectName), state: string(vaultgen.AccessMaking), grantedBy: by.said(), created: ts(now), ends: ts(now.Add(time.Duration(hours) * time.Hour))}
 	if by.Role == vaultgen.RoleCoadmin {
 		if err := v.mayGrant(ctx, by, r, hours); err != nil {
-			return "", err
+			return nil, err
 		}
-		byKey = by.ID
+		a.grantedByKey = by.ID
 	}
-	id, now := newID("acc"), v.now()
+	v.isMaking(a.id, true)
 	err := v.tx(ctx, func(t *sql.Tx) error {
-		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'approved', answered_at = ?, answered_by = ? WHERE id = ? AND status = 'waiting'`, ts(now), by.said(), r.id)
+		if _, err := v.rightKey(ctx, t, kindClient, r.clientID); err != nil { // it may be gone by now
+			return err
+		}
+		stamp, err := v.stamp("access", a.fields()...)
+		if err != nil {
+			return err
+		}
+		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'approved', answered_at = ?, answered_by = ? WHERE id = ? AND status = 'waiting'`, a.created, a.grantedBy, r.id)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return conflict("this request was answered meanwhile")
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO accesses (id, request_id, service_id, account, state, granted_by, granted_by_key, created_at, ends_at) VALUES (?, ?, ?, ?, 'making', ?, ?, ?, ?)`,
-			id, r.id, r.serviceID, accountName(r.projectName), by.said(), byKey, ts(now), ts(now.Add(time.Duration(hours)*time.Hour))); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO accesses (id, request_id, service_id, account, state, granted_by, granted_by_key, created_at, ends_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.id, a.requestID, a.serviceID, a.account, a.state, a.grantedBy, a.grantedByKey, a.created, a.ends, stamp); err != nil {
 			return err
 		}
 		return v.note(ctx, t, by, "access.grant", r.project, "“%s” got “%s” on “%s” for %s", r.projectName, r.packageTitle, r.service, span(hours))
 	})
-	return id, err
+	if err != nil {
+		v.isMaking(a.id, false)
+	}
+	return a, err
+}
+
+// isMaking says that this process is making the account of an access right now, or has finished.
+func (v *Vault) isMaking(id string, yes bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if yes {
+		v.making[id] = true
+	} else {
+		delete(v.making, id)
+	}
+}
+
+func (v *Vault) makes(id string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.making[id]
 }
 
 // make makes the account of an access that was written down. It goes on when the caller hangs up:
-// half an account would be worse than one that nobody waits for.
-func (v *Vault) make(ctx context.Context, id string) error {
-	v.mu.Lock()
-	v.making[id] = true
-	v.mu.Unlock()
-	defer func() {
-		v.mu.Lock()
-		delete(v.making, id)
-		v.mu.Unlock()
-	}()
+// half an account would be worse than one that nobody waits for. Nothing removes the account until
+// this is over, or it could be made after it was looked for.
+func (v *Vault) make(ctx context.Context, a *accessRow) error {
+	defer v.isMaking(a.id, false)
 	ctx = context.WithoutCancel(ctx)
-	rows, err := v.accessesWhere(ctx, `WHERE a.id = ?`, id)
-	if err != nil || len(rows) != 1 {
-		return errors.Join(err, notFound("there is no such access"))
-	}
-	a := rows[0]
 	if a.kind == driver.ByHand {
-		_, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'by_hand' WHERE id = ? AND state = 'making'`, id)
+		_, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'by_hand' WHERE id = ? AND state = 'making'`, a.id)
 		return err
 	}
-	sealed, err := v.create(ctx, a)
-	if err != nil {
-		if _, e := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = ?, next_try = '' WHERE id = ? AND state = 'making'`, problemText(err), id); e != nil {
-			return e
-		}
-		_ = v.Tick(ctx) // it may be there all the same: a lost answer looks like a failure
-		return fail(502, "service", "%s did not make the account: %s", a.service, problemText(err))
-	}
-	res, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'active', made = 1, sealed = ? WHERE id = ? AND state = 'making'`, sealed, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// It was ended while the account was being made, perhaps before the account was there.
-		if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', made = 1, ended_at = NULL, next_try = '' WHERE id = ?`, id); err != nil {
+	sealed, failed := v.create(ctx, a)
+	if failed == nil {
+		res, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'active', made = 1, sealed = ? WHERE id = ? AND state = 'making'`, sealed, a.id)
+		if err != nil {
 			return err
 		}
-		_ = v.Tick(ctx)
-		return conflict("this access was ended while its account was being made")
+		if n, _ := res.RowsAffected(); n == 1 {
+			return nil
+		}
+		failed = conflict("this access was ended while its account was being made")
+		_, err = v.db.ExecContext(ctx, `UPDATE accesses SET made = 1, next_try = '' WHERE id = ? AND state = 'ending'`, a.id)
+		if err != nil {
+			return err
+		}
+	} else {
+		// It may be there all the same: a lost answer looks like a failure.
+		if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = ?, next_try = '' WHERE id = ? AND state IN ('making', 'ending')`, problemText(failed), a.id); err != nil {
+			return err
+		}
+		failed = fail(502, "service", "%s did not make the account: %s", a.service, problemText(failed))
 	}
-	return nil
+	v.isMaking(a.id, false)
+	_ = v.Tick(ctx)
+	return failed
 }
 
 // create asks the driver for the account and seals its login for whoever asked.
@@ -222,7 +254,7 @@ func (v *Vault) create(ctx context.Context, a *accessRow) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, driverTime)
 	defer cancel()
-	login, err := d.Create(ctx, t, a.account, a.rights)
+	login, err := d.Create(ctx, t, a.account, a.rights, parseTS(a.ends))
 	if err != nil {
 		return "", err
 	}
@@ -301,20 +333,29 @@ func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 	if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', ended_by = 'time', sealed = NULL WHERE state = 'active' AND ends_at <= ?`, now); err != nil {
 		return nil, err
 	}
-	// Being made, but not by this process: it stopped in the middle.
-	making, err := v.accessesWhere(ctx, `WHERE a.state = 'making'`)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range making {
-		v.mu.Lock()
-		mine := v.making[a.id]
-		v.mu.Unlock()
-		if !mine {
-			if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = 'The vault stopped while it made this account.', next_try = '' WHERE id = ? AND state = 'making'`, a.id); err != nil {
-				return nil, err
+	if err := v.tx(ctx, func(t *sql.Tx) error {
+		open, err := accessesIn(ctx, t, `WHERE a.state IN ('making', 'by_hand', 'active')`)
+		if err != nil {
+			return err
+		}
+		for _, a := range open {
+			if errors.Is(v.genuine(a.stamp, "access", a.fields()...), errForeign) {
+				if _, err := endIn(ctx, t, now, "the vault", `a.id = ?`, a.id); err != nil {
+					return err
+				}
+				if err := v.note(ctx, t, Caller{}, "vault.foreign", a.project, "Somebody changed the access of “%s” to “%s” in the vault's file, so it ends", a.projectName, a.service); err != nil {
+					return err
+				}
+			} else if a.state == string(vaultgen.AccessMaking) && !v.makes(a.id) {
+				// Being made, but not by this process: it stopped in the middle.
+				if _, err := t.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = 'The vault stopped while it made this account.', next_try = '' WHERE id = ?`, a.id); err != nil {
+					return err
+				}
 			}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	rows, err := v.db.QueryContext(ctx, `SELECT DISTINCT service_id FROM accesses WHERE state = 'ending' AND next_try <= ?`, now)
 	if err != nil {
@@ -335,11 +376,14 @@ func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 // removeAt removes the accounts of what has ended at one service. When it does not answer, the rest
 // is left for the next round.
 func (v *Vault) removeAt(ctx context.Context, service string) error {
-	all, err := v.accessesWhere(ctx, `WHERE a.state = 'ending' AND a.service_id = ? AND a.next_try <= ? ORDER BY a.tries, a.ends_at, a.rowid`, service, ts(v.now()))
+	all, err := accessesIn(ctx, v.db, `WHERE a.state = 'ending' AND a.service_id = ? AND a.next_try <= ? ORDER BY a.tries, a.ends_at, a.rowid`, service, ts(v.now()))
 	if err != nil {
 		return err
 	}
 	for _, a := range all {
+		if v.makes(a.id) {
+			continue // make has it removed, as soon as it knows more
+		}
 		if answers, err := v.remove(ctx, a); err != nil || !answers {
 			return err
 		}
@@ -456,19 +500,28 @@ func (v *Vault) EndAccesses(ctx context.Context, c Caller, in vaultgen.EndMany) 
 
 // endWhere marks accesses as ending and removes their accounts at once, as far as that works now.
 func (v *Vault) endWhere(ctx context.Context, by Caller, where string, args ...any) (int, error) {
-	res, err := v.db.ExecContext(ctx, `UPDATE accesses SET
+	n, err := endIn(ctx, v.db, ts(v.now()), by.said(), where, args...)
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	return n, v.clean(ctx, true)
+}
+
+// endIn marks open accesses as ending. An account by hand that has no login yet was never made, as
+// far as the vault knows.
+func endIn(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, now, by, where string, args ...any) (int, error) {
+	res, err := q.ExecContext(ctx, `UPDATE accesses SET
 		state = CASE state WHEN 'by_hand' THEN 'ended' ELSE 'ending' END,
 		ended_at = CASE state WHEN 'by_hand' THEN ? END, ended_by = ?, sealed = NULL, next_try = ''
 		WHERE state IN ('making', 'by_hand', 'active') AND id IN (SELECT a.id FROM accesses a JOIN requests r ON r.id = a.request_id WHERE `+where+`)`,
-		append([]any{ts(v.now()), by.said()}, args...)...)
+		append([]any{now, by}, args...)...)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return 0, nil
-	}
-	return int(n), v.clean(ctx, true)
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // CollectLogin gives the sealed login to the AIPM server that passed the request on.
@@ -520,7 +573,19 @@ func (v *Vault) EnterLogin(ctx context.Context, c Caller, id string, login vault
 	if len(clean) == 0 {
 		return none, invalid("the login is empty")
 	}
-	sealed, err := sealFor(a.recipient, clean)
+	// The owner types this for the program that asked, so both have to be as the vault wrote them.
+	r, err := v.request(ctx, c, a.requestID)
+	if err != nil {
+		return none, err
+	}
+	if err := v.steady(func() error {
+		return errors.Join(v.stillStamped(ctx, "accesses", a.id, "access", a.fields()), v.stillStamped(ctx, "requests", r.id, "request", r.fields()))
+	}); errors.Is(err, errForeign) {
+		return none, conflict("somebody changed this access in the vault's file: end it, and let the project ask again")
+	} else if err != nil {
+		return none, err
+	}
+	sealed, err := sealFor(r.recipient, clean)
 	if err != nil {
 		return none, err
 	}

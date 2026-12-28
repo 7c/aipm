@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,30 +64,11 @@ func (MySQL) CeilingFields() []Field {
 	}
 }
 
-var mysqlHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
-
 func (MySQL) Address(a string) (string, error) {
-	a = strings.TrimSpace(a)
-	// It is not repeated: who pastes a whole connection string pastes a password.
-	wrong := errors.New("this is not an address: write it as db1.example.com or db1.example.com:3306, without a user or a password")
-	host, port := a, "3306"
-	if ip, err := netip.ParseAddr(a); err == nil && ip.Zone() == "" {
-		return net.JoinHostPort(ip.String(), port), nil
-	}
-	if strings.Contains(a, ":") {
-		var err error
-		if host, port, err = net.SplitHostPort(a); err != nil {
-			return "", wrong
-		}
-	}
-	if ip, err := netip.ParseAddr(host); (err != nil || ip.Zone() != "") && !mysqlHost.MatchString(host) {
-		return "", wrong
-	}
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		return "", wrong
-	}
-	return net.JoinHostPort(host, port), nil
+	return hostPort(a, "3306", "db1.example.com or db1.example.com:3306")
 }
+
+func (MySQL) Key([]byte) (Values, string) { return nil, "" }
 
 var (
 	mysqlDatabase = regexp.MustCompile(`^[A-Za-z0-9_$-]{1,64}$`)
@@ -320,7 +300,7 @@ func password() (string, error) {
 	return string(out) + "_Aa1", nil
 }
 
-func (d MySQL) Create(ctx context.Context, t Target, account string, rights Values) (Values, error) {
+func (d MySQL) Create(ctx context.Context, t Target, account string, rights Values, _ time.Time) (Values, error) {
 	if err := ours(account); err != nil {
 		return nil, err
 	}
@@ -470,7 +450,8 @@ func column(ctx context.Context, c *sql.Conn, query string, args ...any) ([]stri
 // mysqlCut cuts every connection of an account and waits until none is left.
 func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 	for try := 0; ; try++ {
-		ids, err := mysqlConnections(ctx, c, account)
+		all, err := mysqlConnections(ctx, c)
+		ids := all[account]
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -490,7 +471,8 @@ func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 	}
 }
 
-func mysqlConnections(ctx context.Context, c *sql.Conn, account string) ([]int64, error) {
+// mysqlConnections are the numbers of the open connections of each account.
+func mysqlConnections(ctx context.Context, c *sql.Conn) (map[string][]int64, error) {
 	rows, err := c.QueryContext(ctx, "SHOW PROCESSLIST")
 	if err != nil {
 		return nil, err
@@ -509,14 +491,12 @@ func mysqlConnections(ctx context.Context, c *sql.Conn, account string) ([]int64
 	for range names[2:] {
 		into = append(into, new(sql.RawBytes))
 	}
-	var out []int64
+	out := map[string][]int64{}
 	for rows.Next() {
 		if err := rows.Scan(into...); err != nil {
 			return nil, err
 		}
-		if user.String == account {
-			out = append(out, id)
-		}
+		out[user.String] = append(out[user.String], id)
 	}
 	return out, rows.Err()
 }
@@ -569,13 +549,22 @@ func (d MySQL) Check(ctx context.Context, t Target) error {
 	return nil
 }
 
-func (d MySQL) List(ctx context.Context, t Target) ([]string, error) {
+func (d MySQL) List(ctx context.Context, t Target) ([]Account, error) {
 	c, done, err := d.open(ctx, t)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	return d.list(ctx, c)
+	there, err := d.list(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	open, err := mysqlConnections(ctx, c)
+	out := make([]Account, len(there))
+	for i, name := range there {
+		out[i] = Account{Name: name, Connections: len(open[name])}
+	}
+	return out, err
 }
 
 func (MySQL) list(ctx context.Context, c *sql.Conn) ([]string, error) {

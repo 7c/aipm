@@ -71,6 +71,7 @@ The human may run a vault: it makes temporary accounts for projects, each one gr
 1. `vault` (shell: `aipm vault`) lists what this project can ask for and what it has.
 2. `vault_ask` with the package, the hours you need and one sentence on what it is for. Ask for the smallest package and the shortest time that will do. Then go on with other work, or wait as for an answer: you are told when it is granted or declined.
 3. Run what needs the login in the shell: `aipm vault run V3 -- <command>`. It finds `ACCESS_HOST`, `ACCESS_USER`, `ACCESS_PASSWORD` and so on in its environment; `--env DB_PASSWORD=password` gives it under another name. Never print the login, and write it into no file, commit, plan or note.
+   On a server: `aipm vault ssh V3 -- systemctl status nginx`, or `aipm vault run V3 -- git clone …`: `git` and `rsync` find the login by themselves, `ssh` and `scp` with `-F "$ACCESS_SSH_CONFIG"` and the name `access` for the server. The user there is made for you and removed with all its files at the end, so leave nothing there that has to stay.
 4. `vault_end` as soon as you are done, before its time is up.
 
 If it is declined, do not look for another way in: tell the human what you cannot do without it. Without a vault, ask them to put the login into a file or a secret store.

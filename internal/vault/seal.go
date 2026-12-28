@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"time"
@@ -45,11 +46,9 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if !v.isNew(ctx) {
 		return "", conflict("this vault is set up already")
 	}
-	if err := v.mayTry(""); err != nil {
-		return "", err
-	}
+	// Nobody has to wait after a wrong one: whoever reaches a new vault could keep its owner out like
+	// that. There are a million million codes, and only as long as it takes to set the vault up.
 	if want := v.SetupCode(); want == "" || !same(code, want) {
-		v.tried("", false)
 		return "", denied("this is not the code that the vault shows in its terminal")
 	}
 	if len([]rune(passphrase)) < shortestPassphrase {
@@ -66,10 +65,14 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if err != nil {
 		return "", err
 	}
+	epoch, err := sealEpoch(key[:], 1)
+	if err != nil {
+		return "", err
+	}
 	params, _ := json.Marshal(v.kdf)
 	if err := v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO vault (id, kdf, salt, sealed_key, created_at) VALUES (1, ?, ?, ?, ?)`,
-			string(params), salt, sealed, ts(v.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO vault (id, kdf, salt, sealed_key, epoch, created_at) VALUES (1, ?, ?, ?, ?, ?)`,
+			string(params), salt, sealed, epoch, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, Caller{Role: vaultgen.RoleOwner}, "vault.setup", "", "The vault was set up")
@@ -77,9 +80,8 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 		return "", err
 	}
 	v.mu.Lock()
-	v.key, v.setupCode = key, ""
+	v.key, v.epoch, v.setupCode = key, 1, ""
 	v.mu.Unlock()
-	v.tried("", true)
 	return v.newBrowser(""), nil
 }
 
@@ -108,14 +110,6 @@ func (v *Vault) tried(who string, right bool) {
 // Unlock opens the vault. Whoever knows the passphrase may do it; it signs nobody in. The owner,
 // signed in with a passkey, never has to wait for what others have tried.
 func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
-	var params string
-	var salt, sealed []byte
-	err := v.db.QueryRowContext(ctx, `SELECT kdf, salt, sealed_key FROM vault`).Scan(&params, &salt, &sealed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return conflict("this vault has to be set up first")
-	} else if err != nil {
-		return err
-	}
 	who := ""
 	if c.owner() {
 		who = "passkey " + c.passkey
@@ -124,6 +118,14 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 		return fail(429, "too_soon", "somebody is trying a passphrase right now: wait a few seconds and try again")
 	}
 	defer v.trying.Unlock()
+	var params string
+	var salt, sealed, sealedEpoch []byte
+	err := v.db.QueryRowContext(ctx, `SELECT kdf, salt, sealed_key, epoch FROM vault`).Scan(&params, &salt, &sealed, &sealedEpoch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict("this vault has to be set up first")
+	} else if err != nil {
+		return err
+	}
 	if err := v.mayTry(who); err != nil {
 		return err
 	}
@@ -138,12 +140,21 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 		return denied("this is not the passphrase")
 	}
 	v.tried(who, true)
+	epoch, err := openWith(raw, "epoch", sealedEpoch)
+	if err != nil || len(epoch) != 8 {
+		return conflict("somebody changed the vault's file: use a copy from before")
+	}
 	v.mu.Lock()
-	was := v.key != nil
-	v.key = (*[32]byte)(raw)
+	was, now := v.key != nil, binary.BigEndian.Uint64(epoch)
+	old := now < v.epoch
+	if !was && !old { // when it is open, what the memory says counts, and not the file
+		v.key, v.epoch = (*[32]byte)(raw), now
+	}
 	v.mu.Unlock()
 	if was {
 		return nil
+	} else if old {
+		return conflict("the vault's file is an old copy, from before something was taken away. Put the newest one back")
 	}
 	if err := v.lookOver(ctx); err != nil {
 		v.forget() // it does not stay open with what it could not look over

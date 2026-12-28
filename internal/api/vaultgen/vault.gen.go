@@ -217,17 +217,23 @@ type ClientAdd struct {
 
 // ClientInfo defines model for ClientInfo.
 type ClientInfo struct {
-	CreatedAt time.Time  `json:"created_at"`
-	Id        string     `json:"id"`
-	Name      string     `json:"name"`
-	UsedAt    *time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Foreign Somebody changed it in the vault's file. Its key does not work
+	Foreign *bool      `json:"foreign,omitempty"`
+	Id      string     `json:"id"`
+	Name    string     `json:"name"`
+	UsedAt  *time.Time `json:"used_at,omitempty"`
 }
 
 // Coadmin defines model for Coadmin.
 type Coadmin struct {
-	CreatedAt    time.Time `json:"created_at"`
-	GrantedToday int       `json:"granted_today"`
-	Id           string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Foreign Somebody changed it in the vault's file. Its key does not work
+	Foreign      *bool  `json:"foreign,omitempty"`
+	GrantedToday int    `json:"granted_today"`
+	Id           string `json:"id"`
 
 	// May The rights, in sentences
 	May    []string      `json:"may"`
@@ -273,6 +279,15 @@ type Confirmed struct {
 	Operation string  `json:"operation"`
 }
 
+// Connected defines model for Connected.
+type Connected struct {
+	Account     string `json:"account"`
+	Connections int    `json:"connections"`
+
+	// Project Name of the project it was made for; missing when the vault does not know the account
+	Project *string `json:"project,omitempty"`
+}
+
 // Decline defines model for Decline.
 type Decline struct {
 	Note *string `json:"note,omitempty"`
@@ -301,6 +316,9 @@ type Driver struct {
 
 	// Login What the admin login consists of
 	Login []Field `json:"login"`
+
+	// OwnKey The vault signs in with a key of its own
+	OwnKey bool `json:"own_key"`
 
 	// Rights What a package can say
 	Rights []Field `json:"rights"`
@@ -527,10 +545,22 @@ type ServiceChange struct {
 
 // ServiceCheck defines model for ServiceCheck.
 type ServiceCheck struct {
+	// Connected Accounts that are connected right now
+	Connected []Connected `json:"connected"`
+
 	// Leftovers Accounts with the vault's names that it does not know
 	Leftovers []string `json:"leftovers"`
 	Message   string   `json:"message"`
 	Ok        bool     `json:"ok"`
+}
+
+// ServiceKey defines model for ServiceKey.
+type ServiceKey struct {
+	// Address The address in the form in which the vault keeps it
+	Address string `json:"address"`
+
+	// LetIn What lets the vault in there, such as a line for the file authorized_keys of its admin user
+	LetIn string `json:"let_in"`
 }
 
 // Setup defines model for Setup.
@@ -581,6 +611,12 @@ type RemoveClientParams struct {
 type RemoveCoadminParams struct {
 	// EndAccesses End everything it granted too
 	EndAccesses *bool `form:"end_accesses,omitempty" json:"end_accesses,omitempty"`
+}
+
+// ServiceKeyParams defines parameters for ServiceKey.
+type ServiceKeyParams struct {
+	// Address Address of the service
+	Address string `form:"address" json:"address"`
 }
 
 // ListLogParams defines parameters for ListLog.
@@ -781,6 +817,9 @@ type ClientInterface interface {
 
 	// ListDrivers request
 	ListDrivers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ServiceKey request
+	ServiceKey(ctx context.Context, driver string, params *ServiceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// Lock request
 	Lock(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1128,6 +1167,18 @@ func (c *Client) Confirm(ctx context.Context, confirmation string, body ConfirmJ
 
 func (c *Client) ListDrivers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListDriversRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ServiceKey(ctx context.Context, driver string, params *ServiceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewServiceKeyRequest(c.Server, driver, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2205,6 +2256,58 @@ func NewListDriversRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewServiceKeyRequest generates requests for ServiceKey
+func NewServiceKeyRequest(server string, driver string, params *ServiceKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "driver", driver, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/drivers/%s/key", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "address", params.Address, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
 	}
 
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
@@ -3348,6 +3451,9 @@ type ClientWithResponsesInterface interface {
 	// ListDriversWithResponse request
 	ListDriversWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDriversResponse, error)
 
+	// ServiceKeyWithResponse request
+	ServiceKeyWithResponse(ctx context.Context, driver string, params *ServiceKeyParams, reqEditors ...RequestEditorFn) (*ServiceKeyResponse, error)
+
 	// LockWithResponse request
 	LockWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*LockResponse, error)
 
@@ -3815,6 +3921,32 @@ func (r ListDriversResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListDriversResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ServiceKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ServiceKey
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON423      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ServiceKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ServiceKeyResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -4659,6 +4791,15 @@ func (c *ClientWithResponses) ListDriversWithResponse(ctx context.Context, reqEd
 		return nil, err
 	}
 	return ParseListDriversResponse(rsp)
+}
+
+// ServiceKeyWithResponse request returning *ServiceKeyResponse
+func (c *ClientWithResponses) ServiceKeyWithResponse(ctx context.Context, driver string, params *ServiceKeyParams, reqEditors ...RequestEditorFn) (*ServiceKeyResponse, error) {
+	rsp, err := c.ServiceKey(ctx, driver, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseServiceKeyResponse(rsp)
 }
 
 // LockWithResponse request returning *LockResponse
@@ -5649,6 +5790,60 @@ func ParseListDriversResponse(rsp *http.Response) (*ListDriversResponse, error) 
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseServiceKeyResponse parses an HTTP response from a ServiceKeyWithResponse call
+func ParseServiceKeyResponse(rsp *http.Response) (*ServiceKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ServiceKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ServiceKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	}
 
@@ -6842,6 +7037,9 @@ type ServerInterface interface {
 	// The kinds of services the vault knows, and what can be set for each
 	// (GET /api/v1/drivers)
 	ListDrivers(w http.ResponseWriter, r *http.Request)
+	// The vault's own key for a service, to let it in there (owner, or a co-admin that may add services)
+	// (GET /api/v1/drivers/{driver}/key)
+	ServiceKey(w http.ResponseWriter, r *http.Request, driver string, params ServiceKeyParams)
 	// Lock the vault at once
 	// (POST /api/v1/lock)
 	Lock(w http.ResponseWriter, r *http.Request)
@@ -7266,6 +7464,49 @@ func (siw *ServerInterfaceWrapper) ListDrivers(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListDrivers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ServiceKey operation middleware
+func (siw *ServerInterfaceWrapper) ServiceKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "driver" -------------
+	var driver string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "driver", r.PathValue("driver"), &driver, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "driver", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ServiceKeyParams
+
+	// ------------- Required query parameter "address" -------------
+
+	if paramValue := r.URL.Query().Get("address"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "address"})
+		return
+	}
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "address", r.URL.Query(), &params.Address, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "address", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ServiceKey(w, r, driver, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7940,6 +8181,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/coadmins/{coadmin}", wrapper.ChangeCoadmin)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/confirmations/{confirmation}", wrapper.Confirm)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/drivers", wrapper.ListDrivers)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/drivers/{driver}/key", wrapper.ServiceKey)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/lock", wrapper.Lock)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/log", wrapper.ListLog)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/me", wrapper.GetMe)
@@ -8579,6 +8821,60 @@ type ListDrivers403JSONResponse struct{ ErrorJSONResponse }
 func (response ListDrivers403JSONResponse) VisitListDriversResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ServiceKeyRequestObject struct {
+	Driver string `json:"driver"`
+	Params ServiceKeyParams
+}
+
+type ServiceKeyResponseObject interface {
+	VisitServiceKeyResponse(w http.ResponseWriter) error
+}
+
+type ServiceKey200JSONResponse ServiceKey
+
+func (response ServiceKey200JSONResponse) VisitServiceKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ServiceKey400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ServiceKey400JSONResponse) VisitServiceKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ServiceKey403JSONResponse Error
+
+func (response ServiceKey403JSONResponse) VisitServiceKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ServiceKey404JSONResponse Error
+
+func (response ServiceKey404JSONResponse) VisitServiceKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ServiceKey423JSONResponse Error
+
+func (response ServiceKey423JSONResponse) VisitServiceKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -9692,6 +9988,9 @@ type StrictServerInterface interface {
 	// The kinds of services the vault knows, and what can be set for each
 	// (GET /api/v1/drivers)
 	ListDrivers(ctx context.Context, request ListDriversRequestObject) (ListDriversResponseObject, error)
+	// The vault's own key for a service, to let it in there (owner, or a co-admin that may add services)
+	// (GET /api/v1/drivers/{driver}/key)
+	ServiceKey(ctx context.Context, request ServiceKeyRequestObject) (ServiceKeyResponseObject, error)
 	// Lock the vault at once
 	// (POST /api/v1/lock)
 	Lock(ctx context.Context, request LockRequestObject) (LockResponseObject, error)
@@ -10219,6 +10518,33 @@ func (sh *strictHandler) ListDrivers(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListDriversResponseObject); ok {
 		if err := validResponse.VisitListDriversResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ServiceKey operation middleware
+func (sh *strictHandler) ServiceKey(w http.ResponseWriter, r *http.Request, driver string, params ServiceKeyParams) {
+	var request ServiceKeyRequestObject
+
+	request.Driver = driver
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ServiceKey(ctx, request.(ServiceKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ServiceKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ServiceKeyResponseObject); ok {
+		if err := validResponse.VisitServiceKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

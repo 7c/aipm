@@ -760,7 +760,7 @@ This comes from the hook that runs before a shell command. It reads the command 
 
 > **New, and to try out.** The Vault works and is tested, but nobody independent has looked for holes in it yet. Until this note is gone, give it test databases and not the logins that matter.
 
-Your databases have admin logins, and your agents need small ones. The Vault keeps the admin logins where no agent can reach them. From them it makes accounts for one project, with few rights and for a limited time, each one granted by you.
+Your databases and servers have admin logins, and your agents need small ones. The Vault keeps the admin logins where no agent can reach them. From them it makes accounts for one project, with few rights and for a limited time, each one granted by you.
 
 1. **An agent asks**, with its tool `vault_ask` or in the shell: `aipm vault ask read-the-orders --hours 4 --reason "Find the slow query"`.
 2. **You decide.** The request is on Home and on the **Access** tab of the project, with the agent's reason marked as its words. The button leads to the vault's own page, where you grant it, for a shorter time too, or decline. Granting takes your passkey: a fingerprint, a face or the PIN of your device.
@@ -771,7 +771,7 @@ Your databases have admin logins, and your agents need small ones. The Vault kee
    aipm vault run V3 --env DB_PASSWORD=password -- npm run report   # under the name that the program knows
    ```
 
-   The login is in the environment of that one command, and is masked in what the command prints. It is neither in the chat nor on the board nor in a log.
+   The login is in the environment of that one command, and is masked in what the command prints. It is neither in the chat nor on the board nor in a log. On a Linux server it is `aipm vault ssh V3 -- systemctl status nginx`, see [Linux servers](#linux-servers).
 4. **It ends.** When the time is up, the vault cuts the connections, removes the account and checks that it is gone. You end one earlier with "End now", and agents do it with `aipm vault end V3` when they are done.
 
 ### Set one up
@@ -798,13 +798,49 @@ MariaDB from 11.4 on makes a new certificate at every start unless its settings 
 
 **When a database is gone for good,** remove its service. The vault says which accounts it could not remove there, and lets go of them only if you confirm that.
 
-MySQL and MariaDB work by themselves. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+MySQL and MariaDB work by themselves, and so do Linux servers. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+
+### Linux servers
+
+On a server each access is a user of its own, such as `aipm_web_shop_abcd2345`, with a key that the server itself stops taking when the time is up. Nobody types an admin password in: the vault has a key of its own, another one for each server.
+
+1. Under **Services** choose "Linux server (SSH)" and type the address. The page shows one line. Put it into `~/.ssh/authorized_keys` of root there, or of a user that may do everything with `sudo` without a password.
+2. Add the service. The first time the vault refuses and names the host key that the server showed. Compare it at the server, then put it into the field "Host key of the server":
+
+   ```bash
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub   # on the server; other kinds of keys are in the files beside it
+   ```
+
+3. Set the ceiling and offer packages. Three things can be given:
+
+| Field | What it means |
+|---|---|
+| Groups | The user is put into these groups, for example `adm` to read the logs. Whoever is in `docker`, `lxd`, `sudo` or `wheel` is as good as root, and the vault says so when you grant it |
+| May act as | It may do everything as these users, with `sudo -u deploy …`. `root` means everything |
+| Commands as root | Exactly these commands with exactly these arguments, one in a line, such as `/usr/bin/systemctl restart nginx`. Name none that opens a shell, an editor or a pager |
+
+With none of them it is an ordinary user, which can read what every user of that server can read.
+
+The agent works there with:
+
+```bash
+aipm vault ssh V3                                             # a session
+aipm vault ssh V3 -- systemctl status nginx                   # one command
+aipm vault run V3 -- git clone web1.example.com:shop.git      # git and rsync find the login by themselves
+aipm vault run V3 -- sh -c 'scp -F "$ACCESS_SSH_CONFIG" app.tar access:'
+```
+
+For as long as the command runs, the key is in a folder that only its user can read, `ACCESS_KEY_FILE` names it, and only the server with the right host key gets to see it.
+
+**At the end** the vault stops everything that the user runs there, also what it left in the background, removes the user with its home folder, its planned jobs and its files in `/tmp`, and checks that it is gone. What it changed elsewhere stays. **Try the login** shows who is connected right now. Grant root, and what is as good as root, only to agents that you would give the server: whoever was root once can leave a way back in that nobody finds.
+
+The server needs OpenSSH 7.7 or newer, `useradd` and, for two of the three fields, `sudo`. It is tried with Ubuntu 22.04 and 26.04 and AlmaLinux 9.
 
 ### What it holds to
 
 - **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
 - **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
-- **Who can write its file cannot let themselves in.** Passkeys, keys, services and requests are stamped with that same key. A passkey that somebody wrote into the file does not work, and the vault shows it to you.
+- **Who can write its file cannot let themselves in.** Passkeys, keys, services, requests and accesses are stamped with that same key. A passkey or key that somebody wrote into the file does not work, nor one that you took away and somebody puts back, and the vault shows you what is not from it.
 - **A hostile database takes nothing down.** The vault speaks to each one in a process of its own that is stopped when it takes too long or too much memory.
 - **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
 - **Every project sees and uses only what it asked for itself.**
@@ -815,12 +851,12 @@ MySQL and MariaDB work by themselves. For everything else there is "by hand": yo
 - **Undo.** Within its rights an agent can still delete data; "Read, write and change tables" goes up to deleting the whole database. Keep packages small, and make a backup before you grant write access.
 - **Say for sure which project asks.** AIPM knows which machine a request comes from, by the token that it let the machine in with, and shows that on the card and at the vault. The project is only what the agent there says. So an agent on any machine that you let in can ask in the name of any project, and it gets the login if you grant that. Who controls the machine that AIPM runs on can make up the machine as well. Look at what is asked for and from where, and give a co-admin only what may go to every project: the projects that you allow it are no wall against such an agent.
 - **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
-- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy of it, change the log, or keep an access open for longer.
+- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy of the whole file, with everything that you have taken away since, or change the log. They can also make the vault forget an access, and then its account stays: **Check** at the service shows accounts that the vault does not know.
 - **Share its host name.** Cookies do not know ports, so another web program under the same name would get the vault's. Give the vault a name of its own.
 
 ### Co-admins: agents that offer and grant
 
-Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which AIPM servers, projects and services, for how long, how many a day. What is outside them it can neither grant nor decline. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts. One that may add services can have the vault connect to any address, and so find out what answers in the vault's network.
+Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which AIPM servers, projects and services, for how long, how many a day. What is outside them it can neither grant nor decline, and it cannot change a package while a request waits for it that it may not answer. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts. One that may add services can have the vault connect to any address, and so find out what answers in the vault's network.
 
 The agent needs the `aipm` command and the key, and no AIPM server on its machine:
 
@@ -831,6 +867,8 @@ aipm vault admin                                     # what it may do, what wait
 aipm vault admin wait --timeout 540                  # until something new is asked for
 aipm vault admin approve req_… --hours 2             # or: decline req_… --note "Reading is enough for that"
 aipm vault admin offer "Main database" --title "Read the orders" --hours 48 --right level=read --right databases=shop
+aipm vault admin key ssh web1.example.com            # the line that lets the vault in at a server
+aipm vault admin check "Web server"                  # whether it still gets in, and who is connected
 ```
 
 Tell it yourself what it may grant and what it should leave to you: the guide has it ask you first. Everything on the vault's page and in this command is in the vault's API, too. The contract is at `/api/vault.yaml` there.
@@ -1135,7 +1173,7 @@ Tests: Go suites for every package, web unit tests, and more than a thousand che
 
 Not done yet:
 
-- **The Vault**: an independent review, and drivers for SSH servers, PostgreSQL and Redis. Its page was tried in Chrome only.
+- **The Vault**: an independent review, standing approvals, and drivers for PostgreSQL and Redis. Its page was tried in Chrome only.
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).

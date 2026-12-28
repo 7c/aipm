@@ -6,8 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -49,6 +54,13 @@ type Target struct {
 	Login   Values
 }
 
+// Account is an account that the vault made at a service.
+type Account struct {
+	Name string
+	// Connections is how many it has open now.
+	Connections int
+}
+
 // Driver knows one kind of service.
 type Driver interface {
 	Kind() string
@@ -64,6 +76,9 @@ type Driver interface {
 	// Connects says how the admin login gets to the service, and who could read it on the way;
 	// nothing when none is sent.
 	Connects(Values) string
+	// Key makes the admin login from a secret of the vault, for services at which nobody types one
+	// in, and says what lets it in there. Others have none.
+	Key(seed []byte) (login Values, letIn string)
 	// Rights checks what a package is to give, and Ceiling the most that packages may give.
 	Rights(Values) (Values, error)
 	Ceiling(Values) (Values, error)
@@ -74,13 +89,14 @@ type Driver interface {
 
 	// Check tries the admin login, and whether it can do what the vault needs.
 	Check(context.Context, Target) error
-	// Create makes the account and returns the login for whoever asked.
-	Create(ctx context.Context, t Target, account string, rights Values) (Values, error)
+	// Create makes the account and returns the login for whoever asked. A service that can end it by
+	// itself is told until when it is.
+	Create(ctx context.Context, t Target, account string, rights Values, until time.Time) (Values, error)
 	// End cuts the account's connections, removes it, and returns nil only when it has seen that
 	// it is gone. An account that is not there has ended.
 	End(ctx context.Context, t Target, account string, rights Values) error
 	// List names the accounts there that begin with Prefix.
-	List(context.Context, Target) ([]string, error)
+	List(context.Context, Target) ([]Account, error)
 }
 
 // Fill checks values against the fields: nothing missing, nothing unknown, and only choices that
@@ -116,6 +132,32 @@ func Fill(fields []Field, in Values) (Values, error) {
 		out[f.Name] = value
 	}
 	return out, nil
+}
+
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
+
+// hostPort checks the address of a service in a network, and adds the usual port when it has none.
+func hostPort(a, usual, such string) (string, error) {
+	a = strings.TrimSpace(a)
+	// It is not repeated: who pastes a whole connection string pastes a password.
+	wrong := errors.New("this is not an address: write it as " + such + ", without a user or a password")
+	host, port := a, usual
+	if ip, err := netip.ParseAddr(a); err == nil && ip.Zone() == "" {
+		return net.JoinHostPort(ip.String(), port), nil
+	}
+	if strings.Contains(a, ":") {
+		var err error
+		if host, port, err = net.SplitHostPort(a); err != nil {
+			return "", wrong
+		}
+	}
+	if ip, err := netip.ParseAddr(host); (err != nil || ip.Zone() != "") && !hostName.MatchString(host) {
+		return "", wrong
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", wrong
+	}
+	return net.JoinHostPort(host, port), nil
 }
 
 // Manual is for everything without a driver of its own: a person makes the account and removes it,
@@ -168,8 +210,9 @@ func (Manual) Gives(v Values) []string {
 }
 
 func (Manual) Check(context.Context, Target) error { return nil }
-func (Manual) Create(context.Context, Target, string, Values) (Values, error) {
+func (Manual) Key([]byte) (Values, string)         { return nil, "" }
+func (Manual) Create(context.Context, Target, string, Values, time.Time) (Values, error) {
 	return nil, errManual
 }
 func (Manual) End(context.Context, Target, string, Values) error { return errManual }
-func (Manual) List(context.Context, Target) ([]string, error)    { return nil, nil }
+func (Manual) List(context.Context, Target) ([]Account, error)   { return nil, nil }

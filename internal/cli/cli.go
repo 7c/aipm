@@ -130,6 +130,7 @@ For agents (run inside the project directory)
   aipm vault                                                     what can be asked for: access to databases and servers, for a limited time
   aipm vault ask <what> --hours N --reason "what it is for"      ask for it; the human answers at the vault, and you are told
   aipm vault run V3 [--env NAME=part]... -- <command>            run a command with the login in its environment (ACCESS_USER, ACCESS_PASSWORD, ...)
+  aipm vault ssh V3 [-- <command>]                               a session on a server that you have access to, or one command there
   aipm vault end V3                                              end an access as soon as you are done, or take a request back
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.

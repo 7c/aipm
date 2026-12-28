@@ -125,29 +125,40 @@ function TakeAway({ also, onCancel, onTake }: { also: string; onCancel: () => vo
   );
 }
 
+/** A key that is not as the vault wrote it. What it may do, and when it called, says whoever changed it. */
+const Changed = () => <p className="text-sm text-bad">Somebody changed this key in the vault's file. It does not work. Take it away, let it in again, and find out who could write there.</p>;
+
 function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; services: Service[]; clients: ClientInfo[] }) {
   const act = useDo();
   const [doing, setDoing] = useState<"change" | "remove" | null>(null);
   if (doing === "change") return <div className="py-3"><CoadminForm coadmin={c} services={services} clients={clients} onDone={() => setDoing(null)} /></div>;
   return (
-    <div data-testid="coadmin" className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
+    <div data-testid={c.foreign ? "foreign-coadmin" : "coadmin"} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
       <div className="min-w-0 flex-1 basis-60">
         <p className="font-semibold break-words">{c.name}</p>
-        {c.may.map((line) => (
-          <p key={line} className="text-sm">
-            {line}
-          </p>
-        ))}
-        <p className="text-xs text-muted">
-          {c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}
-          {c.rights.grant && `, approved ${c.granted_today} in the last 24 hours`}
-        </p>
+        {c.foreign ? (
+          <Changed />
+        ) : (
+          <>
+            {c.may.map((line) => (
+              <p key={line} className="text-sm">
+                {line}
+              </p>
+            ))}
+            <p className="text-xs text-muted">
+              {c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}
+              {c.rights.grant && `, approved ${c.granted_today} in the last 24 hours`}
+            </p>
+          </>
+        )}
       </div>
       {doing === null && (
         <div className="flex">
-          <Button kind="ghost" className="min-h-11" onClick={() => setDoing("change")}>
-            Change
-          </Button>
+          {!c.foreign && (
+            <Button kind="ghost" className="min-h-11" onClick={() => setDoing("change")}>
+              Change
+            </Button>
+          )}
           <Button kind="remove" className="min-h-11" onClick={() => setDoing("remove")}>
             Take its key away
           </Button>
@@ -167,7 +178,7 @@ function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; servi
 function Coadmins() {
   const coadmins = useCoadmins();
   const services = useServices();
-  const clients = useClients();
+  const clients = useClients().data?.filter((c) => !c.foreign);
   const [adding, setAdding] = useState(false);
   return (
     <section>
@@ -185,11 +196,11 @@ function Coadmins() {
       </SectionTitle>
       <p className="mb-3 text-sm text-muted">Agents that offer services or approve requests without you, each within limits that you set. None can read an admin login, change a ceiling or let anybody in.</p>
       {coadmins.error && <ErrorNote>{errorMessage(coadmins.error)}</ErrorNote>}
-      {adding && services.data && clients.data && <CoadminForm services={services.data} clients={clients.data} onDone={() => setAdding(false)} />}
+      {adding && services.data && clients && <CoadminForm services={services.data} clients={clients} onDone={() => setAdding(false)} />}
       {coadmins.data && coadmins.data.length > 0 && (
         <Rows>
           {coadmins.data.map((c) => (
-            <CoadminRow key={c.id} coadmin={c} services={services.data ?? []} clients={clients.data ?? []} />
+            <CoadminRow key={c.id} coadmin={c} services={services.data ?? []} clients={clients ?? []} />
           ))}
         </Rows>
       )}
@@ -247,10 +258,10 @@ function Clients() {
       {clients.data && clients.data.length > 0 && (
         <Rows>
           {clients.data.map((c) => (
-            <div key={c.id} data-testid="client" className="flex flex-wrap items-center gap-x-3 py-3">
+            <div key={c.id} data-testid={c.foreign ? "foreign-client" : "client"} className="flex flex-wrap items-center gap-x-3 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold break-words">{c.name}</p>
-                <p className="text-xs text-muted">{c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}</p>
+                {c.foreign ? <Changed /> : <p className="text-xs text-muted">{c.used_at ? <>Last seen <Ago iso={c.used_at} /></> : "Has not called yet"}</p>}
               </div>
               {removing === c.id ? (
                 <TakeAway

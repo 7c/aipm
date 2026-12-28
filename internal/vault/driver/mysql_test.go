@@ -124,6 +124,16 @@ func TestWhatRightsOnMySQLGive(t *testing.T) {
 /* ---- against real servers: make test-mysql ---- */
 
 // servers are the addresses of test servers, whose root password is in AIPM_TEST_MYSQL_PASSWORD.
+func accountNames(all []Account) []string {
+	var out []string
+	for _, a := range all {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
+func soon() time.Time { return time.Now().Add(time.Hour) }
+
 func servers(t *testing.T) []Target {
 	list := os.Getenv("AIPM_TEST_MYSQL")
 	if list == "" {
@@ -192,7 +202,7 @@ func TestAnAccountOnARealMySQL(t *testing.T) {
 		if err := d.End(bg, target, account, Values{"level": "read", "databases": "shop_eu"}); err != nil {
 			t.Fatalf("an account that is not there has ended: %v", err)
 		}
-		login, err := d.Create(bg, target, account, Values{"level": "read", "databases": "shop_eu"})
+		login, err := d.Create(bg, target, account, Values{"level": "read", "databases": "shop_eu"}, soon())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,10 +219,10 @@ func TestAnAccountOnARealMySQL(t *testing.T) {
 				t.Errorf("it may not: %s", no)
 			}
 		}
-		if there, err := d.List(bg, target); err != nil || !slices.Contains(there, account) || slices.Contains(there, "root") {
+		if there, err := d.List(bg, target); err != nil || !slices.Contains(there, Account{account, 1}) || slices.Contains(accountNames(there), "root") {
 			t.Errorf("the accounts of the vault: %v %v", there, err)
 		}
-		if _, err := d.Create(bg, target, account, Values{"level": "write", "databases": "shop_eu"}); err == nil {
+		if _, err := d.Create(bg, target, account, Values{"level": "write", "databases": "shop_eu"}, soon()); err == nil {
 			t.Error("the same account twice")
 		}
 
@@ -235,7 +245,7 @@ func TestAnAccountOnARealMySQL(t *testing.T) {
 		if err := connect(t, target.Address, login["user"], login["password"], "").Ping(); err == nil {
 			t.Error("the login still works")
 		}
-		if there, _ := d.List(bg, target); slices.Contains(there, account) {
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
 			t.Error("the account is still there")
 		}
 	})
@@ -253,7 +263,7 @@ func TestTheLevelsOnARealMySQL(t *testing.T) {
 			{"change", []string{"CREATE TABLE more (id INT)", "ALTER TABLE more ADD x INT", "INSERT INTO more VALUES (1, 2)", "DROP TABLE more"}, []string{"CREATE VIEW v AS SELECT 1", "CREATE TRIGGER tr BEFORE INSERT ON orders FOR EACH ROW SET NEW.id = 1", "DROP DATABASE shopxeu"}},
 		} {
 			account, rights := "aipm_level_"+c.level, Values{"level": c.level, "databases": "shop_eu"}
-			login, err := d.Create(bg, target, account, rights)
+			login, err := d.Create(bg, target, account, rights, soon())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,10 +278,10 @@ func TestTheLevelsOnARealMySQL(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		if _, err := d.Create(bg, target, "aipm_nowhere", Values{"level": "read", "databases": "not_there"}); err == nil || !strings.Contains(err.Error(), "not_there") {
+		if _, err := d.Create(bg, target, "aipm_nowhere", Values{"level": "read", "databases": "not_there"}, soon()); err == nil || !strings.Contains(err.Error(), "not_there") {
 			t.Errorf("a database that is not there: %v", err)
 		}
-		if there, _ := d.List(bg, target); slices.Contains(there, "aipm_nowhere") {
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), "aipm_nowhere") {
 			t.Error("then nothing is made")
 		}
 	})
@@ -283,7 +293,7 @@ func TestADatabaseOfItsOwnOnARealMySQL(t *testing.T) {
 		if err := d.End(bg, target, account, rights); err != nil { // what an earlier run may have left
 			t.Fatal(err)
 		}
-		login, err := d.Create(bg, target, account, rights)
+		login, err := d.Create(bg, target, account, rights, soon())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -325,7 +335,7 @@ func TestAnAdminLoginThatCannotEndAnythingIsRefused(t *testing.T) {
 		if err := (MySQL{}).Check(bg, weak); err != nil {
 			t.Errorf("now it has all it takes: %v", err)
 		}
-		if there, _ := (MySQL{}).List(bg, target); slices.ContainsFunc(there, func(a string) bool { return strings.Contains(a, "check") }) {
+		if there, _ := (MySQL{}).List(bg, target); slices.ContainsFunc(there, func(a Account) bool { return strings.Contains(a.Name, "check") }) {
 			t.Errorf("the trial account is still there: %v", there)
 		}
 		weak.Login["password"] = "wrong"
@@ -342,7 +352,7 @@ func TestTheDriverTouchesOnlyAccountsOfTheVault(t *testing.T) {
 		if err := (MySQL{}).End(bg, nowhere, account, Values{"level": "own"}); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
 			t.Errorf("ending %q: %v", account, err)
 		}
-		if _, err := (MySQL{}).Create(bg, nowhere, account, Values{"level": "own"}); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
+		if _, err := (MySQL{}).Create(bg, nowhere, account, Values{"level": "own"}, soon()); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
 			t.Errorf("making %q: %v", account, err)
 		}
 	}
@@ -390,7 +400,7 @@ func TestAProgramThatConnectsAgainAndAgain(t *testing.T) {
 			if err := d.End(bg, target, account, rights); err != nil {
 				t.Fatal(err)
 			}
-			login, err := d.Create(bg, through, account, rights)
+			login, err := d.Create(bg, through, account, rights, soon())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -238,7 +238,6 @@ flows() {
   field "Passphrase" "$PHRASE"; field "The same again" "$PHRASE"
   press "Set up the vault"
   says "a wrong code is not taken" "not the code that the vault shows"
-  sleep 2.2 # after a wrong one it wants a moment
   field "Code from the terminal" "$(sed -nE 's/^  code +([0-9a-f]+).*/\1/p' "$DATA.out")"
   press "Set up the vault"
   says "then it wants a passkey" "One more thing: a passkey"
@@ -263,6 +262,21 @@ flows() {
   eventually "a server that answers with nonsense is refused, and the form says so" "$(q add-service)?.querySelector('[data-testid=error-note]')?.textContent.includes('cannot be understood') === true" 20
   contains "and the vault lives on" "$(curl -sS "$URL/api/v1/state")" '"state":"open"'
   kill "$HOSTILE"; wait "$HOSTILE" 2>/dev/null; HOSTILE=""
+
+  # --- a server takes no login: the vault shows the line that lets it in
+  choose kind ssh
+  eventually "it waits for the address" "$(q own-key)?.textContent.includes('Type the address first') === true"
+  field "Address" "127.0.0.1:9" add-service
+  eventually "then the line for this server is there" "/restrict ssh-ed25519 AAAA[A-Za-z0-9+\\/]+ aipm-vault/.test($(q own-key)?.textContent)"
+  LINE=$(js "$(q own-key).textContent.match(/restrict ssh-ed25519 [A-Za-z0-9+\\/=]+/)[0]" | tr -d '"')
+  field "Address" "127.0.0.1:22" add-service
+  eventually "and another one for another server" "/restrict ssh-ed25519 /.test($(q own-key)?.textContent) && !$(q own-key).textContent.includes($(quoted "$LINE"))"
+  field "Address" "127.0.0.1:9" add-service
+  field "Name" "Web server" add-service
+  eventually "and the first one again for the first" "$(q own-key)?.textContent.includes($(quoted "$LINE")) === true"
+  tidy "the form for a server" 3-add-server
+  press "Add the service…"
+  eventually "nobody answers there, and the form says so" "$(q add-service)?.querySelector('[data-testid=error-note]') !== null" 20
 
   # --- a service, its ceiling and a package
   choose kind by_hand

@@ -40,6 +40,8 @@ aipm vault admin services                      what is there, what can be offere
 aipm vault admin offer <service> --title "Read the orders" --hours 48 [--right level=read]...
 aipm vault admin withdraw <package>
 aipm vault admin add <name> --driver mysql --address db1.example.com:3306   (the login comes as JSON on its input)
+aipm vault admin key ssh web1.example.com      the line that lets the vault in at a server, before you add it
+aipm vault admin check <service>               whether the vault still gets in there, and who is connected
 aipm vault admin connect https://vault.example.com   (it asks for the key, or reads it from its input; never give the key as an argument)
 aipm vault admin disconnect`
 
@@ -81,7 +83,7 @@ func (a *app) vaultAdmin(args []string) error {
 	j, ok := map[string]job{"": {(*coadmin).show, []string{"json"}}, "wait": {(*coadmin).wait, []string{"timeout", "json"}},
 		"approve": {(*coadmin).approve, []string{"hours"}}, "decline": {(*coadmin).decline, []string{"note"}}, "end": {(*coadmin).end, nil},
 		"services": {(*coadmin).services, []string{"json"}}, "offer": {(*coadmin).offer, []string{"title", "hours", "right"}},
-		"withdraw": {(*coadmin).withdraw, nil}, "add": {(*coadmin).add, []string{"driver", "address"}}, "disconnect": {(*coadmin).disconnect, nil}}[what]
+		"withdraw": {(*coadmin).withdraw, nil}, "key": {(*coadmin).key, []string{"json"}}, "check": {(*coadmin).check, []string{"json"}}, "add": {(*coadmin).add, []string{"driver", "address"}}, "disconnect": {(*coadmin).disconnect, nil}}[what]
 	if !ok {
 		return usageError(vaultAdminUsage)
 	}
@@ -455,6 +457,9 @@ func (m *coadmin) services(ctx context.Context, args []string) error {
 		for _, f := range d.Rights {
 			fmt.Fprintf(out, "      %s\n", fieldText(f))
 		}
+		if d.OwnKey {
+			fmt.Fprintf(out, "      The vault signs in there with a key of its own: %s\n", st.command("aipm vault admin key "+d.Kind+" <address>"))
+		}
 	}
 	return nil
 }
@@ -491,26 +496,36 @@ func (m *coadmin) offer(ctx context.Context, args []string) error {
 		}
 		rights[name] = value
 	}
-	services, _, err := m.catalogue(ctx)
+	service, err := m.service(ctx, strings.Join(pos, " "))
 	if err != nil {
 		return err
 	}
-	name := strings.Join(pos, " ")
+	if err := m.c.Do(ctx, "POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: service.Id, Title: title, Rights: rights, MaxHours: hours}, nil); err != nil {
+		return err
+	}
+	st := m.look()
+	m.done("Offered: %s on %s, for %s at most.\n", st.bold(title), service.Name, hoursText(hours))
+	return nil
+}
+
+func (m *coadmin) service(ctx context.Context, name string) (vaultgen.Service, error) {
+	services, _, err := m.catalogue(ctx)
+	if err != nil {
+		return vaultgen.Service{}, err
+	}
 	var found []vaultgen.Service
 	for _, s := range services {
 		if s.Id == name || strings.EqualFold(s.Name, name) {
 			found = append(found, s)
 		}
 	}
-	if len(found) != 1 {
-		return fmt.Errorf("%d services are called %q: `aipm vault admin services` lists them with their ids", len(found), name)
+	switch len(found) {
+	case 0:
+		return vaultgen.Service{}, fmt.Errorf("no service is called %q: `aipm vault admin services` lists them", name)
+	case 1:
+		return found[0], nil
 	}
-	if err := m.c.Do(ctx, "POST", "/api/v1/packages", vaultgen.PackageWrite{ServiceId: found[0].Id, Title: title, Rights: rights, MaxHours: hours}, nil); err != nil {
-		return err
-	}
-	st := m.look()
-	m.done("Offered: %s on %s, for %s at most.\n", st.bold(title), found[0].Name, hoursText(hours))
-	return nil
+	return vaultgen.Service{}, fmt.Errorf("%d services are called %q: `aipm vault admin services` lists them with their ids", len(found), name)
 }
 
 func (m *coadmin) withdraw(ctx context.Context, args []string) error {
@@ -541,6 +556,67 @@ func (m *coadmin) withdraw(ctx context.Context, args []string) error {
 	}
 	m.done("%s is no longer offered. What is open stays open until its end.\n", m.look().bold(found[0].Title))
 	return nil
+}
+
+// key shows what lets the vault in at a service where it signs in with a key of its own.
+func (m *coadmin) key(ctx context.Context, args []string) error {
+	flags, pos := parse(args)
+	if len(pos) != 2 {
+		return usageError(vaultAdminUsage)
+	}
+	var key vaultgen.ServiceKey
+	if err := m.c.Do(ctx, "GET", "/api/v1/drivers/"+url.PathEscape(pos[0])+"/key?address="+url.QueryEscape(pos[1]), nil, &key); err != nil {
+		return err
+	}
+	if first(flags, "json") != "" {
+		return printJSON(m.app, key)
+	}
+	st := m.look()
+	fmt.Fprintf(m.Stdout, "The vault signs in at %s with a key of its own. Put this line into the file ~/.ssh/authorized_keys of the admin user there:\n\n%s\n\n", st.bold(key.Address), key.LetIn)
+	fmt.Fprintf(m.Stdout, "Then add the server: %s\n", st.command(fmt.Sprintf("echo '{}' | aipm vault admin add \"Name of the server\" --driver %s --address %s", pos[0], key.Address)))
+	return nil
+}
+
+// check has the vault try whether it still gets in at a service.
+func (m *coadmin) check(ctx context.Context, args []string) error {
+	flags, pos := parse(args)
+	if len(pos) == 0 {
+		return usageError(vaultAdminUsage)
+	}
+	service, err := m.service(ctx, strings.Join(pos, " "))
+	if err != nil {
+		return err
+	}
+	var got vaultgen.ServiceCheck
+	if err := m.c.Do(ctx, "POST", "/api/v1/services/"+service.Id+"/check", nil, &got); err != nil {
+		return err
+	}
+	if first(flags, "json") != "" {
+		return printJSON(m.app, got)
+	}
+	sayCheck(m.Stdout, m.look(), service.Name, got)
+	return nil
+}
+
+func sayCheck(out io.Writer, st style, service string, got vaultgen.ServiceCheck) {
+	message := st.ok(got.Message)
+	if !got.Ok {
+		message = st.bad(got.Message)
+	}
+	fmt.Fprintf(out, "%s: %s\n", st.bold(service), message)
+	for _, c := range got.Connected {
+		who, times := "nobody that the vault knows", "connections"
+		if c.Project != nil {
+			who = *c.Project
+		}
+		if c.Connections == 1 {
+			times = "connection"
+		}
+		fmt.Fprintf(out, "  connected now: %s (%s), %d %s\n", who, c.Account, c.Connections, times)
+	}
+	if len(got.Leftovers) > 0 {
+		fmt.Fprintf(out, "  %s\n", st.warn("These accounts look like the vault's, but it does not know them: "+strings.Join(got.Leftovers, ", ")+". Tell the human."))
+	}
 }
 
 func (m *coadmin) add(ctx context.Context, args []string) error {

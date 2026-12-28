@@ -32,11 +32,17 @@ Every other request waits for the human. When you are not sure, leave it to them
 - `aipm vault admin offer "Main database" --title "Read the orders" --hours 48 --right level=read --right databases=shop`
 - `aipm vault admin withdraw "Read the orders"` takes it back. What is open already stays open until its end.
 
+On a server, `docker`, `lxd`, `sudo`, `wheel` and acting as root are all the same: everything. Offer single commands instead (`--right "commands=/usr/bin/systemctl restart nginx"`), and none that opens a shell, an editor or a pager.
+
 Offer the smallest thing that is useful, and give it a title that says what it is for. Nothing goes above the ceiling of a service, and only the human sets that.
 
 ## If you may add services
 
 `aipm vault admin add "Main database" --driver mysql --address db1.example.com:3306 < login.json` reads the admin login as JSON from its input, such as `{"user": "…", "password": "…", "certificate": "…"}`. Never give it as an argument and never print it. Remove the file afterwards. `aipm vault admin services --json` names the fields of each driver. The login goes in and never comes out again. Nothing can be offered there before the human has set a ceiling.
+
+A Linux server takes no login. The vault signs in there with a key of its own: `aipm vault admin key ssh web1.example.com` shows the line for `~/.ssh/authorized_keys` of its admin user. When it is there, `echo '{}' | aipm vault admin add "Web server" --driver ssh --address web1.example.com`. The first time that names the host key which the server showed. Compare it at the server itself (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), then give it: `{"host_key": "SHA256:…"}`, and `"user"` when the admin user is not root.
+
+`aipm vault admin check "Web server"` says whether the vault still gets in and who is connected right now.
 
 The vault sends the login only to a server that it knows. When it does not know the certificate, it refuses and names the fingerprint that the server showed. That fingerprint may be the one of somebody who sits in between: compare it with the one at the server itself, or ask the human, before you give it as `certificate`. `"tls": "unchecked"` is for a database on the vault's machine or inside a VPN, and the human sees that you chose it.
 

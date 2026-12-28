@@ -197,6 +197,10 @@ test-e2e-client: ## Unit tests of the WebDriver client the Firefox and Safari ru
 test-mysql: ## The vault's MySQL driver against real MariaDB and MySQL servers in containers (needs docker)
 	@scripts/test-mysql.sh
 
+.PHONY: test-ssh
+test-ssh: ## The vault's SSH driver against real Linux servers in containers (needs docker)
+	@scripts/test-ssh.sh
+
 .PHONY: e2e
 e2e: build ## Real-browser tests against bin/aipm, desktop and phone (Chrome)
 	$(call say,"Real-browser tests")

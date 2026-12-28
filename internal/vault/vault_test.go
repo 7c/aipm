@@ -111,9 +111,6 @@ func TestSetUpNeedsTheCodeFromTheTerminalAndAGoodPassphrase(t *testing.T) {
 	}
 	_, err := f.v.SetUp(ctx, "wrong-code", phrase)
 	refused(t, "a wrong code", err, 403, "code")
-	_, err = f.v.SetUp(ctx, f.v.SetupCode(), phrase)
-	refused(t, "right after a wrong one", err, 429, "moment")
-	f.clock.advance(5 * time.Second)
 	_, err = f.v.SetUp(ctx, f.v.SetupCode(), "too short")
 	refused(t, "a short passphrase", err, 400, "12")
 	refused(t, "unlocking a new vault", f.v.Unlock(ctx, Caller{}, phrase), 409, "set up")

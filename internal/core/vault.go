@@ -239,8 +239,8 @@ func (s *Service) vaultAtStart(ctx context.Context, db q, proj *projectRow) (str
 	open, err := s.asksWhere(ctx, db, `WHERE v.project_id = ? AND v.vault = ? AND v.status = 'active' ORDER BY v.ends_at LIMIT 5`, proj.ID, s.vault.Address())
 	for _, a := range open {
 		if a.EndsAt != nil {
-			text += fmt.Sprintf("Open access: %s until %s UTC. Use it with: aipm vault run %s -- <command>. End it when you are done: aipm vault end %s\n",
-				a.Code, a.EndsAt.UTC().Format("2006-01-02 15:04"), a.Code, a.Code)
+			text += fmt.Sprintf("Open access: %s until %s UTC. Use it with: aipm vault run %s -- <command>, or on a server: aipm vault ssh %s -- <command>. End it when you are done: aipm vault end %s\n",
+				a.Code, a.EndsAt.UTC().Format("2006-01-02 15:04"), a.Code, a.Code, a.Code)
 		}
 	}
 	return text, err
@@ -656,8 +656,8 @@ func vaultNews(p *projectRow, code string, old gen.VaultAskStatus, now standsAt)
 		return "", ""
 	case now.status == gen.AskActive:
 		return fmt.Sprintf("Access %s is open", code), fmt.Sprintf("[AIPM] %s granted %s. It is open until %s UTC.\n"+
-			"Run what needs it with: aipm vault run %s -- <command>. That command finds the login in its environment, as ACCESS_USER, ACCESS_PASSWORD and so on. "+
-			"Do not print it, and write it nowhere. When you are done, end it: aipm vault end %s", who, about, now.endsAt.UTC().Format("2006-01-02 15:04"), code, code)
+			"Run what needs it with: aipm vault run %s -- <command>. That command finds the login in its environment, as ACCESS_USER, ACCESS_PASSWORD and so on. On a server run it with: aipm vault ssh %s -- <command>. "+
+			"Do not print it, and write it nowhere. When you are done, end it: aipm vault end %s", who, about, now.endsAt.UTC().Format("2006-01-02 15:04"), code, code, code)
 	case now.status == gen.AskDeclined:
 		text = fmt.Sprintf("[AIPM] %s declined %s.", who, about)
 		if now.note != "" && now.byHuman {

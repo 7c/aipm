@@ -51,6 +51,7 @@ type shop struct {
 	*fixture
 	service, pack string
 	aipm          Caller
+	aipmKey       string
 	prog          recipient
 }
 
@@ -60,7 +61,8 @@ func newShop(t *testing.T) *shop {
 	s.service = s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Main database", Driver: "fake", Address: "db1.example.com:3306",
 		Login: vaultgen.Values{"user": "vault", "password": "admin-pass"}, Ceiling: &vaultgen.Ceiling{Rights: level("2"), MaxHours: 72}})).Id
 	s.pack = s.confirmed(s.v.AddPackage(ctx, s.owner, vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 48})).Id
-	s.aipm = s.let(s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "AIPM"})))
+	added := s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "AIPM"}))
+	s.aipm, s.aipmKey = s.let(added), *added.Key
 	return s
 }
 

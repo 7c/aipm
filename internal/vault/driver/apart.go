@@ -32,15 +32,16 @@ type call struct {
 	Target   Target
 	Account  string
 	Rights   Values
+	Until    time.Time
 	// Within is how long the program has.
 	Within time.Duration
 }
 
 type answer struct {
-	Login    Values   `json:",omitempty"`
-	Accounts []string `json:",omitempty"`
-	Problem  string   `json:",omitempty"`
-	Late     bool     `json:",omitempty"`
+	Login    Values    `json:",omitempty"`
+	Accounts []Account `json:",omitempty"`
+	Problem  string    `json:",omitempty"`
+	Late     bool      `json:",omitempty"`
 }
 
 func (a Apart) do(ctx context.Context, c call) (answer, error) {
@@ -94,15 +95,17 @@ func late(err error) error {
 
 // limited keeps what is written to it up to a limit.
 type limited struct {
-	bytes.Buffer
+	kept bytes.Buffer // a field, for what it offers otherwise is written past the limit
 	left int
 }
+
+func (l *limited) Bytes() []byte { return l.kept.Bytes() }
 
 func (l *limited) Write(p []byte) (int, error) {
 	if l.left -= len(p); l.left < 0 {
 		return 0, errors.New("too long an answer")
 	}
-	return l.Buffer.Write(p)
+	return l.kept.Write(p)
 }
 
 func (a Apart) Check(ctx context.Context, t Target) error {
@@ -110,8 +113,8 @@ func (a Apart) Check(ctx context.Context, t Target) error {
 	return err
 }
 
-func (a Apart) Create(ctx context.Context, t Target, account string, rights Values) (Values, error) {
-	out, err := a.do(ctx, call{Do: "create", Target: t, Account: account, Rights: rights})
+func (a Apart) Create(ctx context.Context, t Target, account string, rights Values, until time.Time) (Values, error) {
+	out, err := a.do(ctx, call{Do: "create", Target: t, Account: account, Rights: rights, Until: until})
 	return out.Login, err
 }
 
@@ -120,7 +123,7 @@ func (a Apart) End(ctx context.Context, t Target, account string, rights Values)
 	return err
 }
 
-func (a Apart) List(ctx context.Context, t Target) ([]string, error) {
+func (a Apart) List(ctx context.Context, t Target) ([]Account, error) {
 	out, err := a.do(ctx, call{Do: "list", Target: t})
 	return out.Accounts, err
 }
@@ -155,7 +158,7 @@ func serve(d Driver, c call) (out answer) {
 	case "check":
 		err = d.Check(ctx, c.Target)
 	case "create":
-		out.Login, err = d.Create(ctx, c.Target, c.Account, c.Rights)
+		out.Login, err = d.Create(ctx, c.Target, c.Account, c.Rights, c.Until)
 	case "end":
 		err = d.End(ctx, c.Target, c.Account, c.Rights)
 	case "list":

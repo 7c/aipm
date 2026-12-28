@@ -38,7 +38,7 @@ func (a *app) cmdVault(args []string) error {
 		}
 		return a.vaultList(args)
 	}
-	do, ok := map[string]func([]string) error{"serve": a.vaultServe, "ask": a.vaultAsk, "run": a.vaultRun, "end": a.vaultEnd,
+	do, ok := map[string]func([]string) error{"serve": a.vaultServe, "ask": a.vaultAsk, "run": a.vaultRun, "ssh": a.vaultSSH, "end": a.vaultEnd,
 		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin, vaultCallCmd: a.vaultCall}[args[0]]
 	if !ok {
 		return usageError(vaultUsage)
@@ -50,7 +50,7 @@ func (a *app) cmdVault(args []string) error {
 const vaultCallCmd = "service-call"
 
 // vaultDrivers are the kinds of services that the vault can handle by itself.
-func vaultDrivers() []driver.Driver { return []driver.Driver{driver.MySQL{}} }
+func vaultDrivers() []driver.Driver { return []driver.Driver{driver.MySQL{}, driver.SSH{}} }
 
 // vaultCall does one call to a service for the vault that started it, and has nothing else of it.
 func (a *app) vaultCall([]string) error {

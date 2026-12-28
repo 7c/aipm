@@ -144,6 +144,14 @@ func (s *api) ListDrivers(ctx context.Context, _ vaultgen.ListDriversRequestObje
 	return vaultgen.ListDrivers200JSONResponse(out), nil
 }
 
+func (s *api) ServiceKey(ctx context.Context, r vaultgen.ServiceKeyRequestObject) (vaultgen.ServiceKeyResponseObject, error) {
+	out, err := s.v.ServiceKey(callerOf(ctx), r.Driver, r.Params.Address)
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.ServiceKey200JSONResponse(out), nil
+}
+
 func (s *api) ListServices(ctx context.Context, _ vaultgen.ListServicesRequestObject) (vaultgen.ListServicesResponseObject, error) {
 	out, err := s.v.ListServices(ctx, callerOf(ctx))
 	if err != nil {

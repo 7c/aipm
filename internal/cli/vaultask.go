@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ import (
 // What a project does with the vault: ask for access, run a command with it, end it. The login comes
 // sealed for a key that is made here for each ask and never leaves this machine. It goes into the
 // environment of one command and nowhere else: not into a file, and not into what the agent reads.
+// Only for ssh there are files, for as long as that command runs, see vaultssh.go.
 
 const (
 	vaultAskUsage     = `aipm vault ask <what> --hours N --reason "what it is for"   (aipm vault lists what can be had)`
@@ -73,7 +75,7 @@ func (a *app) projectVault(ctx context.Context, flags map[string][]string) (*gen
 	for _, ask := range pv.Asks {
 		switch ask.Status {
 		case gen.AskEnded, gen.AskEnding, gen.AskDeclined, gen.AskTakenBack, gen.AskFailed:
-			_ = os.Remove(a.askKeyPath(ask.Id)) // of no more use
+			a.forgetAsk(ask.Id)
 		}
 	}
 	return p, pv, nil
@@ -267,7 +269,7 @@ func (a *app) vaultEnd(args []string) error {
 	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/vault/asks/"+url.PathEscape(pos[0])+"/end", nil, &ask); err != nil {
 		return err
 	}
-	_ = os.Remove(a.askKeyPath(ask.Id))
+	a.forgetAsk(ask.Id)
 	st, how := a.look(), "has ended"
 	switch ask.Status {
 	case gen.AskTakenBack:
@@ -281,39 +283,61 @@ func (a *app) vaultEnd(args []string) error {
 
 // vaultRun runs a command with the login in its environment.
 func (a *app) vaultRun(args []string) error {
-	var command []string
-	for i, arg := range args {
-		if arg == "--" {
-			args, command = args[:i], args[i+1:]
-			break
-		}
-	}
-	flags, pos := parse(args, "project", "env")
+	pos, flags, command, _ := cutCommand(args, "project", "env")
 	if len(pos) > 1 || len(command) == 0 {
 		return usageError(vaultRunUsage)
 	}
+	ask, login, err := a.login(flags, pos)
+	if err != nil {
+		return err
+	}
+	return a.runFor(ask, login, flags["env"], func(string) []string { return command })
+}
+
+// cutCommand separates what is for aipm from the command behind the two dashes.
+func cutCommand(args []string, known ...string) (pos []string, flags map[string][]string, command []string, dashes bool) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, command, dashes = args[:i], args[i+1:], true
+	}
+	flags, pos = parse(args, known...)
+	return pos, flags, command, dashes
+}
+
+// login fetches and opens the login of an access of the project.
+func (a *app) login(flags map[string][]string, name []string) (gen.VaultAsk, map[string]string, error) {
 	ctx := context.Background()
 	p, pv, err := a.projectVault(ctx, flags)
 	if err != nil {
-		return err
+		return gen.VaultAsk{}, nil, err
 	}
-	ask, err := chooseAsk(pv.Asks, pos)
+	ask, err := chooseAsk(pv.Asks, name)
 	if err != nil {
-		return err
+		return ask, nil, err
 	}
 	var sealed gen.VaultSealedLogin
 	if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+p.Handle+"/vault/asks/"+ask.Id+"/login", nil, &sealed); err != nil {
-		return err
+		return ask, nil, err
 	}
 	login, err := a.openLogin(ask, sealed.Sealed)
+	return ask, login, err
+}
+
+// runFor runs a command with a login, and with its files in a folder where it needs some.
+func (a *app) runFor(ask gen.VaultAsk, login map[string]string, wanted []string, command func(folder string) []string) error {
+	env, secrets, err := loginEnv(login, wanted)
 	if err != nil {
 		return err
 	}
-	env, secrets, err := loginEnv(login, flags["env"])
-	if err != nil {
-		return err
+	folder := ""
+	if isForServer(login) {
+		var files []string
+		if folder, files, err = a.sshFiles(ask.Id, login); err != nil {
+			return err
+		}
+		defer os.RemoveAll(folder)
+		env = append(slices.DeleteFunc(env, func(v string) bool { return strings.HasPrefix(v, "ACCESS_KEY=") }), files...)
 	}
-	return a.runWith(command, env, secrets)
+	return a.runWith(command(folder), env, secrets)
 }
 
 // chooseAsk finds the access that is meant: the named one, or the only one that is open.
@@ -367,7 +391,7 @@ func (a *app) openLogin(ask gen.VaultAsk, sealed string) (map[string]string, err
 var (
 	notInName = regexp.MustCompile(`[^A-Z0-9]+`)
 	// openPart are the parts of a login that may be printed. Whatever else there is may be a secret.
-	openPart = regexp.MustCompile(`(?i)^(user|username|host|hostname|address|port|databases?|schema)$`)
+	openPart = regexp.MustCompile(`(?i)^(user|username|host|hostname|address|port|databases?|schema|hostkey)$`)
 )
 
 // loginEnv is the login as variables of an environment, and which of their values are secret.
@@ -380,6 +404,11 @@ func loginEnv(login map[string]string, wanted []string) (env, secrets []string, 
 			// Also as programs write it on their way: in an address, and for signing in over HTTP.
 			secrets = append(secrets, value, url.QueryEscape(value), url.PathEscape(value), base64.StdEncoding.EncodeToString([]byte(value)),
 				base64.StdEncoding.EncodeToString([]byte(login["user"]+":"+value)))
+			for _, line := range strings.Split(value, "\n") { // a key is seldom printed in one piece
+				if line = strings.TrimSpace(line); len(line) >= 12 && !strings.HasPrefix(line, "-----") {
+					secrets = append(secrets, line)
+				}
+			}
 		}
 	}
 	sort.Strings(names)
@@ -413,7 +442,7 @@ func (a *app) runWith(command, env, secrets []string) error {
 	cmd.Stdout, cmd.Stderr = masked(a.Stdout), masked(a.Stderr)
 	// Ctrl-C reaches the command by itself. This one stays to pass on how it ended.
 	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s cannot be run: %w", command[0], err)
@@ -423,7 +452,7 @@ func (a *app) runWith(command, env, secrets []string) error {
 		for {
 			select {
 			case s := <-signals:
-				if s == syscall.SIGTERM {
+				if s != os.Interrupt {
 					_ = cmd.Process.Signal(s)
 				}
 			case <-ended:
