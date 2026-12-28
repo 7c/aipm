@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base32"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -29,33 +28,47 @@ type accessRow struct {
 	made                                                        bool
 	tries                                                       int
 	nextTry                                                     string
-	stamp                                                       []byte
+	rawRights                                                   string // as the file has them
+	foreign                                                     bool   // it is open, and does not count
 }
 
-// fields are what was granted. The rest is in the request.
+// fields are what was granted, with all of the request that it relies on. They never change.
 func (a *accessRow) fields() []string {
-	return []string{a.id, a.requestID, a.serviceID, a.account, a.grantedBy, a.grantedByKey, a.created, a.ends}
+	return []string{a.requestID, a.clientID, a.project, a.projectName, a.packageTitle, a.serviceID, a.recipient, a.offeredBy, a.rawRights,
+		a.account, a.grantedBy, a.grantedByKey, a.created, a.ends}
+}
+
+// open says whether an access has not begun to end. Only then it is in the register.
+func (a *accessRow) open() bool {
+	switch vaultgen.AccessState(a.state) {
+	case vaultgen.AccessMaking, vaultgen.AccessByHand, vaultgen.AccessActive:
+		return true
+	}
+	return false
 }
 
 const accessQuery = `SELECT a.id, a.request_id, r.client_id, r.project, r.project_name, r.package_title, a.service_id, s.name, s.driver, r.recipient, r.offered_by, r.rights,
-	a.account, a.state, a.granted_by, a.granted_by_key, a.created_at, a.ends_at, a.ended_at, a.ended_by, a.problem, a.sealed, a.made, a.tries, a.next_try, a.stamp
+	a.account, a.state, a.granted_by, a.granted_by_key, a.created_at, a.ends_at, a.ended_at, a.ended_by, a.problem, a.sealed, a.made, a.tries, a.next_try
 	FROM accesses a JOIN requests r ON r.id = a.request_id JOIN services s ON s.id = a.service_id `
 
 func scanAccess(rows *sql.Rows) (*accessRow, error) {
 	var a accessRow
-	var rights string
-	if err := rows.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &a.offeredBy, &rights,
-		&a.account, &a.state, &a.grantedBy, &a.grantedByKey, &a.created, &a.ends, &a.ended, &a.endedBy, &a.problem, &a.sealed, &a.made, &a.tries, &a.nextTry, &a.stamp); err != nil {
+	if err := rows.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &a.offeredBy, &a.rawRights,
+		&a.account, &a.state, &a.grantedBy, &a.grantedByKey, &a.created, &a.ends, &a.ended, &a.endedBy, &a.problem, &a.sealed, &a.made, &a.tries, &a.nextTry); err != nil {
 		return nil, err
 	}
-	return &a, json.Unmarshal([]byte(rights), &a.rights)
+	a.rights = readRights(a.rawRights)
+	return &a, nil
 }
 
 func (v *Vault) buildAccess(a *accessRow) vaultgen.Access {
-	state := vaultgen.AccessState(a.state)
+	state, gives := vaultgen.AccessState(a.state), v.gives(a.kind, a.rights)
+	if a.foreign {
+		gives = []string{"Nobody can say: somebody changed this access in the vault's file. It ends in a moment"}
+	}
 	return vaultgen.Access{NeedsOwner: state == vaultgen.AccessByHand || state == vaultgen.AccessEnding && a.kind == driver.ByHand,
 		Id: a.id, RequestId: a.requestID, Project: vaultgen.Project{Handle: a.project, Name: a.projectName}, ServiceName: a.service,
-		PackageTitle: a.packageTitle, Gives: v.gives(a.kind, a.rights), GivesSaidBy: saidBy(a.kind, a.offeredBy), Account: a.account, State: state, GrantedBy: a.grantedBy,
+		PackageTitle: a.packageTitle, Gives: gives, GivesSaidBy: saidBy(a.kind, a.offeredBy), Account: a.account, State: state, GrantedBy: a.grantedBy,
 		CreatedAt: parseTS(a.created), EndsAt: parseTS(a.ends), EndedAt: timePtr(a.ended), EndedBy: textPtr(a.endedBy), Problem: textPtr(a.problem)}
 }
 
@@ -76,6 +89,18 @@ func accessesIn(ctx context.Context, q querier, where string, args ...any) ([]*a
 	return out, rows.Err()
 }
 
+// accesses reads some and marks those that are open and do not count.
+func (v *Vault) accesses(ctx context.Context, where string, args ...any) (all []*accessRow, err error) {
+	err = v.steady(func() (err error) {
+		all, err = accessesIn(ctx, v.db, where, args...)
+		for _, a := range all {
+			a.foreign = a.open() && errors.Is(v.valid("access", a.id, a.fields()...), errForeign)
+		}
+		return err
+	})
+	return all, err
+}
+
 // access finds one that the caller may see: an AIPM server sees only those of its own requests.
 func (v *Vault) access(ctx context.Context, c Caller, id string) (*accessRow, error) {
 	if c.Role != vaultgen.RoleClient {
@@ -83,7 +108,7 @@ func (v *Vault) access(ctx context.Context, c Caller, id string) (*accessRow, er
 			return nil, err
 		}
 	}
-	found, err := accessesIn(ctx, v.db, `WHERE a.id = ?`, id)
+	found, err := v.accesses(ctx, `WHERE a.id = ?`, id)
 	if err == nil && (len(found) == 0 || c.Role == vaultgen.RoleClient && found[0].clientID != c.ID) {
 		err = notFound("there is no such access")
 	}
@@ -104,7 +129,7 @@ func (v *Vault) ListAccesses(ctx context.Context, c Caller, open bool, project s
 	} else if err := ownerOrCoadmin(c); err != nil {
 		return nil, err
 	}
-	rows, err := accessesIn(ctx, v.db, where+` ORDER BY a.created_at DESC, a.rowid DESC LIMIT 500`, args...)
+	rows, err := v.accesses(ctx, where+` ORDER BY a.created_at DESC, a.rowid DESC LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +174,7 @@ func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, 
 	}
 	now := v.now()
 	a := &accessRow{id: newID("acc"), requestID: r.id, clientID: r.clientID, project: r.project, projectName: r.projectName, packageTitle: r.packageTitle,
-		serviceID: r.serviceID, service: r.service, kind: r.kind, recipient: r.recipient, offeredBy: r.offeredBy, rights: r.rights,
+		serviceID: r.serviceID, service: r.service, kind: r.kind, recipient: r.recipient, offeredBy: r.offeredBy, rights: r.rights, rawRights: r.rawRights,
 		account: accountName(r.projectName), state: string(vaultgen.AccessMaking), grantedBy: by.said(), created: ts(now), ends: ts(now.Add(time.Duration(hours) * time.Hour))}
 	if by.Role == vaultgen.RoleCoadmin {
 		if err := v.mayGrant(ctx, by, r, hours); err != nil {
@@ -158,12 +183,15 @@ func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, 
 		a.grantedByKey = by.ID
 	}
 	v.isMaking(a.id, true)
-	err := v.tx(ctx, func(t *sql.Tx) error {
+	err := v.change(ctx, func(t *change) error {
 		if _, err := v.rightKey(ctx, t, kindClient, r.clientID); err != nil { // it may be gone by now
 			return err
 		}
-		stamp, err := v.stamp("access", a.fields()...)
-		if err != nil {
+		if v.believed(r) != nil {
+			return conflict("this request was answered meanwhile")
+		}
+		t.drop("request", r.id)
+		if err := errors.Join(t.put("access", a.id, a.fields()...), t.put("account", a.id, a.fields()...)); err != nil {
 			return err
 		}
 		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'approved', answered_at = ?, answered_by = ? WHERE id = ? AND status = 'waiting'`, a.created, a.grantedBy, r.id)
@@ -173,14 +201,16 @@ func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, 
 		if n, _ := res.RowsAffected(); n == 0 {
 			return conflict("this request was answered meanwhile")
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO accesses (id, request_id, service_id, account, state, granted_by, granted_by_key, created_at, ends_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.id, a.requestID, a.serviceID, a.account, a.state, a.grantedBy, a.grantedByKey, a.created, a.ends, stamp); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO accesses (id, request_id, service_id, account, state, granted_by, granted_by_key, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.id, a.requestID, a.serviceID, a.account, a.state, a.grantedBy, a.grantedByKey, a.created, a.ends); err != nil {
 			return err
 		}
 		return v.note(ctx, t, by, "access.grant", r.project, "“%s” got “%s” on “%s” for %s", r.projectName, r.packageTitle, r.service, span(hours))
 	})
 	if err != nil {
 		v.isMaking(a.id, false)
+	} else if a.grantedByKey != "" {
+		v.countGrant(a.grantedByKey)
 	}
 	return a, err
 }
@@ -214,21 +244,33 @@ func (v *Vault) make(ctx context.Context, a *accessRow) error {
 	}
 	sealed, failed := v.create(ctx, a)
 	if failed == nil {
-		res, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'active', made = 1, sealed = ? WHERE id = ? AND state = 'making'`, sealed, a.id)
-		if err != nil {
+		ready := false
+		if err := v.change(ctx, func(t *change) error {
+			if v.valid("access", a.id, a.fields()...) == nil { // nobody has ended it meanwhile
+				res, err := t.ExecContext(ctx, `UPDATE accesses SET state = 'active', made = 1, sealed = ? WHERE id = ? AND state = 'making'`, sealed, a.id)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 1 {
+					ready = true
+					return t.keep("sealed", a.id, sealed)
+				}
+			}
+			_, err := t.ending(ctx, `UPDATE accesses SET state = 'ending', made = 1, next_try = '' WHERE id = ? AND state IN ('making', 'ending') RETURNING id, state`, a.id)
+			return errors.Join(err, t.keep("account", a.id, a.fields()...)) // it is there now, whatever was said meanwhile
+		}); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 1 {
+		if ready {
 			return nil
 		}
 		failed = conflict("this access was ended while its account was being made")
-		_, err = v.db.ExecContext(ctx, `UPDATE accesses SET made = 1, next_try = '' WHERE id = ? AND state = 'ending'`, a.id)
-		if err != nil {
-			return err
-		}
 	} else {
 		// It may be there all the same: a lost answer looks like a failure.
-		if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = ?, next_try = '' WHERE id = ? AND state IN ('making', 'ending')`, problemText(failed), a.id); err != nil {
+		if err := v.change(ctx, func(t *change) error {
+			_, err := t.ending(ctx, `UPDATE accesses SET state = 'ending', problem = ?, next_try = '' WHERE id = ? AND state IN ('making', 'ending') RETURNING id, state`, problemText(failed), a.id)
+			return err
+		}); err != nil {
 			return err
 		}
 		failed = fail(502, "service", "%s did not make the account: %s", a.service, problemText(failed))
@@ -297,8 +339,9 @@ func (v *Vault) clean(ctx context.Context, queue bool) error {
 			if queue {
 				turn.Lock()
 			}
-			defer turn.Unlock()
-			done <- v.removeAt(ctx, id)
+			err := v.removeAt(ctx, id)
+			turn.Unlock() // first, so that whoever waits for the result can begin the next round
+			done <- err
 		}()
 	}
 	enough := time.After(v.patience)
@@ -326,20 +369,24 @@ func (v *Vault) turnAt(service string) *sync.Mutex {
 // runOut ends what has run out, and names the services with accounts to remove.
 func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 	now := ts(v.now())
-	// An account that nobody entered a login for was never made, as far as the vault knows.
-	if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ended', ended_at = ?, ended_by = 'time' WHERE state = 'by_hand' AND ends_at <= ?`, now, now); err != nil {
-		return nil, err
-	}
-	if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', ended_by = 'time', sealed = NULL WHERE state = 'active' AND ends_at <= ?`, now); err != nil {
-		return nil, err
-	}
-	if err := v.tx(ctx, func(t *sql.Tx) error {
-		open, err := accessesIn(ctx, t, `WHERE a.state IN ('making', 'by_hand', 'active')`)
+	if err := v.change(ctx, func(t *change) error {
+		// An account that nobody entered a login for was never made, as far as the vault knows.
+		if _, err := t.ending(ctx, `UPDATE accesses SET state = 'ended', ended_at = ?, ended_by = 'time' WHERE state = 'by_hand' AND ends_at <= ? RETURNING id, state`, now, now); err != nil {
+			return err
+		}
+		if _, err := t.ending(ctx, `UPDATE accesses SET state = 'ending', ended_by = 'time', sealed = NULL WHERE state = 'active' AND ends_at <= ? RETURNING id, state`, now); err != nil {
+			return err
+		}
+		all, err := accessesIn(ctx, t, `WHERE a.state IN ('making', 'by_hand', 'active', 'ending')`)
 		if err != nil {
 			return err
 		}
-		for _, a := range open {
-			if errors.Is(v.genuine(a.stamp, "access", a.fields()...), errForeign) {
+		seen := map[string]bool{}
+		for _, a := range all {
+			if seen[a.id] = true; !a.open() {
+				continue
+			}
+			if errors.Is(v.valid("access", a.id, a.fields()...), errForeign) {
 				if _, err := endIn(ctx, t, now, "the vault", `a.id = ?`, a.id); err != nil {
 					return err
 				}
@@ -348,7 +395,14 @@ func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 				}
 			} else if a.state == string(vaultgen.AccessMaking) && !v.makes(a.id) {
 				// Being made, but not by this process: it stopped in the middle.
-				if _, err := t.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = 'The vault stopped while it made this account.', next_try = '' WHERE id = ?`, a.id); err != nil {
+				if _, err := t.ending(ctx, `UPDATE accesses SET state = 'ending', problem = 'The vault stopped while it made this account.', next_try = '' WHERE id = ? RETURNING id, state`, a.id); err != nil {
+					return err
+				}
+			}
+		}
+		for _, id := range v.accounts() {
+			if !seen[id] && !t.out[entryOf("account", id)] {
+				if err := v.bringBack(ctx, t, id); err != nil {
 					return err
 				}
 			}
@@ -371,6 +425,24 @@ func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// bringBack is for an access that is over in the file, or not there any more, and whose account the
+// vault has not removed. As long as the file still says which account that is, it is removed now.
+func (v *Vault) bringBack(ctx context.Context, t *change, id string) error {
+	found, err := accessesIn(ctx, t, `WHERE a.id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 || v.valid("account", id, found[0].fields()...) != nil {
+		t.drop("account", id)
+		return v.note(ctx, t, Caller{}, "vault.foreign", "", "An access is missing in the vault's file: somebody removed or changed it there. Its account may be left. The check of a service shows it")
+	}
+	a := found[0]
+	if _, err := t.ending(ctx, `UPDATE accesses SET state = 'ending', made = 1, sealed = NULL, ended_at = NULL, next_try = '' WHERE id = ? RETURNING id, state`, id); err != nil {
+		return err
+	}
+	return v.note(ctx, t, Caller{}, "vault.foreign", a.project, "The vault's file said that the access of “%s” to “%s” is over, and the vault had not ended it. It ends now", a.projectName, a.service)
 }
 
 // removeAt removes the accounts of what has ended at one service. When it does not answer, the rest
@@ -424,7 +496,15 @@ func (v *Vault) remove(ctx context.Context, a *accessRow) (bool, error) {
 
 // gone writes down that the account of an access is removed.
 func (v *Vault) gone(ctx context.Context, a *accessRow, by Caller) error {
-	return v.tx(ctx, func(t *sql.Tx) error {
+	return v.change(ctx, func(t *change) error {
+		t.drop("account", a.id)
+		if v.has("account", a.id) && errors.Is(v.valid("account", a.id, a.fields()...), errForeign) {
+			problem := "Somebody changed this access in the vault's file, so another account may be left. The check of the service shows it."
+			if _, err := t.ExecContext(ctx, `UPDATE accesses SET state = 'ended', problem = ?, ended_at = ?, sealed = NULL WHERE id = ?`, problem, ts(v.now()), a.id); err != nil {
+				return err
+			}
+			return v.note(ctx, t, by, "vault.foreign", a.project, "The access of “%s” to “%s” ended. Somebody had changed it in the vault's file, so another account may be left. The check of the service shows it", a.projectName, a.service)
+		}
 		state, problem := "ended", any(nil)
 		if !a.made {
 			state, problem = "failed", a.problem
@@ -444,8 +524,16 @@ func (v *Vault) gone(ctx context.Context, a *accessRow, by Caller) error {
 }
 
 func (v *Vault) end(ctx context.Context, a *accessRow) error {
-	s, err := v.anyService(ctx, a.serviceID)
-	if err != nil {
+	var s *serviceRow
+	err := v.steady(func() (err error) {
+		if s, err = v.anyService(ctx, a.serviceID); err == nil {
+			err = v.valid("login", s.id, s.way()...)
+		}
+		return err
+	})
+	if errors.Is(err, errForeign) {
+		return conflict("somebody changed the admin login of “%s” in the vault's file, and the vault does not use that one. Remove the account there yourself, then the service here", s.name)
+	} else if err != nil {
 		return err
 	}
 	d, err := v.driver(s.kind)
@@ -500,7 +588,11 @@ func (v *Vault) EndAccesses(ctx context.Context, c Caller, in vaultgen.EndMany) 
 
 // endWhere marks accesses as ending and removes their accounts at once, as far as that works now.
 func (v *Vault) endWhere(ctx context.Context, by Caller, where string, args ...any) (int, error) {
-	n, err := endIn(ctx, v.db, ts(v.now()), by.said(), where, args...)
+	n := 0
+	err := v.change(ctx, func(t *change) (err error) {
+		n, err = endIn(ctx, t, ts(v.now()), by.said(), where, args...)
+		return err
+	})
 	if err != nil || n == 0 {
 		return 0, err
 	}
@@ -509,19 +601,12 @@ func (v *Vault) endWhere(ctx context.Context, by Caller, where string, args ...a
 
 // endIn marks open accesses as ending. An account by hand that has no login yet was never made, as
 // far as the vault knows.
-func endIn(ctx context.Context, q interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, now, by, where string, args ...any) (int, error) {
-	res, err := q.ExecContext(ctx, `UPDATE accesses SET
+func endIn(ctx context.Context, t *change, now, by, where string, args ...any) (int, error) {
+	return t.ending(ctx, `UPDATE accesses SET
 		state = CASE state WHEN 'by_hand' THEN 'ended' ELSE 'ending' END,
 		ended_at = CASE state WHEN 'by_hand' THEN ? END, ended_by = ?, sealed = NULL, next_try = ''
-		WHERE state IN ('making', 'by_hand', 'active') AND id IN (SELECT a.id FROM accesses a JOIN requests r ON r.id = a.request_id WHERE `+where+`)`,
+		WHERE state IN ('making', 'by_hand', 'active') AND id IN (SELECT a.id FROM accesses a JOIN requests r ON r.id = a.request_id WHERE `+where+`) RETURNING id, state`,
 		append([]any{now, by}, args...)...)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
 }
 
 // CollectLogin gives the sealed login to the AIPM server that passed the request on.
@@ -535,6 +620,11 @@ func (v *Vault) CollectLogin(ctx context.Context, c Caller, id string) (vaultgen
 	}
 	switch vaultgen.AccessState(a.state) {
 	case vaultgen.AccessActive:
+		if err := v.valid("sealed", a.id, a.sealed.String); errors.Is(err, errLocked) {
+			return vaultgen.SealedLogin{}, err // nobody can say yet whether it leads to the right place
+		} else if a.foreign || err != nil {
+			break // it ends in a moment, or has ended
+		}
 		if v.now().Before(parseTS(a.ends)) {
 			return vaultgen.SealedLogin{Sealed: a.sealed.String}, nil
 		}
@@ -544,14 +634,24 @@ func (v *Vault) CollectLogin(ctx context.Context, c Caller, id string) (vaultgen
 	return vaultgen.SealedLogin{}, fail(409, "ended", "this access has ended")
 }
 
-// ownerWhoOpened is for the word of the owner that needs no passkey. While the vault is locked it
-// cannot tell the owner from somebody who wrote a passkey of their own into its file.
+// ownerWhoOpened is for the word of the owner that needs no passkey. Before the vault was opened it
+// cannot tell the owner from somebody who wrote a passkey of their own into its file. Such a browser
+// is signed out then, also when it called before that and is slow.
 func (v *Vault) ownerWhoOpened(c Caller) error {
 	if err := onlyOwner(c); err != nil {
 		return err
 	}
-	_, err := v.dataKey()
-	return err
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key == nil {
+		return errLocked
+	}
+	for _, b := range v.browsers {
+		if b.id == c.browser {
+			return nil
+		}
+	}
+	return denied("this browser is not signed in any more")
 }
 
 // EnterLogin takes the login of an account that the owner made by hand.
@@ -573,23 +673,21 @@ func (v *Vault) EnterLogin(ctx context.Context, c Caller, id string, login vault
 	if len(clean) == 0 {
 		return none, invalid("the login is empty")
 	}
-	// The owner types this for the program that asked, so both have to be as the vault wrote them.
-	r, err := v.request(ctx, c, a.requestID)
-	if err != nil {
-		return none, err
-	}
-	if err := v.steady(func() error {
-		return errors.Join(v.stillStamped(ctx, "accesses", a.id, "access", a.fields()), v.stillStamped(ctx, "requests", r.id, "request", r.fields()))
-	}); errors.Is(err, errForeign) {
+	// The owner types this for the program that asked, so all of it has to be as it was granted.
+	if a.foreign {
 		return none, conflict("somebody changed this access in the vault's file: end it, and let the project ask again")
-	} else if err != nil {
-		return none, err
 	}
-	sealed, err := sealFor(r.recipient, clean)
+	sealed, err := sealFor(a.recipient, clean)
 	if err != nil {
 		return none, err
 	}
-	if err := v.tx(ctx, func(t *sql.Tx) error {
+	if err := v.change(ctx, func(t *change) error {
+		if v.valid("access", a.id, a.fields()...) != nil {
+			return conflict("this access does not wait for a login")
+		}
+		if err := t.put("sealed", a.id, sealed); err != nil {
+			return err
+		}
 		res, err := t.ExecContext(ctx, `UPDATE accesses SET state = 'active', made = 1, sealed = ? WHERE id = ? AND state = 'by_hand'`, sealed, id)
 		if err != nil {
 			return err

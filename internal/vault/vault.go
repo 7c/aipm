@@ -120,19 +120,25 @@ type Vault struct {
 
 	mu         sync.Mutex
 	key        *[32]byte // the data key; nil while the vault is locked
-	epoch      uint64    // of the stamps, see stamp.go
+	register   register  // what is valid, see register.go; nil until the vault was opened once
+	version    uint64    // of the register
+	inFile     uint64    // the version that the file has, as far as the vault wrote it
+	turn       uint64    // counts how often the register changed in here
 	setupCode  string
 	wrong      map[string]guesses        // passphrases that were wrong, by who tried them
-	asked      map[string]askedMeanwhile // requests that came while the vault was locked, still without a stamp
-	taken      []string                  // keys that were taken away while the vault was locked
+	asked      map[string]askedMeanwhile // requests that came before that
+	dropped    map[string]bool           // what was taken away before that
 	challenges map[string]*challenge
 	signInKey  [32]byte             // makes the challenges for signing in, new after every start
 	signedIn   map[string]time.Time // those that were used, until they end
 	browsers   map[[32]byte]browser
+	granted    map[string][]time.Time // when each co-admin has granted something, for a day
 	// confirmations are operations that wait for the owner's passkey.
 	confirmations map[string]waiting
 	making        map[string]bool // accesses whose account this process is making
 
+	// changing lets one change of the register happen at a time.
+	changing sync.Mutex
 	// trying lets one passphrase be tried at a time: each try takes 128 MB on purpose.
 	trying sync.Mutex
 	// granting makes co-admins grant one after the other, so that a number per day holds.
@@ -182,7 +188,7 @@ func Open(o Options) (*Vault, error) {
 	}
 	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), db: db, now: o.Now, kdf: slowKDF,
 		drivers: map[string]driver.Driver{}, challenges: map[string]*challenge{}, browsers: map[[32]byte]browser{}, confirmations: map[string]waiting{}, making: map[string]bool{}, signedIn: map[string]time.Time{},
-		wrong: map[string]guesses{}, asked: map[string]askedMeanwhile{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
+		wrong: map[string]guesses{}, asked: map[string]askedMeanwhile{}, dropped: map[string]bool{}, granted: map[string][]time.Time{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
 	if _, err := rand.Read(v.signInKey[:]); err != nil {
 		return nil, err
 	}
@@ -200,7 +206,7 @@ func Open(o Options) (*Vault, error) {
 }
 
 // schemaVersion is raised when what the tables hold changes.
-const schemaVersion = 2
+const schemaVersion = 3
 
 func prepare(db *sql.DB) error {
 	var version, tables, used int

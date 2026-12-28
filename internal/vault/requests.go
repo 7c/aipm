@@ -35,17 +35,16 @@ type requestRow struct {
 	reason, recipient, status, asked               string
 	answered, answeredBy, note, access, from       sql.NullString
 	offeredBy                                      string
-	stamp                                          []byte
+	rawRights                                      string // as the file has them
 }
 
 // fields are what was asked: all that an answer relies on.
 func (r *requestRow) fields() []string {
-	raw, _ := json.Marshal(r.rights)
-	return []string{r.id, r.clientID, r.project, r.projectName, r.packageID, r.packageTitle, r.serviceID, string(raw), strconv.Itoa(r.hours), r.reason, r.recipient, r.from.String, r.offeredBy}
+	return []string{r.clientID, r.project, r.projectName, r.packageID, r.packageTitle, r.serviceID, r.rawRights, strconv.Itoa(r.hours), r.reason, r.recipient, r.from.String, r.offeredBy}
 }
 
 const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_name, r.package_id, r.package_title, r.service_id, s.name, s.driver,
-	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from, r.offered_by, r.stamp
+	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from, r.offered_by
 	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
 
 func requestsIn(ctx context.Context, q querier, where string, args ...any) ([]*requestRow, error) {
@@ -67,12 +66,22 @@ func requestsIn(ctx context.Context, q querier, where string, args ...any) ([]*r
 
 func scanRequest(rows *sql.Rows) (*requestRow, error) {
 	var r requestRow
-	var rights string
 	if err := rows.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
-		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from, &r.offeredBy, &r.stamp); err != nil {
+		&r.rawRights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from, &r.offeredBy); err != nil {
 		return nil, err
 	}
-	return &r, json.Unmarshal([]byte(rights), &r.rights)
+	r.rights = readRights(r.rawRights)
+	return &r, nil
+}
+
+// readRights reads what an entry gives. Somebody may have made one unreadable: that entry does not
+// count then, and must not keep the vault from working with the others.
+func readRights(raw string) driver.Values {
+	out := driver.Values{}
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return driver.Values{}
+	}
+	return out
 }
 
 func (v *Vault) gives(kind string, rights driver.Values) []string {
@@ -219,24 +228,23 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 		return none, conflict("%d requests of this AIPM server wait already: some have to be answered first", all)
 	}
 	id := newID("req")
-	raw, _ := json.Marshal(p.rights)
-	row := &requestRow{id: id, clientID: c.ID, project: in.Project.Handle, projectName: name, packageID: p.id, packageTitle: p.title, serviceID: s.id, rights: p.rights,
+	row := &requestRow{id: id, clientID: c.ID, project: in.Project.Handle, projectName: name, packageID: p.id, packageTitle: p.title, serviceID: s.id, rights: p.rights, rawRights: p.rawRights,
 		hours: in.Hours, reason: reason, recipient: in.Recipient, from: sql.NullString{String: from}, offeredBy: p.by}
-	if err := v.tx(ctx, func(t *sql.Tx) error {
-		stamp, err := v.stamp("request", row.fields()...)
+	if err := v.change(ctx, func(t *change) error {
+		err := v.sameKey(ctx, t, c)
 		if err == nil {
-			err = v.sameKey(ctx, t, c)
-		} else if errors.Is(err, errLocked) { // it gets its stamp when the vault is opened
+			err = t.keep("request", id, row.fields()...)
+		} else if errors.Is(err, errLocked) { // it counts from when the vault is opened and knows who asked
 			v.mu.Lock()
-			v.asked[id] = askedMeanwhile{row.fields(), c}
+			v.asked[id] = askedMeanwhile{row, c}
 			v.mu.Unlock()
-			stamp, err = []byte{}, nil
+			err = nil
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at, stamp)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now()), stamp); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, p.rawRights, in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "“%s” asks for “%s” on “%s” for %s", name, p.title, s.name, span(in.Hours))
@@ -278,7 +286,8 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 			return none, err
 		}
 	}
-	return vaultgen.Done{Id: id}, v.tx(ctx, func(t *sql.Tx) error {
+	return vaultgen.Done{Id: id}, v.change(ctx, func(t *change) error {
+		t.drop("request", id)
 		res, err := t.ExecContext(ctx, `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE id = ? AND status = 'waiting'`,
 			ts(v.now()), c.said(), nullable(why), id)
 		if err != nil {
@@ -296,6 +305,22 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 		}
 		return v.note(ctx, t, c, "request.decline", r.project, what, r.projectName, r.packageTitle)
 	})
+}
+
+// declineWhere declines all waiting requests that a condition names.
+func (v *Vault) declineWhere(ctx context.Context, t *change, by Caller, why, where string, args ...any) error {
+	_, err := t.dropAll(ctx, "request", `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = ? WHERE status = 'waiting' AND `+where+` RETURNING id`,
+		append([]any{ts(v.now()), by.said(), why}, args...)...)
+	return err
+}
+
+// believed says whether a request is still what was asked: above all for whom its login is sealed.
+func (v *Vault) believed(r *requestRow) error {
+	err := v.valid("request", r.id, r.fields()...)
+	if errors.Is(err, errForeign) {
+		return conflict("the vault cannot tell whether this request is still what was asked: it came while the vault was locked, before its last start, or somebody changed the vault's file. Decline it, and let the project ask again")
+	}
+	return err
 }
 
 func nullable(s string) any {
@@ -322,7 +347,7 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 	if hours < 1 || hours > r.hours {
 		return none, invalid("it asked for %s: you can give that or a shorter time", span(r.hours))
 	}
-	if err := v.believed(ctx, r); err != nil {
+	if err := v.believed(r); err != nil {
 		return none, err
 	}
 	s, err := v.service(ctx, r.serviceID)

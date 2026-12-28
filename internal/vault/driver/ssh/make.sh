@@ -1,4 +1,5 @@
 # Makes a user. The lines before it say: user, until, groups, others, rules, key.
+alone "$user" 1
 getent passwd "$user" >/dev/null && fail "there is a user $user already"
 for g in $groups; do
   getent group "$g" >/dev/null || fail "there is no group $g"
@@ -46,4 +47,5 @@ if [ -n "$rules" ]; then
   install -o root -g root -m 440 "$file" "/etc/sudoers.d/$user"
   rm -f "$file"
 fi
+rm -f "/run/$user.lock"
 echo "aipm: made"

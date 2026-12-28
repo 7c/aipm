@@ -475,7 +475,14 @@ func (d SSH) Create(ctx context.Context, t Target, account string, rights Values
 		}
 		return nil, err
 	}
-	own.Close()
+	defer own.Close()
+	if sudoRules(account, rights) != "" {
+		// What it starts as somebody else has another number. Only this one tells later whose it was.
+		said, _, err := sshRun(own, `echo "$(cat /proc/self/loginuid) $(id -u)"`, "")
+		if by, number, _ := strings.Cut(strings.TrimSpace(said), " "); err != nil || by == "" || by != number {
+			return nil, errors.New("the server does not remember who signed in, so nobody could find and stop what the user starts as somebody else. Its sshd needs UsePAM yes, and pam_loginuid in /etc/pam.d/sshd")
+		}
+	}
 	block, err := ssh.MarshalPrivateKey(private, account)
 	if err != nil {
 		return nil, err

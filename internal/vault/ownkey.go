@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"maps"
 	"time"
@@ -105,4 +106,12 @@ func (k keyed) List(ctx context.Context, t driver.Target) ([]driver.Account, err
 		return nil, err
 	}
 	return k.Driver.List(ctx, t)
+}
+
+// macOf is a MAC over parts, each with its length, as in hashOf.
+func macOf(key []byte, parts ...string) []byte {
+	mac := hmac.New(sha256.New, key)
+	h := hashOf(parts...)
+	mac.Write(h[:])
+	return mac.Sum(nil)
 }

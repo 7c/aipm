@@ -286,10 +286,8 @@ func TestAPasskeyWrittenIntoTheFileIsNotTheOwners(t *testing.T) {
 	evil := vaulttest.NewPasskey("vault.example.com", "https://vault.example.com")
 	made := evil.Create("Phone", vaultgen.Challenge{Challenge: "x"})
 	public, _ := base64.RawURLEncoding.DecodeString(made.PublicKey)
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
-	}
-	s.file(`INSERT INTO passkeys (id, credential, public_key, name, count, created_at, stamp) VALUES ('pky_evil', ?, ?, 'Phone', 0, '2026-01-01T00:00:00.000Z', x'00')`, made.CredentialId, public)
+	s.restarted()
+	s.file(`INSERT INTO passkeys (id, credential, public_key, name, count, created_at) VALUES ('pky_evil', ?, ?, 'Phone', 0, '2026-01-01T00:00:00.000Z')`, made.CredentialId, public)
 	sign := func() (string, error) {
 		c, err := s.v.StartSignIn(ctx)
 		if err != nil {
@@ -299,7 +297,7 @@ func TestAPasskeyWrittenIntoTheFileIsNotTheOwners(t *testing.T) {
 	}
 	token, err := sign()
 	if err != nil {
-		t.Fatalf("while it is locked the vault cannot know: %v", err)
+		t.Fatalf("before it is opened the vault cannot know: %v", err)
 	}
 	thief := s.v.Browser(token)
 	_, err = s.v.AddClient(ctx, thief, vaultgen.ClientAdd{Name: "Mine now"})
@@ -341,7 +339,7 @@ func TestWhatElseIsWrittenIntoTheFileIsNotBelieved(t *testing.T) {
 		s := newShop(t)
 		key := KeyPrefix + "made-up"
 		hash := sha256.Sum256([]byte(key))
-		s.file(`INSERT INTO keys (id, kind, name, hash, rights, created_at, stamp) VALUES ('key_evil', 'coadmin', 'Night shift', ?, ?, '2026-01-01T00:00:00.000Z', x'00')`, hash[:], everything)
+		s.file(`INSERT INTO keys (id, kind, name, hash, rights, created_at) VALUES ('key_evil', 'coadmin', 'Night shift', ?, ?, '2026-01-01T00:00:00.000Z')`, hash[:], everything)
 		if _, ok := s.v.Key(ctx, key); ok {
 			t.Error("it works")
 		}
@@ -392,19 +390,31 @@ func TestWhatElseIsWrittenIntoTheFileIsNotBelieved(t *testing.T) {
 
 func TestWhatIsAskedWhileTheVaultIsLocked(t *testing.T) {
 	s := newShop(t)
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
+	other := func(r vaultgen.Request) vaultgen.Request {
+		s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, newRecipient().key(), r.Id)
+		return r
 	}
-	fine, changed, late := s.ask(5), s.ask(6), s.ask(7)
-	s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, newRecipient().key(), changed.Id)
-	s.v.mu.Lock()
-	delete(s.v.asked, late.Id) // as after a restart
-	s.v.mu.Unlock()
-	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
-		t.Fatal(err)
+	lock := func() {
+		if err := s.v.Lock(ctx, s.owner); err != nil {
+			t.Fatal(err)
+		}
 	}
+	unlock := func() {
+		if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock()
+	fine, changed := s.ask(5), other(s.ask(6)) // it was open before, so its memory knows
+	unlock()
 	s.confirmed(s.v.Approve(ctx, s.owner, fine.Id, vaultgen.Approve{}))
-	for _, r := range []vaultgen.Request{changed, late} {
+	lock()
+	late := s.ask(7) // only the memory knows, and the vault stops
+	s.restarted()
+	first, second := s.ask(5), other(s.ask(6)) // it has not been open yet
+	unlock()
+	s.confirmed(s.v.Approve(ctx, s.owner, first.Id, vaultgen.Approve{}))
+	for _, r := range []vaultgen.Request{changed, late, second} {
 		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
 		refused(t, "the vault cannot tell", err, 409, "ask again")
 		if _, err := s.v.Decline(ctx, s.owner, r.Id, nil); err != nil {
@@ -428,7 +438,7 @@ func TestOneServerCannotFillTheOwnersList(t *testing.T) {
 	// Many that are over do not push out one that waits.
 	s.file(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
 		INSERT INTO requests SELECT 'req_' || i, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by,
-			'declined', '2030-01-01T00:00:00.000Z', answered_at, answered_by, note, stamp FROM requests, n WHERE id = ?`, first.Id)
+			'declined', '2030-01-01T00:00:00.000Z', answered_at, answered_by, note FROM requests, n WHERE id = ?`, first.Id)
 	list, err := s.v.ListRequests(ctx, s.owner, "", "")
 	if err != nil || !slices.ContainsFunc(list, func(r vaultgen.Request) bool { return r.Id == first.Id }) {
 		t.Errorf("the one that waits is not in the list of %d: %v", len(list), err)

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type fakeDriver struct {
 	keys     map[string]string
 	until    time.Time
 	open     map[string]int // connections of each account
+	stuck    []string       // accounts that it cannot remove
 }
 
 var errDown = errors.New("not reachable")
@@ -137,6 +139,9 @@ func (f *fakeDriver) End(_ context.Context, t driver.Target, account string, _ d
 	}
 	if err := f.takes(t); err != nil {
 		return err
+	}
+	if slices.Contains(f.stuck, account) {
+		return errors.New("this one holds on")
 	}
 	delete(f.accounts, account)
 	return nil

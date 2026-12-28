@@ -42,10 +42,10 @@ func (v *Vault) Key(ctx context.Context, key string) (Caller, bool) {
 			return errForeign
 		}
 		k = found[0]
-		return v.isGenuineKey(k)
+		return v.isRight(k)
 	})
-	// While the vault is locked it cannot know. Such a caller asks, reads and ends, and nothing is
-	// granted before it is open and the key was looked at again, see sameKey.
+	// Before the vault was opened for the first time it cannot know. Such a caller asks, reads and ends,
+	// and nothing is granted before it is open and the key was looked at again, see sameKey.
 	if err != nil && !errors.Is(err, errLocked) {
 		return nobody, false
 	}
@@ -64,21 +64,21 @@ func (v *Vault) Key(ctx context.Context, key string) (Caller, bool) {
 
 type keyRow struct {
 	id, kind, name, rights, created string
-	hash, stamp                     []byte
+	hash                            []byte
 	used                            sql.NullString
 	foreign                         *bool // only in lists
 }
 
 func (k keyRow) fields() []string {
-	return []string{k.id, k.kind, k.name, hex.EncodeToString(k.hash), k.rights}
+	return []string{k.kind, k.name, hex.EncodeToString(k.hash), k.rights}
 }
 
-func (k keyRow) entry() [32]byte { return [32]byte(macOf(nil, k.fields()...)) }
+func (k keyRow) entry() [32]byte { return hashOf(k.fields()...) }
 
-func (v *Vault) isGenuineKey(k keyRow) error { return v.genuine(k.stamp, "key", k.fields()...) }
+func (v *Vault) isRight(k keyRow) error { return v.valid("key", k.id, k.fields()...) }
 
 func (v *Vault) keysIn(ctx context.Context, q querier, where string, args ...any) ([]keyRow, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, kind, name, hash, rights, created_at, used_at, stamp FROM keys WHERE `+where+` ORDER BY created_at, id`, args...)
+	rows, err := q.QueryContext(ctx, `SELECT id, kind, name, hash, rights, created_at, used_at FROM keys WHERE `+where+` ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func (v *Vault) keysIn(ctx context.Context, q querier, where string, args ...any
 	var out []keyRow
 	for rows.Next() {
 		var k keyRow
-		if err := rows.Scan(&k.id, &k.kind, &k.name, &k.hash, &k.rights, &k.created, &k.used, &k.stamp); err != nil {
+		if err := rows.Scan(&k.id, &k.kind, &k.name, &k.hash, &k.rights, &k.created, &k.used); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -106,12 +106,12 @@ func (v *Vault) anyKey(ctx context.Context, q querier, kind, id string) (keyRow,
 	return found[0], nil
 }
 
-// rightKey finds one that is as the vault wrote it. While the vault is locked nobody can say.
+// rightKey finds one that counts. Before the vault was opened for the first time nobody can say.
 func (v *Vault) rightKey(ctx context.Context, q querier, kind, id string) (keyRow, error) {
 	var k keyRow
 	err := v.steady(func() (err error) {
 		if k, err = v.anyKey(ctx, q, kind, id); err == nil {
-			err = v.isGenuineKey(k)
+			err = v.isRight(k)
 		}
 		return err
 	})
@@ -125,7 +125,7 @@ func (v *Vault) rightKey(ctx context.Context, q querier, kind, id string) (keyRo
 }
 
 // sameKey looks again at the key with which somebody called, when something is about to be done with
-// it. The call may have come in while the vault was locked and could not know, or before the key was
+// it. The call may have come in before the vault was opened and could know, or before the key was
 // changed or taken away.
 func (v *Vault) sameKey(ctx context.Context, q querier, c Caller) error {
 	kind := kindClient
@@ -135,7 +135,7 @@ func (v *Vault) sameKey(ctx context.Context, q querier, c Caller) error {
 	var k keyRow
 	err := v.steady(func() (err error) {
 		if k, err = v.anyKey(ctx, q, kind, c.ID); err == nil {
-			err = v.isGenuineKey(k)
+			err = v.isRight(k)
 		}
 		return err
 	})
@@ -154,42 +154,33 @@ func (v *Vault) newKey(ctx context.Context, by Caller, kind, name, rights, actio
 	key := KeyPrefix + random(32)
 	hash := sha256.Sum256([]byte(key))
 	k := keyRow{id: newID("key"), kind: kind, name: name, hash: hash[:], rights: rights}
-	return vaultgen.Done{Id: k.id, Key: &key}, v.tx(ctx, func(t *sql.Tx) error {
-		stamp, err := v.stamp("key", k.fields()...)
-		if err != nil {
+	return vaultgen.Done{Id: k.id, Key: &key}, v.change(ctx, func(t *change) error {
+		if err := t.put("key", k.id, k.fields()...); err != nil {
 			return err
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO keys (id, kind, name, hash, rights, created_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			k.id, kind, name, k.hash, rights, ts(v.now()), stamp); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO keys (id, kind, name, hash, rights, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			k.id, kind, name, k.hash, rights, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, by, action, "", format, args...)
 	})
 }
 
-// keyList are all keys of a kind, with a mark on those that are not as the vault wrote them.
+// keyList are all keys of a kind, with a mark on those that do not count.
 func (v *Vault) keyList(ctx context.Context, kind string) (keys []keyRow, err error) {
 	err = v.steady(func() (err error) {
 		keys, err = v.keysIn(ctx, v.db, `kind = ? AND removed_at IS NULL`, kind)
 		for i, k := range keys {
-			keys[i].foreign = foreign(v.isGenuineKey(k))
+			keys[i].foreign = foreign(v.isRight(k))
 		}
 		return err
 	})
 	return keys, err
 }
 
-// foreign is a mark for a list, on an entry that is not as the vault wrote it.
-func foreign(err error) *bool {
-	if !errors.Is(err, errForeign) {
-		return nil
-	}
-	yes := true
-	return &yes
-}
-
-// removeKey takes a key away at once. It takes power away, so nothing has to be confirmed.
-func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what string) (vaultgen.Done, error) {
+// removeKey takes a key away at once, and with it whatever also says. It takes power away, so nothing
+// has to be confirmed.
+func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what string, also func(t *change) error) (vaultgen.Done, error) {
 	if err := onlyOwner(c); err != nil {
 		return vaultgen.Done{}, err
 	}
@@ -197,15 +188,16 @@ func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what 
 	if err != nil {
 		return vaultgen.Done{}, err
 	}
-	return vaultgen.Done{Id: id}, v.takeAway(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `UPDATE keys SET removed_at = ?, stamp = x'' WHERE id = ?`, ts(v.now()), id); err != nil {
+	return vaultgen.Done{Id: id}, v.change(ctx, func(t *change) error {
+		t.drop("key", id)
+		if _, err := t.ExecContext(ctx, `UPDATE keys SET removed_at = ? WHERE id = ?`, ts(v.now()), id); err != nil {
 			return err
 		}
-		v.mu.Lock()
-		if v.key == nil {
-			v.taken = append(v.taken, id)
+		if also != nil {
+			if err := also(t); err != nil {
+				return err
+			}
 		}
-		v.mu.Unlock()
 		return v.note(ctx, t, c, action, "", what, k.name)
 	})
 }
@@ -215,8 +207,19 @@ func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what 
 // grantedToday counts what a co-admin has granted in the last 24 hours.
 func (v *Vault) grantedToday(ctx context.Context, key string) (int, error) {
 	var n int
-	err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accesses WHERE granted_by_key = ? AND created_at > ?`, key, ts(v.now().Add(-24*time.Hour))).Scan(&n)
-	return n, err
+	since := v.now().Add(-24 * time.Hour)
+	err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accesses WHERE granted_by_key = ? AND created_at > ?`, key, ts(since)).Scan(&n)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.granted[key] = slices.DeleteFunc(v.granted[key], func(at time.Time) bool { return !at.After(since) })
+	return max(n, len(v.granted[key])), err
+}
+
+// countGrant remembers a grant of a co-admin, so that the limit does not depend on the file alone.
+func (v *Vault) countGrant(key string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.granted[key] = append(v.granted[key], v.now())
 }
 
 // ListCoadmins lists the agents that may offer or grant.
@@ -231,8 +234,8 @@ func (v *Vault) ListCoadmins(ctx context.Context, c Caller) ([]vaultgen.Coadmin,
 	out := []vaultgen.Coadmin{}
 	for _, k := range keys {
 		one := vaultgen.Coadmin{Id: k.id, Name: k.name, CreatedAt: parseTS(k.created), UsedAt: timePtr(k.used), Foreign: k.foreign}
-		if err := json.Unmarshal([]byte(k.rights), &one.Rights); err != nil {
-			return nil, err
+		if json.Unmarshal([]byte(k.rights), &one.Rights) != nil {
+			one.Rights = vaultgen.CoadminRights{} // what cannot be read does not count either
 		}
 		if one.GrantedToday, err = v.grantedToday(ctx, k.id); err != nil {
 			return nil, err
@@ -367,7 +370,7 @@ func (v *Vault) ChangeCoadmin(ctx context.Context, c Caller, id string, in vault
 	return v.perform(ctx, c, &operation{
 		name: "ChangeCoadmin", summary: fmt.Sprintf("From now on the co-admin “%s” may do this without you.", name), details: details,
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
-			return vaultgen.Done{Id: id}, v.takeAway(ctx, func(t *sql.Tx) error {
+			return vaultgen.Done{Id: id}, v.change(ctx, func(t *change) error {
 				k, err := v.rightKey(ctx, t, kindCoadmin, id)
 				if e := (*Error)(nil); errors.As(err, &e) && e.Status == 404 {
 					err = conflict("the co-admin “%s” was taken away meanwhile", name)
@@ -376,11 +379,10 @@ func (v *Vault) ChangeCoadmin(ctx context.Context, c Caller, id string, in vault
 					return err
 				}
 				k.name, k.rights = name, string(rights)
-				stamp, err := v.stamp("key", k.fields()...)
-				if err != nil {
+				if err := t.put("key", id, k.fields()...); err != nil {
 					return err
 				}
-				if _, err := t.ExecContext(ctx, `UPDATE keys SET name = ?, rights = ?, stamp = ? WHERE id = ?`, name, k.rights, stamp, id); err != nil {
+				if _, err := t.ExecContext(ctx, `UPDATE keys SET name = ?, rights = ? WHERE id = ?`, name, k.rights, id); err != nil {
 					return err
 				}
 				return v.note(ctx, t, by, "coadmin.change", "", "The rights of the co-admin “%s” changed", name)
@@ -393,7 +395,7 @@ func (v *Vault) ChangeCoadmin(ctx context.Context, c Caller, id string, in vault
 func (v *Vault) RemoveCoadmin(ctx context.Context, c Caller, id string, endAccesses bool) (vaultgen.Done, error) {
 	// A grant that is under way is finished first, or it would not be among those that end.
 	v.granting.Lock()
-	done, err := v.removeKey(ctx, c, kindCoadmin, id, "coadmin.remove", "The key of the co-admin “%s” was taken away")
+	done, err := v.removeKey(ctx, c, kindCoadmin, id, "coadmin.remove", "The key of the co-admin “%s” was taken away", nil)
 	v.granting.Unlock()
 	if err == nil && endAccesses {
 		_, err = v.EndAccesses(ctx, c, vaultgen.EndMany{Coadmin: &id})
@@ -486,16 +488,11 @@ func (v *Vault) AddClient(ctx context.Context, c Caller, in vaultgen.ClientAdd) 
 // RemoveClient takes the key of an AIPM server away.
 func (v *Vault) RemoveClient(ctx context.Context, c Caller, id string, endAccesses bool) (vaultgen.Done, error) {
 	v.granting.Lock() // as with a co-admin
-	done, err := v.removeKey(ctx, c, kindClient, id, "client.remove", "The key of the AIPM server “%s” was taken away")
+	done, err := v.removeKey(ctx, c, kindClient, id, "client.remove", "The key of the AIPM server “%s” was taken away", func(t *change) error {
+		return v.declineWhere(ctx, t, c, "The AIPM server that asked was removed.", `client_id = ?`, id)
+	})
 	v.granting.Unlock()
-	if err != nil {
-		return done, err
-	}
-	if _, err := v.db.ExecContext(ctx, `UPDATE requests SET status = 'declined', answered_at = ?, answered_by = ?, note = 'The AIPM server that asked was removed.' WHERE client_id = ? AND status = 'waiting'`,
-		ts(v.now()), c.said(), id); err != nil {
-		return done, err
-	}
-	if endAccesses {
+	if err == nil && endAccesses {
 		_, err = v.endWhere(ctx, c, `r.client_id = ?`, id)
 	}
 	return done, err

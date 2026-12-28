@@ -832,15 +832,15 @@ aipm vault run V3 -- sh -c 'scp -F "$ACCESS_SSH_CONFIG" app.tar access:'
 
 For as long as the command runs, the key is in a folder that only its user can read, `ACCESS_KEY_FILE` names it, and only the server with the right host key gets to see it.
 
-**At the end** the vault stops everything that the user runs there, also what it left in the background, removes the user with its home folder, its planned jobs and its files in `/tmp`, and checks that it is gone. What it changed elsewhere stays. **Try the login** shows who is connected right now. Grant root, and what is as good as root, only to agents that you would give the server: whoever was root once can leave a way back in that nobody finds.
+**At the end** the vault stops everything that the user runs there, also what it left in the background or started as somebody else, removes the user with its home folder, its planned jobs and its files in `/tmp`, and checks that it is gone. What it changed elsewhere stays. So who may act as `deploy` can leave something behind in the name of `deploy`, such as a planned job. **Try the login** shows who is connected right now. Grant root, and what is as good as root, only to agents that you would give the server: whoever was root once can leave a way back in that nobody finds.
 
-The server needs OpenSSH 7.7 or newer, `useradd` and, for two of the three fields, `sudo`. It is tried with Ubuntu 22.04 and 26.04 and AlmaLinux 9.
+The server needs OpenSSH 7.7 or newer and `useradd`. For two of the three fields it also needs `sudo` and an sshd that uses PAM, as is usual. It is tried with Ubuntu 22.04 and 26.04 and AlmaLinux 9.
 
 ### What it holds to
 
 - **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
 - **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
-- **Who can write its file cannot let themselves in.** Passkeys, keys, services, requests and accesses are stamped with that same key. A passkey or key that somebody wrote into the file does not work, nor one that you took away and somebody puts back, and the vault shows you what is not from it.
+- **Who can write its file cannot let themselves in.** While it runs, the vault knows in its memory which passkeys, keys, services, packages, requests and accesses are right, and the file has only a sealed copy of that for the next start. A passkey or key that somebody wrote into the file does not work, nor one that you took away and somebody puts back, and the vault shows you what is not from it.
 - **A hostile database takes nothing down.** The vault speaks to each one in a process of its own that is stopped when it takes too long or too much memory.
 - **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
 - **Every project sees and uses only what it asked for itself.**
@@ -851,7 +851,7 @@ The server needs OpenSSH 7.7 or newer, `useradd` and, for two of the three field
 - **Undo.** Within its rights an agent can still delete data; "Read, write and change tables" goes up to deleting the whole database. Keep packages small, and make a backup before you grant write access.
 - **Say for sure which project asks.** AIPM knows which machine a request comes from, by the token that it let the machine in with, and shows that on the card and at the vault. The project is only what the agent there says. So an agent on any machine that you let in can ask in the name of any project, and it gets the login if you grant that. Who controls the machine that AIPM runs on can make up the machine as well. Look at what is asked for and from where, and give a co-admin only what may go to every project: the projects that you allow it are no wall against such an agent.
 - **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
-- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy of the whole file, with everything that you have taken away since, or change the log. They can also make the vault forget an access, and then its account stays: **Check** at the service shows accounts that the vault does not know.
+- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy of the whole file, with everything that you have taken away since, or change the log. They can also remove an access from it. The vault says so in its log, but its account stays: **Check** at the service shows accounts that the vault does not know.
 - **Share its host name.** Cookies do not know ports, so another web program under the same name would get the vault's. Give the vault a name of its own.
 
 ### Co-admins: agents that offer and grant

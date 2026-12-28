@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -475,6 +476,133 @@ func TestAUserOnARealServer(t *testing.T) {
 		if there, err := d.List(bg, target); err != nil || slices.ContainsFunc(there, func(a Account) bool { return a.Name == account }) {
 			t.Errorf("%v %v", there, err)
 		}
+	})
+}
+
+// bring puts a program of testdata onto a server, as somebody brings along one of their own.
+func bring(t *testing.T, address, account, key, name, to string) {
+	t.Helper()
+	file := t.TempDir() + "/" + name
+	build := exec.Command("go", "build", "-o", file, "./testdata/"+name)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	raw, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	host, port, _ := net.SplitHostPort(address)
+	c := exec.Command("ssh", "-i", key, "-p", port, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "BatchMode=yes",
+		account+"@"+host, "umask 022; cat > "+to+" && chmod 755 "+to)
+	c.Stdin = raw
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+// Nothing goes on after the end, however well it hides.
+func TestWhatHidesOnAServerEndsToo(t *testing.T) {
+	onEachServer(t, func(t *testing.T, target Target) {
+		for _, how := range []string{"ghost", "comet"} {
+			for _, as_ := range []string{"itself", "deploy"} {
+				d, account, rights := apart(SSH{}), "aipm_"+how+"_"+as_, Values(nil)
+				_ = d.End(bg, target, account, nil)
+				start := ""
+				if as_ == "deploy" {
+					rights, start = Values{"become": "deploy"}, "sudo -n -u deploy "
+				}
+				login, err := d.Create(bg, target, account, rights, soon())
+				if err != nil {
+					t.Fatal(err)
+				}
+				key, program, seen := enter(t, login), "/tmp/hides-"+how+"-"+as_, "/tmp/seen-"+how+"-"+as_
+				bring(t, target.Address, account, key, "hides", program)
+				asRoot(t, target.Address, "chown root: "+program) // so that it is not deleted with the user
+				as(t, target.Address, account, key, start+"setsid "+program+" "+how+" "+seen+" >/dev/null 2>&1 </dev/null & sleep 1")
+				lines := func() string { return asRoot(t, target.Address, "wc -l < "+seen+" 2>/dev/null || echo 0") }
+				if first := lines(); first == "0" || first == lines() {
+					t.Fatalf("%s as %s does not run (%s)", how, as_, first)
+				}
+				asRoot(t, target.Address, "chown root: "+seen)
+				if as_ == "deploy" {
+					asRoot(t, target.Address, "chown deploy: "+seen)
+				}
+				asRoot(t, target.Address, "chmod 666 "+seen)
+				began := time.Now()
+				if err := d.End(bg, target, account, rights); err != nil {
+					t.Errorf("%s as %s: %v", how, as_, err)
+				}
+				t.Logf("%s as %s ended after %s", how, as_, time.Since(began).Round(time.Millisecond))
+				before := lines()
+				time.Sleep(700 * time.Millisecond)
+				if after := lines(); after != before {
+					t.Errorf("%s as %s goes on after the end: %s lines, then %s", how, as_, before, after)
+				}
+				asRoot(t, target.Address, "chmod 000 "+program+"; pkill -9 -f '^"+program+"'; rm -f "+program+" "+seen+"; true")
+			}
+		}
+	})
+}
+
+// What somebody starts with sudo is found by who signed in. Where Linux does not remember that,
+// nobody could end it.
+func TestAServerThatForgetsWhoSignedIn(t *testing.T) {
+	onEachServer(t, func(t *testing.T, target Target) {
+		d, account := apart(SSH{}), "aipm_shop_live0004"
+		pam := func(value string) {
+			asRoot(t, target.Address, `sed -i '/^UsePAM/d' /etc/ssh/sshd_config; rm -f /etc/ssh/sshd_config.d/*.conf; echo 'UsePAM `+value+`' >> /etc/ssh/sshd_config; kill -HUP 1; sleep 0.5`)
+			time.Sleep(300 * time.Millisecond)
+		}
+		pam("no")
+		defer pam("yes")
+		for _, rights := range []Values{{"become": "deploy"}, {"commands": "/usr/bin/id"}} {
+			if _, err := d.Create(bg, target, account, rights, soon()); err == nil || !strings.Contains(err.Error(), "pam_loginuid") {
+				t.Errorf("%v: %v", rights, err)
+			}
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Errorf("cleaning up: %v", err)
+			}
+		}
+		if _, err := d.Create(bg, target, account, nil, soon()); err != nil {
+			t.Errorf("without sudo it does not matter: %v", err)
+		}
+		if err := d.End(bg, target, account, nil); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// The vault has given up on a slow server, and the server goes on making the user all the same.
+func TestAUserThatIsMadeTooLate(t *testing.T) {
+	onEachServer(t, func(t *testing.T, target Target) {
+		d, account := apart(SSH{}), "aipm_shop_live0005"
+		asRoot(t, target.Address, `cp -p /usr/sbin/groupadd /usr/sbin/groupadd.real; printf '#!/bin/sh\nsleep 4\nexec /usr/sbin/groupadd.real "$@"\n' >/usr/sbin/groupadd.new; chmod 755 /usr/sbin/groupadd.new; mv /usr/sbin/groupadd.new /usr/sbin/groupadd`)
+		defer asRoot(t, target.Address, `mv /usr/sbin/groupadd.real /usr/sbin/groupadd`)
+		ctx, stop := context.WithTimeout(bg, 2*time.Second)
+		defer stop()
+		if _, err := d.Create(ctx, target, account, nil, soon()); !errors.Is(err, ErrNoAnswer) {
+			t.Errorf("%v", err)
+		}
+		// Whoever can read a file can lock it, and so keep the vault from ending them.
+		if mode := asRoot(t, target.Address, "stat -c %U:%a /run/"+account+".lock"); mode != "root:600" {
+			t.Errorf("the lock is for %s", mode)
+		}
+		if err := d.End(bg, target, account, nil); err != nil {
+			t.Logf("the vault tries again later: %v", err)
+			if err := d.End(bg, target, account, nil); err != nil {
+				t.Error(err)
+			}
+		}
+		time.Sleep(4 * time.Second)
+		if there, err := d.List(bg, target); err != nil || slices.Contains(accountNames(there), account) {
+			t.Errorf("it was made after the end: %v %v", there, err)
+		}
+		if left := asRoot(t, target.Address, "ls -d /run/aipm* 2>/dev/null; true"); left != "" {
+			t.Errorf("left over: %s", left)
+		}
+		_ = d.End(bg, target, account, nil)
 	})
 }
 

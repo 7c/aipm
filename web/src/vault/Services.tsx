@@ -89,7 +89,7 @@ function Connected({ check }: { check: ServiceCheck }) {
 
 function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void }) {
   const power = usePower();
-  const [error, act] = useKept();
+  const [error, act, forget] = useKept();
   const [kind, setKind] = useState(drivers.find((d) => d.kind !== "by_hand")?.kind ?? drivers[0]?.kind ?? "");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
@@ -112,7 +112,7 @@ function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void
       >
         <h3 className="text-base font-semibold">Add a service</h3>
         <Labelled label="Kind">
-          <Picker label="Kind" testId="kind" value={kind} onChange={(k) => (setKind(k), setLogin({}))} options={drivers.map((d) => ({ value: d.kind, label: d.title }))} className="w-full justify-between" />
+          <Picker label="Kind" testId="kind" value={kind} onChange={(k) => (setKind(k), setLogin({}), forget())} options={drivers.map((d) => ({ value: d.kind, label: d.title }))} className="w-full justify-between" />
         </Labelled>
         <TextField label="Name" hint="As you speak of it, such as: Main database" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} required />
         <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={example[kind] ?? "db1.example.com:3306"} value={address} onChange={(e) => setAddress(e.target.value)} required />

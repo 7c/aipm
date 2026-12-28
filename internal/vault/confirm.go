@@ -31,7 +31,7 @@ type waiting struct {
 func (v *Vault) perform(ctx context.Context, c Caller, op *operation) (vaultgen.Done, error) {
 	switch {
 	case c.owner():
-		// What is confirmed is stamped, and only an open vault can tell whose passkey answers.
+		// Only an open vault can write down what is confirmed, so that it is still valid after a start.
 		if _, err := v.dataKey(); err != nil {
 			return vaultgen.Done{}, err
 		}

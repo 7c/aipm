@@ -3,7 +3,6 @@ package vault
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"strings"
@@ -140,14 +139,12 @@ func TestWhoAsksWithAForgedKeyWhileTheVaultIsLocked(t *testing.T) {
 	for _, tidied := range []bool{true, false} {
 		s, thief := newShop(t), newRecipient()
 		night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{s.aipm.ID}, Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 5, PerDay: 9}})
-		if err := s.v.Lock(ctx, s.owner); err != nil {
-			t.Fatal(err)
-		}
+		s.restarted()
 		fine := s.ask(1)
 		key, tidy := s.forged(s.aipm.ID)
 		c, ok := s.v.Key(ctx, key)
 		if !ok {
-			t.Fatal("a locked vault cannot know")
+			t.Fatal("before it is opened the vault cannot know")
 		}
 		r, err := s.v.Ask(ctx, c, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.pack, Hours: 5, Reason: "Test the order import", Recipient: thief.key()})
 		if err != nil {
@@ -250,11 +247,11 @@ func TestLinesFromAnOldCopyOfTheFile(t *testing.T) {
 	if _, err := s.v.Approve(ctx, s.let(made), waits.Id, vaultgen.Approve{}); err == nil {
 		t.Error("it may not grant any more")
 	}
-	s.file(`UPDATE keys SET rights = (SELECT rights FROM old_keys o WHERE o.id = keys.id), stamp = (SELECT stamp FROM old_keys o WHERE o.id = keys.id) WHERE id = ?`, made.Id)
+	s.file(`UPDATE keys SET rights = (SELECT rights FROM old_keys o WHERE o.id = keys.id) WHERE id = ?`, made.Id)
 	if c, ok := s.v.Key(ctx, *made.Key); ok {
 		t.Errorf("the old rights are back: %+v", c.Rights)
 	}
-	s.file(`UPDATE services SET ceiling = (SELECT ceiling FROM old_services o WHERE o.id = services.id), stamp = (SELECT stamp FROM old_services o WHERE o.id = services.id) WHERE id = ?`, s.service)
+	s.file(`UPDATE services SET ceiling = (SELECT ceiling FROM old_services o WHERE o.id = services.id) WHERE id = ?`, s.service)
 	_, err = s.v.Approve(ctx, s.owner, waits.Id, vaultgen.Approve{})
 	refused(t, "the old ceiling", err, 409, "changed")
 
@@ -286,17 +283,15 @@ func TestATriggerInTheFile(t *testing.T) {
 	}
 }
 
-// Somebody is accepted while the vault is locked, and is slow until it is open.
+// Somebody is accepted before the vault is opened, and is slow until it is.
 func TestASlowCallFromBeforeTheVaultWasOpened(t *testing.T) {
 	s := newShop(t)
 	offers := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: vaultgen.CoadminRights{Offer: true}}))
-	if err := s.v.Lock(ctx, s.owner); err != nil {
-		t.Fatal(err)
-	}
+	s.restarted()
 	key, tidy := s.forged(offers.Id)
 	thief, ok := s.v.Key(ctx, key)
 	if !ok {
-		t.Fatal("a locked vault cannot know")
+		t.Fatal("before it is opened the vault cannot know")
 	}
 	tidy()
 	pack := vaultgen.PackageWrite{ServiceId: s.service, Title: "Everything", Rights: level("2"), MaxHours: 48}
@@ -324,13 +319,14 @@ func TestAnOldCopyOfTheWholeFileWhileTheVaultIsLocked(t *testing.T) {
 	if err := s.v.Lock(ctx, s.owner); err != nil {
 		t.Fatal(err)
 	}
-	s.script(`UPDATE vault SET epoch = (SELECT epoch FROM old_vault)`)
-	refused(t, "an older epoch", s.v.Unlock(ctx, s.owner, phrase), 409, "old copy")
+	s.script(`UPDATE vault SET register = (SELECT register FROM old_vault)`)
+	refused(t, "an older register", s.v.Unlock(ctx, s.owner, phrase), 409, "old copy")
 }
 
 // While something is taken away, everything else goes on.
-func TestNobodyIsTurnedAwayWhenAnEpochBegins(t *testing.T) {
+func TestNobodyIsTurnedAwayWhileTheRegisterChanges(t *testing.T) {
 	s := newShop(t)
+	offers := s.coadmin(vaultgen.CoadminRights{Offer: true})
 	over := make(chan struct{})
 	var all sync.WaitGroup
 	for range 4 {
@@ -351,6 +347,10 @@ func TestNobodyIsTurnedAwayWhenAnEpochBegins(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				if _, err := s.v.pack(ctx, s.pack); err != nil {
+					t.Errorf("a package that is just being changed: %v", err)
+					return
+				}
 				if list, err := s.v.ListClients(ctx, s.owner); err != nil || list[0].Foreign != nil {
 					t.Errorf("the list warns of nothing: %+v %v", list, err)
 					return
@@ -358,13 +358,36 @@ func TestNobodyIsTurnedAwayWhenAnEpochBegins(t *testing.T) {
 			}
 		}()
 	}
-	for range 60 {
-		if err := s.v.takeAway(ctx, func(*sql.Tx) error { return nil }); err != nil {
+	for i := range 60 {
+		if _, err := s.v.ChangePackage(ctx, offers, s.pack, vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 10 + i}); err != nil {
+			t.Error(err)
+		}
+		if err := s.v.change(ctx, func(t *change) error { t.drop("key", "none"); return nil }); err != nil {
 			t.Error(err)
 		}
 	}
 	close(over)
 	all.Wait()
+}
+
+// An entry that was read just before it was changed is read once more.
+func TestAChangeBetweenReadingAndChecking(t *testing.T) {
+	s := newShop(t)
+	offers, looks := s.coadmin(vaultgen.CoadminRights{Offer: true}), 0
+	if err := s.v.steady(func() error {
+		p, err := s.v.packIn(ctx, s.v.db, s.pack)
+		if err != nil {
+			return err
+		}
+		if looks++; looks == 1 {
+			if _, err := s.v.ChangePackage(ctx, offers, s.pack, vaultgen.PackageWrite{ServiceId: s.service, Title: "Read the orders", Rights: level("1"), MaxHours: 7}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s.v.valid("package", p.id, p.fields()...)
+	}); err != nil || looks != 2 {
+		t.Errorf("after %d looks: %v", looks, err)
+	}
 }
 
 /* ---- the rest ---- */

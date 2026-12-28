@@ -151,7 +151,7 @@ export function PowerHost({ children }: { children: ReactNode }) {
 }
 
 /** Calls something and keeps what went wrong, for a form that has to show it for longer than a toast does. */
-export function useKept(): [string | null, (call: () => Promise<unknown>) => Promise<void>] {
+export function useKept(): [string | null, (call: () => Promise<unknown>) => Promise<void>, () => void] {
   const refresh = useRefresh();
   const [error, setError] = useState<string | null>(null);
   const run = async (call: () => Promise<unknown>) => {
@@ -164,7 +164,7 @@ export function useKept(): [string | null, (call: () => Promise<unknown>) => Pro
       void refresh();
     }
   };
-  return [error, run];
+  return [error, run, () => setError(null)];
 }
 
 /** Calls something, shows what went wrong as a toast, and refreshes the page. */

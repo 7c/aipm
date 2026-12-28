@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"time"
@@ -65,14 +64,14 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if err != nil {
 		return "", err
 	}
-	epoch, err := sealEpoch(key[:], 1)
+	first, err := sealRegister(key[:], 1, register{})
 	if err != nil {
 		return "", err
 	}
 	params, _ := json.Marshal(v.kdf)
 	if err := v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO vault (id, kdf, salt, sealed_key, epoch, created_at) VALUES (1, ?, ?, ?, ?, ?)`,
-			string(params), salt, sealed, epoch, ts(v.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO vault (id, kdf, salt, sealed_key, register, created_at) VALUES (1, ?, ?, ?, ?, ?)`,
+			string(params), salt, sealed, first, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, Caller{Role: vaultgen.RoleOwner}, "vault.setup", "", "The vault was set up")
@@ -80,7 +79,7 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 		return "", err
 	}
 	v.mu.Lock()
-	v.key, v.epoch, v.setupCode = key, 1, ""
+	v.key, v.register, v.version, v.inFile, v.setupCode = key, register{}, 1, 1, ""
 	v.mu.Unlock()
 	return v.newBrowser(""), nil
 }
@@ -119,8 +118,8 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 	}
 	defer v.trying.Unlock()
 	var params string
-	var salt, sealed, sealedEpoch []byte
-	err := v.db.QueryRowContext(ctx, `SELECT kdf, salt, sealed_key, epoch FROM vault`).Scan(&params, &salt, &sealed, &sealedEpoch)
+	var salt, sealed, sealedRegister []byte
+	err := v.db.QueryRowContext(ctx, `SELECT kdf, salt, sealed_key, register FROM vault`).Scan(&params, &salt, &sealed, &sealedRegister)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("this vault has to be set up first")
 	} else if err != nil {
@@ -140,24 +139,21 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 		return denied("this is not the passphrase")
 	}
 	v.tried(who, true)
-	epoch, err := openWith(raw, "epoch", sealedEpoch)
-	if err != nil || len(epoch) != 8 {
+	defer clear(raw)
+	if _, err := v.dataKey(); err == nil {
+		return nil // it is open, and what its memory says counts
+	}
+	version, valid, err := openRegister(raw, sealedRegister)
+	if err != nil {
 		return conflict("somebody changed the vault's file: use a copy from before")
 	}
 	v.mu.Lock()
-	was, now := v.key != nil, binary.BigEndian.Uint64(epoch)
-	old := now < v.epoch
-	if !was && !old { // when it is open, what the memory says counts, and not the file
-		v.key, v.epoch = (*[32]byte)(raw), now
-	}
+	old := version < v.inFile
 	v.mu.Unlock()
-	if was {
-		return nil
-	} else if old {
+	if old {
 		return conflict("the vault's file is an old copy, from before something was taken away. Put the newest one back")
 	}
-	if err := v.lookOver(ctx); err != nil {
-		v.forget() // it does not stay open with what it could not look over
+	if err := v.takeUp(ctx, raw, version, valid); err != nil {
 		return err
 	}
 	return v.note(ctx, v.db, Caller{}, "vault.unlock", "", "The vault was opened with its passphrase")

@@ -79,6 +79,22 @@ func (s *shop) let(done vaultgen.Confirmed) Caller {
 	return c
 }
 
+// restarted stops the vault and starts it again: it is locked, knows nothing yet of what is valid, and
+// the owner has to sign in.
+func (s *shop) restarted() {
+	s.t.Helper()
+	s.v.Close()
+	s.v = open(s.t, s.dir, s.clock, s.fake)
+	c, err := s.v.StartSignIn(ctx)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if s.token, err = s.v.SignIn(ctx, s.key.Sign(c)); err != nil {
+		s.t.Fatal(err)
+	}
+	s.owner = s.v.Browser(s.token)
+}
+
 func (s *shop) ask(hours int) vaultgen.Request {
 	s.t.Helper()
 	r, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.pack, Hours: hours,

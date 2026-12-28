@@ -253,6 +253,8 @@ flows() {
   for _ in $(seq 1 50); do [ -s "$WORK/hostile" ] && break; sleep 0.1; done
   press "Services"
   press "Add a service"
+  choose kind ssh
+  eventually "a server is let in by its address" "$(q own-key)?.textContent.includes('Type the address first') === true"
   choose kind mysql
   field "Name" "Nonsense" add-service
   field "Address" "127.0.0.1:$(cat "$WORK/hostile")" add-service
@@ -265,7 +267,7 @@ flows() {
 
   # --- a server takes no login: the vault shows the line that lets it in
   choose kind ssh
-  eventually "it waits for the address" "$(q own-key)?.textContent.includes('Type the address first') === true"
+  eventually "what went wrong with the other kind is gone" "!$(q add-service)?.querySelector('[data-testid=error-note]')"
   field "Address" "127.0.0.1:9" add-service
   eventually "then the line for this server is there" "/restrict ssh-ed25519 AAAA[A-Za-z0-9+\\/]+ aipm-vault/.test($(q own-key)?.textContent)"
   LINE=$(js "$(q own-key).textContent.match(/restrict ssh-ed25519 [A-Za-z0-9+\\/=]+/)[0]" | tr -d '"')

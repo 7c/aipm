@@ -345,6 +345,11 @@ describe("services", () => {
     await user.type(within(form).getByLabelText("Address"), "no address");
     await waitFor(() => expect(box.textContent).toContain("this is no address of a server"));
     expect(box.textContent).not.toContain(line);
+    // What went wrong with one kind says nothing about another, and what was typed stays.
+    await user.click(within(form).getByTestId("kind"));
+    await user.click(await screen.findByRole("option", { name: "MySQL or MariaDB" }));
+    expect(within(form).queryByTestId("error-note")).toBeNull();
+    expect(within(form).getByLabelText<HTMLInputElement>("Address").value).toBe("no address");
   });
 
   it("say who is connected right now when their login is tried", async () => {
