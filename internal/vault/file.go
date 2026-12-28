@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/7c/aipm/internal/plainfile"
 	"github.com/7c/aipm/internal/vault/driver"
 )
 
@@ -22,7 +23,10 @@ import (
 // What nobody can tell from here is an older file, put there while the vault does not run. So the
 // owner is shown when something was last changed.
 
-const fileName = "vault.sealed"
+const (
+	fileName = "vault.sealed"
+	mostFile = 256 << 20 // far more than what the vault keeps
+)
 
 var errClosed = errors.New("this vault has stopped")
 
@@ -114,7 +118,7 @@ func (v *Vault) save(next *state) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.header, v.inFile = h, sha256.Sum256(raw)
+	v.header, v.inFile, v.fileSize = h, sha256.Sum256(raw), int64(len(raw))
 	return nil
 }
 
@@ -164,12 +168,12 @@ func (v *Vault) keepFile() (foreign bool, err error) {
 		return false, errClosed
 	}
 	v.mu.Lock()
-	now, first, unsaved, want := v.state, v.first, v.unsaved, v.inFile
+	now, first, unsaved, want, size := v.state, v.first, v.unsaved, v.inFile, v.fileSize
 	v.mu.Unlock()
 	if now == nil && first == nil {
 		return false, nil // a new vault
 	}
-	there, err := os.ReadFile(v.path)
+	there, err := plainfile.Read(v.path, size)
 	if err == nil && unsaved == nil && sha256.Sum256(there) == want {
 		return false, nil
 	}
@@ -201,7 +205,7 @@ func (v *Vault) readFile() error {
 	for _, one := range half { // the vault stopped while it wrote this
 		_ = os.Remove(one)
 	}
-	raw, err := os.ReadFile(v.path)
+	raw, err := plainfile.Read(v.path, mostFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -210,7 +214,7 @@ func (v *Vault) readFile() error {
 	if v.header, err = readHeader(raw); err != nil {
 		return err
 	}
-	v.first, v.inFile = raw, sha256.Sum256(raw)
+	v.first, v.inFile, v.fileSize = raw, sha256.Sum256(raw), int64(len(raw))
 	return nil
 }
 

@@ -89,12 +89,15 @@ func (v *Vault) SetUp(_ context.Context, code, passphrase string) (string, error
 	return v.newBrowser(""), nil
 }
 
+// longestGuess is how long somebody waits at most who has typed in many wrong passphrases.
+const longestGuess = 30 * time.Second
+
 // mayTry slows down whoever guesses: each wrong passphrase makes the next try wait longer. Each
 // passkey of the owner is counted on its own, and everybody who is not signed in together.
 func (v *Vault) mayTry(who string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.now().Before(v.wrong[who].notBefore) {
+	if notYet(v.now(), v.wrong[who].notBefore, longestGuess) {
 		return fail(429, "too_soon", "that was wrong a moment ago: wait a few seconds and try again")
 	}
 	return nil
@@ -108,7 +111,7 @@ func (v *Vault) tried(who string, right bool) {
 		return
 	}
 	n := v.wrong[who].n + 1
-	v.wrong[who] = guesses{n, v.now().Add(min(time.Duration(1<<min(n, 6))*time.Second, 30*time.Second))}
+	v.wrong[who] = guesses{n, v.now().Add(min(time.Duration(1<<min(n, 6))*time.Second, longestGuess))}
 }
 
 // Unlock opens the vault. Whoever knows the passphrase may do it; it signs nobody in. The owner,

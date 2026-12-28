@@ -69,6 +69,8 @@ func (PostgreSQL) Ceiling(v Values) (Values, error)     { return pgDatabases.cei
 func (PostgreSQL) Within(rights, ceiling Values) error  { return pgDatabases.within(rights, ceiling) }
 func (PostgreSQL) Key([]byte) (login Values, in string) { return nil, "" }
 
+func (PostgreSQL) NewPassword(login Values) (Values, error) { return newPassword(login, "postgres") }
+
 func (PostgreSQL) Address(a string) (string, error) {
 	return hostPort(a, "5432", "pg1.example.com or pg1.example.com:5432")
 }
@@ -146,6 +148,9 @@ func (PostgreSQL) open(ctx context.Context, t Target, database string) (pgSessio
 		"search_path":                 "pg_catalog",
 		"standard_conforming_strings": "on", "client_encoding": "UTF8", "default_transaction_read_only": "off",
 		"lock_timeout": "15000", "statement_timeout": "60000",
+		// While its standby is away, a server that waits for it would show what was done here only when
+		// it is back, and that can be long after the vault has looked.
+		"synchronous_commit": "local",
 	}
 	conn, err := pgconn.ConnectConfig(ctx, c)
 	if err != nil {
@@ -292,6 +297,40 @@ func pgMake(ctx context.Context, s pgSession, account, options string) ([]string
 	return make, nil
 }
 
+// Renew gives the role that is signed in another password. The server is told only what it checks it with.
+func (d PostgreSQL) Renew(ctx context.Context, t Target, next Values) error {
+	secret, err := passwordOf(next)
+	if err != nil {
+		return err
+	}
+	hashed, err := newScramSecret(secret)
+	if err != nil {
+		return err
+	}
+	s, err := d.open(ctx, t, d.main(t))
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	// ALTER ROLE … SET role makes a role act as another one, whose password must not be changed.
+	other, err := s.one(ctx, `SELECT current_user WHERE current_user <> session_user`)
+	if err != nil {
+		return err
+	}
+	if other != "" {
+		return fmt.Errorf("the vault signs in as %s and acts there as another role, %s: the password can only be changed by hand", t.Login["user"], other)
+	}
+	return s.do(ctx, "ALTER ROLE SESSION_USER PASSWORD "+pgValue(hashed))
+}
+
+func newScramSecret(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	return scramSecret(password, salt)
+}
+
 func (d PostgreSQL) Create(ctx context.Context, t Target, account string, rights Values, until time.Time) (Values, error) {
 	if err := ours(account); err != nil {
 		return nil, err
@@ -319,11 +358,7 @@ func (d PostgreSQL) Create(ctx context.Context, t Target, account string, rights
 	if err != nil {
 		return nil, err
 	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, err
-	}
-	hashed, err := scramSecret(secret, salt)
+	hashed, err := newScramSecret(secret)
 	if err != nil {
 		return nil, err
 	}

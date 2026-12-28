@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -25,9 +26,9 @@ import (
 	"github.com/7c/aipm/internal/webui"
 )
 
-const vaultUsage = "aipm vault   |   " + vaultAskUsage + "\n" + vaultRunUsage + "\n" + vaultEndUsage + "\n" + vaultConnectUsage + "\naipm vault disconnect\naipm vault admin   (for an agent that the human let in as a co-admin: aipm vault admin guide)\n" + vaultServeUsage
+const vaultUsage = "aipm vault   |   " + vaultAskUsage + "\n" + vaultRunUsage + "\n" + vaultEndUsage + "\n" + vaultConnectUsage + "\naipm vault disconnect\naipm vault admin   (for an agent that the human let in as a co-admin: aipm vault admin guide)\naipm vault driver   (for a kind of service that the vault does not know: aipm vault driver guide)\n" + vaultServeUsage
 
-const vaultServeUsage = "aipm vault serve [--addr HOST:PORT] [--data DIR] [--logs DIR] [--public-url https://HOST] [--tls-cert C.pem --tls-key K.pem] [--plain-http]"
+const vaultServeUsage = "aipm vault serve [--addr HOST:PORT] [--data DIR] [--logs DIR] [--drivers DIR] [--public-url https://HOST] [--tls-cert C.pem --tls-key K.pem] [--plain-http]"
 
 const vaultAddr = "127.0.0.1:7718"
 
@@ -39,7 +40,7 @@ func (a *app) cmdVault(args []string) error {
 		return a.vaultList(args)
 	}
 	do, ok := map[string]func([]string) error{"serve": a.vaultServe, "ask": a.vaultAsk, "run": a.vaultRun, "ssh": a.vaultSSH, "end": a.vaultEnd,
-		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin, vaultCallCmd: a.vaultCall}[args[0]]
+		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin, "driver": a.vaultDriver, vaultCallCmd: a.vaultCall}[args[0]]
 	if !ok {
 		return usageError(vaultUsage)
 	}
@@ -105,7 +106,12 @@ func (a *app) agentsHere() string {
 }
 
 func (a *app) vaultServe(args []string) error {
-	flags, pos := parse(args, "addr", "data", "logs", "tls-cert", "tls-key", "public-url")
+	flags, pos := parse(args, "addr", "data", "logs", "drivers", "tls-cert", "tls-key", "public-url")
+	for name := range flags { // a slip must not start a vault that lacks something
+		if !slices.Contains([]string{"addr", "data", "logs", "drivers", "tls-cert", "tls-key", "public-url", "plain-http"}, name) {
+			return usageError(fmt.Sprintf("%s   (there is no --%s)", vaultServeUsage, name))
+		}
+	}
 	if len(pos) > 0 {
 		return usageError(fmt.Sprintf("%s   (%q is not a flag)", vaultServeUsage, pos[0]))
 	}
@@ -141,6 +147,15 @@ func (a *app) vaultServe(args []string) error {
 		logsDir = filepath.Join(dataDir, "logs")
 	}
 	harden()
+	ctx, stop := a.untilSignal(os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var own []driver.Own
+	var ownProblems []error
+	if dir := first(flags, "drivers"); dir != "" {
+		if own, ownProblems, err = driver.OwnDrivers(ctx, dir, vaultDrivers()...); err != nil {
+			return fmt.Errorf("--drivers: %w", err)
+		}
+	}
 	v, err := vault.Open(vault.Options{Dir: dataDir, Origin: origin, Version: a.Version})
 	if err != nil {
 		return err
@@ -153,13 +168,14 @@ func (a *app) vaultServe(args []string) error {
 	for _, d := range vaultDrivers() {
 		v.AddDriver(driver.Apart{Driver: d, Program: program})
 	}
+	for _, d := range own {
+		v.AddDriver(d)
+	}
 	lg, err := audit.New(logsDir, AuditRetentionDays, nil)
 	if err != nil {
 		return fmt.Errorf("audit log directory %s: %w", logsDir, err)
 	}
 	defer lg.Close()
-	ctx, stop := a.untilSignal(os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	st := a.look()
 	srv := vaultapi.New(v, lg, vaultapi.Options{UI: webui.Dist(), Spec: apispec.VaultYAML, Said: func(e vaultgen.LogEntry) {
 		fmt.Fprintf(a.Stdout, "  %s  %s  %s\n", st.dim(e.At.Local().Format("15:04:05")), st.paint(fmt.Sprintf("%-18s", driver.OneLine(e.By)), cCyan), driver.OneLine(e.Summary))
@@ -175,6 +191,12 @@ func (a *app) vaultServe(args []string) error {
 		ln = tls.NewListener(ln, hs.TLSConfig)
 	}
 	lg.Write("vault", map[string]any{"event": "start", "addr": addr, "version": a.Version, "data": dataDir, "origin": origin, "tls": cfg.Cert != ""})
+	for _, d := range own {
+		lg.Write("vault", map[string]any{"event": "driver", "kind": d.Kind(), "file": d.File()})
+	}
+	for _, problem := range ownProblems {
+		lg.Write("vault", map[string]any{"event": "driver", "problem": problem.Error()})
+	}
 	go func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
@@ -188,7 +210,7 @@ func (a *app) vaultServe(args []string) error {
 		}
 	}()
 
-	a.sayVault(ctx, v, st, ln.Addr().String(), origin, dataDir, logsDir, cfg.Warnings)
+	a.sayVault(ctx, v, st, ln.Addr().String(), origin, dataDir, logsDir, cfg.Warnings, own, ownProblems)
 	errc, ran := make(chan error, 1), make(chan struct{})
 	go func() { srv.Run(ctx); close(ran) }()
 	go func() { errc <- hs.Serve(ln) }()
@@ -197,16 +219,17 @@ func (a *app) vaultServe(args []string) error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // whoever tells it a second time does not want to wait
 	lg.Write("vault", map[string]any{"event": "stop"})
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	_ = hs.Shutdown(shutdown) // an account that is being made is finished first
+	_ = hs.Shutdown(shutdown) // an account that is being made is finished first: a service has 30 seconds
 	<-ran
 	return nil
 }
 
 // sayVault prints how the vault runs and what the human does next.
-func (a *app) sayVault(ctx context.Context, v *vault.Vault, st style, addr, origin, dataDir, logsDir string, warnings []string) {
+func (a *app) sayVault(ctx context.Context, v *vault.Vault, st style, addr, origin, dataDir, logsDir string, warnings []string, own []driver.Own, ownProblems []error) {
 	started := false
 	fmt.Fprintf(a.Stdout, "%s %s\n", st.heading("AIPM Vault"), a.Version)
 	st.section(a.Stdout, "SERVER", &started)
@@ -223,6 +246,15 @@ func (a *app) sayVault(ctx context.Context, v *vault.Vault, st style, addr, orig
 		fmt.Fprintf(a.Stdout, "  This vault is new. Open its page, choose a passphrase and add a passkey.\n  code             %s %s\n", st.command(v.SetupCode()), st.dim("(shows that you can see this terminal)"))
 	default:
 		fmt.Fprintf(a.Stdout, "  The vault is locked, as after every start. Open its page and enter the passphrase.\n")
+	}
+	if len(own)+len(ownProblems) > 0 {
+		st.section(a.Stdout, "DRIVERS OF YOUR OWN", &started)
+	}
+	for _, d := range own {
+		fmt.Fprintf(a.Stdout, "  %-16s %s %s\n", d.Title(), d.File(), st.dim("(it gets the admin login of every service of this kind)"))
+	}
+	for _, problem := range ownProblems {
+		fmt.Fprintf(a.Stdout, "  %s\n", st.warn("not used: "+problem.Error()))
 	}
 	st.section(a.Stdout, "STORAGE", &started)
 	fmt.Fprintf(a.Stdout, "  data             %s\n  audit logs       %s %s\n", dataDir, logsDir, st.dim(fmt.Sprintf("(JSON lines for machines, kept %d days)", AuditRetentionDays)))

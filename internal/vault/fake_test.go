@@ -1,10 +1,12 @@
 package vault
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +33,11 @@ type fakeDriver struct {
 	open     map[string]int // connections of each account
 	stuck    []string       // accounts that it cannot remove
 	ended    driver.Values  // the admin login with which one was removed last
+	pass     string         // the password of the admin, admin-pass at first
+	// onRenew runs instead of taking a new password at once; take does that.
+	onRenew func(take func()) error
+	made    int    // passwords
+	left    string // what stays of an account that is gone
 }
 
 var errDown = errors.New("not reachable")
@@ -57,6 +64,43 @@ func (f *fakeDriver) Key(seed []byte) (driver.Values, string) {
 	}
 	return driver.Values{"key": hex.EncodeToString(seed)}, "let in " + hex.EncodeToString(seed[:4])
 }
+func (f *fakeDriver) NewPassword(v driver.Values) (driver.Values, error) {
+	switch {
+	case f.keyed:
+		return nil, driver.ErrNoPassword
+	case v["user"] == "root":
+		return nil, errors.New("root is the account of the server itself")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.made++
+	out := maps.Clone(v)
+	if out != nil {
+		out["password"] = fmt.Sprintf("made-%d", f.made)
+	}
+	return out, nil
+}
+
+func (f *fakeDriver) Renew(ctx context.Context, t driver.Target, next driver.Values) error {
+	take := func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.pass = next["password"]
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, "renew")
+	err := errors.Join(ctx.Err(), f.down, f.takes(t))
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if f.onRenew != nil {
+		return f.onRenew(take)
+	}
+	take()
+	return nil
+}
+
 func (*fakeDriver) Connects(v driver.Values) string { return "By way of " + v["way"] }
 func (*fakeDriver) RightsFields() []driver.Field {
 	return []driver.Field{{Name: "level", Title: "Level", Required: true, Choices: []driver.Choice{{Value: "1", Title: "Little"}, {Value: "2", Title: "Much"}, {Value: "3", Title: "All"}}}}
@@ -82,14 +126,14 @@ func (f *fakeDriver) Check(_ context.Context, t driver.Target) error {
 	if f.down != nil {
 		return f.down
 	}
-	if t.Login["password"] != "admin-pass" {
-		return errors.New("access denied")
-	}
 	return f.takes(t)
 }
 
-// takes checks the vault's own key: it is always the same one for an address.
+// takes checks the password of the admin, and the vault's own key: it is always the same one for an address.
 func (f *fakeDriver) takes(t driver.Target) error {
+	if pass, ok := t.Login["password"]; ok && pass != cmp.Or(f.pass, "admin-pass") {
+		return errors.New("access denied")
+	}
 	switch key := t.Login["key"]; {
 	case !f.keyed && key != "":
 		return errors.New("a key that nobody asked for")
@@ -147,6 +191,9 @@ func (f *fakeDriver) End(ctx context.Context, t driver.Target, account string, _
 	}
 	f.ended = t.Login
 	delete(f.accounts, account)
+	if f.left != "" {
+		return fmt.Errorf("at the service: %w", driver.Left(f.left))
+	}
 	return nil
 }
 

@@ -5,7 +5,8 @@
 # and offered, an AIPM server asks for a project, the owner approves with the passkey, the login
 # arrives sealed, and the access ends. Then a real AIPM server is connected to it: its agent asks, the
 # board shows what waits, and the login reaches a program of the agent. At a database (redis.mjs stands
-# in for one) the owner allows something beforehand, and the agent gets in without asking.
+# in for one) the owner allows something beforehand, and the agent gets in without asking. queue.mjs is
+# a driver of the owner's own: the vault gives its admin a new password, and the agent an account.
 #
 #   ./e2e/vault.sh                    desktop, then phone (Chrome)
 #   AIPM_E2E_VIEWPORT=phone ...       only one of them; with a port of its own (AIPM_E2E_PORT) both
@@ -93,7 +94,7 @@ tidy() {
 }
 start_vault() {
   : >"$DATA.out"
-  (cd "$WORK" && HOME="$WORK/$LABEL" exec "$BIN" vault serve --addr "127.0.0.1:$PORT" --data "$DATA" >"$DATA.out" 2>&1) &
+  (cd "$WORK" && HOME="$WORK/$LABEL" exec "$BIN" vault serve --addr "127.0.0.1:$PORT" --data "$DATA" --drivers "$DRIVERS" >"$DATA.out" 2>&1) &
   SERVER=$!
   for _ in $(seq 1 50); do curl -fsS "$URL/api/v1/state" >/dev/null 2>&1 && return; sleep 0.1; done
   ko "the vault starts" "$(tail -3 "$DATA.out")"
@@ -107,6 +108,77 @@ ask() {
 # as_agent <command>...: an agent of the project "Web shop", on the machine of the AIPM server.
 as_agent() { (cd "$SHOP" && AIPM_URL="http://localhost:$BOARDPORT" AIPM_HOME="$WORK/agent-$LABEL" AIPM_SESSION="claude:e2e-shop" "$BIN" "$@" 2>&1); }
 at_board() { URL="http://localhost:$BOARDPORT" go "$1"; }
+
+# on_card <name of a service> <name of a button there>
+on_card() {
+  mark "[...[...document.querySelectorAll('[data-testid=service]')].find(s => s.querySelector('h3').textContent === $(quoted "$1")).querySelectorAll('button')].find(b => b.textContent.trim() === $(quoted "$2"))"
+  tap_at "[data-e2e=\"m$marked\"]" "press $2 at $1"
+}
+quiet() { eventually "the notice at the bottom goes by itself" "document.querySelector('[data-slot=toast-list] li') === null"; }
+
+# own_kind: a service that the vault does not know, through a program of the owner's.
+own_kind() {
+  local state="$DRIVERS/.state.json" out code
+  echo '{"password":"by-hand-7","accounts":{}}' >"$state"
+  contains "the vault says at its start which driver it found" "$(cat "$DATA.out")" "Message queue"
+  contains "and why it does not take another" "$(cat "$DATA.out")" "not used: $DRIVERS/broken.sh"
+  go /services
+  press "Add a service"
+  choose kind queue
+  eventually "the owner reads whose program does this kind" "$(q program)?.textContent.includes('queue.mjs') === true"
+  field "Name" "Orders queue" add-service
+  field "Address" "127.0.0.1" add-service
+  field "Admin user" "keeper" add-service; field "Password" "wrong" add-service
+  tidy "the form that a driver asks for" 21-own-kind
+  press "Add the service…"
+  eventually "the words of the driver are in the form" "$(q add-service)?.querySelector('[data-testid=error-note]')?.textContent.includes('the queue does not take this login') === true"
+  field "Password" "by-hand-7" add-service
+  press "Add the service…"
+  eventually "and in the question, how it signs in" "$(q confirm-power)?.textContent.includes('Your own program queue.mjs signs in there. It says: On this machine only') === true"
+  confirm "Add “Orders queue” at 127.0.0.1:5999."
+  press "Set the ceiling"
+  choose ceiling-level read; field "Queues: only these" "shop.*" ceiling-form; choose ceiling-hours 24
+  press "Set the ceiling…"
+  confirm "What it may do: Read; Queues: shop.*"
+  quiet
+  on_card "Orders queue" "Offer a package"
+  field "Title" "Read the orders queue" package-form
+  choose rights-level write; field "Queues" "shop.orders" package-form; choose package-hours 24
+  press "Offer it…"
+  says "the vault holds it to the ceiling" "this is above the ceiling of “Orders queue”: What it may do"
+  choose rights-level read
+  press "Offer it…"
+  confirm "Queues: shop.orders"
+  quiet
+
+  eventually "the password is the one that was typed in" "$(q password)?.textContent.includes('the one that was typed in') === true"
+  on_card "Orders queue" "New password"
+  choose password-every 30
+  tidy "a new password for the vault's account" 22-password password-form
+  press "Change the password…"
+  confirm "Change the password of the vault's account on “Orders queue” now, and again every 30 days."
+  eventually "then only the vault knows it" "$(q password)?.textContent.includes('known only to the vault, since') === true && $(q password).textContent.includes('changes it every 30 days')"
+  NEW=$(json .password <"$state")
+  case "$NEW" in *_Aa1) ok "the service has a new one" ;; *) ko "the service has a new one" "it is still ${NEW:0:3}…" ;; esac
+  quiet
+  tidy "a service with a password of its own" 23-password-changed
+  on_card "Orders queue" "Try the login"
+  eventually "and the vault gets in with it" "$(q check)?.textContent.includes('The admin login works.') === true"
+
+  code=$(as_agent vault ask read-the-orders-queue --hours 2 --reason "Look at the queue" | grep -oE 'V[0-9]+' | head -1)
+  go /
+  press "Approve…"
+  confirm "for 2 hours."
+  eventually "the driver makes the account" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
+  for _ in $(seq 1 50); do as_agent vault --json | json ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
+  # shellcheck disable=SC2016
+  out=$(as_agent vault run "$code" -- node -e 'const { readFileSync } = require("fs"); const a = JSON.parse(readFileSync(process.argv[1])).accounts[process.env.ACCESS_USER]; console.log(a?.password === process.env.ACCESS_PASSWORD, a?.rights.level, a?.rights.queues.join(), process.env.ACCESS_ADDRESS)' "$state")
+  contains "with the rights of the package, and the agent has its login" "$out" "true read shop.orders 127.0.0.1:5999"
+  press "End now" access
+  tap confirm-ok
+  eventually "ended, it is gone" "$(q access) === null"
+  contains "also at the service" "$(cat "$state")" '"accounts":{}'
+}
 
 # beforehand: the owner says yes to what is still to come, and is not asked again.
 beforehand() {
@@ -126,9 +198,8 @@ beforehand() {
   choose ceiling-level read; field "In these keys" "shop:*" ceiling-form; choose ceiling-hours 24
   press "Set the ceiling…"
   confirm "Change “Cache”."
-  mark "[...[...document.querySelectorAll('[data-testid=service]')].find(s => s.textContent.includes('Cache')).querySelectorAll('button')].find(b => b.textContent.trim() === 'Offer a package')"
-  tap_at "[data-e2e=\"m$marked\"]" "offer a package there"
-  eventually "the notice at the bottom goes by itself" "document.querySelector('[data-slot=toast-list] li') === null"
+  quiet
+  on_card "Cache" "Offer a package"
   field "Title" "Read the cache" package-form
   choose rights-level read; field "Keys" "shop:*" package-form; choose package-hours 24
   press "Offer it…"
@@ -238,6 +309,7 @@ board() {
   eventually "and it is among those that are over" "$(q ask-V1)?.dataset.status === 'ended'"
 
   beforehand
+  own_kind
 
   # the server gets a new key. What was opened under the old one is still open at the vault.
   as_agent vault ask look-at-the-numbers --hours 2 --reason "Compare again" >/dev/null
@@ -278,7 +350,7 @@ board() {
   press "End now" access
   tap confirm-ok
   press "I removed it" access
-  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "by-hand-9" "$old" "$KEY"
+  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "by-hand-7" "by-hand-9" "$NEW" "$old" "$KEY"
   at_board /vault
   press "Disconnect" vault-page
   tap confirm-ok
@@ -288,9 +360,12 @@ board() {
 }
 
 flows() {
-  LABEL=$1 PHONE=$([ "$1" = phone ] && echo 1 || echo 0) DATA="$WORK/vault-$1"
+  LABEL=$1 PHONE=$([ "$1" = phone ] && echo 1 || echo 0) DATA="$WORK/vault-$1" DRIVERS="$WORK/drivers-$1"
   URL="http://localhost:$PORT"
-  mkdir -p "$WORK/$LABEL"
+  mkdir -p "$WORK/$LABEL" "$DRIVERS"
+  cp "$ROOT/e2e/queue.mjs" "$DRIVERS/queue.mjs"
+  printf '#!/bin/sh\nexit 1\n' >"$DRIVERS/broken.sh"
+  chmod 700 "$DRIVERS" "$DRIVERS"/*
   section "Vault, $LABEL (${2}x${3})"
   start_vault
   ab set viewport "$2" "$3" >/dev/null 2>&1
@@ -499,7 +574,7 @@ flows() {
   says "with what the owner had added" "https://stats.example.com"
   press "Sign out"
   eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
-  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "by-hand-9" "$KEY" "$NIGHT" "November"
+  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "by-hand-7" "by-hand-9" "$NEW" "$KEY" "$NIGHT" "November"
   if [ -s "$WORK/problems-$LABEL" ]; then ko "the browser has nothing to complain about" "$(sort -u "$WORK/problems-$LABEL" | head -5)"; else ok "the browser has nothing to complain about"; fi
   kill "$SERVER" "$DEVICE" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
   ab close >/dev/null 2>&1

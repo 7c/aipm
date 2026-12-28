@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
@@ -26,12 +27,16 @@ const ByHand = "by_hand"
 type Values map[string]string
 
 // OneLine makes a text fit for one line of a page, a log or a terminal, whoever wrote it: without
-// control characters, also those that begin a command of a terminal, and without what turns the
-// direction of writing. A sentence has to read as it is.
+// control characters, also those that begin a command of a terminal, without what turns the direction
+// of writing, and without what nobody can see. A sentence has to read as it is, and two names that
+// look the same have to be the same.
 func OneLine(text string) string {
 	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200b || r == 0xfeff {
+		switch {
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x2800: // the last is a blank that is no space
 			return ' '
+		case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+			return -1
 		}
 		return r
 	}, text)), " ")
@@ -81,6 +86,10 @@ type Driver interface {
 	// Key makes the admin login from a secret of the vault, for services at which nobody types one
 	// in, and says what lets it in there. Others have none.
 	Key(seed []byte) (login Values, letIn string)
+	// NewPassword gives a login with a password that nobody else knows, for whoever asks Renew for it
+	// then. It says why, when the account of this login should keep its own; ErrNoPassword when none
+	// can be changed here at all.
+	NewPassword(login Values) (Values, error)
 	// Rights checks what a package is to give, and Ceiling the most that packages may give.
 	Rights(Values) (Values, error)
 	Ceiling(Values) (Values, error)
@@ -91,14 +100,49 @@ type Driver interface {
 
 	// Check tries the admin login, and whether it can do what the vault needs.
 	Check(context.Context, Target) error
+	// Renew has the account that signs in take the password of another login.
+	Renew(ctx context.Context, t Target, next Values) error
 	// Create makes the account and returns the login for whoever asked. A service that can end it by
 	// itself is told until when it is.
 	Create(ctx context.Context, t Target, account string, rights Values, until time.Time) (Values, error)
 	// End cuts the account's connections, removes it, and returns nil only when it has seen that
-	// it is gone. An account that is not there has ended.
+	// it is gone, or Left when something else of it stays. An account that is not there has ended.
 	End(ctx context.Context, t Target, account string, rights Values) error
 	// List names the accounts there that begin with Prefix.
 	List(context.Context, Target) ([]Account, error)
+}
+
+// Left is what End says of an account that is gone, when something stays that the vault cannot clear away.
+type Left string
+
+func (l Left) Error() string { return string(l) }
+
+// ErrNoPassword is that the vault cannot change a password at this kind of service.
+var ErrNoPassword = errors.New("the vault cannot change a password at this kind of service")
+
+// newPassword gives a login another password, unless its account is one that the server itself comes
+// with: whoever runs the server needs that one when nothing else works any more.
+func newPassword(login Values, server ...string) (Values, error) {
+	if user := login["user"]; slices.Contains(server, strings.ToLower(user)) {
+		return nil, fmt.Errorf("the vault signs in there as %s, the account of the server itself. Give the vault an admin account of its own first: nobody else would know the password of this one any more", user)
+	}
+	secret, err := password()
+	if err != nil {
+		return nil, err
+	}
+	out := maps.Clone(login)
+	out["password"] = secret
+	return out, nil
+}
+
+// ownPassword is one that password has made: it can stand in a statement as it is.
+var ownPassword = regexp.MustCompile(`^[A-Za-z0-9]{28}_Aa1$`)
+
+func passwordOf(next Values) (string, error) {
+	if !ownPassword.MatchString(next["password"]) {
+		return "", errors.New("this is no password that the vault has made")
+	}
+	return next["password"], nil
 }
 
 // Fill checks values against the fields: nothing missing, nothing unknown, and only choices that
@@ -214,6 +258,10 @@ func (Manual) Gives(v Values) []string {
 
 func (Manual) Check(context.Context, Target) error { return nil }
 func (Manual) Key([]byte) (Values, string)         { return nil, "" }
+func (Manual) NewPassword(Values) (Values, error)  { return nil, ErrNoPassword }
+func (Manual) Renew(context.Context, Target, Values) error {
+	return ErrNoPassword
+}
 func (Manual) Create(context.Context, Target, string, Values, time.Time) (Values, error) {
 	return nil, errManual
 }

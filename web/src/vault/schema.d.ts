@@ -296,6 +296,28 @@ export interface paths {
         patch: operations["changeService"];
         trace?: never;
     };
+    "/api/v1/services/{service}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Let the vault change the password of its admin account there (owner)
+         * @description For kinds of services with `renews`. The vault makes the new password itself, so nobody else knows it: whatever else signs in with this account stops working. It writes the new one down beside the old one before the service hears of it, and tries afterwards which of the two counts, so a lost answer locks nobody out.
+         */
+        put: operations["setPassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/services/{service}/check": {
         parameters: {
             query?: never;
@@ -783,6 +805,10 @@ export interface components {
             example: string;
             /** @description The vault signs in with a key of its own */
             own_key: boolean;
+            /** @description The vault can give its admin account there a new password */
+            renews: boolean;
+            /** @description The file of the owner's own program that does this kind of service. Without it the vault does it itself */
+            program?: string;
             /** @description What the admin login consists of */
             login: components["schemas"]["Field"][];
             /** @description What a package can say */
@@ -825,6 +851,33 @@ export interface components {
             created_at: string;
             created_by: string;
             open_accesses: number;
+            password?: components["schemas"]["PasswordState"];
+        };
+        /** @description The password of the vault's admin account there, where the vault can change it */
+        PasswordState: {
+            /**
+             * Format: date-time
+             * @description When the vault changed it last. Without it
+             */
+            changed_at?: string;
+            /** @description After how many days the vault changes it again; 0 is never */
+            every_days: number;
+            /**
+             * Format: date-time
+             * @description When the vault changes it by itself the next time
+             */
+            next_at?: string;
+            /** @description Why it could not be changed. The vault tries again */
+            problem?: string;
+        };
+        PasswordPlan: {
+            /**
+             * @description Change it now
+             * @default false
+             */
+            now: boolean;
+            /** @description Change it after so many days, each time; 0 is never. Left out, this stays as it is */
+            every_days?: number;
         };
         ServiceAdd: {
             name: string;
@@ -1562,6 +1615,38 @@ export interface operations {
             428: components["responses"]["Confirm"];
         };
     };
+    setPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordPlan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            423: components["responses"]["Error"];
+            428: components["responses"]["Confirm"];
+        };
+    };
     checkService: {
         parameters: {
             query?: never;
@@ -1585,6 +1670,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             423: components["responses"]["Error"];
+            429: components["responses"]["Error"];
         };
     };
     listPackages: {

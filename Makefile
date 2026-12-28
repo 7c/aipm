@@ -205,6 +205,10 @@ test-postgres: ## The vault's PostgreSQL driver against real servers of version 
 test-redis: ## The vault's Redis driver against real Redis and Valkey servers in containers (needs docker)
 	@scripts/test-redis.sh
 
+.PHONY: test-rabbitmq
+test-rabbitmq: build ## The example of a driver of one's own against real RabbitMQ servers in containers (needs docker and python3)
+	@scripts/test-rabbitmq.sh
+
 .PHONY: test-ssh
 test-ssh: ## The vault's SSH driver against real Linux servers in containers (needs docker)
 	@scripts/test-ssh.sh

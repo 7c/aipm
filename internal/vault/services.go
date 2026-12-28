@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ const driverTime = 30 * time.Second
 func (v *Vault) driver(kind string) (driver.Driver, error) {
 	d := v.drivers[kind]
 	if d == nil {
-		return nil, invalid("the vault does not know the kind of service %q", kind)
+		return nil, invalid("the vault does not know the kind of service %q. If a driver of your own does it, the vault has to be started with it: --drivers DIR", kind)
 	}
 	return d, nil
 }
@@ -63,6 +64,21 @@ func (v *Vault) wayTo(id string) (driver.Driver, driver.Target, error) {
 	return d, t, err
 }
 
+// with makes one call to a service with its admin login, which nobody changes meanwhile.
+func (v *Vault) with(ctx context.Context, id string, do func(ctx context.Context, d driver.Driver, t driver.Target) error) error {
+	v.settleFirst(ctx, id)
+	login := &v.turnAt(id).login
+	login.RLock()
+	defer login.RUnlock()
+	d, t, err := v.wayTo(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, driverTime)
+	defer cancel()
+	return do(ctx, d, t)
+}
+
 // ListDrivers lists the kinds of services.
 func (v *Vault) ListDrivers(c Caller) ([]vaultgen.Driver, error) {
 	if err := ownerOrCoadmin(c); err != nil {
@@ -71,9 +87,20 @@ func (v *Vault) ListDrivers(c Caller) ([]vaultgen.Driver, error) {
 	out := []vaultgen.Driver{}
 	for _, kind := range v.order {
 		d := v.drivers[kind]
-		out = append(out, vaultgen.Driver{Kind: kind, Title: d.Title(), Example: d.Example(), OwnKey: hasOwnKey(d), Login: fields(d.LoginFields()), Rights: fields(d.RightsFields()), Ceiling: fields(d.CeilingFields())})
+		out = append(out, vaultgen.Driver{Kind: kind, Title: d.Title(), Example: d.Example(), OwnKey: hasOwnKey(d), Renews: renews(d), Program: programOf(d), Login: fields(d.LoginFields()), Rights: fields(d.RightsFields()), Ceiling: fields(d.CeilingFields())})
 	}
 	return out, nil
+}
+
+// programOf names the program of the owner's that does a kind of service.
+func programOf(d driver.Driver) *string {
+	if k, ok := d.(keyed); ok {
+		d = k.Driver
+	}
+	if own, ok := d.(driver.Own); ok {
+		return someText(filepath.Base(own.File()))
+	}
+	return nil
 }
 
 func fields(in []driver.Field) []vaultgen.Field {
@@ -130,7 +157,7 @@ func (v *Vault) ListServices(_ context.Context, c Caller) ([]vaultgen.Service, e
 		if s.Ceiling != nil {
 			allows = append(v.gives(s.Kind, driver.Values(s.Ceiling.Rights)), "For "+span(s.Ceiling.MaxHours)+" at most")
 		}
-		out = append(out, vaultgen.Service{Id: s.ID, Name: s.Name, Driver: s.Kind, Address: s.Address, Ceiling: s.Ceiling, Allows: allows, OpenAccesses: open[s.ID], CreatedAt: s.Created, CreatedBy: s.By})
+		out = append(out, vaultgen.Service{Id: s.ID, Name: s.Name, Driver: s.Kind, Address: s.Address, Ceiling: s.Ceiling, Allows: allows, OpenAccesses: open[s.ID], CreatedAt: s.Created, CreatedBy: s.By, Password: v.passwordState(s)})
 	}
 	return out, nil
 }
@@ -147,6 +174,15 @@ func (s *state) nameIsFree(name, except string) error {
 // accountsAt are the accesses of a service whose accounts may be there still.
 func (s *state) accountsAt(service string) []access {
 	return s.accesses(func(a access) bool { return a.Service == service && !a.isOver() })
+}
+
+// lookedForAt names the accounts that could not be made there, and may turn up all the same.
+func (s *state) lookedForAt(service string) string {
+	var names []string
+	for _, a := range s.accesses(func(a access) bool { return a.Service == service && a.looked() }) {
+		names = append(names, a.Account)
+	}
+	return strings.Join(names, ", ")
 }
 
 func checkCeiling(d driver.Driver, in vaultgen.Ceiling) (*vaultgen.Ceiling, error) {
@@ -192,6 +228,9 @@ func (v *Vault) AddService(ctx context.Context, c Caller, in vaultgen.ServiceAdd
 	if err := now.nameIsFree(name, ""); err != nil {
 		return none, err
 	}
+	if err := now.mayOfferMore(c, v.now()); err != nil {
+		return none, err
+	}
 	address, err := d.Address(in.Address)
 	if err != nil {
 		return none, invalid("%v", err)
@@ -209,7 +248,17 @@ func (v *Vault) AddService(ctx context.Context, c Caller, in vaultgen.ServiceAdd
 	if _, err := v.dataKey(); err != nil {
 		return none, err
 	}
-	if err := v.try(ctx, d, driver.Target{Address: address, Login: login}); err != nil {
+	done, err := v.tryAlone(c)
+	if err != nil {
+		return none, err
+	}
+	defer done()
+	at := driver.Target{Address: address, Login: login}
+	if err := v.try(ctx, d, at); err != nil {
+		return none, err
+	}
+	also, err := v.sharedDetail(now, "", d, at)
+	if err != nil {
 		return none, err
 	}
 	id := newID("srv")
@@ -219,7 +268,7 @@ func (v *Vault) AddService(ctx context.Context, c Caller, in vaultgen.ServiceAdd
 	}
 	return v.perform(ctx, c, &operation{
 		name: "AddService", summary: fmt.Sprintf("Add “%s” at %s. The vault keeps its admin login and makes accounts there.", name, address),
-		details: append(append([]vaultgen.Detail{{Label: "Kind", Text: d.Title()}}, connection(d, login)...), ceilingDetail(d, ceiling)),
+		details: append(append(append([]vaultgen.Detail{{Label: "Kind", Text: d.Title()}}, connection(d, login)...), also...), ceilingDetail(d, ceiling)),
 		within:  func(Caller) error { return nil }, // its right was checked above, and is again
 		run: func(_ context.Context, by Caller) (vaultgen.Done, error) {
 			return vaultgen.Done{Id: id}, v.change(func(t *change) error {
@@ -229,6 +278,9 @@ func (v *Vault) AddService(ctx context.Context, c Caller, in vaultgen.ServiceAdd
 					return denied("this co-admin may not add services any more")
 				}
 				if err := t.nameIsFree(name, ""); err != nil {
+					return err
+				}
+				if err := t.offers(by); err != nil {
 					return err
 				}
 				t.Services[id] = service{ID: id, Nr: t.nr(), Name: name, Kind: d.Kind(), Address: address, Login: sealed, Ceiling: ceiling, Created: t.at, By: by.said()}
@@ -247,13 +299,61 @@ func connection(d driver.Driver, login driver.Values) []vaultgen.Detail {
 	return nil
 }
 
+const cannotBeUsed = "this admin login cannot be used: "
+
 func (v *Vault) try(ctx context.Context, d driver.Driver, t driver.Target) error {
 	ctx, cancel := context.WithTimeout(ctx, driverTime)
 	defer cancel()
 	if err := d.Check(ctx, t); err != nil {
-		return invalid("this admin login cannot be used: %v", err)
+		return invalid(cannotBeUsed+"%v", err)
 	}
 	return nil
+}
+
+// tryAlone lets each co-admin try one login at a time. Every try is a program and a connection of its
+// own, and a service has only so many: else one key could keep the vault from ending anything there.
+func (v *Vault) tryAlone(c Caller) (done func(), err error) {
+	if c.owner() {
+		return func() {}, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.trials[c.ID] {
+		return nil, fail(429, "too_many", "this key is trying a login already: one at a time")
+	}
+	v.trials[c.ID] = true
+	return func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		delete(v.trials, c.ID)
+	}, nil
+}
+
+// notFound names the accounts at a service that another login for the same address does not see. It
+// may lead somewhere else all the same, such as to another customer of the same provider: then the
+// vault would look there, find nothing, and call an account gone that lives on.
+func (v *Vault) notFound(ctx context.Context, s *state, id string, d driver.Driver, t driver.Target) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, driverTime)
+	defer cancel()
+	var names []string
+	for _, a := range s.accountsAt(id) {
+		if v.makes(a.ID) {
+			return nil, conflict("an account is being made there at this moment: try again when that is over")
+		}
+		if a.Made {
+			names = append(names, a.Account)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	there, err := d.List(ctx, t)
+	if err != nil {
+		return nil, invalid(cannotBeUsed+"%v", err)
+	}
+	return slices.DeleteFunc(names, func(name string) bool {
+		return slices.ContainsFunc(there, func(a driver.Account) bool { return a.Name == name })
+	}), nil
 }
 
 // ChangeService changes a service. Only the owner may, since the ceiling is what holds co-admins,
@@ -279,6 +379,7 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 	var name string
 	var ceiling *vaultgen.Ceiling
 	var sealed []byte
+	var lost []string // accounts that the new login does not see
 	address := s.Address
 	var details []vaultgen.Detail
 	if in.Name != nil {
@@ -300,6 +401,9 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 			return none, conflict("%d accesses are still open at %s: end them first, or their accounts would stay there", len(there), s.Address)
 		}
 		details = append(details, vaultgen.Detail{Label: "New address, which gets the admin login", Text: address})
+		if names := now.lookedForAt(id); names != "" && address != s.Address {
+			details = append(details, vaultgen.Detail{Label: "Look at " + s.Address + " for a day whether these accounts turn up, since the vault does so no longer", Text: names})
+		}
 	}
 	if in.Login != nil {
 		login, err := d.Login(driver.Values(*in.Login))
@@ -309,13 +413,27 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 		if _, err := v.dataKey(); err != nil {
 			return none, err
 		}
-		if err := v.try(ctx, d, driver.Target{Address: address, Login: login}); err != nil {
+		t := driver.Target{Address: address, Login: login}
+		if err := v.try(ctx, d, t); err != nil {
+			return none, err
+		}
+		if lost, err = v.notFound(ctx, now, id, d, t); err != nil {
+			return none, err
+		}
+		also, err := v.sharedDetail(now, id, d, t)
+		if err != nil {
 			return none, err
 		}
 		if sealed, err = v.sealLogin(id, address, login); err != nil {
 			return none, err
 		}
-		details = append(append(details, vaultgen.Detail{Label: "Admin login", Text: "replaced"}), connection(d, login)...)
+		details = append(append(append(details, vaultgen.Detail{Label: "Admin login", Text: "replaced"}), connection(d, login)...), also...)
+		if len(lost) > 0 {
+			details = append(details, vaultgen.Detail{Label: "Not found with this login", Text: strings.Join(lost, ", ") + ". If it leads somewhere else than the one before, end them first: afterwards the vault cannot, and they stay there"})
+		}
+		if s.Every > 0 {
+			details = append(details, vaultgen.Detail{Label: "New passwords by itself", Text: "no longer: this may be another account. You can switch it on again"})
+		}
 	} else if in.Address != nil || in.Ceiling != nil {
 		// A co-admin may have added the service: the owner sees how safe its login is before more
 		// is built on it.
@@ -324,6 +442,13 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 			return none, err
 		}
 		details = append(details, connection(d, t.Login)...)
+		if t.Address = address; address != s.Address {
+			also, err := v.sharedDetail(now, id, d, t)
+			if err != nil {
+				return none, err
+			}
+			details = append(details, also...)
+		}
 	}
 	if in.Ceiling != nil {
 		if ceiling, err = checkCeiling(d, *in.Ceiling); err != nil {
@@ -337,7 +462,36 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 	return v.perform(ctx, c, &operation{
 		name: "ChangeService", summary: fmt.Sprintf("Change “%s”.", s.Name), details: details,
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
+			at := &v.turnAt(id).login
+			at.Lock() // the vault may be giving its account there a new password
+			defer at.Unlock()
 			login := sealed
+			var typed driver.Target
+			var unseen []string
+			if in.Login != nil { // that may have been this account, since the login was typed in
+				raw, err := v.unseal(loginLabel(id, address), sealed)
+				if err != nil {
+					return none, err
+				}
+				typed.Address = address
+				err = json.Unmarshal(raw, &typed.Login)
+				if clear(raw); err == nil {
+					err = v.try(ctx, d, typed)
+				}
+				if err != nil {
+					return none, err
+				}
+				now, err := v.knows()
+				if err == nil {
+					unseen, err = v.notFound(ctx, now, id, d, typed)
+				}
+				if err != nil {
+					return none, err
+				}
+				if slices.ContainsFunc(unseen, func(name string) bool { return !slices.Contains(lost, name) }) {
+					return none, conflict("this login does not see other accounts either, which were made meanwhile: look at it again")
+				}
+			}
 			if in.Login == nil && address != s.Address {
 				// The stored login goes to the new address only now, after the passkey: a signed-in
 				// browser alone must not be able to send it anywhere.
@@ -362,6 +516,9 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 					return conflict("the service changed meanwhile: look at it again")
 				}
 				if address != is.Address {
+					if is.Next != nil && in.Login == nil {
+						return conflict("the vault does not know yet which of two passwords “%s” takes: try again in a while", s.Name)
+					}
 					if len(t.accountsAt(id)) > 0 {
 						return conflict("the service changed meanwhile: an account was made there. Look at it again")
 					}
@@ -375,6 +532,20 @@ func (v *Vault) ChangeService(ctx context.Context, c Caller, id string, in vault
 				}
 				if in.Ceiling != nil {
 					is.Ceiling = ceiling
+				}
+				if in.Login != nil {
+					was, err := v.target(is)
+					if err != nil {
+						return err
+					}
+					if is.Address != address || !sameAccount(d, was.Login, typed.Login) {
+						is.Next, is.Asked = nil, time.Time{} // else the service may still take it, and the vault has to know it then
+					}
+					is.Every, is.Planned, is.Changed, is.Trouble, is.Tries, is.NextTry = 0, time.Time{}, time.Time{}, "", 0, time.Time{}
+					for _, a := range t.accountsAt(id) {
+						a.Unseen = slices.Contains(unseen, a.Account)
+						t.Accesses[a.ID] = a
+					}
 				}
 				if login != nil {
 					is.Login = login
@@ -436,6 +607,12 @@ func (v *Vault) RemoveService(ctx context.Context, c Caller, id string, leave bo
 		op.summary = fmt.Sprintf("Remove “%s” with its packages, although accounts may still be there. The vault forgets its admin login and can never remove them.", s.Name)
 		op.details = []vaultgen.Detail{{Label: "Remove these accounts there yourself, if it still runs", Text: left}}
 	}
+	if !s.Changed.IsZero() {
+		op.details = append(op.details, vaultgen.Detail{Label: "Keep in mind", Text: "Only the vault knows the password of its account there, and afterwards nobody knows it. Set another one with your own admin account, or remove the account."})
+	}
+	if names := now.lookedForAt(id); names != "" {
+		op.details = append(op.details, vaultgen.Detail{Label: "Look for a day whether these accounts turn up there, since the vault does so no longer", Text: names})
+	}
 	op.run = func(_ context.Context, by Caller) (vaultgen.Done, error) {
 		return vaultgen.Done{Id: id}, v.change(func(t *change) error {
 			if _, err := t.service(id); err != nil {
@@ -450,6 +627,10 @@ func (v *Vault) RemoveService(ctx context.Context, c Caller, id string, leave bo
 			for _, a := range there {
 				a.Problem = "The service was removed. The account may still be there."
 				t.over(a, vaultgen.AccessEnded)
+			}
+			for _, a := range t.accesses(func(a access) bool { return a.Service == id && a.looked() }) {
+				a.Problem, a.Look, a.NextTry = "The service was removed, and nobody looks any more whether the account turns up there.", time.Time{}, time.Time{}
+				t.Accesses[a.ID] = a
 			}
 			delete(t.Services, id)
 			maps.DeleteFunc(t.Packages, func(_ string, p pack) bool { return p.Service == id })
@@ -472,27 +653,36 @@ func (v *Vault) CheckService(ctx context.Context, c Caller, id string) (vaultgen
 	if err := ownerOrCoadmin(c); err != nil {
 		return out, err
 	}
-	d, t, err := v.wayTo(id)
-	if err != nil {
-		return out, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, driverTime)
-	defer cancel()
-	if err := d.Check(ctx, t); err != nil {
-		out.Message = err.Error()
-		return out, nil
-	}
-	there, err := d.List(ctx, t)
-	if err != nil {
-		out.Message = err.Error()
-		return out, nil
-	}
 	now, err := v.knows()
+	if err == nil {
+		_, err = now.service(id)
+	}
+	if err == nil {
+		_, err = v.dataKey()
+	}
 	if err != nil {
 		return out, err
 	}
-	known := map[string]string{} // to the project of each
-	for _, a := range now.accountsAt(id) {
+	done, err := v.tryAlone(c)
+	if err != nil {
+		return out, err
+	}
+	defer done()
+	var there []driver.Account
+	if err := v.with(ctx, id, func(ctx context.Context, d driver.Driver, t driver.Target) (err error) {
+		if err = d.Check(ctx, t); err == nil {
+			there, err = d.List(ctx, t)
+		}
+		return err
+	}); err != nil {
+		out.Message = err.Error()
+		return out, nil
+	}
+	if now, err = v.knows(); err != nil {
+		return out, err
+	}
+	known := map[string]string{} // to the project of each, also of another service at the same server
+	for _, a := range now.accesses(func(a access) bool { return !a.isOver() || a.looked() }) {
 		known[a.Account] = a.ProjectName
 	}
 	slices.SortFunc(there, func(a, b driver.Account) int { return strings.Compare(a.Name, b.Name) })
@@ -634,6 +824,9 @@ func (v *Vault) writePackage(ctx context.Context, c Caller, id string, in vaultg
 				return err
 			}
 			if err := underCeiling(at, d, rights, in.MaxHours); err != nil { // it may be lower by now
+				return err
+			}
+			if err := t.offers(by); err != nil {
 				return err
 			}
 			p.Changed = t.at

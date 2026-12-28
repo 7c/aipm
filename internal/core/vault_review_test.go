@@ -304,3 +304,26 @@ func TestTheBoardLooksSoonAgainOnceSomethingIsAsked(t *testing.T) {
 		t.Error("but it is asked again")
 	}
 }
+
+// AIPM cannot write down what a standing approval has granted already. Then nobody can use it.
+func TestWhatIsGrantedAndCannotBeWrittenDownEnds(t *testing.T) {
+	s, site, p := connected(t, vaultsite.Itself{})
+	site.Always("Main database", "Read the orders", p.Handle, p.Name)
+	if _, err := s.db.Exec(`CREATE TRIGGER full BEFORE INSERT ON vault_asks BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AskVault(ctx, p.Handle, gen.VaultAskCreate{Package: "read-the-orders", Hours: 2, Reason: "x", Recipient: someKey}, Caller{Session: "claude:abc"}); err == nil {
+		t.Fatal("the agent is told that it worked")
+	}
+	for range 50 {
+		if _, all, err := s.vault.All(ctx); err != nil {
+			t.Fatal(err)
+		} else if len(all) == 1 && all[0].State == vaultgen.AccessEnded {
+			return
+		}
+		_ = s.SyncVault(ctx)
+		time.Sleep(50 * time.Millisecond)
+	}
+	_, all, _ := s.vault.All(ctx)
+	t.Errorf("an account is open that nobody can use: %+v", all)
+}

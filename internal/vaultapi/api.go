@@ -184,6 +184,14 @@ func (s *api) RemoveService(ctx context.Context, r vaultgen.RemoveServiceRequest
 	return vaultgen.RemoveService200JSONResponse(out), nil
 }
 
+func (s *api) SetPassword(ctx context.Context, r vaultgen.SetPasswordRequestObject) (vaultgen.SetPasswordResponseObject, error) {
+	out, err := s.v.SetPassword(ctx, callerOf(ctx), r.Service, *r.Body)
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.SetPassword200JSONResponse(out), nil
+}
+
 func (s *api) CheckService(ctx context.Context, r vaultgen.CheckServiceRequestObject) (vaultgen.CheckServiceResponseObject, error) {
 	out, err := s.v.CheckService(ctx, callerOf(ctx), r.Service)
 	if err != nil {

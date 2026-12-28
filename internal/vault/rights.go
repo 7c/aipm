@@ -29,7 +29,7 @@ func (v *Vault) Key(_ context.Context, text string) (Caller, bool) {
 		if subtle.ConstantTimeCompare(k.Hash, hash[:]) != 1 {
 			continue
 		}
-		if v.now().Sub(k.Used) > time.Minute {
+		if v.now().Sub(k.Used).Abs() > time.Minute {
 			_ = v.mention(func(t *change) error {
 				is, ok := t.Keys[k.ID]
 				if !ok {
@@ -87,6 +87,7 @@ func (v *Vault) removeKey(c Caller, kind vaultgen.MeRole, id, action, what strin
 		}
 		delete(t.Keys, id)
 		delete(t.Grants, id)
+		delete(t.Grants, offersOf(id))
 		t.note(c, action, "", what, k.Name)
 		also(t)
 		return nil
@@ -101,6 +102,37 @@ func (s *state) grantedToday(id string, now time.Time) int { return len(recent(s
 // recent are those of the last 24 hours, in a list of their own.
 func recent(all []time.Time, now time.Time) []time.Time {
 	return slices.DeleteFunc(slices.Clone(all), func(at time.Time) bool { return !at.After(now.Add(-24 * time.Hour)) })
+}
+
+// mostTimes is how many times are kept of when somebody granted something.
+const mostTimes = 1000
+
+// granting adds one more. The old ones go by their number and not by their age: when the clock runs
+// ahead for a while, all of them look old.
+func granting(all []time.Time, at time.Time) []time.Time {
+	return append(slices.Clone(all[max(0, len(all)-mostTimes+1):]), at)
+}
+
+// mostOffers is how often a co-admin may add or change something within 24 hours. What it takes back
+// is not counted.
+const mostOffers = 100
+
+func offersOf(id string) string { return "offers of " + id } // among the grants
+
+func (s *state) mayOfferMore(by Caller, now time.Time) error {
+	if by.Role == vaultgen.RoleCoadmin && len(recent(s.Grants[offersOf(by.ID)], now)) >= mostOffers {
+		return denied("a co-admin may add and change %d things a day, and this one has done so", mostOffers)
+	}
+	return nil
+}
+
+// offers counts one more.
+func (t *change) offers(by Caller) error {
+	if err := t.mayOfferMore(by, t.at); err != nil || by.Role != vaultgen.RoleCoadmin {
+		return err
+	}
+	t.Grants[offersOf(by.ID)] = granting(t.Grants[offersOf(by.ID)], t.at)
+	return nil
 }
 
 // ListCoadmins lists the agents that may offer or grant.
@@ -144,6 +176,9 @@ func (s *state) checkRights(r vaultgen.CoadminRights) ([]vaultgen.Detail, error)
 		}
 		if g.MaxHours < 1 || g.PerDay < 1 {
 			return nil, invalid("say for how many hours and how often a day the co-admin may grant")
+		}
+		if g.PerDay > mostTimes {
+			return nil, invalid("a co-admin may grant %d a day at most", mostTimes)
 		}
 		projects, services, clients := "every project", "every service", "every AIPM server"
 		if !slices.Contains(g.Clients, "*") {

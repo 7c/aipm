@@ -319,6 +319,12 @@ type Driver struct {
 	// OwnKey The vault signs in with a key of its own
 	OwnKey bool `json:"own_key"`
 
+	// Program The file of the owner's own program that does this kind of service. Without it the vault does it itself
+	Program *string `json:"program,omitempty"`
+
+	// Renews The vault can give its admin account there a new password
+	Renews bool `json:"renews"`
+
 	// Rights What a package can say
 	Rights []Field `json:"rights"`
 	Title  string  `json:"title"`
@@ -458,6 +464,30 @@ type PasskeyAdd struct {
 	PublicKey string `json:"public_key"`
 }
 
+// PasswordPlan defines model for PasswordPlan.
+type PasswordPlan struct {
+	// EveryDays Change it after so many days, each time; 0 is never. Left out, this stays as it is
+	EveryDays *int `json:"every_days,omitempty"`
+
+	// Now Change it now
+	Now *bool `json:"now,omitempty"`
+}
+
+// PasswordState The password of the vault's admin account there, where the vault can change it
+type PasswordState struct {
+	// ChangedAt When the vault changed it last. Without it
+	ChangedAt *time.Time `json:"changed_at,omitempty"`
+
+	// EveryDays After how many days the vault changes it again; 0 is never
+	EveryDays int `json:"every_days"`
+
+	// NextAt When the vault changes it by itself the next time
+	NextAt *time.Time `json:"next_at,omitempty"`
+
+	// Problem Why it could not be changed. The vault tries again
+	Problem *string `json:"problem,omitempty"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	Handle string `json:"handle"`
@@ -528,6 +558,9 @@ type Service struct {
 	Id           string    `json:"id"`
 	Name         string    `json:"name"`
 	OpenAccesses int       `json:"open_accesses"`
+
+	// Password The password of the vault's admin account there, where the vault can change it
+	Password *PasswordState `json:"password,omitempty"`
 }
 
 // ServiceAdd defines model for ServiceAdd.
@@ -741,6 +774,9 @@ type AddServiceJSONRequestBody = ServiceAdd
 
 // ChangeServiceJSONRequestBody defines body for ChangeService for application/json ContentType.
 type ChangeServiceJSONRequestBody = ServiceChange
+
+// SetPasswordJSONRequestBody defines body for SetPassword for application/json ContentType.
+type SetPasswordJSONRequestBody = PasswordPlan
 
 // SetUpJSONRequestBody defines body for SetUp for application/json ContentType.
 type SetUpJSONRequestBody = Setup
@@ -965,6 +1001,11 @@ type ClientInterface interface {
 
 	// CheckService request
 	CheckService(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPasswordWithBody request with any body
+	SetPasswordWithBody(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetPassword(ctx context.Context, service string, body SetPasswordJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetUpWithBody request with any body
 	SetUpWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1604,6 +1645,30 @@ func (c *Client) ChangeService(ctx context.Context, service string, body ChangeS
 
 func (c *Client) CheckService(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckServiceRequest(c.Server, service)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetPasswordWithBody(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPasswordRequestWithBody(c.Server, service, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetPassword(ctx context.Context, service string, body SetPasswordJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPasswordRequest(c.Server, service, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3275,6 +3340,53 @@ func NewCheckServiceRequest(server string, service string) (*http.Request, error
 	return req, nil
 }
 
+// NewSetPasswordRequest calls the generic SetPassword builder with application/json body
+func NewSetPasswordRequest(server string, service string, body SetPasswordJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetPasswordRequestWithBody(server, service, "application/json", bodyReader)
+}
+
+// NewSetPasswordRequestWithBody generates requests for SetPassword with any type of body
+func NewSetPasswordRequestWithBody(server string, service string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "service", service, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/services/%s/password", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewSetUpRequest calls the generic SetUp builder with application/json body
 func NewSetUpRequest(server string, body SetUpJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3780,6 +3892,11 @@ type ClientWithResponsesInterface interface {
 
 	// CheckServiceWithResponse request
 	CheckServiceWithResponse(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*CheckServiceResponse, error)
+
+	// SetPasswordWithBodyWithResponse request with any body
+	SetPasswordWithBodyWithResponse(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPasswordResponse, error)
+
+	SetPasswordWithResponse(ctx context.Context, service string, body SetPasswordJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPasswordResponse, error)
 
 	// SetUpWithBodyWithResponse request with any body
 	SetUpWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUpResponse, error)
@@ -4715,6 +4832,7 @@ type CheckServiceResponse struct {
 	JSON403      *Error
 	JSON404      *Error
 	JSON423      *Error
+	JSON429      *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -4727,6 +4845,34 @@ func (r CheckServiceResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CheckServiceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SetPasswordResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Done
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+	JSON423      *Error
+	JSON428      *Confirm
+}
+
+// Status returns HTTPResponse.Status
+func (r SetPasswordResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetPasswordResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -5387,6 +5533,23 @@ func (c *ClientWithResponses) CheckServiceWithResponse(ctx context.Context, serv
 		return nil, err
 	}
 	return ParseCheckServiceResponse(rsp)
+}
+
+// SetPasswordWithBodyWithResponse request with arbitrary body returning *SetPasswordResponse
+func (c *ClientWithResponses) SetPasswordWithBodyWithResponse(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPasswordResponse, error) {
+	rsp, err := c.SetPasswordWithBody(ctx, service, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPasswordResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetPasswordWithResponse(ctx context.Context, service string, body SetPasswordJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPasswordResponse, error) {
+	rsp, err := c.SetPassword(ctx, service, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPasswordResponse(rsp)
 }
 
 // SetUpWithBodyWithResponse request with arbitrary body returning *SetUpResponse
@@ -7173,6 +7336,81 @@ func ParseCheckServiceResponse(rsp *http.Response) (*CheckServiceResponse, error
 		}
 		response.JSON423 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetPasswordResponse parses an HTTP response from a SetPasswordWithResponse call
+func ParseSetPasswordResponse(rsp *http.Response) (*SetPasswordResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetPasswordResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Done
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
+		var dest Confirm
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON428 = &dest
+
 	}
 
 	return response, nil
@@ -7613,6 +7851,9 @@ type ServerInterface interface {
 	// Try the admin login, and look for accounts that were left over
 	// (POST /api/v1/services/{service}/check)
 	CheckService(w http.ResponseWriter, r *http.Request, service string)
+	// Let the vault change the password of its admin account there (owner)
+	// (PUT /api/v1/services/{service}/password)
+	SetPassword(w http.ResponseWriter, r *http.Request, service string)
 	// Choose the passphrase of a new vault
 	// (POST /api/v1/setup)
 	SetUp(w http.ResponseWriter, r *http.Request)
@@ -8481,6 +8722,31 @@ func (siw *ServerInterfaceWrapper) CheckService(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// SetPassword operation middleware
+func (siw *ServerInterfaceWrapper) SetPassword(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "service" -------------
+	var service string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "service", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPassword(w, r, service)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetUp operation middleware
 func (siw *ServerInterfaceWrapper) SetUp(w http.ResponseWriter, r *http.Request) {
 
@@ -8786,6 +9052,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/services/{service}", wrapper.RemoveService)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/services/{service}", wrapper.ChangeService)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/services/{service}/check", wrapper.CheckService)
+	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/services/{service}/password", wrapper.SetPassword)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/setup", wrapper.SetUp)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/signin", wrapper.SignOut)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/signin", wrapper.SignIn)
@@ -10360,6 +10627,87 @@ func (response CheckService423JSONResponse) VisitCheckServiceResponse(w http.Res
 	return json.NewEncoder(w).Encode(response)
 }
 
+type CheckService429JSONResponse Error
+
+func (response CheckService429JSONResponse) VisitCheckServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPasswordRequestObject struct {
+	Service string `json:"service"`
+	Body    *SetPasswordJSONRequestBody
+}
+
+type SetPasswordResponseObject interface {
+	VisitSetPasswordResponse(w http.ResponseWriter) error
+}
+
+type SetPassword200JSONResponse Done
+
+func (response SetPassword200JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SetPassword400JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword403JSONResponse Error
+
+func (response SetPassword403JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword404JSONResponse Error
+
+func (response SetPassword404JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword409JSONResponse Error
+
+func (response SetPassword409JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword423JSONResponse Error
+
+func (response SetPassword423JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetPassword428JSONResponse struct{ ConfirmJSONResponse }
+
+func (response SetPassword428JSONResponse) VisitSetPasswordResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(428)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type SetUpRequestObject struct {
 	Body *SetUpJSONRequestBody
 }
@@ -10772,6 +11120,9 @@ type StrictServerInterface interface {
 	// Try the admin login, and look for accounts that were left over
 	// (POST /api/v1/services/{service}/check)
 	CheckService(ctx context.Context, request CheckServiceRequestObject) (CheckServiceResponseObject, error)
+	// Let the vault change the password of its admin account there (owner)
+	// (PUT /api/v1/services/{service}/password)
+	SetPassword(ctx context.Context, request SetPasswordRequestObject) (SetPasswordResponseObject, error)
 	// Choose the passphrase of a new vault
 	// (POST /api/v1/setup)
 	SetUp(ctx context.Context, request SetUpRequestObject) (SetUpResponseObject, error)
@@ -11855,6 +12206,39 @@ func (sh *strictHandler) CheckService(w http.ResponseWriter, r *http.Request, se
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CheckServiceResponseObject); ok {
 		if err := validResponse.VisitCheckServiceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPassword operation middleware
+func (sh *strictHandler) SetPassword(w http.ResponseWriter, r *http.Request, service string) {
+	var request SetPasswordRequestObject
+
+	request.Service = service
+
+	var body SetPasswordJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetPassword(ctx, request.(SetPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPasswordResponseObject); ok {
+		if err := validResponse.VisitSetPasswordResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -98,6 +98,15 @@ func (v *Vault) useChallenge(id, purpose, browser string) (*challenge, error) {
 func (v *Vault) doors() []door {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	return v.doorsNow()
+}
+
+// counts says whether a passkey is one of them. v.mu is held.
+func (v *Vault) counts(passkey string) bool {
+	return slices.ContainsFunc(v.doorsNow(), func(d door) bool { return d.ID == passkey })
+}
+
+func (v *Vault) doorsNow() []door {
 	if v.state != nil {
 		return doorsOf(v.state)
 	}
@@ -279,7 +288,11 @@ func (v *Vault) SignIn(_ context.Context, a vaultgen.Assertion) (string, error) 
 		return "", denied("this was used already: start again")
 	}
 	v.say(Caller{Role: vaultgen.RoleOwner}, "owner.signin", "A browser signed in with a passkey")
-	return v.newBrowser(passkey), nil
+	token := v.newBrowser(passkey)
+	if token == "" {
+		return "", errPasskey
+	}
+	return token, nil
 }
 
 // StartPasskey gives the owner a challenge for making a passkey.

@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -31,6 +32,10 @@ func TestMain(m *testing.M) {
 		if err := Serve(os.Stdin, os.Stdout, MySQL{}, SSH{}, PostgreSQL{}, Redis{}, oddDriver{}); err != nil {
 			os.Exit(1)
 		}
+		os.Exit(0)
+	}
+	if state := os.Getenv("AIPM_TEST_OWN"); state != "" {
+		ownProgram(state)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -394,6 +399,8 @@ func (oddDriver) End(_ context.Context, t Target, _ string, _ Values) error {
 		<-done
 	case "talks":
 		_, _ = os.Stdout.Write(bytes.Repeat([]byte("x"), 2*mostAnswer))
+	case "leaves something":
+		return fmt.Errorf("at the end: %w", Left("a transaction\nis open"))
 	case "refuses":
 		return errors.New("no\n\x1b[31mway\u202e")
 	}
@@ -430,6 +437,10 @@ func TestACallInAProgramOfItsOwn(t *testing.T) {
 		if err := d.End(bg, as(user), "aipm_shop", nil); err == nil || !strings.Contains(err.Error(), says) || strings.Contains(err.Error(), "S3cret") {
 			t.Errorf("%s: %q, want %q", user, err, says)
 		}
+	}
+	left := Left("")
+	if err := d.End(bg, as("leaves something"), "aipm_shop", nil); !errors.As(err, &left) || left != "a transaction is open" {
+		t.Errorf("what stays: %v", err)
 	}
 	ctx, stop := context.WithTimeout(bg, 400*time.Millisecond)
 	defer stop()

@@ -669,3 +669,68 @@ func TestAChangeThatFallsOver(t *testing.T) {
 		t.Errorf("%+v", all)
 	}
 }
+
+// Whoever can write into the vault's folder must not stop it with what stands in the place of its file.
+func TestWhatElseStandsInPlaceOfTheFile(t *testing.T) {
+	s := newShop(t)
+	for name, put := range map[string]func() error{
+		"a named pipe":              func() error { return pipe(s.path()) },
+		"a file of eight terabytes": func() error { return errors.Join(os.WriteFile(s.path(), nil, 0o600), os.Truncate(s.path(), 8<<40)) },
+		"a link":                    func() error { return os.Symlink("/dev/zero", s.path()) },
+	} {
+		a := s.granted(5)
+		// First nothing else happens, so that the vault looks at what is there. Then an access ends.
+		for _, wait := range []time.Duration{time.Minute, 6 * time.Hour} {
+			if err := os.Remove(s.path()); err != nil {
+				t.Fatal(err)
+			}
+			if err := put(); err != nil {
+				t.Skip(err)
+			}
+			done := make(chan bool)
+			go func() {
+				s.clock.advance(wait)
+				s.tick()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s stops the vault", name)
+			}
+			if is, err := os.Lstat(s.path()); err != nil || !is.Mode().IsRegular() || is.Size() > 1<<20 {
+				t.Errorf("%s: the vault has not written its file again: %v %v", name, is, err)
+			}
+		}
+		if s.access(a.Id).State != vaultgen.AccessEnded {
+			t.Errorf("%s: the access goes on", name)
+		}
+	}
+	// And at the start.
+	s.v.Close()
+	if err := errors.Join(os.Remove(s.path()), pipe(s.path())); err != nil {
+		t.Skip(err)
+	}
+	if _, err := Open(Options{Dir: s.dir, Origin: origin}); err == nil {
+		t.Error("it starts as if it were new")
+	}
+}
+
+// The vault looks at its file every few seconds. When it is as it was left, nothing is written and
+// nobody is accused.
+func TestItsOwnFileIsLeftAlone(t *testing.T) {
+	s := newShop(t)
+	s.granted(5)
+	before, err := os.Stat(s.path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		s.clock.advance(2 * time.Minute)
+		s.tick()
+	}
+	after, err := os.Stat(s.path())
+	if err != nil || !os.SameFile(before, after) || s.says("Somebody changed") != 0 {
+		t.Errorf("it was written again: %v %v", err, after)
+	}
+}

@@ -155,6 +155,8 @@ func TestHowAVaultIsNotServed(t *testing.T) {
 	}{
 		{[]string{"open"}, 2, "aipm vault serve"},
 		{[]string{"serve", "now"}, 2, `"now"`},
+		{[]string{"serve", "--addr", "127.0.0.1:0", "--driver", "/x"}, 2, "there is no --driver)"},
+		{[]string{"serve", "--addr", "127.0.0.1:0", "--drivers", "/nowhere/at/all"}, 1, "--drivers: "},
 		{[]string{"serve", "--addr", "0.0.0.0:0"}, 1, "--tls-cert"},
 		{[]string{"serve", "--addr", "0.0.0.0:0", "--plain-http"}, 1, "--public-url"},
 		{[]string{"serve", "--addr", "127.0.0.1:0", "--public-url", "http://vault.example.com"}, 1, "https"},

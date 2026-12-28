@@ -278,6 +278,29 @@ paths:
         "423": { $ref: "#/components/responses/Error" }
         "428": { $ref: "#/components/responses/Confirm" }
 
+  /api/v1/services/{service}/password:
+    parameters:
+      - { name: service, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [services]
+      operationId: setPassword
+      summary: Let the vault change the password of its admin account there (owner)
+      description: >-
+        For kinds of services with `renews`. The vault makes the new password itself, so nobody else knows it: whatever
+        else signs in with this account stops working. It writes the new one down beside the old one before the service
+        hears of it, and tries afterwards which of the two counts, so a lost answer locks nobody out.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PasswordPlan" } } }
+      responses:
+        "200": { description: Done, content: { application/json: { schema: { $ref: "#/components/schemas/Done" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Confirm" }
+
   /api/v1/services/{service}/check:
     parameters:
       - { name: service, in: path, required: true, schema: { type: string } }
@@ -290,6 +313,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "423": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /api/v1/packages:
     get:
@@ -783,12 +807,14 @@ components:
 
     Driver:
       type: object
-      required: [kind, title, example, own_key, login, rights, ceiling]
+      required: [kind, title, example, own_key, renews, login, rights, ceiling]
       properties:
         kind: { type: string }
         title: { type: string }
         example: { type: string, description: An address as this kind of service has it }
         own_key: { type: boolean, description: The vault signs in with a key of its own, which has to be let in there first }
+        renews: { type: boolean, description: The vault can give its admin account there a new password }
+        program: { type: string, description: The file of the owner's own program that does this kind of service. Without it the vault does it itself }
         login: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What the admin login consists of }
         rights: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a package can say }
         ceiling: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a ceiling can say }
@@ -838,6 +864,23 @@ components:
         created_at: { type: string, format: date-time }
         created_by: { type: string }
         open_accesses: { type: integer }
+        password: { $ref: "#/components/schemas/PasswordState" }
+
+    PasswordState:
+      type: object
+      description: The password of the vault's admin account there, where the vault can change it
+      required: [every_days]
+      properties:
+        changed_at: { type: string, format: date-time, description: When the vault changed it last. Without it, it is the one that somebody typed in }
+        every_days: { type: integer, description: "After how many days the vault changes it again; 0 is never" }
+        next_at: { type: string, format: date-time, description: When the vault changes it by itself the next time }
+        problem: { type: string, description: Why it could not be changed. The vault tries again }
+
+    PasswordPlan:
+      type: object
+      properties:
+        now: { type: boolean, default: false, description: Change it now }
+        every_days: { type: integer, minimum: 0, maximum: 365, description: "Change it after so many days, each time; 0 is never. Left out, this stays as it is" }
 
     ServiceAdd:
       type: object

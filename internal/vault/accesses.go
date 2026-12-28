@@ -7,10 +7,10 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -49,6 +49,8 @@ type access struct {
 	Problem      string               `json:"problem,omitempty"`
 	Tries        int                  `json:"tries,omitempty"`
 	NextTry      time.Time            `json:"next_try,omitzero"`
+	Look         time.Time            `json:"look,omitzero"`    // until when it is looked whether an account turns up that could not be made
+	Unseen       bool                 `json:"unseen,omitempty"` // an admin login that was typed in later does not see its account
 }
 
 // open says that it has not begun to end.
@@ -60,6 +62,9 @@ func (a access) open() bool {
 func (a access) isOver() bool {
 	return a.State == vaultgen.AccessEnded || a.State == vaultgen.AccessFailed
 }
+
+// looked says that its account could not be made, and is looked for all the same.
+func (a access) looked() bool { return !a.Look.IsZero() }
 
 // accesses lists those that a condition takes, the oldest first.
 func (s *state) accesses(wanted func(a access) bool) []access {
@@ -82,6 +87,9 @@ func (s *state) access(c Caller, id string) (access, error) {
 func (v *Vault) buildAccess(s *state, c Caller, a access) vaultgen.Access {
 	if !v.isOpen() && a.State == vaultgen.AccessEnding && a.Kind != driver.ByHand && (a.Made || a.Problem == "") {
 		a.Problem = waitsForOpen
+	}
+	if a.looked() {
+		a.Problem = strings.TrimSpace(a.Problem + " " + stillLooks)
 	}
 	if c.Role == vaultgen.RoleClient && a.Problem != "" {
 		a.Problem = "The vault's page says why." // the words of a service may name its admin's account
@@ -147,6 +155,10 @@ func accountName(project string) string {
 
 /* ---- granting ---- */
 
+// mostMaking is how many accounts are made at once at one service. Each is a connection of its own, and
+// whoever ends one there needs one too.
+const mostMaking = 8
+
 // begin writes an access down, before anything is made. Everything that allows it is looked at in the
 // same change, so nothing can be taken back in between. shown is the service as whoever grants this
 // has seen it.
@@ -161,6 +173,9 @@ func (v *Vault) begin(by Caller, id string, hours int, shown service) (access, e
 		at, _, err := v.grantable(t.state, r, hours)
 		if err != nil {
 			return err
+		}
+		if n := len(t.accesses(func(a access) bool { return a.Service == at.ID && a.State == vaultgen.AccessMaking })); n >= mostMaking {
+			return fail(429, "too_many", "%s are being made on “%s” at this moment: try again when they are ready", counted(n, "account", "accounts"), at.Name)
 		}
 		if at.Name != shown.Name || at.Address != shown.Address {
 			return conflict("the service “%s” was changed meanwhile: look at the request again", shown.Name)
@@ -177,7 +192,7 @@ func (v *Vault) begin(by Caller, id string, hours int, shown service) (access, e
 			return err
 		}
 		if one := a.GrantedByKey; one != "" {
-			t.Grants[one] = append(recent(t.Grants[one], t.at), t.at)
+			t.Grants[one] = granting(t.Grants[one], t.at)
 		}
 		a = access{ID: a.ID, Nr: t.nr(), Request: r.ID, Client: r.Client, Project: r.Project, ProjectName: r.ProjectName, PackageTitle: r.PackageTitle, Service: r.Service, ServiceName: at.Name,
 			Kind: at.Kind, Rights: r.Rights, OfferedBy: r.OfferedBy, Recipient: r.Recipient, Account: accountName(r.ProjectName), GrantedBy: by.said(), GrantedByKey: a.GrantedByKey,
@@ -190,6 +205,8 @@ func (v *Vault) begin(by Caller, id string, hours int, shown service) (access, e
 	})
 	if err != nil {
 		v.isMaking(a.ID, false)
+	} else {
+		v.isUp(a, a.Created) // from now on
 	}
 	return a, err
 }
@@ -262,17 +279,14 @@ func (v *Vault) create(ctx context.Context, a access) (sealed string, err error)
 			err = fmt.Errorf("making the account fell over: %v", p)
 		}
 	}()
-	d, t, err := v.wayTo(a.Service)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, driverTime)
-	defer cancel()
-	login, err := d.Create(ctx, t, a.Account, a.Rights, a.Ends)
-	if err != nil {
-		return "", err
-	}
-	return sealFor(a.Recipient, login)
+	err = v.with(ctx, a.Service, func(ctx context.Context, d driver.Driver, t driver.Target) error {
+		login, err := d.Create(ctx, t, a.Account, a.Rights, a.Ends)
+		if err == nil {
+			sealed, err = sealFor(a.Recipient, login)
+		}
+		return err
+	})
+	return sealed, err
 }
 
 func problemText(err error) string {
@@ -299,7 +313,7 @@ func (v *Vault) CollectLogin(_ context.Context, c Caller, id string) (vaultgen.S
 		return none, err
 	case a.State == vaultgen.AccessMaking || a.State == vaultgen.AccessByHand:
 		return none, fail(409, "not_ready", "the account is not ready yet")
-	case a.State != vaultgen.AccessActive || !v.now().Before(a.Ends):
+	case a.State != vaultgen.AccessActive || v.isUp(a, v.now()) != "":
 		return none, fail(409, "ended", "this access has ended")
 	}
 	return vaultgen.SealedLogin{Sealed: a.Sealed}, nil
@@ -356,7 +370,7 @@ func (v *Vault) MarkRemoved(_ context.Context, c Caller, id string) (vaultgen.Ac
 		if a.Kind != driver.ByHand || a.State != vaultgen.AccessEnding {
 			return conflict("only an account that was made by hand, and whose access has ended, is removed by hand")
 		}
-		t.gone(a, c)
+		t.gone(a, c, "")
 		return nil
 	}); err != nil {
 		return vaultgen.Access{}, err
@@ -370,6 +384,16 @@ const (
 	removeByHand = "Remove this account by hand, then say so here."
 	waitsForOpen = "The vault is locked. The account is removed when it is open again."
 	stoppedThen  = "The vault stopped while it made this account."
+	stillLooks   = "The vault goes on looking for a day whether the account turns up after all."
+	notSeen      = "The admin login that was typed in later does not see this account. If the one before led somewhere else, the account may still be there."
+)
+
+// A service can make an account long after the vault has given up waiting for it: a lock was held, a
+// standby was away, or the program that spoke to it outlived the vault. So one that could not be made
+// is looked for as long as this, and as often as a clean-up is repeated.
+const (
+	looksFor  = 24 * time.Hour
+	looksLeft = time.Hour // at least, however late the service answers again
 )
 
 // end begins to end an access. An account that the owner should have made, and entered no login of,
@@ -377,7 +401,10 @@ const (
 func (t *change) end(a access, by, problem string) {
 	a.EndedBy, a.Problem, a.Sealed = by, problem, ""
 	if a.State == vaultgen.AccessByHand || a.Kind == driver.ByHand && a.State == vaultgen.AccessMaking {
+		a.Problem = "Its login was never entered here. If you have made the account all the same, remove it there."
 		t.over(a, vaultgen.AccessEnded)
+		t.note(Caller{}, "access.end", a.Project, "The access of “%s” to “%s” ended before its login was entered here. If its account %s was made by hand all the same, it has to be removed by hand",
+			a.ProjectName, t.nameOf(a.Service, a.ServiceName), a.Account)
 		return
 	}
 	if a.Kind == driver.ByHand {
@@ -402,21 +429,55 @@ func (t *change) endThose(by Caller, wanted func(a access) bool) int {
 	return len(those)
 }
 
-// gone writes down that the account of an access is removed.
-func (t *change) gone(a access, by Caller) {
+// gone writes down that the account of an access is removed, and what stays all the same.
+func (t *change) gone(a access, by Caller, left string) {
 	service := t.nameOf(a.Service, a.ServiceName)
 	if !a.Made {
+		a.Look, a.Tries, a.NextTry = a.Created.Add(looksFor), 0, t.at.Add(time.Minute)
+		if least := t.at.Add(looksLeft); a.Look.Before(least) {
+			a.Look = least
+		}
 		t.over(a, vaultgen.AccessFailed)
-		t.note(by, "access.failed", a.Project, "The account of “%s” on “%s” could not be made, and nothing is left of it", a.ProjectName, service)
+		t.note(by, "access.failed", a.Project, "The account of “%s” on “%s” could not be made. Nothing of it is there now, and the vault goes on looking for a day", a.ProjectName, service)
 		return
 	}
 	why := "ended by " + a.EndedBy
 	if a.EndedBy == "time" || a.EndedBy == "" {
 		why = "its time was up"
 	}
-	a.Problem = ""
+	is := "is gone"
+	if a.Problem = left; a.Unseen {
+		is, a.Problem = "is not found", strings.TrimSpace(left+" "+notSeen)
+	}
 	t.over(a, vaultgen.AccessEnded)
-	t.note(by, "access.end", a.Project, "The access of “%s” to “%s” ended: %s. Its account %s is gone", a.ProjectName, service, why, a.Account)
+	t.note(by, "access.end", a.Project, "The access of “%s” to “%s” ended: %s. Its account %s %s", a.ProjectName, service, why, a.Account, is)
+	if left != "" {
+		t.note(by, "access.left", a.Project, "What stays of the access of “%s” to “%s”: %s", a.ProjectName, service, left)
+	}
+}
+
+// hasLooked writes down what a look for an account has found that could not be made.
+func (t *change) hasLooked(a access, there bool, why error) {
+	service := t.nameOf(a.Service, a.ServiceName)
+	switch {
+	case there && why != nil: // now it is one like any other
+		a.Made, a.Look, a.Tries = true, time.Time{}, 0
+		t.end(a, a.EndedBy, problemText(why))
+		t.note(Caller{}, "access.late", a.Project, "The account %s of “%s” on “%s” was there after all, and cannot be removed yet: %s", a.Account, a.ProjectName, service, problemText(why))
+		return
+	case there:
+		t.note(Caller{}, "access.late", a.Project, "The account %s of “%s” on “%s” was there after all, and is removed. Nobody had its login", a.Account, a.ProjectName, service)
+	}
+	if most := t.at.Add(looksFor); a.Look.After(most) {
+		a.Look = most // the clock was ahead when that was written down
+	}
+	if why == nil && !t.at.Before(a.Look) {
+		a.Look, a.Tries, a.NextTry = time.Time{}, 0, time.Time{}
+	} else {
+		a.NextTry = t.at.Add(min(time.Minute<<min(a.Tries, 6), time.Hour))
+		a.Tries++
+	}
+	t.Accesses[a.ID] = a
 }
 
 // EndAccess ends one now. Whoever may see it may end it: that takes power away.
@@ -480,10 +541,12 @@ func (v *Vault) EndAccesses(ctx context.Context, c Caller, in vaultgen.EndMany) 
 /* ---- the clean-up ---- */
 
 // Tick ends what has run out, removes the accounts of what has ended, grants what was approved
-// beforehand, and looks after the vault's file. It runs every few seconds.
+// beforehand, changes the passwords that are due, and looks after the vault's file. It runs every few
+// seconds.
 func (v *Vault) Tick(ctx context.Context) error {
 	v.clean(ctx, false)
 	v.grantStanding(ctx)
+	v.renewDue(ctx)
 	return v.keep()
 }
 
@@ -501,17 +564,17 @@ func (v *Vault) clean(ctx context.Context, queue bool) {
 	}
 	done := make(chan struct{}, len(services))
 	for _, id := range services {
-		turn := v.turnAt(id)
-		if !queue && !turn.TryLock() {
+		round := &v.turnAt(id).round
+		if !queue && !round.TryLock() {
 			done <- struct{}{}
 			continue
 		}
 		go func() {
 			if queue {
-				turn.Lock()
+				round.Lock()
 			}
 			v.removeAt(ctx, id)
-			turn.Unlock() // first, so that whoever waits for the result can begin the next round
+			round.Unlock() // first, so that whoever waits for the result can begin the next round
 			done <- struct{}{}
 		}()
 	}
@@ -525,12 +588,11 @@ func (v *Vault) clean(ctx context.Context, queue bool) {
 	}
 }
 
-// turnAt gives the lock of a service: one round at a time works on its accounts.
-func (v *Vault) turnAt(service string) *sync.Mutex {
+func (v *Vault) turnAt(service string) *turn {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.turns[service] == nil {
-		v.turns[service] = &sync.Mutex{}
+		v.turns[service] = &turn{}
 	}
 	return v.turns[service]
 }
@@ -538,10 +600,16 @@ func (v *Vault) turnAt(service string) *sync.Mutex {
 // lookOver ends what has run out, and what the vault was making when it stopped.
 func (v *Vault) lookOver() {
 	_ = v.hold(func(t *change) error { // before the vault was opened it knows of nothing that could end
+		v.mu.Lock()
+		maps.DeleteFunc(v.until, func(id string, _ time.Time) bool { a, ok := t.Accesses[id]; return ok && !a.open() })
+		v.mu.Unlock()
 		n := 0
 		for _, a := range t.accesses(access.open) {
 			switch {
-			case !t.at.Before(a.Ends):
+			case v.isUp(a, t.at) == wrongClock:
+				t.end(a, "time", "")
+				t.note(Caller{}, "vault.clock", a.Project, "The access of “%s” to “%s” ends, since %s: nobody can tell how long it has run", a.ProjectName, t.nameOf(a.Service, a.ServiceName), wrongClock)
+			case v.isUp(a, t.at) != "":
 				t.end(a, "time", "")
 			case a.State == vaultgen.AccessMaking && !v.makes(a.ID): // in another life
 				t.end(a, "", stoppedThen)
@@ -557,6 +625,37 @@ func (v *Vault) lookOver() {
 	})
 }
 
+// isUp says why the time of an access is over, if it is. The time of day alone does not tell: a clock
+// can be put back. So from when the vault sees an access first it also measures how long that runs.
+func (v *Vault) isUp(a access, at time.Time) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	until, seen := v.until[a.ID]
+	switch {
+	case !at.Before(a.Ends) || seen && !v.steady().Before(until):
+		return "its time was up"
+	case seen:
+		return ""
+	case fromFuture(a.Created, at):
+		return wrongClock
+	}
+	v.until[a.ID] = v.steady().Add(min(a.Ends.Sub(at), a.Ends.Sub(a.Created)))
+	return ""
+}
+
+const wrongClock = "the clock of the vault's machine was wrong then, or is wrong now"
+
+// fromFuture says that something was written down later than now. Clocks are put right by a few
+// minutes all the time; more than that means that one of the two times is wrong.
+func fromFuture(then, now time.Time) bool { return then.After(now.Add(10 * time.Minute)) }
+
+// notYet says that something waits until a time that was written down. Whoever wrote it never waits
+// longer than longest: a time further ahead comes from a clock that was wrong, and does not count.
+func notYet(at, until time.Time, longest time.Duration) bool {
+	wait := until.Sub(at)
+	return wait > 0 && wait <= longest
+}
+
 // due are the accounts to remove now, those first that were tried least. There are none while the
 // vault is locked.
 func (v *Vault) due() []access {
@@ -566,7 +665,7 @@ func (v *Vault) due() []access {
 		return nil
 	}
 	out := now.accesses(func(a access) bool {
-		return a.State == vaultgen.AccessEnding && a.Kind != driver.ByHand && !at.Before(a.NextTry) && !v.makes(a.ID)
+		return (a.State == vaultgen.AccessEnding && a.Kind != driver.ByHand || a.looked()) && !notYet(at, a.NextTry, time.Hour) && !v.makes(a.ID)
 	})
 	slices.SortStableFunc(out, func(a, b access) int { return cmp.Or(cmp.Compare(a.Tries, b.Tries), a.Ends.Compare(b.Ends)) })
 	return out
@@ -585,17 +684,26 @@ func (v *Vault) removeAt(ctx context.Context, service string) {
 // remove removes the account of one access and says so only when it is gone. It returns whether the
 // service answers.
 func (v *Vault) remove(ctx context.Context, a access) bool {
-	why := v.removeAccount(ctx, a)
+	there, why := v.removeAccount(ctx, a)
+	left := driver.Left("")
+	if errors.As(why, &left) { // the account is gone all the same
+		why = nil
+	}
 	if errors.Is(why, errLocked) {
 		return false // somebody locked it a moment ago
 	}
 	_ = v.hold(func(t *change) error {
 		a := t.Accesses[a.ID]
+		if a.looked() {
+			t.hasLooked(a, there, why)
+			return nil
+		}
 		if a.State != vaultgen.AccessEnding {
 			return errNothing // the service was removed meanwhile
 		}
 		if why == nil {
-			t.gone(a, Caller{})
+			a.Unseen = a.Unseen && !there
+			t.gone(a, Caller{}, problemText(left))
 			return nil
 		}
 		problem := problemText(why)
@@ -613,18 +721,22 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 	return !errors.Is(why, driver.ErrNoAnswer)
 }
 
-// removeAccount has the service remove one.
-func (v *Vault) removeAccount(ctx context.Context, a access) (err error) {
+// removeAccount has the service remove one. Of one that may not be there it says whether it was.
+func (v *Vault) removeAccount(ctx context.Context, a access) (there bool, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("removing the account fell over: %v", p)
 		}
 	}()
-	d, t, err := v.wayTo(a.Service)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, driverTime)
-	defer cancel()
-	return d.End(ctx, t, a.Account, a.Rights)
+	err = v.with(ctx, a.Service, func(ctx context.Context, d driver.Driver, t driver.Target) error {
+		if a.looked() || a.Unseen {
+			all, err := d.List(ctx, t)
+			if err != nil {
+				return err
+			}
+			there = slices.ContainsFunc(all, func(one driver.Account) bool { return one.Name == a.Account })
+		}
+		return d.End(ctx, t, a.Account, a.Rights) // also when the list does not have it: it may be half made
+	})
+	return there, err
 }

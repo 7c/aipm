@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -77,6 +78,10 @@ func (MySQL) Address(a string) (string, error) {
 
 func (MySQL) Key([]byte) (Values, string) { return nil, "" }
 
+func (MySQL) NewPassword(login Values) (Values, error) {
+	return newPassword(login, "root", "mysql", "mariadb.sys", "mysql.sys", "mysql.session", "mysql.infoschema")
+}
+
 var (
 	mysqlFrom = regexp.MustCompile(`^[A-Za-z0-9.%_:/-]{1,60}$`)
 	accountOf = regexp.MustCompile(`^aipm_[a-z0-9_]{1,27}$`)
@@ -130,7 +135,17 @@ func (MySQL) open(ctx context.Context, t Target) (*sql.Conn, func(), error) {
 		}
 		return nil, nil, err
 	}
-	return conn, func() { conn.Close(); db.Close() }, nil
+	done := func() { conn.Close(); db.Close() }
+	// The server gives up before the vault does. Else a statement that waits for a lock there would be
+	// carried out when nobody expects it any more, and each try would leave one more behind. One can
+	// wait for both kinds of locks, one after the other, and the vault waits 20 seconds for an answer.
+	for _, limit := range []string{"lock_wait_timeout = 10", "innodb_lock_wait_timeout = 7", "max_statement_time = 18"} {
+		if err := statement(ctx, conn, "SET SESSION "+limit); err != nil && !mysqlError(err, 1193) { // the last is one of MariaDB
+			done()
+			return nil, nil, err
+		}
+	}
+	return conn, done, nil
 }
 
 func statement(ctx context.Context, c *sql.Conn, text string) error {
@@ -238,6 +253,42 @@ func tooOld(err error) error {
 	return err
 }
 
+// Renew gives the account that is signed in another password.
+func (d MySQL) Renew(ctx context.Context, t Target, next Values) error {
+	secret, err := passwordOf(next)
+	if err != nil {
+		return err
+	}
+	c, done, err := d.open(ctx, t)
+	if err != nil {
+		return err
+	}
+	defer done()
+	// By its name: MariaDB takes CURRENT_USER() in this statement, says yes and changes nothing.
+	var signedIn, is string
+	if err := c.QueryRowContext(ctx, "SELECT USER(), CURRENT_USER()").Scan(&signedIn, &is); err != nil {
+		return err
+	}
+	account, err := mysqlAccount(signedIn, is)
+	if err != nil {
+		return err
+	}
+	return tooOld(statement(ctx, c, "ALTER USER "+account+" IDENTIFIED BY '"+secret+"'"))
+}
+
+// mysqlAccount writes an account that the server names (user@host) the way a statement takes it. Whoever
+// signs in as one may act as another: then the password of that other one must not be changed.
+func mysqlAccount(signedIn, is string) (string, error) {
+	at := strings.LastIndex(is, "@")
+	if of := strings.LastIndex(signedIn, "@"); at < 0 || of < 0 || signedIn[:of] != is[:at] {
+		return "", fmt.Errorf("the vault signs in as %q and acts there as another account, %q: the password can only be changed by hand", signedIn, is)
+	}
+	if at < 1 || strings.ContainsAny(is, "'\\") {
+		return "", fmt.Errorf("the server calls this account %q, and the vault cannot change the password of such a one", is)
+	}
+	return "'" + is[:at] + "'@'" + is[at+1:] + "'", nil
+}
+
 // End locks the account, cuts its connections, removes it and what it owned, and looks whether
 // everything is gone. It can be repeated at any point.
 func (d MySQL) End(ctx context.Context, t Target, account string, rights Values) error {
@@ -268,7 +319,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		return err
 	}
 	if rights["level"] == own {
-		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil {
+		if err := mysqlDropOwn(ctx, c, account); err != nil {
 			return err
 		}
 	}
@@ -281,7 +332,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		return err
 	}
 	if rights["level"] == own {
-		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil { // made again in between
+		if err := mysqlDropOwn(ctx, c, account); err != nil { // made again in between
 			return err
 		}
 	}
@@ -291,7 +342,60 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 	if len(hosts) > 0 {
 		return fmt.Errorf("the account %s is still there", account)
 	}
-	return nil
+	return mysqlPrepared(ctx, c)
+}
+
+func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
+	err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`")
+	if mysqlError(err, 1205) || mysqlError(err, 1969) {
+		return fmt.Errorf("it can no longer sign in, but its database is locked, perhaps by a transaction that it has prepared: XA RECOVER lists them, and XA ROLLBACK ends one (%w)", err)
+	}
+	return err
+}
+
+// mysqlPrepared looks for transactions that were prepared (XA PREPARE) and go on without the account
+// that began them, with their locks. The server does not say whose they are, so the vault ends none.
+// Those of a program that is at work are over in a moment.
+func mysqlPrepared(ctx context.Context, c *sql.Conn) error {
+	list := func() (map[string]bool, error) {
+		rows, err := c.QueryContext(ctx, "XA RECOVER")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var format, global, branch int64
+			var id string
+			if err := rows.Scan(&format, &global, &branch, &id); err != nil {
+				return nil, err
+			}
+			out[fmt.Sprintf("%q", id)] = true
+		}
+		return out, rows.Err()
+	}
+	before, err := list()
+	if err != nil || len(before) == 0 {
+		return nil // an admin login need not have the right to see them
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(2 * time.Second):
+	}
+	after, err := list()
+	if err != nil {
+		return nil
+	}
+	maps.DeleteFunc(after, func(id string, _ bool) bool { return !before[id] })
+	if len(after) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(after))
+	if len(names) > 5 {
+		names = append(names[:5], "…")
+	}
+	return Left(fmt.Sprintf("Its account is gone, but transactions that somebody prepared are still open at this server and hold their locks: %s. The server does not say whose they are. XA RECOVER lists them, and XA ROLLBACK ends one.", strings.Join(names, ", ")))
 }
 
 // mysqlHostsOf lists the hosts that an account is made for; none when it is not there.

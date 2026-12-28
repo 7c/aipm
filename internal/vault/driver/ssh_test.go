@@ -672,3 +672,24 @@ func TestAnAdminUserWithSudo(t *testing.T) {
 		}
 	})
 }
+
+// A server that is slow once: the vault has given up, and looked, before the script begins there.
+func TestAUserThatIsNotBegunTooLate(t *testing.T) {
+	onEachServer(t, func(t *testing.T, target Target) {
+		d, account := apart(SSH{}), "aipm_shop_live0031"
+		// The script waits right before it begins with the user.
+		asRoot(t, target.Address, `cp -p /usr/bin/flock /usr/bin/flock.real; printf '#!/bin/sh\n/usr/bin/flock.real "$@"; is=$?\nsleep 5\nexit $is\n' >/usr/bin/flock.new; chmod 755 /usr/bin/flock.new; mv /usr/bin/flock.new /usr/bin/flock`)
+		ctx, stop := context.WithTimeout(bg, 3*time.Second)
+		defer stop()
+		_, err := d.Create(ctx, target, account, nil, soon())
+		asRoot(t, target.Address, `mv /usr/bin/flock.real /usr/bin/flock`)
+		if !errors.Is(err, ErrNoAnswer) {
+			t.Errorf("%v", err)
+		}
+		time.Sleep(6 * time.Second)
+		if there := asRoot(t, target.Address, "getent passwd "+account+" || echo nobody"); there != "nobody" {
+			t.Errorf("it was made after the vault gave up: %s", there)
+		}
+		_ = d.End(bg, target, account, nil)
+	})
+}

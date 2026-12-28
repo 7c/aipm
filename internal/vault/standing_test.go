@@ -19,7 +19,7 @@ func (s *shop) lasting() vaultgen.StandingAdd {
 func (s *shop) stands(in vaultgen.StandingAdd) string {
 	s.t.Helper()
 	id := s.confirmed(s.v.AddStanding(ctx, s.owner, in)).Id
-	s.v.granting.Wait()
+	s.v.beside.Wait()
 	return id
 }
 
@@ -43,13 +43,13 @@ func (s *shop) asks(c Caller, change func(*vaultgen.Ask)) vaultgen.Request {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.v.granting.Wait()
+	s.v.beside.Wait()
 	return r
 }
 
 func (s *shop) waits(what string, r vaultgen.Request) {
 	s.t.Helper()
-	s.v.granting.Wait()
+	s.v.beside.Wait()
 	if now, err := s.v.GetRequest(ctx, s.owner, r.Id); err != nil || now.Status != vaultgen.RequestWaiting {
 		s.t.Errorf("%s: it should wait for the owner: %+v %v", what, now, err)
 	}
@@ -57,7 +57,7 @@ func (s *shop) waits(what string, r vaultgen.Request) {
 
 func (s *shop) isGranted(what string, r vaultgen.Request) vaultgen.Access {
 	s.t.Helper()
-	s.v.granting.Wait()
+	s.v.beside.Wait()
 	now, err := s.v.GetRequest(ctx, s.owner, r.Id)
 	if err != nil || now.Status != vaultgen.RequestApproved || now.AccessId == nil || deref(now.AnsweredBy, "") != "standing approval" {
 		s.t.Fatalf("%s: it should be granted: %+v %v", what, now, err)

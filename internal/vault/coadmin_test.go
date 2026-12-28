@@ -193,6 +193,7 @@ func TestTheRightsOfACoadminReadAsSentences(t *testing.T) {
 		"nothing at all":  {},
 		"no project":      {Grant: &vaultgen.GrantRight{Services: []string{"*"}, MaxHours: 1, PerDay: 1}},
 		"no such service": {Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"srv_none"}, MaxHours: 1, PerDay: 1}},
+		"too many":        {Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 1, PerDay: 1001}},
 		"no time":         {Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, PerDay: 1}},
 	} {
 		_, err := s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "X", Rights: rights})
@@ -274,5 +275,66 @@ func TestANameCarriesNothingUnseen(t *testing.T) {
 	got, err := title("the name", "Web\u009b2J\u202e shop\u200b\x1b", 80)
 	if err != nil || got != "Web 2J shop" {
 		t.Errorf("%q %v", got, err)
+	}
+}
+
+// Whoever may only offer must not be able to push out of the log what somebody else did.
+func TestACoadminDoesNotEmptyTheLog(t *testing.T) {
+	s := newShop(t)
+	night := s.coadmin(vaultgen.CoadminRights{Offer: true, AddServices: true})
+	s.granted(5)
+	offer := vaultgen.PackageWrite{ServiceId: s.service, Title: "x", Rights: level("1"), MaxHours: 1}
+	var last string
+	for i := range mostOffers {
+		var done vaultgen.Done
+		var err error
+		if i%2 == 0 {
+			done, err = s.v.AddPackage(ctx, night, offer)
+			last = done.Id
+		} else {
+			_, err = s.v.ChangePackage(ctx, night, last, offer)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.v.AddPackage(ctx, night, offer)
+	refused(t, "one more offer", err, 403, "100 things a day")
+	_, err = s.v.ChangePackage(ctx, night, last, offer)
+	refused(t, "one more change", err, 403, "100 things a day")
+	seen := len(s.fake.seen)
+	_, err = s.v.AddService(ctx, night, vaultgen.ServiceAdd{Name: "Another", Driver: "fake", Address: "db2.example.com:3306", Login: vaultgen.Values{"user": "a", "password": "admin-pass"}})
+	refused(t, "a service", err, 403, "100 things a day")
+	if len(s.fake.seen) != seen {
+		t.Error("it was tried all the same")
+	}
+	if _, err = s.v.RemovePackage(ctx, night, last); err != nil {
+		t.Errorf("taking back is not counted: %v", err)
+	}
+	if _, err := s.v.AddPackage(ctx, s.owner, offer); err != nil && s.confirmation(err).Id == "" {
+		t.Errorf("the owner: %v", err)
+	}
+	s.clock.advance(25 * time.Hour)
+	if _, err = s.v.AddPackage(ctx, night, offer); err != nil {
+		t.Errorf("the next day: %v", err)
+	}
+
+	_ = s.v.mention(func(c *change) error { // years later
+		for range 2 * mostEntries {
+			c.add(vaultgen.LogEntry{Action: "package.add", Summary: "“x” is offered"})
+		}
+		return nil
+	})
+	got := 0
+	for _, e := range s.v.state.Log {
+		if strings.Contains(e.Summary, "“Web shop” got") {
+			got++
+		}
+	}
+	if got != 1 || len(s.v.state.Log) > mostEntries+mostEntries/10 {
+		t.Errorf("of %d lines, %d say who got what", len(s.v.state.Log), got)
+	}
+	if _, err := s.v.RemoveCoadmin(ctx, s.owner, night.ID, false); err != nil || len(s.v.state.Grants) != 0 {
+		t.Errorf("what is counted goes with it: %v %v", s.v.state.Grants, err)
 	}
 }

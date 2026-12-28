@@ -44,6 +44,7 @@ type site struct {
 	key    string // sent instead of the cookie when it is set
 	header http.Header
 	host   string
+	server *Server
 }
 
 func newSite(t *testing.T) *site {
@@ -66,6 +67,7 @@ func (s *site) start() {
 	}
 	ui := fstest.MapFS{"vault.html": {Data: []byte("<!doctype html><title>Vault</title>")}, "index.html": {Data: []byte("AIPM")}, "assets/vault-abc.js": {Data: []byte("1")}}
 	server := New(v, lg, Options{UI: ui, Spec: apispec.VaultYAML, Every: 20 * time.Millisecond})
+	s.server = server
 	srv := httptest.NewServer(server.Handler())
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -508,5 +510,88 @@ func TestBeforeTheVaultIsOpenedAgain(t *testing.T) {
 		if n := strings.Count(string(raw), words); n != 1 {
 			t.Errorf("%q stands there %d times", words, n)
 		}
+	}
+}
+
+// Whoever reaches the vault can send requests without end. That must not fill the disk.
+func TestStrangersDoNotFillTheAuditLog(t *testing.T) {
+	s := newSite(t)
+	s.setUp()
+	client := s.confirmed("POST", "/api/v1/clients", vaultgen.ClientAdd{Name: "AIPM"})
+	lines := func(words string) (n int) {
+		raw, err := os.ReadFile(filepath.Join(s.logs, "audit-"+time.Now().Format("20060102")+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(raw), words)
+	}
+	h := s.srv.Config.Handler
+	for range mostStrangers + 500 {
+		r := httptest.NewRequest("GET", "/api/v1/services", nil)
+		r.Host = s.host
+		r.Header.Set("X-Forwarded-For", strings.Repeat("x", 300))
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	if n := lines("/api/v1/services"); n > mostStrangers || n < mostStrangers/2 {
+		t.Errorf("%d lines about strangers", n)
+	}
+	if n := lines("left_out"); n != 1 {
+		t.Errorf("%d lines say that some are left out", n)
+	}
+	s.as(*client.Key).want(200, "GET", "/api/v1/packages", nil)
+	if lines("/api/v1/packages") != 1 {
+		t.Error("what somebody known does is not written down any more")
+	}
+	some := crowd{most: mostStrangers}
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	total, counted := 0, 0
+	for range 3 * mostStrangers {
+		at = at.Add(2 * time.Second)
+		line, left := some.writes(at)
+		if line {
+			total++
+		}
+		counted += left
+	}
+	if at.Day() != 28 || total != mostStrangers || counted == 0 || total+counted+some.left != 3*mostStrangers {
+		t.Errorf("%d have their line, %d are counted, %d will be", total, counted, some.left)
+	}
+	if line, _ := some.writes(at.AddDate(0, 0, 1)); !line {
+		t.Error("the next day")
+	}
+}
+
+// A key that was taken away from a co-admin's machine must not fill the disk either.
+func TestAKeyDoesNotFillTheAuditLog(t *testing.T) {
+	s := newSite(t)
+	s.setUp()
+	first, second := s.confirmed("POST", "/api/v1/clients", vaultgen.ClientAdd{Name: "AIPM"}), s.confirmed("POST", "/api/v1/clients", vaultgen.ClientAdd{Name: "Other"})
+	lines := func(words string) int {
+		raw, err := os.ReadFile(filepath.Join(s.logs, "audit-"+time.Now().Format("20060102")+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(raw), words)
+	}
+	s.as(*first.Key).want(200, "GET", "/api/v1/packages", nil)
+	s.server.mu.Lock()
+	of := s.server.crowds[first.Id]
+	if of == nil || of.most != mostOfOne || of.written != 1 {
+		t.Fatalf("%+v", of)
+	}
+	of.written = mostOfOne - 1
+	s.server.mu.Unlock()
+	for range 5 {
+		s.as(*first.Key).want(200, "GET", "/api/v1/packages", nil)
+	}
+	if n := lines("/api/v1/packages"); n != 2 {
+		t.Errorf("%d lines", n)
+	}
+	if lines(`"event":"too_many"`) != 1 || lines("came from AIPM") != 1 {
+		t.Error("the log does not say that some are left out, and whose")
+	}
+	s.as(*second.Key).want(200, "GET", "/api/v1/packages", nil)
+	if n := lines("/api/v1/packages"); n != 3 {
+		t.Error("the others have their lines")
 	}
 }

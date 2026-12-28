@@ -153,3 +153,42 @@ func TestClipKeepsLargeBodiesBounded(t *testing.T) {
 		t.Fatalf("empty body should be nil: %#v", got)
 	}
 }
+
+// Whoever can write into the folder must not hold up what is written down there.
+func TestWhatElseStandsUnderTheNameOfTheLog(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.Local)
+	l, err := New(dir, 7, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	elsewhere := filepath.Join(t.TempDir(), "notes")
+	if err := os.WriteFile(elsewhere, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, put := range []func(path string) error{
+		func(path string) error { return pipe(path) },
+		func(path string) error { return os.Symlink(elsewhere, path) },
+		func(path string) error { return os.Mkdir(path, 0o700) },
+	} {
+		now = now.AddDate(0, 0, 1)
+		path := filepath.Join(dir, "audit-"+now.Format("20060102")+".jsonl")
+		if err := put(path); err != nil {
+			t.Skip(err) // not every system has all of them
+		}
+		done := make(chan bool)
+		go func() { l.Write("event", map[string]any{"type": "x"}); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("it waits")
+		}
+		if n := len(readLines(t, path)); n != 1 {
+			t.Errorf("%d lines", n)
+		}
+	}
+	if raw, _ := os.ReadFile(elsewhere); string(raw) != "mine" {
+		t.Errorf("it wrote elsewhere: %q", raw)
+	}
+}

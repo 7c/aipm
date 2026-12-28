@@ -19,7 +19,7 @@ const (
 	byStanding  = "standing approval" // who granted, in the log and on the page
 	mostPerDay  = 100
 	mostStands  = 366 // days
-	closesAfter = 10 * time.Second
+	closesAfter = driverTime + 10*time.Second
 )
 
 type standing struct {
@@ -69,6 +69,9 @@ func (v *Vault) ListStanding(_ context.Context, c Caller) ([]vaultgen.Standing, 
 		d, err := v.driver(at.Kind)
 		if err == nil {
 			err = underCeiling(at, d, s.Rights, 1)
+		}
+		if fromFuture(s.Created, v.now()) {
+			err = errClock
 		}
 		if err != nil { // it grants nothing now, not even for an hour
 			one.Problem = someText(problemText(err))
@@ -235,11 +238,16 @@ func (v *Vault) RemoveStanding(ctx context.Context, c Caller, id string, endAcce
 
 /* ---- granting with them ---- */
 
+var errClock = denied("%s, so nobody can tell until when this holds: put the clock right, or make a new one", wrongClock)
+
 // mayStand says why a standing approval does not grant this now, if it does not.
 func (s *state) mayStand(id string, r request, now time.Time) error {
 	one, ok := s.Standing[id]
 	if !ok || !one.covers(r) || !now.Before(one.Ends) {
 		return denied("no standing approval covers this")
+	}
+	if fromFuture(one.Created, now) {
+		return errClock
 	}
 	if s.grantedToday(id, now) >= one.PerDay {
 		return denied("this standing approval grants %d a day, and has done so", one.PerDay)
@@ -253,6 +261,8 @@ func (s *state) beyond(r request, now time.Time) string {
 		return one.Client == r.Client && one.Project == r.Project && one.Package == r.Package
 	}) {
 		switch {
+		case fromFuture(one.Created, now):
+			return wrongClock
 		case one.From != "" && one.From != r.From:
 			return "it holds only when it is asked from " + one.From
 		case r.Hours > one.MaxHours:
@@ -303,9 +313,9 @@ func (v *Vault) grantWith(ctx context.Context, s standing, r request) error {
 	if err != nil {
 		return err
 	}
-	v.granting.Add(1)
+	v.beside.Add(1)
 	go func() {
-		defer v.granting.Done()
+		defer v.beside.Done()
 		_ = v.make(ctx, a) // the access says why, if it could not be made
 	}()
 	return nil
@@ -314,7 +324,7 @@ func (v *Vault) grantWith(ctx context.Context, s standing, r request) error {
 // settled waits a moment for the accounts that are being made.
 func (v *Vault) settled() {
 	done := make(chan struct{})
-	go func() { v.granting.Wait(); close(done) }()
+	go func() { v.beside.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(closesAfter):

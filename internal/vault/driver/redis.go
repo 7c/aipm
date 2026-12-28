@@ -42,6 +42,11 @@ func (Redis) Connects(v Values) string { return connects(v) }
 
 func (Redis) Key([]byte) (login Values, letIn string) { return nil, "" }
 
+// Redis writes all its users into a file or none. With a new password the temporary ones would go
+// there too, and be back after the next start of the server. Without it, the old password would be.
+func (Redis) NewPassword(Values) (Values, error)          { return nil, ErrNoPassword }
+func (Redis) Renew(context.Context, Target, Values) error { return ErrNoPassword }
+
 func (Redis) Address(a string) (string, error) {
 	return hostPort(a, "6379", "cache1.example.com or cache1.example.com:6379")
 }

@@ -482,6 +482,18 @@ describe("services", () => {
     expect(within(form).getByLabelText<HTMLInputElement>("Address").placeholder).toBe("db1.example.com:3306");
   });
 
+  it("say which program of the owner's does a kind that the vault does not know", async () => {
+    const queue = { kind: "queue", title: "Message queue", own_key: false, renews: false, program: "queue.py", example: "queue1.example.com:5672", login: [], rights: [], ceiling: [] };
+    mockApi({ ...open, "GET /api/v1/drivers": { json: [...drivers, queue] } });
+    renderApp(<VaultApp />, { route: "/services" });
+    await user.click(await screen.findByRole("button", { name: "Add a service" }));
+    const form = await screen.findByTestId("add-service");
+    expect(within(form).queryByTestId("program")).toBeNull();
+    await user.click(within(form).getByTestId("kind"));
+    await user.click(await screen.findByRole("option", { name: "Message queue" }));
+    expect(within(form).getByTestId("program").textContent).toBe("Your own program queue.py does this kind of service. It gets the admin login.");
+  });
+
   it("say who is connected right now when their login is tried", async () => {
     mockApi({
       ...open,
@@ -510,6 +522,75 @@ describe("services", () => {
     expect(dialog.textContent).toContain("although accounts may still be there");
     expect(dialog.textContent).toContain("aipm_web_shop_abcd2345");
     expect(sent(calls, "DELETE", "/api/v1/services/srv_1")).toHaveLength(2);
+  });
+
+  it("get a new admin password from the vault, now and again", async () => {
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/services": { json: [{ ...service, password: { every_days: 0 } }] },
+      "PUT /api/v1/services/srv_1/password": { status: 428, json: { ...confirmation, operation: "SetPassword", summary: "Change the password now, and again every 90 days.", details: [] } },
+      "POST /api/v1/confirmations/cnf_1": { json: { operation: "SetPassword", id: "srv_1" } },
+    });
+    phone();
+    renderApp(<VaultApp />, { route: "/services" });
+    const card = await screen.findByTestId("service");
+    expect(within(card).getByTestId("password").textContent).toBe("Its admin password is the one that was typed in.");
+    await user.click(within(card).getByRole("button", { name: "New password" }));
+    const form = within(card).getByTestId("password-form");
+    expect(form.textContent).toContain("Whatever else signs in with this account stops working");
+    await user.click(within(form).getByTestId("password-every"));
+    await user.click(await screen.findByRole("option", { name: "Every 90 days" }));
+    expect(form.textContent).not.toContain("The first time");
+    await user.click(within(form).getByRole("checkbox", { name: "Change it now" }));
+    expect(form.textContent).toContain("The first time in 90 days.");
+    await user.click(within(form).getByRole("checkbox", { name: "Change it now" }));
+    await user.click(within(form).getByRole("button", { name: "Change the password…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
+    await waitFor(() => expect(screen.queryByTestId("password-form")).toBeNull());
+    expect(sent(calls, "PUT", "/api/v1/services/srv_1/password")[0]!.body).toEqual({ now: true, every_days: 90 });
+  });
+
+  it("say since when only the vault knows their password, and why it could not be changed", async () => {
+    const next = new Date(Date.now() + 9 * 24 * 3600_000).toISOString();
+    const calls = mockApi({
+      ...open,
+      "GET /api/v1/services": { json: [{ ...service, password: { changed_at: "2026-11-19T10:05:00Z", every_days: 45, next_at: next, problem: "the old one works" } }] },
+      "PUT /api/v1/services/srv_1/password": { status: 502, json: { error: { code: "service", message: "changing the password did not work: nobody answers" } } },
+    });
+    renderApp(<VaultApp />, { route: "/services" });
+    const card = await screen.findByTestId("service");
+    const line = within(card).getByTestId("password");
+    expect(line.textContent).toContain(`known only to the vault, since ${fmtDateTime("2026-11-19T10:05:00Z")}. The vault changes it every 45 days, next on ${fmtDateTime(next)}.`);
+    expect(line.textContent).toContain("It could not be changed: the old one works. The vault tries again.");
+    expect(amberIn(card)).toEqual([]);
+    await user.click(within(card).getByRole("button", { name: "New password" }));
+    const form = within(card).getByTestId("password-form");
+    expect(within(form).getByTestId("password-every").textContent).toContain("Every 45 days");
+    await user.click(within(form).getByRole("checkbox", { name: "Change it now" }));
+    const save = within(form).getByRole<HTMLButtonElement>("button", { name: "Keep it like this…" });
+    expect(save.disabled).toBe(true); // nothing would change
+    await user.click(within(form).getByTestId("password-every"));
+    await user.click(await screen.findByRole("option", { name: "Never by itself" }));
+    await user.click(save);
+    expect((await within(form).findByTestId("error-note")).textContent).toContain("nobody answers");
+    expect(sent(calls, "PUT", "/api/v1/services/srv_1/password")[0]!.body).toEqual({ now: false, every_days: 0 });
+  });
+
+  it("offer no new password where the vault cannot set one", async () => {
+    mockApi({ ...open });
+    renderApp(<VaultApp />, { route: "/services" });
+    const card = await screen.findByTestId("service");
+    expect(within(card).queryByTestId("password")).toBeNull();
+    expect(within(card).queryByRole("button", { name: "New password" })).toBeNull();
+  });
+
+  it("say which package a co-admin wrote", async () => {
+    mockApi({ ...open, "GET /api/v1/packages": { json: [pack, { ...pack, id: "pkg_2", title: "Fix the orders", created_by: "Helper (co-admin)" }] } });
+    renderApp(<VaultApp />, { route: "/services" });
+    await waitFor(() => expect(screen.getAllByTestId("package")).toHaveLength(2));
+    const [mine, its] = screen.getAllByTestId("package");
+    expect(mine?.textContent).not.toContain("Written by");
+    expect(its?.textContent).toContain("Written by Helper (co-admin)");
   });
 
   it("need the owner while they have no ceiling", async () => {

@@ -1,13 +1,18 @@
 package vault
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
 	"github.com/7c/aipm/internal/vault/vaulttest"
 )
 
@@ -293,5 +298,206 @@ func TestOneServerCannotFillTheOwnersList(t *testing.T) {
 	list, err := s.v.ListRequests(ctx, s.owner, "", "")
 	if err != nil || !slices.ContainsFunc(list, func(r vaultgen.Request) bool { return r.Id == first.Id }) {
 		t.Errorf("the one that waits is not in the list of %d: %v", len(list), err)
+	}
+}
+
+/* ---- the eighth look ---- */
+
+// byWay is a service whose login says at which of its customers it is.
+type byWay struct {
+	*fakeDriver
+	of map[string]string // whose an account is
+}
+
+func (d byWay) Create(ctx context.Context, t driver.Target, account string, rights driver.Values, until time.Time) (driver.Values, error) {
+	d.of[account] = t.Login["way"]
+	return d.fakeDriver.Create(ctx, t, account, rights, until)
+}
+
+func (d byWay) End(ctx context.Context, t driver.Target, account string, rights driver.Values) error {
+	if d.of[account] != t.Login["way"] {
+		return nil // here is no such account
+	}
+	return d.fakeDriver.End(ctx, t, account, rights)
+}
+
+func (d byWay) List(ctx context.Context, t driver.Target) ([]driver.Account, error) {
+	all, err := d.fakeDriver.List(ctx, t)
+	return slices.DeleteFunc(all, func(a driver.Account) bool { return d.of[a.Name] != t.Login["way"] }), err
+}
+
+func TestAnotherLoginThatLeadsSomewhereElse(t *testing.T) {
+	s := newShop(t)
+	of := map[string]string{}
+	s.v.AddDriver(byWay{s.fake, of})
+	login := func(way string) (vaultgen.Done, error) {
+		return s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "vault", "password": "admin-pass", "way": way}})
+	}
+	s.confirmed(login("first"))
+	a := s.granted(2)
+	_, err := login("second")
+	ask := s.confirmation(err)
+	if text := detail(ask, "Not found with this login"); !strings.Contains(text, a.Account) || !strings.Contains(text, "end them first") {
+		t.Errorf("the owner reads %q", text)
+	}
+	b := s.granted(2)
+	_, err = s.v.Confirm(ctx, s.owner, ask.Id, s.key.Sign(ask.Challenge))
+	refused(t, "another account that would be lost", err, 409, "look at it again")
+
+	s.confirmed(login("second"))
+	if s.says("not found with this login: "+a.Account+", "+b.Account) != 1 {
+		t.Error("the log does not say it")
+	}
+	s.clock.advance(3 * time.Hour)
+	s.tick()
+	is := s.access(a.Id)
+	if is.State != vaultgen.AccessEnded || !strings.Contains(deref(is.Problem, ""), "may still be there") || !s.has(a.Account) {
+		t.Errorf("the vault cannot know that it is gone: %+v", is)
+	}
+	if s.says("Its account "+a.Account+" is gone") != 0 || s.says("Its account "+a.Account+" is not found") != 1 {
+		t.Error("the log says that it is gone")
+	}
+
+	// With another password for the same place everything is found.
+	c := s.granted(2)
+	s.fake.pass = "set by hand"
+	_, err = s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "vault", "password": "set by hand", "way": "second"}})
+	if text := detail(s.confirmation(err), "Not found"); text != "" {
+		t.Errorf("it is there: %q", text)
+	}
+	// One that was missed and is there after all ends like any other.
+	s.confirmed(s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "vault", "password": "set by hand", "way": "first"}}))
+	s.confirmed(s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "vault", "password": "set by hand", "way": "second"}}))
+	s.clock.advance(3 * time.Hour)
+	s.tick()
+	if is := s.access(c.Id); is.State != vaultgen.AccessEnded || is.Problem != nil || s.has(c.Account) || s.says("Its account "+c.Account+" is gone") != 1 {
+		t.Errorf("it was there and is gone: %+v", is)
+	}
+	e := s.granted(2)
+	s.confirmed(s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "vault", "password": "set by hand", "way": "first"}}))
+	of[e.Account] = "first" // now the new login sees it too, such as after it was given a right that it lacked
+	s.clock.advance(3 * time.Hour)
+	s.tick()
+	if is := s.access(e.Id); is.State != vaultgen.AccessEnded || is.Problem != nil || s.has(e.Account) || s.says("Its account "+e.Account+" is gone") != 1 {
+		t.Errorf("it was missed, and is gone all the same: %+v", is)
+	}
+}
+
+// busy is a service that takes its time, and counts who is there at once.
+type busy struct {
+	*fakeDriver
+	now, most *atomic.Int64
+	goOn      chan struct{}
+}
+
+func (d busy) wait() {
+	n := d.now.Add(1)
+	for m := d.most.Load(); n > m && !d.most.CompareAndSwap(m, n); m = d.most.Load() {
+	}
+	<-d.goOn
+	d.now.Add(-1)
+}
+
+func (d busy) Check(ctx context.Context, t driver.Target) error {
+	d.wait()
+	return d.fakeDriver.Check(ctx, t)
+}
+
+func (d busy) Create(ctx context.Context, t driver.Target, account string, rights driver.Values, until time.Time) (driver.Values, error) {
+	d.wait()
+	return d.fakeDriver.Create(ctx, t, account, rights, until)
+}
+
+// Each call to a service is a program and a connection of its own. A key must not be able to start
+// so many that nothing else gets through.
+func TestHowManyLoginsACoadminTriesAtOnce(t *testing.T) {
+	s := newShop(t)
+	co := s.coadmin(vaultgen.CoadminRights{Offer: true, AddServices: true})
+	d := busy{s.fake, new(atomic.Int64), new(atomic.Int64), make(chan struct{})}
+	s.v.AddDriver(d)
+	var all sync.WaitGroup
+	var refusals atomic.Int64
+	tries := func(do func() error) {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			var e *Error
+			if err := do(); errors.As(err, &e) && e.Status == 429 {
+				refusals.Add(1)
+			} else if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	for i := range 20 {
+		tries(func() error { _, err := s.v.CheckService(ctx, co, s.service); return err })
+		tries(func() error {
+			_, err := s.v.AddService(ctx, co, vaultgen.ServiceAdd{Name: fmt.Sprintf("Number %d", i), Driver: "fake", Address: "db2.example.com:3306", Login: vaultgen.Values{"user": "a", "password": "admin-pass"}})
+			return err
+		})
+	}
+	eventually(t, "the others are turned away", func() bool { return refusals.Load() == 39 })
+	tries(func() error { _, err := s.v.CheckService(ctx, s.owner, s.service); return err }) // it holds up nobody else
+	eventually(t, "the owner gets through", func() bool { return d.now.Load() == 2 })
+	close(d.goOn)
+	all.Wait()
+	if n := d.most.Load(); n != 2 {
+		t.Errorf("%d at once", n)
+	}
+	if _, err := s.v.CheckService(ctx, co, s.service); err != nil {
+		t.Errorf("and then the next one: %v", err)
+	}
+}
+
+func TestHowManyAccountsAreMadeAtOnce(t *testing.T) {
+	s := newShop(t)
+	co := s.coadmin(everything())
+	d := busy{s.fake, new(atomic.Int64), new(atomic.Int64), make(chan struct{})}
+	s.v.AddDriver(d)
+	var ids []string
+	for i := range 20 {
+		ids = append(ids, s.asks(s.aipm, func(in *vaultgen.Ask) { in.Hours, in.Project.Handle = 1, fmt.Sprintf("0x9%02d", i) }).Id)
+	}
+	var all sync.WaitGroup
+	var refusals atomic.Int64
+	for _, id := range ids {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			var e *Error
+			if _, err := s.v.Approve(ctx, co, id, vaultgen.Approve{}); errors.As(err, &e) && e.Status == 429 {
+				refusals.Add(1)
+			} else if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	eventually(t, "the others wait", func() bool { return refusals.Load() == 20-mostMaking })
+	close(d.goOn)
+	all.Wait()
+	if n := d.most.Load(); n != mostMaking {
+		t.Errorf("%d at once", n)
+	}
+	for _, id := range ids { // those are asked for still
+		if r, _ := s.v.GetRequest(ctx, s.owner, id); r.Status == vaultgen.RequestWaiting {
+			if _, err := s.v.Approve(ctx, co, id, vaultgen.Approve{}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if s.fake.count() != 20 {
+		t.Errorf("%d accounts", s.fake.count())
+	}
+}
+
+func TestAccountsOfAnotherServiceAtTheSameServer(t *testing.T) {
+	s := newShop(t)
+	a := s.granted(5)
+	second := s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "The same, once more", Driver: "fake", Address: "db1.example.com:3306", Login: vaultgen.Values{"user": "vault", "password": "admin-pass"}})).Id
+	s.appears("aipm_lost")
+	s.fake.open = map[string]int{a.Account: 2}
+	is, err := s.v.CheckService(ctx, s.owner, second)
+	if err != nil || !slices.Equal(is.Leftovers, []string{"aipm_lost"}) || len(is.Connected) != 1 || deref(is.Connected[0].Project, "") != "Web shop" {
+		t.Errorf("the owner may remove an account by hand that is in use: %+v %v", is, err)
 	}
 }

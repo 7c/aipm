@@ -295,7 +295,12 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 			Summary: fmt.Sprintf("Access asked for: “%s” on %s (%s) for %s", r.PackageTitle, r.ServiceName, code, hoursWords(r.Hours)), Data: map[string]any{"id": r.Id, "code": code}})
 	})
 	if err != nil {
-		_ = s.vault.TakeBack(context.WithoutCancel(ctx), r.Id) // nobody would hear of the answer
+		// Nobody would hear of the answer, and it may be granted already.
+		s.vaultLost = append(s.vaultLost, in.Recipient)
+		ctx := context.WithoutCancel(ctx)
+		if requests, _, e := s.vault.All(ctx); e == nil {
+			_ = s.takeBackLost(ctx, requests) // else later
+		}
 		return none, err
 	}
 	a, err := s.ask(ctx, p, r.Id)

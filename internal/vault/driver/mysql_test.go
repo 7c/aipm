@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -439,4 +440,91 @@ func TestAProgramThatConnectsAgainAndAgain(t *testing.T) {
 			_ = d.End(bg, target, account, rights)
 		}
 	}
+}
+
+// A backup holds the lock of the whole server. What the vault has given up on is not carried out when
+// that is over.
+func TestNothingIsMadeAfterTheVaultGaveUpOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		t.Parallel()
+		d, account, rights := apart(MySQL{}), "aipm_web_shop_live0011", Values{"level": "read", "databases": "shop_eu"}
+		backup, err := root.Conn(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer backup.Close()
+		if _, err := backup.ExecContext(bg, "FLUSH TABLES WITH READ LOCK"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(bg, 30*time.Second)
+		defer stop()
+		_, err = d.Create(ctx, target, account, rights, soon())
+		if err == nil || !strings.Contains(err.Error(), "imeout") && !strings.Contains(err.Error(), "max_statement_time") {
+			t.Errorf("the server says itself that it was too long: %v", err)
+		}
+		if _, err := backup.ExecContext(bg, "UNLOCK TABLES"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Second)
+		if there, err := d.List(bg, target); err != nil || slices.Contains(accountNames(there), account) {
+			t.Errorf("it is there now: %v %v", there, err)
+		}
+		_ = d.End(bg, target, account, rights)
+	})
+}
+
+// What an account has prepared stays after its end, with its locks, and only a human can say what
+// is to become of it.
+func TestWhatWasPreparedOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		d := apart(MySQL{})
+		prepare := func(account, database string, rights Values, statements ...string) {
+			t.Helper()
+			login, err := d.Create(bg, target, account, rights, soon())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := connect(t, target.Address, account, login["password"], database).Conn(bg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, one := range statements {
+				if _, err := c.ExecContext(bg, one); err != nil {
+					t.Fatal(one, err)
+				}
+			}
+		}
+		account, rights := "aipm_web_shop_live0012", Values{"level": "write", "databases": "shop_eu"}
+		prepare(account, "shop_eu", rights, "XA START 'its-own'", "INSERT INTO orders VALUES (7)", "XA END 'its-own'", "XA PREPARE 'its-own'")
+		err := d.End(bg, target, account, rights)
+		left := Left("")
+		if !errors.As(err, &left) || !strings.Contains(string(left), "its-own") || !strings.Contains(string(left), "XA ROLLBACK") {
+			t.Errorf("it says nothing of what stays: %v", err)
+		}
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
+			t.Error("and the account is still there")
+		}
+		must(t, root, "XA ROLLBACK 'its-own'")
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Errorf("now nothing stays: %v", err)
+		}
+
+		// In a database of its own it keeps the vault from deleting that.
+		account, rights = "aipm_web_shop_live0013", Values{"level": own}
+		prepare(account, account, rights, "CREATE TABLE a (id INT PRIMARY KEY) ENGINE=InnoDB", "XA START 'mine'", "INSERT INTO a VALUES (1)", "XA END 'mine'", "XA PREPARE 'mine'")
+		ctx, stop := context.WithTimeout(bg, 30*time.Second)
+		defer stop()
+		if err := d.End(ctx, target, account, rights); err == nil || !strings.Contains(err.Error(), "XA ROLLBACK") {
+			t.Errorf("nobody is told what to do: %v", err)
+		}
+		time.Sleep(2 * time.Second)
+		var waiting int
+		if err := root.QueryRow("SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE 'DROP DATABASE%'").Scan(&waiting); err != nil || waiting != 0 {
+			t.Errorf("%d of the vault's connections wait there for ever: %v", waiting, err)
+		}
+		must(t, root, "XA ROLLBACK 'mine'")
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Errorf("then it is gone: %v", err)
+		}
+	})
 }

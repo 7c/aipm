@@ -65,6 +65,15 @@ type service struct {
 	Ceiling *vaultgen.Ceiling `json:"ceiling,omitempty"`
 	Created time.Time         `json:"created"`
 	By      string            `json:"by"`
+	// What follows is about the password of the vault's account there, see renew.go.
+	Every   int       `json:"every,omitempty"`   // the days after which the vault changes it again; 0 is never
+	Planned time.Time `json:"planned,omitzero"`  // when the owner decided that, unless it was changed since: the days count from then
+	Changed time.Time `json:"changed,omitzero"`  // when the vault changed it last; never, when somebody typed it in
+	Next    []byte    `json:"next,omitempty"`    // a login that the service may have heard of already, sealed like Login
+	Asked   time.Time `json:"asked,omitzero"`    // when it was told
+	Trouble string    `json:"trouble,omitempty"` // why it was not changed
+	Tries   int       `json:"tries,omitempty"`   // how often since it last was
+	NextTry time.Time `json:"next_try,omitzero"`
 }
 
 type pack struct {
@@ -203,14 +212,18 @@ func (t *change) add(e vaultgen.LogEntry) {
 	t.Entries++
 	e.Seq = t.Entries
 	if over := len(t.Log) - mostEntries; over >= mostEntries/10 {
-		// Any project can ask and take back as often as it likes. That pushes nothing else out.
-		t.Log = slices.DeleteFunc(slices.Clone(t.Log), func(e vaultgen.LogEntry) bool {
-			if over <= 0 || !strings.HasPrefix(e.Action, "request.") {
-				return false
-			}
-			over--
-			return true
-		})
+		// Any project can ask and take back as often as it likes, and a co-admin can offer something each
+		// day. That pushes out nothing of who got what.
+		t.Log = slices.Clone(t.Log)
+		for _, first := range []string{"request.", "package."} {
+			t.Log = slices.DeleteFunc(t.Log, func(e vaultgen.LogEntry) bool {
+				if over <= 0 || !strings.HasPrefix(e.Action, first) {
+					return false
+				}
+				over--
+				return true
+			})
+		}
 		t.Log = t.Log[max(0, len(t.Log)-mostEntries):]
 	}
 	t.Log = append(t.Log, e)
@@ -229,7 +242,7 @@ func (t *change) tidy() {
 	}
 	old := sorted(t.Requests, func(r request) int64 { return r.Nr }, func(r request) bool {
 		a, ok := t.Accesses[r.Access]
-		return r.Status != vaultgen.RequestWaiting && (!ok || a.isOver())
+		return r.Status != vaultgen.RequestWaiting && (!ok || a.isOver() && !a.looked())
 	})
 	slices.SortStableFunc(old, func(a, b request) int { return cmp.Compare(min(len(a.Access), 1), min(len(b.Access), 1)) })
 	for _, r := range old[:max(0, min(len(old), len(t.Requests)-mostOver))] {
@@ -313,7 +326,7 @@ func (v *Vault) show(next *state) {
 func (v *Vault) rarely(what string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if last, ok := v.said[what]; ok && v.now().Sub(last) < time.Hour {
+	if last, ok := v.said[what]; ok && v.now().Sub(last).Abs() < time.Hour {
 		return false
 	}
 	v.said[what] = v.now()

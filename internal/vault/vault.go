@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -126,7 +127,8 @@ type Vault struct {
 	Version string
 	Origin  string
 	rpID    string
-	now     func() time.Time
+	now     func() time.Time // the time of day, without the reading that stands still while a machine sleeps
+	steady  func() time.Time // for how long something took: nobody can put it back
 	kdf     kdfParams
 	drivers map[string]driver.Driver
 	order   []string // the kinds, as they were added
@@ -138,7 +140,9 @@ type Vault struct {
 	state  *state    // what it knows; nil until it was opened. A change makes a new one
 	header header    // of its file
 	inFile [32]byte  // a hash of the file as the vault wrote or read it last
-	first  []byte    // the file as it was at the start, until the vault is opened
+	// fileSize is how long it was then: of anything longer nobody has to read more.
+	fileSize int64
+	first    []byte // the file as it was at the start, until the vault is opened
 	// fileKey seals the file, and nothing else. It stays when the vault is locked.
 	fileKey    []byte
 	unsaved    error                // why the last change is not in the file
@@ -153,16 +157,18 @@ type Vault struct {
 	browsers   map[[32]byte]browser
 	// confirmations are operations that wait for the owner's passkey.
 	confirmations map[string]waiting
-	making        map[string]bool // accesses whose account this process is making
-	granting      sync.WaitGroup  // those among them that a standing approval has granted
+	making        map[string]bool      // accesses whose account this process is making
+	trials        map[string]bool      // co-admins that are trying a login right now
+	until         map[string]time.Time // when an access is over by the steady clock, since it was seen first
+	beside        sync.WaitGroup       // what goes on although nobody waits for it: accounts and passwords
 
 	// changing lets one change happen at a time.
 	changing sync.Mutex
 	closed   bool // with changing: its file is none of its business any more
 	// trying lets one passphrase be tried at a time: each try takes 128 MB on purpose.
 	trying sync.Mutex
-	// turns keep two rounds of the clean-up from working on the accounts of one service.
-	turns map[string]*sync.Mutex
+	// turns keep things at one service from getting into each other's way.
+	turns map[string]*turn
 	// patience is how long whoever ends something waits for the services.
 	patience time.Duration
 }
@@ -179,6 +185,14 @@ type guesses struct {
 	notBefore time.Time
 }
 
+// turn is what goes on at one service.
+type turn struct {
+	round sync.Mutex   // one round of the clean-up at a time works on its accounts
+	login sync.RWMutex // whoever uses the admin login, and whoever changes it
+	// stands says that somebody waits in line to change it.
+	stands atomic.Bool
+}
+
 // Open opens the vault in its folder; it is locked, or new.
 func Open(o Options) (*Vault, error) {
 	address, err := url.Parse(o.Origin)
@@ -192,9 +206,9 @@ func Open(o Options) (*Vault, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the vault's folder %s: %w", o.Dir, err)
 	}
-	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), now: o.Now, kdf: slowKDF, path: filepath.Join(o.Dir, fileName), lock: lock,
-		drivers: map[string]driver.Driver{}, challenges: map[string]*challenge{}, browsers: map[[32]byte]browser{}, confirmations: map[string]waiting{}, making: map[string]bool{}, signedIn: map[string]time.Time{},
-		wrong: map[string]guesses{}, said: map[string]time.Time{}, turns: map[string]*sync.Mutex{}, patience: 5 * time.Second}
+	v := &Vault{Version: o.Version, Origin: address.Scheme + "://" + address.Host, rpID: address.Hostname(), kdf: slowKDF, path: filepath.Join(o.Dir, fileName), lock: lock,
+		drivers: map[string]driver.Driver{}, challenges: map[string]*challenge{}, browsers: map[[32]byte]browser{}, confirmations: map[string]waiting{}, making: map[string]bool{}, until: map[string]time.Time{}, steady: time.Now, signedIn: map[string]time.Time{},
+		wrong: map[string]guesses{}, said: map[string]time.Time{}, trials: map[string]bool{}, turns: map[string]*turn{}, patience: 5 * time.Second}
 	if err := v.readFile(); err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("the vault's file %s: %w", v.path, err)
@@ -202,9 +216,10 @@ func Open(o Options) (*Vault, error) {
 	if _, err := rand.Read(v.signInKey[:]); err != nil {
 		return nil, err
 	}
-	if v.now == nil {
-		v.now = time.Now
+	if o.Now == nil {
+		o.Now = time.Now
 	}
+	v.now = func() time.Time { return o.Now().Round(0) }
 	if o.FastKDF {
 		v.kdf = fastKDF
 	}
@@ -294,12 +309,21 @@ func (v *Vault) Me(_ context.Context, c Caller) (vaultgen.Me, error) {
 // power asks for the passkey each time.
 const browserStays = 12 * time.Hour
 
+// isOver is so as well when the clock was put back: nobody can tell then how long it has been.
+func (b browser) isOver(now time.Time) bool {
+	return now.Sub(b.since) > browserStays || b.since.Sub(now) > time.Minute
+}
+
+// newBrowser signs one in: nothing when the passkey was removed while it answered.
 func (v *Vault) newBrowser(passkey string) string {
 	token := random(32)
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if passkey != "" && !v.counts(passkey) {
+		return ""
+	}
 	for hash, b := range v.browsers {
-		if v.now().Sub(b.since) > browserStays {
+		if b.isOver(v.now()) {
 			delete(v.browsers, hash)
 		}
 	}
@@ -312,7 +336,7 @@ func (v *Vault) Browser(token string) Caller {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	b, ok := v.browsers[sha256.Sum256([]byte(token))]
-	if !ok || v.now().Sub(b.since) > browserStays {
+	if !ok || b.isOver(v.now()) {
 		return Caller{Role: vaultgen.RoleNone}
 	}
 	return Caller{Role: vaultgen.RoleOwner, browser: b.id, passkey: b.passkey, early: v.state == nil}
@@ -324,7 +348,9 @@ func (v *Vault) answered(id, passkey string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for hash, b := range v.browsers {
-		if b.id == id {
+		if b.id == id && !v.counts(passkey) { // it was removed while it answered
+			delete(v.browsers, hash)
+		} else if b.id == id {
 			b.passkey = passkey
 			v.browsers[hash] = b
 		}

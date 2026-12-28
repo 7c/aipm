@@ -33,6 +33,7 @@ type call struct {
 	Account  string
 	Rights   Values
 	Until    time.Time
+	Next     Values // the login with the new password
 	// Within is how long the program has.
 	Within time.Duration
 }
@@ -42,6 +43,7 @@ type answer struct {
 	Accounts []Account `json:",omitempty"`
 	Problem  string    `json:",omitempty"`
 	Late     bool      `json:",omitempty"`
+	Left     bool      `json:",omitempty"` // the problem is what stays of an account that is gone
 }
 
 func (a Apart) do(ctx context.Context, c call) (answer, error) {
@@ -80,6 +82,9 @@ func (a Apart) do(ctx context.Context, c call) (answer, error) {
 	if out.Late {
 		return answer{}, ErrNoAnswer
 	}
+	if out.Left && c.Do == "end" {
+		return answer{}, Left(OneLine(out.Problem))
+	}
 	if out.Problem != "" {
 		return answer{}, errors.New(OneLine(out.Problem))
 	}
@@ -110,6 +115,11 @@ func (l *limited) Write(p []byte) (int, error) {
 
 func (a Apart) Check(ctx context.Context, t Target) error {
 	_, err := a.do(ctx, call{Do: "check", Target: t})
+	return err
+}
+
+func (a Apart) Renew(ctx context.Context, t Target, next Values) error {
+	_, err := a.do(ctx, call{Do: "renew", Target: t, Next: next})
 	return err
 }
 
@@ -157,6 +167,8 @@ func serve(d Driver, c call) (out answer) {
 	switch c.Do {
 	case "check":
 		err = d.Check(ctx, c.Target)
+	case "renew":
+		err = d.Renew(ctx, c.Target, c.Next)
 	case "create":
 		out.Login, err = d.Create(ctx, c.Target, c.Account, c.Rights, c.Until)
 	case "end":
@@ -165,6 +177,9 @@ func serve(d Driver, c call) (out answer) {
 		out.Accounts, err = d.List(ctx, c.Target)
 	default:
 		err = fmt.Errorf("%q is not known", c.Do)
+	}
+	if left := Left(""); errors.As(err, &left) {
+		return answer{Problem: string(left), Left: true}
 	}
 	if err != nil {
 		return answer{Problem: err.Error(), Late: ctx.Err() != nil}

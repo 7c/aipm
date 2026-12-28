@@ -3,6 +3,7 @@
 package vaultapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -36,6 +38,56 @@ type Server struct {
 	https bool
 	host  string
 	acted chan struct{} // something was done, so the log may have grown
+
+	mu     sync.Mutex
+	crowds map[string]*crowd // the requests of each key and of the owner; those of nobody are under ""
+}
+
+// crowd counts the requests of one caller. Anybody who reaches the vault can send some without a key,
+// and whoever has taken a key can send many. So only so many a day are written down one by one. Of
+// the others there is one line an hour that counts them.
+type crowd struct {
+	most    int
+	day     string
+	written int
+	left    int // since the last of those lines
+	said    time.Time
+}
+
+const (
+	mostStrangers = 5000
+	mostOfOne     = 100_000 // more than an AIPM server asks in a day
+)
+
+// writes says whether a request gets its own line, or how many the line stands for that is due now.
+func (c *crowd) writes(at time.Time) (line bool, leftOut int) {
+	if day := at.Format(time.DateOnly); day != c.day {
+		c.day, c.written = day, 0
+	}
+	if c.written < c.most {
+		c.written++
+		line = true
+	} else {
+		c.left++
+	}
+	if c.left > 0 && at.Sub(c.said).Abs() >= time.Hour {
+		leftOut, c.left, c.said = c.left, 0, at
+	}
+	return line, leftOut
+}
+
+func (s *Server) writes(who string, at time.Time) (line bool, leftOut int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.crowds[who]
+	if c == nil {
+		c = &crowd{most: mostOfOne}
+		if who == "" {
+			c.most = mostStrangers
+		}
+		s.crowds[who] = c
+	}
+	return c.writes(at)
 }
 
 // New makes the server of a vault.
@@ -44,7 +96,7 @@ func New(v *vault.Vault, log *audit.Logger, o Options) *Server {
 		o.Every = 5 * time.Second
 	}
 	host, https := strings.CutPrefix(v.Origin, "https://")
-	return &Server{v: v, audit: log, opts: o, https: https, host: strings.TrimPrefix(host, "http://"), acted: make(chan struct{}, 1)}
+	return &Server{v: v, audit: log, opts: o, https: https, host: strings.TrimPrefix(host, "http://"), acted: make(chan struct{}, 1), crowds: map[string]*crowd{}}
 }
 
 // Run ends what has run out until ctx ends, and writes what the vault did into the audit log.
@@ -202,6 +254,9 @@ func (s *Server) guarded(next http.Handler) http.Handler {
 			}
 		}
 		note.by = caller.Said()
+		if caller.Role != vaultgen.RoleNone {
+			note.who = cmp.Or(caller.ID, "owner")
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, callerKey, caller)))
 	})
 }
@@ -219,7 +274,10 @@ func (s *Server) local(r *http.Request) bool {
 /* ---- the audit log ---- */
 
 // note is what the audit log says about a request besides what everybody can see.
-type note struct{ by, failure string }
+type note struct {
+	by, failure string
+	who         string // the key that counts, or the owner in a signed-in browser; else empty
+}
 
 type noteKey struct{}
 
@@ -267,7 +325,15 @@ func (s *Server) audited(next http.Handler) http.Handler {
 		if n.failure != "" {
 			fields["error"] = n.failure
 		}
-		s.audit.Write("vault_api", fields)
+		line, leftOut := s.writes(n.who, began)
+		if line {
+			s.audit.Write("vault_api", fields)
+		}
+		if leftOut > 0 && n.who != "" {
+			s.audit.Write("vault", map[string]any{"event": "too_many", "by": n.by, "left_out": leftOut, "summary": "So many requests came from " + n.by + " today that they are only counted"})
+		} else if leftOut > 0 {
+			s.audit.Write("vault", map[string]any{"event": "strangers", "left_out": leftOut, "summary": "So many requests came without a key and without a signed-in browser that they are only counted"})
+		}
 		if r.Method != http.MethodGet {
 			select {
 			case s.acted <- struct{}{}:

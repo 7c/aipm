@@ -184,6 +184,9 @@ func (SSH) Gives(v Values) []string {
 /* ---- who is who ---- */
 
 // Key is the vault's own key for one server, made from what only the vault has. The line lets it in.
+func (SSH) NewPassword(Values) (Values, error)          { return nil, ErrNoPassword }
+func (SSH) Renew(context.Context, Target, Values) error { return ErrNoPassword }
+
 func (SSH) Key(seed []byte) (Values, string) {
 	key := ed25519.NewKeyFromSeed(seed)
 	public, err := ssh.NewPublicKey(key.Public())
@@ -462,7 +465,11 @@ func (d SSH) Create(ctx context.Context, t Target, account string, rights Values
 		return nil, err
 	}
 	defer c.Close()
-	lines, err := d.run(ctx, c, t.Login["user"], script("make", "user", account, "until", strconv.FormatInt(until.Unix(), 10),
+	latest, err := latestThere(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := d.run(ctx, c, t.Login["user"], script("make", "user", account, "until", strconv.FormatInt(until.Unix(), 10), "latest", strconv.FormatInt(latest, 10),
 		"groups", strings.Join(parts(rights, "groups"), " "), "others", strings.Join(parts(rights, "become"), " "),
 		"rules", sudoRules(account, rights), "key", publicLine(key)+" "+account))
 	if err := did(lines, err, "made"); err != nil {
@@ -490,6 +497,23 @@ func (d SSH) Create(ctx context.Context, t Target, account string, rights Values
 	}
 	host, port, _ := net.SplitHostPort(t.Address)
 	return Values{"host": host, "port": port, "user": account, "key": string(pem.EncodeToMemory(block)), "host_key": publicLine(server)}, nil
+}
+
+// latestThere is when the vault gives up, by the clock of the server.
+func latestThere(ctx context.Context, c *ssh.Client) (int64, error) {
+	said, _, err := sshRun(c, "date +%s", "")
+	if err != nil {
+		return 0, err
+	}
+	now, err := strconv.ParseInt(strings.TrimSpace(said), 10, 64)
+	if err != nil {
+		return 0, errors.New("the server does not say what time it is there")
+	}
+	left := time.Minute
+	if end, ok := ctx.Deadline(); ok {
+		left = time.Until(end)
+	}
+	return now + int64(left/time.Second), nil
 }
 
 func (d SSH) End(ctx context.Context, t Target, account string, _ Values) error {

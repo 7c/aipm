@@ -1,4 +1,4 @@
-# Makes a user. The lines before it say: user, until, groups, others, rules, key.
+# Makes a user. The lines before it say: user, until, latest, groups, others, rules, key.
 alone "$user" 1
 getent passwd "$user" >/dev/null && fail "there is a user $user already"
 for g in $groups; do
@@ -26,6 +26,8 @@ home="${base:-/home}/$user"
 [ ! -e "$home" ] || fail "$home is there already"
 shell=/bin/bash
 [ -x "$shell" ] || shell=/bin/sh
+# On a slow server the vault may have given up, and looked whether something is there, before this began.
+[ "$(date +%s)" -le "$latest" ] || fail "it is too late for this user: the vault does not wait any more"
 groupadd -g "$number" "$user" 2>/dev/null || fail "the group $user cannot be made"
 # The day after its end the server itself lets it in no more, whatever keys it has by then.
 useradd -u "$number" -g "$number" -m -d "$home" -s "$shell" -p '*' -c 'AIPM Vault, for a time' \

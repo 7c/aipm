@@ -796,9 +796,11 @@ openssl x509 -noout -fingerprint -sha256 -in /var/lib/mysql/server-cert.pem   # 
 
 Where the file is, the settings of the database say: `ssl_cert` in MySQL and MariaDB, `ssl_cert_file` in PostgreSQL, `tls-cert-file` in Redis and Valkey. PostgreSQL, Redis and Valkey may not encrypt at all yet: then switch it on there. MariaDB from 11.4 on makes a new certificate at every start unless its settings name one (`ssl_cert`, `ssl_key`), so give it one. "Not checked" is for a database on the vault's own machine or inside a VPN: anywhere else, whoever sits in between gets the admin login.
 
+**When the admin login itself changes,** type the new one in under "Change". With it the vault looks at once whether it still sees the accounts that it has made. If the new login leads somewhere else, such as to another customer of the same provider, the vault names those that it would lose, and never says of them that they are gone.
+
 **When a database is gone for good,** remove its service. The vault says which accounts it could not remove there, and lets go of them only if you confirm that.
 
-MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux servers. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux servers. For everything else there are two ways: a [driver of your own](#drivers-of-your-own), or "by hand", where you make the account and enter its login, and the vault reminds you to remove it.
 
 ### Databases
 
@@ -811,7 +813,16 @@ MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux
 A database of its own is deleted with everything in it when the access ends. What else to know:
 
 - **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. Give the address of the server itself, not of a PgBouncer in front of it.
+- **MySQL and MariaDB:** what an account has prepared with `XA PREPARE` stays after its end, with its locks, and the server does not say whose it is. The vault then tells you that something is still open there. `XA RECOVER` lists it, and `XA ROLLBACK` ends it.
 - **Redis and Valkey** know no end time, so an access ends when the vault can end it, as with MySQL. A key means the same key in each of the numbered databases. Redis keeps its users in memory: after a restart, or when a replica takes over, the login is gone early. If you write them into a file yourself (`ACL SAVE`, `CONFIG REWRITE`), do it again after the access has ended, or its login comes back with the next start. The vault works with a server that stands alone, not with a cluster.
+
+**New admin passwords.** The vault can give the account it signs in with a password that nobody else knows, at once ("New password" on the card of the service) and then again every so many days. It writes the new one down before it uses it, and tries it out before it forgets the old one, so nothing is lost when the service stops answering in between. Without "Change it now" the first time comes after the days that you chose. Three things to know before you do it:
+
+- Whatever else uses that account can no longer sign in. So give the vault an account of its own, and one for each service when you add the same server twice: the vault changes no password that it needs for another service at the same address as well, and tells you so.
+- The vault does not show a login, this one neither. Keep another way into the server, such as its own `root`, for the day on which the vault or its file is lost.
+- An old copy of the vault's file has the old password. Copy the file again after each change.
+
+This works with MySQL, MariaDB, PostgreSQL and [drivers of your own](#drivers-of-your-own). `root` and `postgres` keep the password they have: they are that other way in. So does an account that signs in as one and acts as another (`ALTER ROLE … SET role`, a proxy user of MySQL), and a server that takes any password. Redis and Valkey keep theirs, since they would forget a new one with the next restart, and at a Linux server the vault has no password but a key.
 
 ### Linux servers
 
@@ -845,9 +856,24 @@ aipm vault run V3 -- sh -c 'scp -F "$ACCESS_SSH_CONFIG" app.tar access:'
 
 For as long as the command runs, the key is in a folder that only its user can read, `ACCESS_KEY_FILE` names it, and only the server with the right host key gets to see it.
 
+The user can take the end date out of its own `authorized_keys`. The account itself then ends on the day after, by the clock of the server, also when the vault is away. While the vault is open it ends on time in any case.
+
 **At the end** the vault stops everything that the user runs there, also what it left in the background or started as somebody else, removes the user with its home folder, its planned jobs and its files in `/tmp`, and checks that it is gone. What it changed elsewhere stays. So who may act as `deploy` can leave something behind in the name of `deploy`, such as a planned job. **Try the login** shows who is connected right now. Grant root, and what is as good as root, only to agents that you would give the server: whoever was root once can leave a way back in that nobody finds.
 
 The server needs OpenSSH 7.7 or newer and `useradd`. For two of the three fields it also needs `sudo` and an sshd that uses PAM, as is usual. It is tried with Ubuntu 22.04 and 26.04 and AlmaLinux 9.
+
+### Drivers of your own
+
+For a service that the vault does not know you can write a driver, or have an agent write it: one file that can be executed, in any language. The vault asks it five questions as JSON (check the login, make an account, end it, list what is there, and if you like give the admin a new password). The page, the approval, the limits and the log come from the vault, as for every other kind.
+
+```bash
+aipm vault driver guide                       # everything that the one who writes it needs to know
+aipm vault driver example > rabbitmq.py       # one that works, for RabbitMQ, to begin with
+aipm vault driver try ./rabbitmq.py https://localhost:15671 --login user=admin   # does everything once
+aipm vault serve --public-url https://vault.example.com --drivers /etc/aipm-vault/drivers
+```
+
+**A driver gets the admin login of every service of its kind and runs as the user of the vault, so trust it like the vault itself.** Read what an agent has written before you put it there. The folder and everything in it have to belong to root or to the vault's user, and nobody else may write there: otherwise the vault does not use it, and says why when it starts. Nobody can add a driver through the page or the API.
 
 ### Standing approvals
 
@@ -863,12 +889,14 @@ Which project asks, and from which machine, the vault only knows from AIPM. So w
 
 - **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
 - **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
-- **Its file is worth nothing to others.** All that the vault knows is in one file, sealed with your passphrase: who may in, what is offered, what is open, and the log. In the open are only the public halves of your passkeys and when the file was last changed. Whoever changes a single letter in it has a file that does not open.
+- **Its file is worth nothing to others.** All that the vault goes by is in one file, sealed with your passphrase: who may in, what is offered, what is open, and its log. In the open are only the public halves of your passkeys and when the file was last changed. Whoever changes a single letter in it has a file that does not open. Beside it is the [audit log](#audit-log) of the last 7 days (`--logs`), which anybody who can read that folder can read: who asked for what and who granted it, but no login, no key and no passphrase.
 - **While it runs, the vault goes by its memory alone.** It reads the file once, when it starts. What somebody writes there afterwards changes nothing: the vault puts its own back and says so in the log. So nobody gets in by way of the file, and no account is forgotten.
+- **What could not be made is looked for all the same.** A slow service may make an account after the vault has given up on it. So the vault looks there for a day more, and removes it if it turns up. Nobody has its login.
+- **A clock that jumps gives nobody more time.** An access ends when its time is up by the clock or by what has really passed, whichever comes first. What was granted "in the future", because the clock was wrong, ends at the next start.
 - **A hostile database takes nothing down.** The vault speaks to each one in a process of its own that is stopped when it takes too long or too much memory.
 - **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
 - **Every project sees and uses only what it asked for itself.**
-- **Everything is in the vault's log:** who asked, who granted it, what was made and when it ended.
+- **Everything is in the vault's log:** who asked, who granted it, what was made and when it ended. Nobody can push that out: a project that asks again and again, or a co-admin that offers again and again, makes room only among lines of that kind.
 
 ### What it cannot do
 
@@ -881,7 +909,7 @@ Which project asks, and from which machine, the vault only knows from AIPM. So w
 
 ### Co-admins: agents that offer and grant
 
-Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which AIPM servers, projects and services, for how long, how many a day. What is outside them it can neither grant nor decline, and it cannot change a package while a request waits for it that it may not answer. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts. One that may add services can have the vault connect to any address, and so find out what answers in the vault's network.
+Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which AIPM servers, projects and services, for how long, how many a day. What is outside them it can neither grant nor decline, and it cannot change a package while a request waits for it that it may not answer. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. It can add and change a hundred things a day, and try one login at a time. Its key protects no more than the machine it lies on, so the limits are what counts. One that may add services can have the vault connect to any address, and so find out what answers in the vault's network.
 
 The agent needs the `aipm` command and the key, and no AIPM server on its machine:
 

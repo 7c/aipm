@@ -624,3 +624,23 @@ func TestAProgramThatConnectsToPostgreSQLAgainAndAgain(t *testing.T) {
 		}
 	})
 }
+
+// A server that waits for its standby shows what was made only when that is back.
+func TestAPostgreSQLWhoseStandbyIsAway(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		d, account, rights := apart(PostgreSQL{}), "aipm_shop_live0021", Values{"level": "own"}
+		root.must("SET synchronous_commit = local", "ALTER SYSTEM SET synchronous_standby_names = 'away'", "SELECT pg_reload_conf()")
+		defer root.must("ALTER SYSTEM RESET synchronous_standby_names", "SELECT pg_reload_conf()")
+		time.Sleep(time.Second)
+		began := time.Now()
+		if _, err := d.Create(bg, target, account, rights, soon()); err != nil {
+			t.Errorf("it is not made: %v", err)
+		}
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Errorf("it does not end: %v", err)
+		}
+		if took := time.Since(began); took > 20*time.Second {
+			t.Errorf("it took %v", took)
+		}
+	})
+}

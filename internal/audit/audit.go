@@ -7,12 +7,15 @@ package audit
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/7c/aipm/internal/plainfile"
 )
 
 // Logger appends audit records to <dir>/audit-YYYYMMDD.jsonl.
@@ -73,7 +76,7 @@ func (l *Logger) Write(kind string, fields map[string]any) {
 		if l.f != nil {
 			l.f.Close()
 		}
-		f, err := os.OpenFile(filepath.Join(l.dir, "audit-"+day+".jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		f, err := open(filepath.Join(l.dir, "audit-"+day+".jsonl"))
 		if err != nil {
 			l.f = nil
 			return
@@ -82,6 +85,17 @@ func (l *Logger) Write(kind string, fields map[string]any) {
 		l.pruneLocked(now) // every new day (and the first write) enforces retention
 	}
 	_, _ = l.f.Write(line)
+}
+
+// open opens the file of a day. What else stands under its name is removed: a named pipe there would
+// hold up everybody who has something to write down.
+func open(path string) (*os.File, error) {
+	const flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	f, err := plainfile.Open(path, flags, 0o600)
+	if errors.Is(err, plainfile.ErrOther) && os.Remove(path) == nil {
+		return plainfile.Open(path, flags, 0o600)
+	}
+	return f, err
 }
 
 // Prune deletes audit files older than the retention period.

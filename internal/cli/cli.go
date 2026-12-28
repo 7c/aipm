@@ -101,6 +101,7 @@ The vault: admin logins of databases and servers, and small, temporary accounts 
              [--tls-cert C.pem --tls-key K.pem] [--plain-http]   its own certificate, or a TLS proxy in front
   aipm vault connect https://vault.example.com                   on the AIPM server: let projects ask that vault (it wants the key the vault showed)
   aipm vault disconnect                                          forget the vault
+  aipm vault driver guide                                        teach the vault another kind of service: a program of your own (serve --drivers DIR)
   aipm vault admin [guide]                                       for an agent that you let in as a co-admin: grant and offer within its limits
 
 On another machine than the server

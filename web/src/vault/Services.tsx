@@ -5,9 +5,9 @@ import { errorMessage, unwrap } from "../api/client";
 import { askConfirm, Picker } from "../components/kit";
 import { TextField } from "../components/TextField";
 import { Button, Empty, ErrorNote, Loading, Panel, Rows, SectionTitle } from "../components/ui";
-import { span } from "../lib/time";
-import { useDrivers, usePackages, useServices, vault, type Ceiling, type Driver, type Package, type Service, type ServiceCheck, type Values } from "./api";
-import { DriverFields, filled, HoursPicker, kindOf, Labelled, missing } from "./fields";
+import { fmtDateTime, span } from "../lib/time";
+import { useDrivers, usePackages, useServices, vault, type Ceiling, type Driver, type Package, type Service, type PasswordState, type ServiceCheck, type Values } from "./api";
+import { Choice, DriverFields, filled, HoursPicker, kindOf, Labelled, missing } from "./fields";
 import { useDo, useKept, usePower } from "./Power";
 
 const YEAR = 8760;
@@ -112,6 +112,11 @@ function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void
         <Labelled label="Kind">
           <Picker label="Kind" testId="kind" value={kind} onChange={(k) => (setKind(k), setLogin({}), forget())} options={drivers.map((d) => ({ value: d.kind, label: d.title }))} className="min-h-11 w-full justify-between" />
         </Labelled>
+        {driver.program && (
+          <p data-testid="program" className="text-xs text-muted">
+            Your own program <span className="font-mono break-all text-fg">{driver.program}</span> does this kind of service. It gets the admin login.
+          </p>
+        )}
         <TextField label="Name" hint="As you speak of it, such as: Main database" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} required />
         <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={driver.example} value={address} onChange={(e) => setAddress(e.target.value)} required />
         {driver.own_key && <OwnKey driver={driver} address={address} />}
@@ -187,6 +192,62 @@ function LoginForm({ service: s, driver, onDone }: { service: Service; driver: D
   );
 }
 
+const days = (n: number) => (n === 1 ? "every day" : `every ${n} days`);
+
+/** The vault can give its own account a new password, so that nobody else knows it. */
+function PasswordForm({ service: s, password, onDone }: { service: Service; password: PasswordState; onDone: () => void }) {
+  const power = usePower();
+  const [error, act] = useKept();
+  const [now, setNow] = useState(true);
+  const [every, setEvery] = useState(password.every_days);
+  const choices = [...new Set([0, 7, 30, 90, 180, 365, password.every_days])].sort((a, b) => a - b);
+  return (
+    <form
+      data-testid="password-form"
+      className="space-y-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        let done = false;
+        await act(async () => {
+          done = await power(() => vault.PUT("/api/v1/services/{service}/password", { params: { path: { service: s.id } }, body: { now, every_days: every } }), {
+            done: now ? "The vault has a new password there" : every > 0 ? `The vault changes its password there ${days(every)}` : "The password stays as it is",
+          });
+        });
+        if (done) onDone();
+      }}
+    >
+      <p className="text-sm">The vault makes a new password for its own account there, and only the vault knows it. Whatever else signs in with this account stops working.</p>
+      <Choice label="Change it now" checked={now} onChange={setNow} />
+      <Labelled label="And again">
+        <Picker
+          label="And again"
+          testId="password-every"
+          value={String(every)}
+          onChange={(v) => setEvery(Number(v))}
+          options={choices.map((n) => ({ value: String(n), label: n === 0 ? "Never by itself" : `E${days(n).slice(1)}` }))}
+          className="min-h-11 w-full justify-between"
+        />
+      </Labelled>
+      {!now && every > 0 && every !== password.every_days && <p className="text-sm text-muted">The first time in {every === 1 ? "a day" : `${every} days`}.</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
+      <Buttons save={now ? "Change the password…" : "Keep it like this…"} onCancel={onDone} disabled={!now && every === password.every_days} />
+    </form>
+  );
+}
+
+/** Who knows the password of the vault's account, and what is to become of it. */
+function PasswordLine({ password: p }: { password: PasswordState }) {
+  return (
+    <div data-testid="password" className="mt-2 text-xs text-muted">
+      <p>
+        {p.changed_at ? `Its admin password is known only to the vault, since ${fmtDateTime(p.changed_at)}` : "Its admin password is the one that was typed in"}
+        {p.every_days > 0 && `. The vault changes it ${days(p.every_days)}${p.next_at && Date.parse(p.next_at) > Date.now() ? `, next on ${fmtDateTime(p.next_at)}` : ""}`}.
+      </p>
+      {p.problem && <p className="mt-1 text-sm break-words text-bad">It could not be changed: {p.problem}. The vault tries again.</p>}
+    </div>
+  );
+}
+
 function PackageForm({ service: s, driver, pack, onDone }: { service: Service; driver: Driver; pack?: Package; onDone: () => void }) {
   const power = usePower();
   const act = useDo();
@@ -227,7 +288,7 @@ function PackageRow({ pack: p, service, driver }: { pack: Package; service: Serv
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-medium break-words">{p.title}</p>
         <p className="text-xs text-muted">
-          {p.gives.join("; ")}, for {span(p.max_hours)} at most
+          {p.gives.join("; ")}, for {span(p.max_hours)} at most{p.created_by !== "owner" && `. Written by ${p.created_by}`}
         </p>
       </div>
       <div className="flex">
@@ -260,7 +321,7 @@ async function remove(service: string) {
 function ServiceCard({ service: s, packages, driver }: { service: Service; packages: Package[]; driver?: Driver }) {
   const power = usePower();
   const act = useDo();
-  const [form, setForm] = useState<"ceiling" | "login" | "package" | null>(null);
+  const [form, setForm] = useState<"ceiling" | "login" | "password" | "package" | null>(null);
   const [check, setCheck] = useState<ServiceCheck | null>(null);
   const close = () => setForm(null);
   return (
@@ -283,6 +344,7 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
           <strong>No ceiling yet.</strong> {s.created_by !== "owner" && `${s.created_by} added this service. `}Nothing can be offered here before you say what the most is.
         </p>
       )}
+      {s.password && <PasswordLine password={s.password} />}
       {form === "ceiling" && driver && (
         <div className="mt-3 border-t border-line pt-3">
           <CeilingForm service={s} driver={driver} onDone={close} />
@@ -291,6 +353,11 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
       {form === "login" && driver && (
         <div className="mt-3 border-t border-line pt-3">
           <LoginForm service={s} driver={driver} onDone={close} />
+        </div>
+      )}
+      {form === "password" && s.password && (
+        <div className="mt-3 border-t border-line pt-3">
+          <PasswordForm service={s} password={s.password} onDone={close} />
         </div>
       )}
       {packages.length > 0 && (
@@ -321,6 +388,11 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
           <Button kind="ghost" className="min-h-11" onClick={() => setForm("login")}>
             Change login
           </Button>
+          {s.password && (
+            <Button kind="ghost" className="min-h-11" onClick={() => setForm("password")}>
+              New password
+            </Button>
+          )}
           {s.driver !== "by_hand" && (
             <Button kind="ghost" className="min-h-11" pendingAnnouncement="Trying the login" onClick={() => act(async () => setCheck(await unwrap(vault.POST("/api/v1/services/{service}/check", { params: { path: { service: s.id } } }))))}>
               Try the login
