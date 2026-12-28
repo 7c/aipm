@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -51,6 +53,7 @@ type access struct {
 	NextTry      time.Time            `json:"next_try,omitzero"`
 	Look         time.Time            `json:"look,omitzero"`    // until when it is looked whether an account turns up that could not be made
 	Unseen       bool                 `json:"unseen,omitempty"` // an admin login that was typed in later does not see its account
+	Others       []string             `json:"others"`           // what others could do there before its account was made; null when that is not known
 }
 
 // open says that it has not begun to end.
@@ -244,7 +247,7 @@ func (v *Vault) make(ctx context.Context, a access) error {
 			return nil
 		})
 	}
-	sealed, failed := v.create(context.WithoutCancel(ctx), a)
+	sealed, others, failed := v.create(context.WithoutCancel(ctx), a)
 	ready := false
 	if err := v.hold(func(t *change) error {
 		is := t.Accesses[a.ID] // nobody has forgotten it: that needs an account that is made
@@ -252,7 +255,7 @@ func (v *Vault) make(ctx context.Context, a access) error {
 			t.end(is, is.EndedBy, problemText(failed))
 			return nil
 		}
-		is.Made = true
+		is.Made, is.Others = true, others
 		if ready = is.open(); ready { // else somebody has ended it meanwhile
 			is.State, is.Sealed = vaultgen.AccessActive, sealed
 		}
@@ -272,27 +275,34 @@ func (v *Vault) make(ctx context.Context, a access) error {
 	return conflict("this access was ended while its account was being made")
 }
 
-// create asks the driver for the account and seals its login for whoever asked.
-func (v *Vault) create(ctx context.Context, a access) (sealed string, err error) {
+// create asks the driver for the account and seals its login for whoever asked. It says what others
+// could do there before.
+func (v *Vault) create(ctx context.Context, a access) (sealed string, others []string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("making the account fell over: %v", p)
 		}
 	}()
 	err = v.with(ctx, a.Service, func(ctx context.Context, d driver.Driver, t driver.Target) error {
+		var err error
+		if others, err = v.othersAt(ctx, d, t, a); err != nil {
+			return fmt.Errorf("who may do what there cannot be read: %w", err)
+		}
 		login, err := d.Create(ctx, t, a.Account, a.Rights, a.Ends)
 		if err == nil {
 			sealed, err = sealFor(a.Recipient, login)
 		}
 		return err
 	})
-	return sealed, err
+	return sealed, others, err
 }
 
-func problemText(err error) string {
-	text := driver.OneLine(err.Error())
-	if len(text) > 300 {
-		text = strings.ToValidUTF8(text[:300], "") + "…"
+func problemText(err error) string { return clipped(err.Error(), 300) }
+
+func clipped(text string, most int) string {
+	text = driver.OneLine(text)
+	if len(text) > most {
+		text = strings.ToValidUTF8(text[:most], "") + "…"
 	}
 	return text
 }
@@ -416,7 +426,7 @@ func (t *change) end(a access, by, problem string) {
 
 // over is for when somebody saw that an account is gone, or nobody made it.
 func (t *change) over(a access, state vaultgen.AccessState) {
-	a.State, a.Ended, a.Sealed = state, t.at, ""
+	a.State, a.Ended, a.Sealed, a.Others = state, t.at, "", nil
 	t.Accesses[a.ID] = a
 }
 
@@ -684,7 +694,7 @@ func (v *Vault) removeAt(ctx context.Context, service string) {
 // remove removes the account of one access and says so only when it is gone. It returns whether the
 // service answers.
 func (v *Vault) remove(ctx context.Context, a access) bool {
-	there, why := v.removeAccount(ctx, a)
+	there, restored, why := v.removeAccount(ctx, a)
 	left := driver.Left("")
 	if errors.As(why, &left) { // the account is gone all the same
 		why = nil
@@ -693,6 +703,11 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 		return false // somebody locked it a moment ago
 	}
 	_ = v.hold(func(t *change) error {
+		for _, b := range t.accountsAt(a.Service) {
+			if what := restored[b.Account]; what != "" {
+				t.note(Caller{}, "access.restored", b.Project, "The account %s of “%s” on “%s” could do more than the vault gave it, and no longer can: %s. That was found when the access of “%s” ended there", b.Account, b.ProjectName, t.nameOf(b.Service, b.ServiceName), clipped(what, 500), a.ProjectName)
+			}
+		}
 		a := t.Accesses[a.ID]
 		if a.looked() {
 			t.hasLooked(a, there, why)
@@ -703,7 +718,7 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 		}
 		if why == nil {
 			a.Unseen = a.Unseen && !there
-			t.gone(a, Caller{}, problemText(left))
+			t.gone(a, Caller{}, clipped(string(left), 1500))
 			return nil
 		}
 		problem := problemText(why)
@@ -721,8 +736,9 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 	return !errors.Is(why, driver.ErrNoAnswer)
 }
 
-// removeAccount has the service remove one. Of one that may not be there it says whether it was.
-func (v *Vault) removeAccount(ctx context.Context, a access) (there bool, err error) {
+// removeAccount has the service remove one, and takes back what it passed on. Of one that may not be
+// there it says whether it was.
+func (v *Vault) removeAccount(ctx context.Context, a access) (there bool, restored map[string]string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("removing the account fell over: %v", p)
@@ -736,7 +752,113 @@ func (v *Vault) removeAccount(ctx context.Context, a access) (there bool, err er
 			}
 			there = slices.ContainsFunc(all, func(one driver.Account) bool { return one.Name == a.Account })
 		}
-		return d.End(ctx, t, a.Account, a.Rights) // also when the list does not have it: it may be half made
+		err := d.End(ctx, t, a.Account, a.Rights) // also when the list does not have it: it may be half made
+		left := driver.Left("")
+		if err != nil && !errors.As(err, &left) || !a.Made || a.Unseen && !there {
+			return err
+		}
+		if restored, err = v.restore(ctx, d, t, a); err != nil {
+			return fmt.Errorf("its account is gone, but what it may have passed on to others is not taken back yet: %w", err)
+		}
+		others, err := v.othersAt(ctx, d, t, a)
+		if err != nil {
+			return fmt.Errorf("its account is gone, but what it may have passed on to others cannot be read yet: %w", err)
+		}
+		if stays := strings.TrimSpace(string(left) + " " + changed(a.Others, others)); stays != "" {
+			return driver.Left(stays)
+		}
+		return nil
 	})
-	return there, err
+	return there, restored, err
+}
+
+/* ---- what accounts pass on ---- */
+
+// restore has the service hold the vault's other accounts there to what they were given.
+func (v *Vault) restore(ctx context.Context, d driver.Driver, t driver.Target, gone access) (map[string]string, error) {
+	shares, ok := d.(driver.Shares)
+	if !ok {
+		return nil, nil
+	}
+	now, err := v.knows()
+	if err != nil {
+		return nil, err
+	}
+	given := map[string]driver.Values{}
+	for _, a := range now.accountsAt(gone.Service) {
+		if a.ID != gone.ID {
+			given[a.Account] = a.Rights
+		}
+	}
+	return shares.Restore(ctx, t, given)
+}
+
+// mostOthers is how many bytes an access keeps of what others may do there.
+const mostOthers = 32 << 10
+
+// othersAt says what accounts that are not the vault's may do in what an access is about, or nothing
+// at all when accounts there cannot pass on anything.
+func (v *Vault) othersAt(ctx context.Context, d driver.Driver, t driver.Target, a access) ([]string, error) {
+	shares, ok := d.(driver.Shares)
+	if !ok {
+		return nil, nil
+	}
+	all, err := shares.Others(ctx, t, a.Rights)
+	if all == nil || err != nil {
+		return nil, err
+	}
+	now, err := v.knows() // after it was looked: one that was made meanwhile is the vault's too
+	if err != nil {
+		return nil, err
+	}
+	its := map[string]bool{}
+	for _, one := range now.accesses(func(one access) bool { return one.Service == a.Service && (!one.isOver() || one.looked()) }) {
+		its[one.Account] = true
+	}
+	out, size := []string{}, 0
+	for _, one := range all {
+		if !its[one.Account] {
+			out = append(out, driver.OneLine(one.Account+": "+one.May))
+			size += len(out[len(out)-1])
+		}
+	}
+	if size > mostOthers {
+		sum := sha256.Sum256([]byte(strings.Join(out, "\n")))
+		return []string{manyOthers + hex.EncodeToString(sum[:])}, nil
+	}
+	return out, nil
+}
+
+// manyOthers begins the mark that stands for others who are too many to keep.
+const manyOthers = "\n"
+
+// changed says what others may do now, and what no longer. The service does not say who changed it.
+func changed(before, now []string) string {
+	if before == nil || now == nil || slices.Equal(before, now) {
+		return ""
+	}
+	const who = "While this access was open, what other accounts may do there has changed. If it was none of you, this account did it, and it stays until somebody puts it right at the service. "
+	if strings.HasPrefix(strings.Join(before, ""), manyOthers) || strings.HasPrefix(strings.Join(now, ""), manyOthers) {
+		return who + "These accounts are too many to name."
+	}
+	missing := func(from, in []string) string {
+		var out []string
+		for _, one := range from {
+			if !slices.Contains(in, one) {
+				out = append(out, one)
+			}
+		}
+		if len(out) > 8 {
+			out = append(out[:8], fmt.Sprintf("and %d more", len(out)-8))
+		}
+		return strings.Join(out, "; ")
+	}
+	var parts []string
+	if new := missing(now, before); new != "" {
+		parts = append(parts, "New: "+new+".")
+	}
+	if gone := missing(before, now); gone != "" {
+		parts = append(parts, "No longer: "+gone+".")
+	}
+	return who + strings.Join(parts, " ")
 }

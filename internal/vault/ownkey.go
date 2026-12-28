@@ -109,6 +109,31 @@ func (k keyed) List(ctx context.Context, t driver.Target) ([]driver.Account, err
 	return k.Driver.List(ctx, t)
 }
 
+// Others and Restore are for kinds of services whose accounts can pass on what they may do.
+func (k keyed) Others(ctx context.Context, t driver.Target, rights driver.Values) ([]driver.Right, error) {
+	shares, ok := k.Driver.(driver.Shares)
+	if !ok {
+		return nil, nil
+	}
+	t, err := k.with(t)
+	if err != nil {
+		return nil, err
+	}
+	return shares.Others(ctx, t, rights)
+}
+
+func (k keyed) Restore(ctx context.Context, t driver.Target, given map[string]driver.Values) (map[string]string, error) {
+	shares, ok := k.Driver.(driver.Shares)
+	if !ok {
+		return nil, nil
+	}
+	t, err := k.with(t)
+	if err != nil {
+		return nil, err
+	}
+	return shares.Restore(ctx, t, given)
+}
+
 // macOf is a MAC over parts, each with its length, so that nothing moves from one into the next.
 func macOf(key []byte, parts ...string) []byte {
 	h := sha256.New()

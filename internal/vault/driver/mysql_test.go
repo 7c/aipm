@@ -324,6 +324,7 @@ func TestAnAdminLoginThatCannotEndAnythingIsRefused(t *testing.T) {
 		weak := Target{Address: target.Address, Login: Values{"user": "weak", "password": "Weak-pass-123", "certificate": target.Login["certificate"]}}
 		for _, step := range []struct{ grant, says string }{
 			{"GRANT CREATE USER ON *.* TO weak@'%'", "accounts"},
+			{"GRANT SELECT ON mysql.user TO weak@'%'", "who may do what"},
 			{"GRANT SELECT ON mysql.* TO weak@'%'", "PROCESS"},
 			{"GRANT PROCESS ON *.* TO weak@'%'", "SUPER"},
 		} {
@@ -525,6 +526,116 @@ func TestWhatWasPreparedOnARealMySQL(t *testing.T) {
 		must(t, root, "XA ROLLBACK 'mine'")
 		if err := d.End(bg, target, account, rights); err != nil {
 			t.Errorf("then it is gone: %v", err)
+		}
+	})
+}
+
+// Who may change the tables of a database may also make all of it read-only, from MySQL 8.0.22 on. The
+// server does not say who did, so the vault undoes nothing and tells the owner.
+func TestADatabaseThatWasMadeReadOnlyOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		d, account, rights := apart(MySQL{}), "aipm_web_shop_live0014", Values{"level": "change", "databases": "shop_eu, shopxeu"}
+		open := func() { _, _ = root.Exec("ALTER DATABASE shop_eu READ ONLY = DEFAULT") }
+		t.Cleanup(open)
+		if err := d.End(bg, target, account, rights); err != nil { // what an earlier run may have left
+			t.Fatal(err)
+		}
+		login, err := d.Create(bg, target, account, rights, soon())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := connect(t, target.Address, account, login["password"], "shop_eu").Exec("ALTER DATABASE shop_eu READ ONLY = 1"); mysqlError(err, 1064) {
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Errorf("a server without read-only databases: %v", err)
+			}
+			t.Skip("this server cannot do that")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		err = d.End(bg, target, account, rights)
+		left := Left("")
+		if !errors.As(err, &left) || !strings.Contains(string(left), "ALTER DATABASE `shop_eu` READ ONLY = DEFAULT") || strings.Contains(string(left), "shopxeu") {
+			t.Errorf("the owner is not told that the database is read-only now: %v", err)
+		}
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
+			t.Error("and the account is still there")
+		}
+
+		// One that is read-only already was made so on purpose, and such an account could undo it.
+		if _, err := d.Create(bg, target, account, rights, soon()); err == nil || !strings.Contains(err.Error(), "shop_eu is read-only") {
+			t.Errorf("it could open what the owner closed: %v", err)
+		}
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
+			t.Error("and an account was made")
+		}
+		less := Values{"level": "write", "databases": "shop_eu"}
+		if _, err := d.Create(bg, target, account, less, soon()); err != nil {
+			t.Errorf("who may not change it may have it: %v", err)
+		}
+		if err := d.End(bg, target, account, less); err != nil {
+			t.Errorf("and is not blamed for it: %v", err)
+		}
+
+		// Its own database goes with it, read-only or not.
+		account, rights = "aipm_web_shop_live0015", Values{"level": own}
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Fatal(err)
+		}
+		if login, err = d.Create(bg, target, account, rights, soon()); err != nil {
+			t.Fatal(err)
+		}
+		must(t, connect(t, target.Address, account, login["password"], account), "CREATE TABLE a (id INT)", "ALTER DATABASE `"+account+"` READ ONLY = 1")
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Errorf("its own database keeps the access from ending: %v", err)
+		}
+		var n int
+		if err := root.QueryRow("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?", account).Scan(&n); err != nil || n != 0 {
+			t.Errorf("its database is still there: %d %v", n, err)
+		}
+	})
+}
+
+// An account may let others act as itself. That goes with it.
+func TestWhoMayActAsAnAccountOnARealMySQL(t *testing.T) {
+	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
+		const others = "'other_of_shop'@'%'"
+		drop := func() { _, _ = root.Exec("DROP USER IF EXISTS " + others) }
+		drop()
+		t.Cleanup(drop)
+		must(t, root, "CREATE USER "+others+" IDENTIFIED BY 'Its-own-1'")
+		d, account, rights := apart(MySQL{}), "aipm_web_shop_live0016", Values{"level": "read", "databases": "shop_eu"}
+		if err := d.End(bg, target, account, rights); err != nil { // what an earlier run may have left
+			t.Fatal(err)
+		}
+		login, err := d.Create(bg, target, account, rights, soon())
+		if err != nil {
+			t.Fatal(err)
+		}
+		must(t, connect(t, target.Address, account, login["password"], ""), "GRANT PROXY ON CURRENT_USER() TO "+others)
+		count := func() (n int) {
+			t.Helper()
+			if err := root.QueryRow("SELECT COUNT(*) FROM mysql.proxies_priv WHERE user = 'other_of_shop'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if count() != 1 {
+			t.Fatal("this server does not write that down")
+		}
+		err = d.End(bg, target, account, rights)
+		left := Left("")
+		switch n := count(); {
+		case errors.As(err, &left): // the root of this test server may not take back what it did not give
+			if n != 1 || !strings.Contains(string(left), "other_of_shop") || !strings.Contains(string(left), "REVOKE PROXY") {
+				t.Errorf("the owner is not told: %d %v", n, err)
+			}
+		case err != nil:
+			t.Error(err)
+		case n != 0:
+			t.Errorf("%d may still act as an account that is gone, and nobody is told", n)
+		}
+		if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
+			t.Error("and the account is still there")
 		}
 	})
 }

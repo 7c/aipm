@@ -54,12 +54,13 @@ func TestACoadminGrantsWithoutTheOwnerButOnlyWithinItsLimits(t *testing.T) {
 	// Two at once do not get past the number per day.
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	ok := 0
-	for range 4 {
+	ok, now := 0, make(chan struct{})
+	for range 8 {
 		one := s.ask(1)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-now
 			if _, err := s.v.Approve(ctx, night, one.Id, vaultgen.Approve{}); err == nil {
 				mu.Lock()
 				ok++
@@ -67,6 +68,7 @@ func TestACoadminGrantsWithoutTheOwnerButOnlyWithinItsLimits(t *testing.T) {
 			}
 		}()
 	}
+	close(now)
 	wg.Wait()
 	if ok != 1 {
 		t.Errorf("one was left for this day, %d were granted", ok)

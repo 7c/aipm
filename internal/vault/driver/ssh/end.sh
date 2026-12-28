@@ -55,7 +55,7 @@ if [ -n "$number" ]; then
   usermod -e 1970-01-02 "$user" 2>/dev/null || fail "$user cannot be locked"
   if command -v loginctl >/dev/null; then loginctl disable-linger "$user" 2>/dev/null; fi
   stop
-  find /var/spool/cron /var/spool/at /tmp /var/tmp /dev/shm -xdev -uid "$number" -delete 2>/dev/null
+  find /var/spool/cron /var/spool/at /tmp /var/tmp /dev/shm /run/lock /var/crash -xdev -uid "$number" -delete 2>/dev/null
   stop # what one of those has started meanwhile; when the user is removed, nobody knows its number any more
 fi
 

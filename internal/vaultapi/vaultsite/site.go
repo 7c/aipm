@@ -70,13 +70,62 @@ func New(t testing.TB, drivers ...driver.Driver) *Site {
 	}
 	v := s.start()
 	t.Cleanup(func() { s.srv.Close(); s.stop() })
+	s.setUp(v.SetupCode())
+	return s
+}
 
-	s.owner(204, "POST", "/api/v1/setup", vaultgen.Setup{Code: v.SetupCode(), Passphrase: phrase}, nil)
+// Of is a vault that runs as a program of its own, for https://vault.example.com and new as yet. The
+// code is the one that its terminal shows.
+func Of(t testing.TB, address, code string) *Site {
+	t.Helper()
+	s := &Site{t: t, URL: address, phone: vaulttest.NewPasskey("vault.example.com", origin)}
+	s.setUp(code)
+	return s
+}
+
+func (s *Site) setUp(code string) {
+	s.t.Helper()
+	s.owner(204, "POST", "/api/v1/setup", vaultgen.Setup{Code: code, Passphrase: phrase}, nil)
 	var c vaultgen.Challenge
 	s.owner(200, "POST", "/api/v1/passkeys/challenge", nil, &c)
 	s.owner(201, "POST", "/api/v1/passkeys", s.phone.Create("Phone", c), nil)
 	s.Key = s.LetIn("Office")
-	return s
+}
+
+// Try sends what a program with a key sends, or without one what the owner's browser sends. Unlike all
+// else here it takes every answer, also none.
+func (s *Site) Try(key, method, path string, body, out any) (status int, err error) {
+	raw, _ := json.Marshal(body)
+	r, err := http.NewRequest(method, s.URL+path, bytes.NewReader(raw))
+	if err != nil {
+		return 0, err
+	}
+	r.Host = "vault.example.com"
+	r.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		r.Header.Set("Authorization", "Bearer "+key)
+	} else {
+		r.Header.Set("Origin", origin)
+		r.AddCookie(s.cookie)
+	}
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if raw, err = io.ReadAll(res.Body); err == nil && out != nil {
+		_ = json.Unmarshal(raw, out)
+	}
+	return res.StatusCode, err
+}
+
+// TryConfirmed does the same with what needs a passkey.
+func (s *Site) TryConfirmed(method, path string, body, out any) (status int, err error) {
+	var c vaultgen.Confirmation
+	if status, err = s.Try("", method, path, body, &c); err != nil || status != 428 {
+		return status, err
+	}
+	return s.Try("", "POST", "/api/v1/confirmations/"+c.Id, s.phone.Sign(c.Challenge), out)
 }
 
 // owner sends what the owner's browser sends.
@@ -233,6 +282,12 @@ func (s *Site) Restart() {
 	s.t.Helper()
 	s.stop()
 	s.start()
+	s.SignIn()
+}
+
+// SignIn signs the owner in at a vault that was started again.
+func (s *Site) SignIn() {
+	s.t.Helper()
 	s.cookie = nil
 	var c vaultgen.Challenge
 	s.owner(200, "POST", "/api/v1/signin/challenge", nil, &c)

@@ -112,6 +112,19 @@ type Driver interface {
 	List(context.Context, Target) ([]Account, error)
 }
 
+// Shares is what a driver has when accounts at its kind of service may come by a way to pass on what
+// they may do: that would outlive them. The vault looks at it after one has ended.
+type Shares interface {
+	// Others says what accounts may do in what these rights are about.
+	Others(ctx context.Context, t Target, rights Values) ([]Right, error)
+	// Restore takes from accounts of the vault what they have beyond the rights that they were given. It
+	// says of each what that was.
+	Restore(ctx context.Context, t Target, given map[string]Values) (map[string]string, error)
+}
+
+// Right is what one account may do, in words.
+type Right struct{ Account, May string }
+
 // Left is what End says of an account that is gone, when something stays that the vault cannot clear away.
 type Left string
 

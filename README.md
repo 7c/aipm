@@ -806,7 +806,7 @@ MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux
 
 | Kind | What can be given | The admin login |
 |---|---|---|
-| MySQL, MariaDB | Reading, writing, or also changing tables, in the databases that you name; or a new database of its own | May create users, pass on what packages give (`WITH GRANT OPTION`), read `mysql.user`, and cut connections (`PROCESS`, and `SUPER` or `CONNECTION_ADMIN`) |
+| MySQL, MariaDB | Reading, writing, or also changing tables, in the databases that you name; or a new database of its own | May create users, pass on what packages give (`WITH GRANT OPTION`), read who may do what (`SELECT` on `mysql.*`), and cut connections (`PROCESS`, and `SUPER` or `CONNECTION_ADMIN`) |
 | PostgreSQL 14 or newer | Reading or writing in the databases that you name; or a new database of its own | A superuser, or a role with `CREATEROLE` that owns the tables, and with `CREATEDB` for new databases |
 | Redis 6.2 or newer, Valkey | Reading or writing the keys that you name, such as `shop:*` | `default` with its password, or a user that may do everything |
 
@@ -814,6 +814,8 @@ A database of its own is deleted with everything in it when the access ends. Wha
 
 - **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. Give the address of the server itself, not of a PgBouncer in front of it.
 - **MySQL and MariaDB:** what an account has prepared with `XA PREPARE` stays after its end, with its locks, and the server does not say whose it is. The vault then tells you that something is still open there. `XA RECOVER` lists it, and `XA ROLLBACK` ends it.
+- **Rights that are passed on:** these two servers do not keep an account from passing on what it may do. So when an access ends, the vault also takes back what its other accounts there got that way. Accounts that are not its own it leaves alone, but it tells you when they may do more or less in those databases than before. It tells you as well when an account that could change tables has left a database read-only, which MySQL allows.
+- **MariaDB with a known hole:** in some versions every account can take over all others (CVE-2026-97380). There the vault makes none until the server is updated: 10.6.28, 10.11.19, 11.4.13, 11.8.9, 12.3.3 and 13.0.2 are the first ones without it.
 - **Redis and Valkey** know no end time, so an access ends when the vault can end it, as with MySQL. A key means the same key in each of the numbered databases. Redis keeps its users in memory: after a restart, or when a replica takes over, the login is gone early. If you write them into a file yourself (`ACL SAVE`, `CONFIG REWRITE`), do it again after the access has ended, or its login comes back with the next start. The vault works with a server that stands alone, not with a cluster.
 
 **New admin passwords.** The vault can give the account it signs in with a password that nobody else knows, at once ("New password" on the card of the service) and then again every so many days. It writes the new one down before it uses it, and tries it out before it forgets the old one, so nothing is lost when the service stops answering in between. Without "Change it now" the first time comes after the days that you chose. Three things to know before you do it:

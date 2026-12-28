@@ -34,16 +34,19 @@ type call struct {
 	Rights   Values
 	Until    time.Time
 	Next     Values // the login with the new password
+	Given    map[string]Values
 	// Within is how long the program has.
 	Within time.Duration
 }
 
 type answer struct {
-	Login    Values    `json:",omitempty"`
-	Accounts []Account `json:",omitempty"`
-	Problem  string    `json:",omitempty"`
-	Late     bool      `json:",omitempty"`
-	Left     bool      `json:",omitempty"` // the problem is what stays of an account that is gone
+	Login    Values            `json:",omitempty"`
+	Accounts []Account         `json:",omitempty"`
+	Rights   []Right           `json:",omitempty"`
+	Restored map[string]string `json:",omitempty"`
+	Problem  string            `json:",omitempty"`
+	Late     bool              `json:",omitempty"`
+	Left     bool              `json:",omitempty"` // the problem is what stays of an account that is gone
 }
 
 func (a Apart) do(ctx context.Context, c call) (answer, error) {
@@ -138,6 +141,23 @@ func (a Apart) List(ctx context.Context, t Target) ([]Account, error) {
 	return out.Accounts, err
 }
 
+// Others and Restore ask only a kind of service where accounts can pass on what they may do.
+func (a Apart) Others(ctx context.Context, t Target, rights Values) ([]Right, error) {
+	if _, ok := a.Driver.(Shares); !ok {
+		return nil, nil
+	}
+	out, err := a.do(ctx, call{Do: "others", Target: t, Rights: rights})
+	return out.Rights, err
+}
+
+func (a Apart) Restore(ctx context.Context, t Target, given map[string]Values) (map[string]string, error) {
+	if _, ok := a.Driver.(Shares); !ok || len(given) == 0 {
+		return nil, nil
+	}
+	out, err := a.do(ctx, call{Do: "restore", Target: t, Given: given})
+	return out.Restored, err
+}
+
 // Serve does the one call that comes in, and writes its answer.
 func Serve(in io.Reader, out io.Writer, drivers ...Driver) error {
 	var c call
@@ -164,6 +184,7 @@ func serve(d Driver, c call) (out answer) {
 		}
 	}()
 	var err error
+	shares, _ := d.(Shares)
 	switch c.Do {
 	case "check":
 		err = d.Check(ctx, c.Target)
@@ -175,6 +196,10 @@ func serve(d Driver, c call) (out answer) {
 		err = d.End(ctx, c.Target, c.Account, c.Rights)
 	case "list":
 		out.Accounts, err = d.List(ctx, c.Target)
+	case "others":
+		out.Rights, err = shares.Others(ctx, c.Target, c.Rights)
+	case "restore":
+		out.Restored, err = shares.Restore(ctx, c.Target, c.Given)
 	default:
 		err = fmt.Errorf("%q is not known", c.Do)
 	}

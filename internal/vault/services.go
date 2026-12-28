@@ -257,9 +257,11 @@ func (v *Vault) AddService(ctx context.Context, c Caller, in vaultgen.ServiceAdd
 	if err := v.try(ctx, d, at); err != nil {
 		return none, err
 	}
-	also, err := v.sharedDetail(now, "", d, at)
-	if err != nil {
-		return none, err
+	var also []vaultgen.Detail
+	if c.owner() { // a co-admin is asked nothing, and has no business to know
+		if also, err = v.sharedDetail(now, "", d, at); err != nil {
+			return none, err
+		}
 	}
 	id := newID("srv")
 	sealed, err := v.sealLogin(id, address, login) // in no other form while it waits for the confirmation

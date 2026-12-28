@@ -21,6 +21,13 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "vault" && os.Args[2] == vaultCallCmd {
 		os.Exit(Run(Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 	}
+	if folder := os.Getenv("AIPM_TEST_SHELF"); folder != "" {
+		shelf(folder)
+		os.Exit(0)
+	}
+	if os.Getenv("AIPM_TEST_PROGRAM") != "" { // the whole program, for tests that kill it
+		os.Exit(Run(Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
+	}
 	home, err := os.MkdirTemp("", "aipm-cli-home")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

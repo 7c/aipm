@@ -443,7 +443,7 @@ func TestAUserOnARealServer(t *testing.T) {
 		}
 
 		// what it leaves running and lying around, and a connection that is still open
-		as(t, target.Address, account, key, `echo '* * * * * true' | crontab -; date > /tmp/left-$(id -un); mkdir -p "a b"; ln -s /etc etc
+		as(t, target.Address, account, key, `echo '* * * * * true' | crontab -; date > /tmp/left-$(id -un); touch /run/lock/left-$(id -un) 2>/dev/null; mkdir -p "a b"; ln -s /etc etc
 			for i in 1 2 3; do setsid sleep 901 >/dev/null 2>&1 & done; sudo -n -u deploy setsid sleep 902 >/dev/null 2>&1 & sleep 0.3`)
 		t.Log("a mount in its home folder:", asRoot(t, target.Address, `mount -t tmpfs none "$(getent passwd `+account+` | cut -d: -f6)/a b" 2>/dev/null; grep -c `+account+` /proc/mounts || true`))
 		host, port, _ := net.SplitHostPort(target.Address)
@@ -465,7 +465,7 @@ func TestAUserOnARealServer(t *testing.T) {
 		if out, err := asAny(target.Address, account, key, "id"); err == nil {
 			t.Errorf("it still gets in: %s", out)
 		}
-		left := asRoot(t, target.Address, `getent passwd `+account+`; getent group `+account+`; ls -d /home/`+account+` /etc/sudoers.d/`+account+` /tmp/left-`+account+` /var/spool/cron/*/`+account+` /var/spool/cron/`+account+` 2>/dev/null
+		left := asRoot(t, target.Address, `getent passwd `+account+`; getent group `+account+`; ls -d /home/`+account+` /etc/sudoers.d/`+account+` /tmp/left-`+account+` /run/lock/left-`+account+` /var/spool/cron/*/`+account+` /var/spool/cron/`+account+` 2>/dev/null
 			ps -eo stat=,args= | grep '[s]leep 90[12]' | grep -v '^Z'; grep `+account+` /proc/mounts; ls -d /etc/ssh`)
 		if left != "/etc/ssh" {
 			t.Errorf("left over: %s", left)

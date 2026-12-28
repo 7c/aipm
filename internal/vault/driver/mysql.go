@@ -27,9 +27,10 @@ func (MySQL) Example() string { return "db1.example.com:3306" }
 // LoginFields are those of an account that may make accounts and pass on rights.
 func (MySQL) LoginFields() []Field {
 	return append([]Field{
-		{Name: "user", Title: "Admin user", Required: true, Help: "It needs to create users, to pass on the rights that packages give, to read mysql.user, and PROCESS and SUPER or CONNECTION_ADMIN to cut connections"},
+		{Name: "user", Title: "Admin user", Required: true, Help: "It needs to create users, to pass on the rights that packages give, to read who may do what (SELECT on mysql.*), and PROCESS and SUPER or CONNECTION_ADMIN to cut connections"},
 		{Name: "password", Title: "Password", Secret: true, Required: true},
 		{Name: "from", Title: "Accounts may connect from", Help: "A host pattern of MySQL, such as 10.0.0.%. Without one they may connect from everywhere"},
+		{Name: "patched", Title: "A known hole of MariaDB", Choices: []Choice{{"yes", "Closed by my distribution, under an older version number"}}, Help: "Only if the vault refuses the server because of its version, and you know better (CVE-2026-97380)"},
 	}, encryptionFields()...)
 }
 
@@ -201,6 +202,9 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		return nil, err
 	}
 	defer done()
+	if err := mysqlUsable(ctx, c, t.Login); err != nil {
+		return nil, err
+	}
 	list, _ := mysqlDatabases.list(rights["databases"], mysqlDatabases.name)
 	for _, name := range list {
 		var n int
@@ -209,6 +213,15 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		}
 		if n == 0 {
 			return nil, fmt.Errorf("there is no database %s", name)
+		}
+	}
+	if rights["level"] == "change" {
+		closed, err := mysqlReadOnly(ctx, c, list)
+		if err != nil {
+			return nil, err
+		}
+		if len(closed) > 0 {
+			return nil, fmt.Errorf("%s is read-only, and who may change tables there could open it: give less, or open it first", strings.Join(closed, ", "))
 		}
 	}
 	secret, err := password()
@@ -226,13 +239,32 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		}
 	}
 	for _, name := range list {
-		// In the name of a database, GRANT takes _ and % for wildcards.
-		if err := statement(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON `"+strings.ReplaceAll(name, "_", `\_`)+"`.* TO "+who); err != nil {
+		if err := statement(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON `"+mysqlPattern(name)+"`.* TO "+who); err != nil {
 			return nil, err
 		}
 	}
 	host, port, _ := net.SplitHostPort(t.Address)
 	return Values{"host": host, "port": port, "user": account, "password": secret, "database": list[0], "databases": strings.Join(list, ", ")}, nil
+}
+
+// mysqlUsable refuses a server on which no account can be held to its rights.
+func mysqlUsable(ctx context.Context, c *sql.Conn, login Values) error {
+	var version string
+	if err := c.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+		return err
+	}
+	return mariaHole(version, login)
+}
+
+// mysqlReadOnly names those of some databases that are read-only, as MySQL has them from 8.0.22 on.
+func mysqlReadOnly(ctx context.Context, c *sql.Conn, list []string) ([]string, error) {
+	all, err := column(ctx, c, "SELECT schema_name FROM information_schema.schemata_extensions WHERE options LIKE '%READ ONLY=1%'")
+	if mysqlError(err, 1109) { // no such table: a server without them
+		return nil, nil
+	}
+	return slices.DeleteFunc(all, func(name string) bool {
+		return !slices.ContainsFunc(list, func(one string) bool { return strings.EqualFold(one, name) })
+	}), err
 }
 
 func mysqlHosts(login Values) (string, error) {
@@ -323,6 +355,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 			return err
 		}
 	}
+	stays := mysqlStandIns(ctx, c, account)
 	for _, host := range hosts {
 		if err := statement(ctx, c, "DROP USER IF EXISTS '"+account+"'@'"+host+"'"); err != nil {
 			return err
@@ -342,11 +375,55 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 	if len(hosts) > 0 {
 		return fmt.Errorf("the account %s is still there", account)
 	}
-	return mysqlPrepared(ctx, c)
+	if rights["level"] == "change" {
+		closed, err := mysqlReadOnly(ctx, c, mysqlWhere(account, rights))
+		if err != nil {
+			return err
+		}
+		for _, name := range closed {
+			stays = append(stays, fmt.Sprintf("The database %s is read-only now, and was not when this account was made. If nobody of you wanted that, the account did it, and ALTER DATABASE `%s` READ ONLY = DEFAULT opens it again.", name, name))
+		}
+	}
+	if stays = append(stays, mysqlPrepared(ctx, c)...); len(stays) > 0 {
+		return Left(strings.Join(stays, " "))
+	}
+	return nil
+}
+
+// mysqlStandIns takes back that others may act as this account, which it may have allowed them. The name
+// that the server writes down for it need not be this one, so it goes by who gave it too.
+func mysqlStandIns(ctx context.Context, c *sql.Conn, account string) (stays []string) {
+	rows, err := c.QueryContext(ctx, "SELECT User, Host, Proxied_user, Proxied_host FROM mysql.proxies_priv WHERE Proxied_user = ? OR LEFT(Grantor, ?) = ?", account, len(account)+1, account+"@")
+	if err != nil {
+		return []string{"Its account is gone. Whether others may act in its name (PROXY) could not be read: " + OneLine(err.Error())}
+	}
+	var all [][]any
+	for rows.Next() {
+		var user, host, as, from string
+		if err = rows.Scan(&user, &host, &as, &from); err != nil {
+			break
+		}
+		all = append(all, []any{as, from, user, host})
+	}
+	err = errors.Join(err, rows.Err(), rows.Close())
+	if err != nil {
+		return []string{"Its account is gone. Whether others may act in its name (PROXY) could not be read: " + OneLine(err.Error())}
+	}
+	for _, one := range all {
+		if _, err := c.ExecContext(ctx, "REVOKE PROXY ON ?@? FROM ?@?", one...); err != nil && one[2] != account {
+			stays = append(stays, fmt.Sprintf("Its account is gone, but it allowed another one to act as somebody else, and the vault's admin login may not take that back. As root of the server this does: REVOKE PROXY ON '%s'@'%s' FROM '%s'@'%s'.", one...))
+		}
+	}
+	return stays
 }
 
 func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
 	err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`")
+	if mysqlError(err, 3989) { // it was made read-only
+		if err = statement(ctx, c, "ALTER DATABASE `"+account+"` READ ONLY = DEFAULT"); err == nil {
+			err = statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`")
+		}
+	}
 	if mysqlError(err, 1205) || mysqlError(err, 1969) {
 		return fmt.Errorf("it can no longer sign in, but its database is locked, perhaps by a transaction that it has prepared: XA RECOVER lists them, and XA ROLLBACK ends one (%w)", err)
 	}
@@ -356,7 +433,7 @@ func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
 // mysqlPrepared looks for transactions that were prepared (XA PREPARE) and go on without the account
 // that began them, with their locks. The server does not say whose they are, so the vault ends none.
 // Those of a program that is at work are over in a moment.
-func mysqlPrepared(ctx context.Context, c *sql.Conn) error {
+func mysqlPrepared(ctx context.Context, c *sql.Conn) []string {
 	list := func() (map[string]bool, error) {
 		rows, err := c.QueryContext(ctx, "XA RECOVER")
 		if err != nil {
@@ -395,7 +472,7 @@ func mysqlPrepared(ctx context.Context, c *sql.Conn) error {
 	if len(names) > 5 {
 		names = append(names[:5], "…")
 	}
-	return Left(fmt.Sprintf("Its account is gone, but transactions that somebody prepared are still open at this server and hold their locks: %s. The server does not say whose they are. XA RECOVER lists them, and XA ROLLBACK ends one.", strings.Join(names, ", ")))
+	return []string{fmt.Sprintf("Its account is gone, but transactions that somebody prepared are still open at this server and hold their locks: %s. The server does not say whose they are. XA RECOVER lists them, and XA ROLLBACK ends one.", strings.Join(names, ", "))}
 }
 
 // mysqlHostsOf lists the hosts that an account is made for; none when it is not there.
@@ -431,10 +508,8 @@ func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 		if try == 40 {
 			return fmt.Errorf("%d connections of %s do not end", len(ids), account)
 		}
-		for _, id := range ids {
-			if err := statement(ctx, c, "KILL "+strconv.FormatInt(id, 10)); err != nil && !mysqlError(err, 1094) { // it is gone already
-				return err
-			}
+		if err := mysqlKill(ctx, c, ids); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -442,6 +517,15 @@ func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func mysqlKill(ctx context.Context, c *sql.Conn, ids []int64) error {
+	for _, id := range ids {
+		if err := statement(ctx, c, "KILL "+strconv.FormatInt(id, 10)); err != nil && !mysqlError(err, 1094) { // it is gone already
+			return err
+		}
+	}
+	return nil
 }
 
 // mysqlConnections are the numbers of the open connections of each account.
@@ -486,8 +570,14 @@ func (d MySQL) Check(ctx context.Context, t Target) error {
 		return err
 	}
 	defer done()
+	if err := mysqlUsable(ctx, c, t.Login); err != nil {
+		return err
+	}
 	if _, err := d.list(ctx, c); err != nil {
-		return fmt.Errorf("it cannot read which accounts there are (SELECT on mysql.user): %w", err)
+		return fmt.Errorf("it cannot read which accounts there are (SELECT on mysql.*): %w", err)
+	}
+	if _, err := mysqlRights(ctx, c, true); err != nil {
+		return fmt.Errorf("it cannot read who may do what (SELECT on mysql.*): %w", err)
 	}
 	grants, err := column(ctx, c, "SHOW GRANTS")
 	if err != nil {
