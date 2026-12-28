@@ -243,6 +243,22 @@ describe("what is open", () => {
     expect((row).textContent).toContain("connection refused");
   });
 
+  it("shows what stays of an access until the owner has seen to it", async () => {
+    const left = { ...access, id: "acc_2", state: "ended", ended_by: "time", ended_at: at(-1), needs_owner: true, problem: "A database is read-only now." };
+    const calls = mockApi({ ...open, "GET /api/v1/requests": { json: [] }, "GET /api/v1/accesses": { json: [left, access] }, "POST /api/v1/accesses/acc_2/removed": { json: { ...left, needs_owner: false } } });
+    renderApp(<VaultApp />);
+    const card = await screen.findByTestId("stays");
+    expect(amberIn(card).length).toBeGreaterThan(0);
+    expect(card.textContent).toContain("Something stays on Main database");
+    expect(card.textContent).toContain("A database is read-only now.");
+    expect(card.textContent).toContain("aipm_web_shop_abcd2345");
+    expect(screen.getAllByTestId("access")).toHaveLength(1); // it is not open any more
+    expect(screen.queryByText(/^Nothing\. Projects ask/)).toBeNull();
+    await waitFor(() => expect(document.title).toBe("(1) AIPM Vault"));
+    await user.click(within(card).getByRole("button", { name: "I have seen to it" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/accesses/acc_2/removed")).toHaveLength(1));
+  });
+
   it("needs the owner where an account is made by hand", async () => {
     const calls = mockApi({ ...open, "GET /api/v1/requests": { json: [] }, "GET /api/v1/accesses": { json: [{ ...access, state: "by_hand", needs_owner: true }] }, "PUT /api/v1/accesses/acc_1/login": { json: access } });
     renderApp(<VaultApp />);

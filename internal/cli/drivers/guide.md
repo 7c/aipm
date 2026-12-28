@@ -28,6 +28,7 @@ When something goes wrong, answer `{"problem": "RabbitMQ does not take this logi
 - `until` is when the access ends, such as `2027-01-02T01:04:05Z`. Hand it on when the service can end an account by itself. The vault asks for the end in any case.
 - `create` may be stopped halfway. The vault then asks for `end`, so `end` has to cope with an account that is only half there.
 - After `end` the vault asks for `list`, and believes that the account is gone only when it is not listed any more.
+- When something of the account stays that your driver cannot clear away, `end` answers `{"stays": "Its queue shop.new is still there, with 3 messages"}` instead of `{}`. The access is over then, and the human sees that sentence until they say that they have seen to it.
 
 **What the project gets.** `address`, `user` and `password` are there by themselves. What you answer to `create` as `login` is added, or replaces them, and an empty text removes one: `{"login": {"user": "", "password": "", "token": "…"}}`. Names are small letters, numbers and `_`, values are texts. The project's program finds them as `ACCESS_TOKEN` and so on.
 

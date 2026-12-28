@@ -150,6 +150,27 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
 /** Who granted something, as its owner reads it. */
 const who = (by: string) => (by === "owner" ? "you" : by === "standing approval" ? "your standing approval" : by);
 
+const seenTo = (id: string) => () => unwrap(vault.POST("/api/v1/accesses/{access}/removed", { params: { path: { access: id } } }));
+
+/** The account is gone, and yet something is left at the service that the vault cannot put right. */
+function Stays({ access: a }: { access: Access }) {
+  const act = useDo();
+  return (
+    <article data-testid="stays" className="card-warn rounded-2xl bg-panel p-4">
+      <h3 className="text-base leading-snug font-semibold break-words">Something stays on {a.service_name}</h3>
+      <p className="mt-0.5 text-xs text-muted">
+        From the access of {a.project.name} to “{a.package_title}”, which ended <Ago iso={a.ended_at ?? a.ends_at} />. Its account was <Ref>{a.account}</Ref>
+      </p>
+      <p className="mt-2 text-sm break-words">{a.problem}</p>
+      <div className="mt-3 flex justify-end">
+        <Button kind="primary" className="min-h-11 max-sm:flex-1" onClick={() => act(seenTo(a.id), "Seen to")}>
+          I have seen to it
+        </Button>
+      </div>
+    </article>
+  );
+}
+
 const endOne = (id: string) => () => unwrap(vault.POST("/api/v1/accesses/{access}/end", { params: { path: { access: id } } }));
 
 function AccessRow({ access: a }: { access: Access }) {
@@ -200,7 +221,7 @@ function AccessRow({ access: a }: { access: Access }) {
           <p className="text-sm">
             Its time is up. Remove the account you made for it on {a.service_name}, then say so here.
           </p>
-          <Button kind="primary" className="mt-3 min-h-11" onClick={() => act(() => unwrap(vault.POST("/api/v1/accesses/{access}/removed", { params: { path: { access: a.id } } })), "Ended")}>
+          <Button kind="primary" className="mt-3 min-h-11" onClick={() => act(seenTo(a.id), "Ended")}>
             I removed it
           </Button>
         </div>
@@ -320,20 +341,25 @@ export function Accesses() {
   if (error && !(waiting.data && open.data)) return <ErrorNote>{errorMessage(error)}</ErrorNote>;
   if (!waiting.data || !open.data) return <Loading />;
   const byHand = (a: Access) => (a.needs_owner ? 0 : 1);
-  const accesses = [...open.data].sort((a, b) => byHand(a) - byHand(b) || a.ends_at.localeCompare(b.ends_at));
+  const stays = open.data.filter((a) => a.state === "ended");
+  const needed = waiting.data.length + stays.length;
+  const accesses = open.data.filter((a) => a.state !== "ended").sort((a, b) => byHand(a) - byHand(b) || a.ends_at.localeCompare(b.ends_at));
   const running = accesses.filter((a) => a.state !== "ending").length;
   return (
     <>
       <section>
-        <SectionTitle count={waiting.data.length} tone={waiting.data.length > 0 ? "warn" : undefined}>
+        <SectionTitle count={needed} tone={needed > 0 ? "warn" : undefined}>
           Waiting for you
         </SectionTitle>
-        {waiting.data.length === 0 ? (
+        {needed === 0 ? (
           <p className="text-sm text-muted">Nothing. Projects ask through their AIPM server, and what they ask for appears here.</p>
         ) : (
           <div className="space-y-3">
             {waiting.data.map((r) => (
               <RequestCard key={r.id} request={r} />
+            ))}
+            {stays.map((a) => (
+              <Stays key={a.id} access={a} />
             ))}
           </div>
         )}

@@ -242,7 +242,7 @@ func (t *change) tidy() {
 	}
 	old := sorted(t.Requests, func(r request) int64 { return r.Nr }, func(r request) bool {
 		a, ok := t.Accesses[r.Access]
-		return r.Status != vaultgen.RequestWaiting && (!ok || a.isOver() && !a.looked())
+		return r.Status != vaultgen.RequestWaiting && (!ok || a.isOver() && !a.looked() && !a.Stays)
 	})
 	slices.SortStableFunc(old, func(a, b request) int { return cmp.Compare(min(len(a.Access), 1), min(len(b.Access), 1)) })
 	for _, r := range old[:max(0, min(len(old), len(t.Requests)-mostOver))] {

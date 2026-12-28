@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -201,5 +202,84 @@ func TestManyOthersAreNotKeptOneByOne(t *testing.T) {
 	s.tick()
 	if got := s.access(b.Id); got.State != vaultgen.AccessEnded || !strings.Contains(deref(got.Problem, ""), "too many to name") {
 		t.Fatalf("%+v %q", got, deref(got.Problem, ""))
+	}
+}
+
+// Something that stays although the account is gone is for the owner to see to. It waits for them until
+// they say that they did.
+func TestWhatStaysWaitsForTheOwner(t *testing.T) {
+	s := newShop(t)
+	s.fake.left = "A lock is still held"
+	a, b := s.granted(1), s.granted(5)
+	night := s.coadmin(vaultgen.CoadminRights{Offer: true})
+	s.clock.advance(2 * time.Hour)
+	s.tick()
+	got := s.access(a.Id)
+	if got.State != vaultgen.AccessEnded || !got.NeedsOwner || deref(got.Problem, "") != "A lock is still held" {
+		t.Fatalf("%+v", got)
+	}
+	open := func(c Caller) (ids []string) {
+		t.Helper()
+		all, err := s.v.ListAccesses(ctx, c, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range all {
+			ids = append(ids, a.Id)
+		}
+		return ids
+	}
+	if ids := open(s.owner); !slices.Equal(ids, []string{b.Id, a.Id}) {
+		t.Errorf("it is among those that are not done with: %v", ids)
+	}
+	for name, c := range map[string]Caller{"the AIPM server": s.aipm, "a co-admin": night} {
+		if ids := open(c); !slices.Equal(ids, []string{b.Id}) {
+			t.Errorf("for %s it has ended: %v", name, ids)
+		}
+		if all, _ := s.v.ListAccesses(ctx, c, false, ""); len(all) != 2 || all[1].NeedsOwner {
+			t.Errorf("%s can do nothing about it: %+v", name, all)
+		}
+		_, err := s.v.MarkRemoved(ctx, c, a.Id)
+		refused(t, name, err, 403, "")
+	}
+	s.restarted()
+	s.unlock()
+	if ids := open(s.owner); len(ids) != 2 {
+		t.Errorf("also after a restart: %v", ids)
+	}
+	got, err := s.v.MarkRemoved(ctx, s.owner, a.Id)
+	if err != nil || got.NeedsOwner || got.State != vaultgen.AccessEnded || got.Problem == nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if ids := open(s.owner); !slices.Equal(ids, []string{b.Id}) {
+		t.Errorf("now it is done with: %v", ids)
+	}
+	if log := s.logged(t, "access.seen"); len(log) != 1 || !strings.Contains(log[0], a.Account) {
+		t.Errorf("%q", log)
+	}
+	_, err = s.v.MarkRemoved(ctx, s.owner, a.Id)
+	refused(t, "a second time", err, 409, "")
+	_, err = s.v.MarkRemoved(ctx, s.owner, b.Id)
+	refused(t, "one that is open", err, 409, "")
+}
+
+func TestNothingThatStaysIsForgottenBeforeItIsSeen(t *testing.T) {
+	s := newShop(t)
+	s.fake.left = "A lock is still held"
+	a := s.granted(1)
+	s.clock.advance(2 * time.Hour)
+	s.tick()
+	s.fake.left = ""
+	if err := s.v.change(func(t *change) error {
+		for i := range 2 * mostOver {
+			id := fmt.Sprint("req_x", i)
+			t.Requests[id] = request{ID: id, Nr: int64(1000 + i), Status: vaultgen.RequestWaiting} // these stay in any case
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.access(a.Id); !got.NeedsOwner {
+		t.Errorf("%+v", got)
 	}
 }

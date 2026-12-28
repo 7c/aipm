@@ -486,7 +486,7 @@ paths:
       operationId: listAccesses
       summary: Accesses, newest first; a client sees only those of its own requests
       parameters:
-        - { name: open, in: query, required: false, schema: { type: boolean }, description: Only those that have not ended }
+        - { name: open, in: query, required: false, schema: { type: boolean }, description: "Only those that have not ended, and for the owner those of which something stays that they have not seen to" }
         - { name: project, in: query, required: false, schema: { type: string } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Access" } } } } }
@@ -550,7 +550,7 @@ paths:
     post:
       tags: [accesses]
       operationId: markRemoved
-      summary: Say that you removed an account you had made by hand (owner)
+      summary: Say that you removed an account you had made by hand, or that you saw to what stays of one (owner)
       responses:
         "200": { description: Ended, content: { application/json: { schema: { $ref: "#/components/schemas/Access" } } } }
         "403": { $ref: "#/components/responses/Error" }
@@ -1070,13 +1070,17 @@ components:
           description: The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them
         account: { type: string }
         state: { $ref: "#/components/schemas/AccessState" }
-        needs_owner: { type: boolean, description: The owner has to make or remove this account by hand }
+        needs_owner:
+          type: boolean
+          description: |
+            The owner has to make or remove this account by hand. For the owner also: it has ended, and something stays
+            that they have to see to, as `problem` says.
         granted_by: { type: string, description: "`owner`, `standing approval`, or the name of a co-admin" }
         created_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         ended_by: { type: string }
-        problem: { type: string, description: Why the account could not be made or is not removed yet }
+        problem: { type: string, description: "Why the account could not be made or is not removed yet, or what stays although it is gone" }
 
     EndMany:
       type: object

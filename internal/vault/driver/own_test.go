@@ -75,6 +75,14 @@ func ownProgram(file string) {
 			say(map[string]any{"login": Values{"user": "", "password": "", "token": "t-" + q.Password[:4], "level": q.Rights["level"].(string)}})
 			return
 		}
+	case "stays":
+		if q.Do == "end" {
+			delete(is.There, q.Account)
+			raw, _ = json.Marshal(is)
+			_ = os.WriteFile(file, raw, 0o600)
+			say(map[string]any{"stays": "Its queue has 3 messages\nthat nobody reads"})
+			return
+		}
 	case "leaves":
 		if q.Do == "end" {
 			say(map[string]any{})
@@ -219,6 +227,23 @@ func TestADriverOfYourOwn(t *testing.T) {
 	}
 	if err := d.Renew(bg, atQueue("vault"), Values{"password": "mine"}); err == nil {
 		t.Error("a password that the vault has not made")
+	}
+}
+
+// A driver knows what of an account it cannot clear away.
+func TestWhatStaysAtAServiceOfYourOwn(t *testing.T) {
+	d, _ := queue(t)
+	target := atQueue("stays")
+	const account = "aipm_web_shop_live0029"
+	if _, err := d.Create(bg, target, account, Values{"level": "read", "queues": "shop"}, soon()); err != nil {
+		t.Fatal(err)
+	}
+	left := Left("")
+	if err := d.End(bg, target, account, Values{"level": "read", "queues": "shop"}); !errors.As(err, &left) || left != "Its queue has 3 messages that nobody reads" {
+		t.Errorf("%v", err)
+	}
+	if there, _ := d.List(bg, target); slices.Contains(accountNames(there), account) {
+		t.Error("and the account is still there")
 	}
 }
 

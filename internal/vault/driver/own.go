@@ -57,6 +57,7 @@ type ownAnswer struct {
 	Problem  string     `json:"problem"`
 	Login    Values     `json:"login"`
 	Accounts []ownThere `json:"accounts"`
+	Stays    string     `json:"stays"` // what the driver could not clear away of an account that is gone
 }
 
 type ownThere struct {
@@ -657,7 +658,8 @@ func (d Own) End(ctx context.Context, t Target, account string, rights Values) e
 	if err := ours(account); err != nil {
 		return err
 	}
-	if _, err := d.do(ctx, ownQuestion{Do: "end", Address: t.Address, Login: t.Login, Account: account, Rights: d.given(rights)}); err != nil {
+	out, err := d.do(ctx, ownQuestion{Do: "end", Address: t.Address, Login: t.Login, Account: account, Rights: d.given(rights)})
+	if err != nil {
 		return err
 	}
 	there, err := d.List(ctx, t)
@@ -666,6 +668,9 @@ func (d Own) End(ctx context.Context, t Target, account string, rights Values) e
 	}
 	if slices.ContainsFunc(there, func(a Account) bool { return a.Name == account }) {
 		return errors.New("the driver says that the account is removed, and still lists it")
+	}
+	if stays := OneLine(out.Stays); stays != "" {
+		return Left(stays)
 	}
 	return nil
 }

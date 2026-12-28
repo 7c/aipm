@@ -53,6 +53,7 @@ type access struct {
 	NextTry      time.Time            `json:"next_try,omitzero"`
 	Look         time.Time            `json:"look,omitzero"`    // until when it is looked whether an account turns up that could not be made
 	Unseen       bool                 `json:"unseen,omitempty"` // an admin login that was typed in later does not see its account
+	Stays        bool                 `json:"stays,omitempty"`  // something is left there, or may be, that the owner has not seen to
 	Others       []string             `json:"others"`           // what others could do there before its account was made; null when that is not known
 }
 
@@ -97,7 +98,7 @@ func (v *Vault) buildAccess(s *state, c Caller, a access) vaultgen.Access {
 	if c.Role == vaultgen.RoleClient && a.Problem != "" {
 		a.Problem = "The vault's page says why." // the words of a service may name its admin's account
 	}
-	return vaultgen.Access{NeedsOwner: a.State == vaultgen.AccessByHand || a.State == vaultgen.AccessEnding && a.Kind == driver.ByHand,
+	return vaultgen.Access{NeedsOwner: a.State == vaultgen.AccessByHand || a.State == vaultgen.AccessEnding && a.Kind == driver.ByHand || a.Stays && c.owner(),
 		Id: a.ID, RequestId: a.Request, Project: vaultgen.Project{Handle: a.Project, Name: a.ProjectName}, ServiceName: s.nameOf(a.Service, a.ServiceName),
 		PackageTitle: a.PackageTitle, Gives: v.gives(a.Kind, a.Rights), GivesSaidBy: saidBy(a.Kind, a.OfferedBy), Account: a.Account, State: a.State, GrantedBy: a.GrantedBy,
 		CreatedAt: a.Created, EndsAt: a.Ends, EndedAt: someTime(a.Ended), EndedBy: someText(a.EndedBy), Problem: someText(a.Problem)}
@@ -128,7 +129,7 @@ func (v *Vault) ListAccesses(_ context.Context, c Caller, open bool, project str
 		return nil, err
 	}
 	found := now.accesses(func(a access) bool {
-		return !(open && a.isOver()) && (project == "" || a.Project == project) && (c.Role != vaultgen.RoleClient || a.Client == c.ID)
+		return (!open || !a.isOver() || a.Stays && c.owner()) && (project == "" || a.Project == project) && (c.Role != vaultgen.RoleClient || a.Client == c.ID)
 	})
 	slices.Reverse(found)
 	out := []vaultgen.Access{}
@@ -367,7 +368,8 @@ func (v *Vault) EnterLogin(_ context.Context, c Caller, id string, login vaultge
 	return v.showAccess(c, id)
 }
 
-// MarkRemoved takes the owner's word that an account made by hand is gone.
+// MarkRemoved takes the owner's word that an account made by hand is gone, or that they saw to what
+// stays of one that the vault has removed.
 func (v *Vault) MarkRemoved(_ context.Context, c Caller, id string) (vaultgen.Access, error) {
 	if err := onlyOwner(c); err != nil {
 		return vaultgen.Access{}, err
@@ -376,6 +378,12 @@ func (v *Vault) MarkRemoved(_ context.Context, c Caller, id string) (vaultgen.Ac
 		a, err := t.access(c, id)
 		if err != nil {
 			return err
+		}
+		if a.Stays {
+			a.Stays = false
+			t.Accesses[a.ID] = a
+			t.note(c, "access.seen", a.Project, "What stays of the account %s of “%s” on “%s” is seen to", a.Account, a.ProjectName, t.nameOf(a.Service, a.ServiceName))
+			return nil
 		}
 		if a.Kind != driver.ByHand || a.State != vaultgen.AccessEnding {
 			return conflict("only an account that was made by hand, and whose access has ended, is removed by hand")
@@ -459,6 +467,7 @@ func (t *change) gone(a access, by Caller, left string) {
 	if a.Problem = left; a.Unseen {
 		is, a.Problem = "is not found", strings.TrimSpace(left+" "+notSeen)
 	}
+	a.Stays = a.Problem != ""
 	t.over(a, vaultgen.AccessEnded)
 	t.note(by, "access.end", a.Project, "The access of “%s” to “%s” ended: %s. Its account %s %s", a.ProjectName, service, why, a.Account, is)
 	if left != "" {

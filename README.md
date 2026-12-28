@@ -810,7 +810,7 @@ MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux
 | PostgreSQL 14 or newer | Reading or writing in the databases that you name; or a new database of its own | A superuser, or a role with `CREATEROLE` that owns the tables, and with `CREATEDB` for new databases |
 | Redis 6.2 or newer, Valkey | Reading or writing the keys that you name, such as `shop:*` | `default` with its password, or a user that may do everything |
 
-A database of its own is deleted with everything in it when the access ends. What else to know:
+A database of its own is deleted with everything in it when the access ends. When something stays all the same that the vault cannot put right, it waits for you on the vault's page until you say that you have seen to it. What else to know:
 
 - **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. Give the address of the server itself, not of a PgBouncer in front of it.
 - **MySQL and MariaDB:** what an account has prepared with `XA PREPARE` stays after its end, with its locks, and the server does not say whose it is. The vault then tells you that something is still open there. `XA RECOVER` lists it, and `XA ROLLBACK` ends it.

@@ -132,11 +132,12 @@ type Access struct {
 	GrantedBy string `json:"granted_by"`
 	Id        string `json:"id"`
 
-	// NeedsOwner The owner has to make or remove this account by hand
+	// NeedsOwner The owner has to make or remove this account by hand. For the owner also: it has ended, and something stays
+	// that they have to see to, as `problem` says.
 	NeedsOwner   bool   `json:"needs_owner"`
 	PackageTitle string `json:"package_title"`
 
-	// Problem Why the account could not be made or is not removed yet
+	// Problem Why the account could not be made or is not removed yet, or what stays although it is gone
 	Problem     *string `json:"problem,omitempty"`
 	Project     Project `json:"project"`
 	RequestId   string  `json:"request_id"`
@@ -686,7 +687,7 @@ type Confirm = Confirmation
 
 // ListAccessesParams defines parameters for ListAccesses.
 type ListAccessesParams struct {
-	// Open Only those that have not ended
+	// Open Only those that have not ended, and for the owner those of which something stays that they have not seen to
 	Open    *bool   `form:"open,omitempty" json:"open,omitempty"`
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 }
@@ -7755,7 +7756,7 @@ type ServerInterface interface {
 	// Enter the login of an account you made by hand (owner)
 	// (PUT /api/v1/accesses/{access}/login)
 	EnterLogin(w http.ResponseWriter, r *http.Request, access string)
-	// Say that you removed an account you had made by hand (owner)
+	// Say that you removed an account you had made by hand, or that you saw to what stays of one (owner)
 	// (POST /api/v1/accesses/{access}/removed)
 	MarkRemoved(w http.ResponseWriter, r *http.Request, access string)
 	// AIPM servers that may pass on requests
@@ -11024,7 +11025,7 @@ type StrictServerInterface interface {
 	// Enter the login of an account you made by hand (owner)
 	// (PUT /api/v1/accesses/{access}/login)
 	EnterLogin(ctx context.Context, request EnterLoginRequestObject) (EnterLoginResponseObject, error)
-	// Say that you removed an account you had made by hand (owner)
+	// Say that you removed an account you had made by hand, or that you saw to what stays of one (owner)
 	// (POST /api/v1/accesses/{access}/removed)
 	MarkRemoved(ctx context.Context, request MarkRemovedRequestObject) (MarkRemovedResponseObject, error)
 	// AIPM servers that may pass on requests

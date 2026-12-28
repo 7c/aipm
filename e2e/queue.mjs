@@ -20,10 +20,11 @@ function answer() {
   if (login.password !== is.password) return { problem: "the queue does not take this login" };
   if (question.do === "list") return { accounts: Object.keys(is.accounts).map((name) => ({ name, connections: 1 })) };
   if (question.do === "create") is.accounts[account] = { password, rights };
+  const stays = question.do === "end" && is.accounts[account]?.password === "" ? "Its queue shop.orders.new is still there, with 3 messages" : undefined;
   if (question.do === "end") delete is.accounts[account];
   if (question.do === "renew") is.password = password;
   writeFileSync(file, JSON.stringify(is));
-  return {};
+  return { stays };
 }
 
 console.log(JSON.stringify(answer()));

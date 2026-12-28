@@ -178,6 +178,23 @@ own_kind() {
   tap confirm-ok
   eventually "ended, it is gone" "$(q access) === null"
   contains "also at the service" "$(cat "$state")" '"accounts":{}'
+
+  # An account that somebody has touched at the service leaves something behind.
+  as_agent vault ask read-the-orders-queue --hours 2 --reason "Look at it again" >/dev/null
+  go /
+  press "Approve…"
+  confirm "for 2 hours."
+  eventually "a second one is there" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
+  quiet
+  sed -i.old -E 's/"password":"[^"]+","rights"/"password":"","rights"/' "$state" && rm -f "$state.old"
+  press "End now" access
+  tap confirm-ok
+  eventually "what stays of it waits for the owner" "$(q stays)?.textContent.includes('Its queue shop.orders.new is still there, with 3 messages') === true && $(q access) === null"
+  eventually "and is counted" "document.title === '(1) AIPM Vault'"
+  quiet
+  tidy "what stays of an access" 24-stays
+  press "I have seen to it" stays
+  eventually "seen to, it is gone" "$(q stays) === null && document.title === 'AIPM Vault'"
 }
 
 # beforehand: the owner says yes to what is still to come, and is not asked again.

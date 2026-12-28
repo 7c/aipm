@@ -583,7 +583,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that you removed an account you had made by hand (owner) */
+        /** Say that you removed an account you had made by hand, or that you saw to what stays of one (owner) */
         post: operations["markRemoved"];
         delete?: never;
         options?: never;
@@ -1045,7 +1045,10 @@ export interface components {
             gives_said_by?: string;
             account: string;
             state: components["schemas"]["AccessState"];
-            /** @description The owner has to make or remove this account by hand */
+            /**
+             * @description The owner has to make or remove this account by hand. For the owner also: it has ended, and something stays
+             *     that they have to see to, as `problem` says.
+             */
             needs_owner: boolean;
             /** @description `owner`, `standing approval`, or the name of a co-admin */
             granted_by: string;
@@ -1056,7 +1059,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             ended_by?: string;
-            /** @description Why the account could not be made or is not removed yet */
+            /** @description Why the account could not be made or is not removed yet, or what stays although it is gone */
             problem?: string;
         };
         /** @description Exactly one of these */
@@ -1996,7 +1999,7 @@ export interface operations {
     listAccesses: {
         parameters: {
             query?: {
-                /** @description Only those that have not ended */
+                /** @description Only those that have not ended, and for the owner those of which something stays that they have not seen to */
                 open?: boolean;
                 project?: string;
             };
