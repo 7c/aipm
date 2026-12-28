@@ -151,6 +151,8 @@ func (PostgreSQL) open(ctx context.Context, t Target, database string) (pgSessio
 		"search_path":                 "pg_catalog",
 		"standard_conforming_strings": "on", "client_encoding": "UTF8", "default_transaction_read_only": "off",
 		"lock_timeout": pgWaits, "statement_timeout": "60000",
+		// One session waits while another one is at work in another database.
+		"idle_session_timeout": "0", "idle_in_transaction_session_timeout": "0",
 		// While its standby is away, a server that waits for it would show what was done here only when
 		// it is back, and that can be long after the vault has looked.
 		"synchronous_commit": "local",
@@ -386,10 +388,13 @@ func (d PostgreSQL) Create(ctx context.Context, t Target, account string, rights
 	}
 	if rights["level"] == own {
 		list = []string{account}
-		if err := s.do(ctx, "CREATE DATABASE "+pgName(account)+" OWNER "+pgName(account)+" TEMPLATE template0"); err != nil {
+		if err := s.do(ctx, "CREATE DATABASE "+pgName(account)+" TEMPLATE template0"); err != nil {
 			return nil, err
 		}
-		if err := s.do(ctx, "REVOKE ALL ON DATABASE "+pgName(account)+" FROM PUBLIC"); err != nil {
+		if err := s.do(ctx, "REVOKE ALL ON DATABASE "+pgName(account)+" FROM PUBLIC", "GRANT CONNECT, CREATE, TEMPORARY ON DATABASE "+pgName(account)+" TO "+pgName(account)); err != nil {
+			return nil, err
+		}
+		if err := d.giveOwn(ctx, t, account); err != nil {
 			return nil, err
 		}
 	} else {
@@ -472,6 +477,22 @@ func (d PostgreSQL) give(ctx context.Context, t Target, database, account, level
 	return nil
 }
 
+// giveOwn lets an account do what it likes in the database that was made for it. The database itself stays
+// the vault's: whoever owns one can close it, have it throw out everybody who comes in, and let others in.
+func (d PostgreSQL) giveOwn(ctx context.Context, t Target, account string) error {
+	s, err := d.open(ctx, t, account)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	// Until version 14 this schema is only a superuser's to give, and everybody may make things in it.
+	may, err := s.one(ctx, `SELECT pg_has_role(nspowner, 'USAGE')::text FROM pg_namespace WHERE nspname = 'public'`)
+	if err != nil || may != "true" {
+		return err
+	}
+	return s.do(ctx, "ALTER SCHEMA public OWNER TO "+pgName(account))
+}
+
 // End locks the account, cuts its connections, removes it with everything that it made or was given
 // in any database, and looks whether it is gone. It can be repeated at any point.
 func (d PostgreSQL) End(ctx context.Context, t Target, account string, rights Values) error {
@@ -538,19 +559,27 @@ func (d PostgreSQL) lock(ctx context.Context, t Target, s pgSession, account, oi
 			return members, s.cut(ctx, account, oid)
 		}
 		var e *pgconn.PgError
-		if try == 5 || !errors.As(err, &e) || e.Code != "55P03" {
+		if !errors.As(err, &e) || e.Code != "55P03" {
 			return nil, err
+		}
+		if try == 5 {
+			return nil, fmt.Errorf("a transaction that is open or was prepared (pg_prepared_xacts) is about to change this account, and the server cannot lock it until that is over: %w", err)
 		}
 		if err := s.expel(ctx, account, members); err != nil {
 			return nil, err
 		}
 		members = nil
-		places, err := s.column(ctx, `SELECT DISTINCT database::text FROM pg_prepared_xacts WHERE owner = $1::text`, account)
+		held, err := s.rows(ctx, 3, `SELECT DISTINCT database::text, owner::text, '' FROM pg_prepared_xacts WHERE owner = $1::text`, account)
 		if err != nil {
 			return nil, err
 		}
-		for _, name := range places {
-			if name == account { // it can have closed its own
+		// Whoever may act as it can have prepared that too, under another name. Only a superuser sees that.
+		if more, err := s.rows(ctx, 3, `SELECT p.database::text, p.owner::text, p.gid FROM pg_prepared_xacts p JOIN pg_authid a ON a.xmax = p.transaction WHERE a.oid = $1::oid AND p.owner <> a.rolname`, oid); err == nil {
+			held = append(held, more...)
+		}
+		for _, one := range held {
+			name, owner, id := one[0], one[1], one[2]
+			if name == account { // it can be closed
 				if err := s.do(ctx, "ALTER DATABASE "+pgName(account)+" ALLOW_CONNECTIONS true"); err != nil {
 					return nil, err
 				}
@@ -559,7 +588,7 @@ func (d PostgreSQL) lock(ctx context.Context, t Target, s pgSession, account, oi
 			if err != nil {
 				return nil, err
 			}
-			err = in.rollBack(ctx, account)
+			err = in.rollBack(ctx, owner, id)
 			in.close()
 			if err != nil {
 				return nil, err
@@ -588,12 +617,14 @@ func (d PostgreSQL) clear(ctx context.Context, t Target, s pgSession, account, o
 	return s.do(ctx, "DROP ROLE IF EXISTS "+pgName(account))
 }
 
-// members are those who may act as an account. Until version 15 every account may allow others to.
+// members are those who may act as an account, also because they may act as somebody who may. Until version
+// 15 every account may allow others to. Who may act as the vault is no matter of the account's.
 func (s pgSession) members(ctx context.Context, oid string) ([]string, error) {
 	if oid == "" {
 		return nil, nil
 	}
-	return s.column(ctx, `SELECT DISTINCT rolname FROM pg_auth_members JOIN pg_roles r ON r.oid = member WHERE roleid = $1::oid AND rolname <> current_user ORDER BY rolname`, oid)
+	return s.column(ctx, `WITH RECURSIVE may(who) AS (SELECT $1::oid UNION SELECT member FROM pg_auth_members JOIN may ON roleid = who WHERE member <> current_user::regrole)
+		SELECT rolname FROM pg_roles WHERE oid IN (SELECT who FROM may) AND oid <> $1::oid ORDER BY rolname`, oid)
 }
 
 // expel has some others not act as an account any more. Whoever has begun to goes on with that until its
@@ -657,7 +688,7 @@ func (d PostgreSQL) dropDatabase(ctx context.Context, t Target, s pgSession, acc
 			return err
 		}
 		for _, owner := range owners {
-			if err = in.rollBack(ctx, owner); err != nil {
+			if err = in.rollBack(ctx, owner, ""); err != nil {
 				err = fmt.Errorf("what %s has prepared in its database keeps that there: %w", owner, err)
 				break
 			}
@@ -683,11 +714,17 @@ func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid
 		return err
 	}
 	defer s.close()
-	if err := s.rollBack(ctx, account); err != nil {
+	if err := s.rollBack(ctx, account, ""); err != nil {
 		return err
 	}
 	// Not what others built on it: that is theirs, and the error names it.
 	left := s.do(ctx, "DROP OWNED BY "+pgName(account))
+	if e := (*pgconn.PgError)(nil); errors.As(left, &e) && e.Code == "53200" { // too much for one go
+		if err := s.piecemeal(ctx, oid); err != nil {
+			return errors.Join(left, err)
+		}
+		left = s.do(ctx, "DROP OWNED BY "+pgName(account))
+	}
 	if left == nil {
 		return nil
 	}
@@ -714,9 +751,39 @@ func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid
 	return fmt.Errorf("%w. Until that is gone it stays there, without any rights", left)
 }
 
-// rollBack ends what an account has prepared in this database to be written later.
-func (s pgSession) rollBack(ctx context.Context, account string) error {
-	all, err := s.column(ctx, `SELECT gid FROM pg_prepared_xacts WHERE owner = $1::text AND database = current_database()`, account)
+// piecemeal deletes what an account made in this database, some of it at a time. Everybody may make large
+// objects, and so many of them that the server cannot delete all in one go. What others have built on stays.
+func (s pgSession) piecemeal(ctx context.Context, oid string) error {
+	for n := ""; n != "0"; {
+		var err error
+		if n, err = s.one(ctx, `SELECT count(lo_unlink(oid))::text FROM (SELECT oid FROM pg_largeobject_metadata WHERE lomowner = $1::oid LIMIT 1000) o`, oid); err != nil {
+			return err
+		}
+	}
+	// The newest first: what was made later can need what was there before.
+	for before := "4294967296"; ; {
+		all, err := s.rows(ctx, 3, `SELECT objid::text, i.type, i.identity FROM pg_shdepend, LATERAL pg_identify_object(classid, objid, 0) i
+			WHERE refclassid = 'pg_authid'::regclass AND refobjid = $1::oid AND deptype = 'o' AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid::int8 < $2::int8
+				AND i.type IN ('table', 'view', 'materialized view', 'sequence', 'function', 'procedure', 'aggregate', 'type', 'schema') ORDER BY objid::int8 DESC LIMIT 100`, oid, before)
+		if err != nil || len(all) == 0 {
+			return err
+		}
+		statements := make([]string, len(all))
+		for i, one := range all {
+			statements[i] = "DROP " + strings.ToUpper(one[1]) + " IF EXISTS " + one[2]
+		}
+		if s.do(ctx, statements...) != nil {
+			for _, one := range statements {
+				_ = s.do(ctx, one)
+			}
+		}
+		before = all[len(all)-1][0]
+	}
+}
+
+// rollBack ends what an account has prepared in this database to be written later: all, or one by its name.
+func (s pgSession) rollBack(ctx context.Context, account, id string) error {
+	all, err := s.column(ctx, `SELECT gid FROM pg_prepared_xacts WHERE owner = $1::text AND database = current_database() AND $2::text IN ('', gid)`, account, id)
 	if err != nil || len(all) == 0 {
 		return err
 	}

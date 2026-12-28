@@ -58,12 +58,13 @@ var mysqlDatabases = databases{
 }
 
 // mysqlGrants are the privileges of each level. What would stay behind in a database of others and
-// run in the name of an account that is gone is not among them: views, triggers, routines, events.
+// run in the name of an account that is gone is not among them: views, triggers, routines. Events nobody
+// gets, not even in a database of its own: they go on by themselves, also while an account is locked.
 var mysqlGrants = map[string]string{
 	"read":   "SELECT, SHOW VIEW",
 	"write":  "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE",
 	"change": "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES",
-	own:      "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER, EVENT",
+	own:      "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER",
 }
 
 func (MySQL) RightsFields() []Field  { return mysqlDatabases.rightsFields("") }
@@ -587,6 +588,10 @@ func mysqlStrays(ctx context.Context, c *sql.Conn, where []string) error {
 }
 
 func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
+	// A table of somebody else that refers to one in there is no reason to keep it.
+	if err := statement(ctx, c, "SET SESSION foreign_key_checks = 0"); err != nil {
+		return err
+	}
 	err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`")
 	if mysqlError(err, 3989) { // it was made read-only
 		if err = statement(ctx, c, "ALTER DATABASE `"+account+"` READ ONLY = DEFAULT"); err == nil {
@@ -678,13 +683,22 @@ func column(ctx context.Context, c *sql.Conn, query string, args ...any) ([]stri
 	return out, rows.Err()
 }
 
-// mysqlCut cuts every connection of an account and waits until none is left.
+// mysqlCut cuts every connection that an account has now, and waits until these have ended. When it is
+// locked, nobody comes in after that. But what it has the server do at certain times (events) goes on
+// being a connection in its name each time, until the account is gone or may do nothing any more.
 func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
+	var now map[int64]bool
 	for try := 0; ; try++ {
 		all, err := mysqlConnections(ctx, c)
+		if now == nil {
+			now = map[int64]bool{}
+			for _, one := range all {
+				now[one.id] = one.user == account
+			}
+		}
 		var ids []int64
 		for _, one := range all {
-			if one.user == account {
+			if now[one.id] && one.user == account {
 				ids = append(ids, one.id)
 			}
 		}

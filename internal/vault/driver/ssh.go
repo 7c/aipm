@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -284,24 +285,35 @@ func sshDial(ctx context.Context, address, user string, key ed25519.PrivateKey, 
 			return stranger
 		},
 	}
-	conn, err := dialBounded(ctx, "tcp", address)
-	if err != nil {
-		return nil, nil, err
-	}
-	if end, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(end)
-	}
-	c, chans, reqs, err := ssh.NewClientConn(conn, address, config)
-	if err != nil {
-		conn.Close()
-		if stranger != nil {
-			err = stranger
-		} else if shown != nil && strings.Contains(err.Error(), "unable to authenticate") {
-			err = errNotLetIn
+	for try := 1; ; try++ {
+		conn, err := dialBounded(ctx, "tcp", address)
+		if err != nil {
+			return nil, nil, err
 		}
-		return nil, nil, err
+		if end, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(end)
+		}
+		c, chans, reqs, err := ssh.NewClientConn(conn, address, config)
+		if err == nil {
+			return ssh.NewClient(c, chans, reqs), shown, nil
+		}
+		conn.Close()
+		switch {
+		case stranger != nil:
+			return nil, nil, stranger
+		case shown != nil && strings.Contains(err.Error(), "unable to authenticate"):
+			return nil, nil, errNotLetIn
+		case shown != nil || !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET):
+			return nil, nil, err
+		case try == 6:
+			return nil, nil, fmt.Errorf("the server hangs up before it says who it is. That is what it does while too many others are at its door who do not sign in (MaxStartups in its sshd_config), or when it does not want this address: %w", err)
+		}
+		select { // some it lets in all the same, by chance
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
-	return ssh.NewClient(c, chans, reqs), shown, nil
 }
 
 var errNotLetIn = errors.New("the server does not let this key in")

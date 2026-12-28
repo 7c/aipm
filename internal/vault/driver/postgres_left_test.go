@@ -100,7 +100,35 @@ func TestWhoActsAsAnAccountOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
-// Whoever the account let into its own database does not keep that from being deleted.
+// Those whom it let act as itself can let in others, and so on.
+func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		const account = "aipm_chain_live0019"
+		_, app := besidesPostgres(t, target, root)
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		login, err := d.Create(bg, target, account, rights, soon())
+		if err != nil {
+			t.Fatal(err)
+		}
+		root.must("DROP ROLE IF EXISTS staff, ann", "CREATE ROLE staff", "CREATE ROLE ann LOGIN PASSWORD 'Its-own-1'", "GRANT "+account+" TO staff", "GRANT staff TO ann")
+		t.Cleanup(func() { root.must("DROP ROLE IF EXISTS staff, ann") })
+		holds := pgConnect(t, target.Address, "ann", "Its-own-1", "shop") // and never finishes to change it
+		holds.must("SET ROLE "+account, "BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'")
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Error(err)
+		}
+		if _, err := pgLogin(target.Address, account, login["password"], "shop"); err == nil {
+			t.Error("it still signs in")
+		}
+		root.gone()
+		if got := root.must("SELECT pg_has_role('ann', 'staff', 'MEMBER')"); got != "t" {
+			t.Error("whose colleague somebody is, is no matter of the vault's")
+		}
+		app.must("SELECT 1") // has nothing to do with it
+	})
+}
+
+// Whoever was let into the own database of an account does not keep that from being deleted.
 func TestWhoWasLetIntoTheOwnDatabaseOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
 		const account = "aipm_own_live0013"
@@ -123,7 +151,8 @@ func TestWhoWasLetIntoTheOwnDatabaseOnARealPostgreSQL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			pgConnect(t, target.Address, account, login["password"], account).must("CREATE SCHEMA s", "CREATE TABLE s.t (a int)", "GRANT ALL ON DATABASE "+account+" TO "+appOfShop, "GRANT ALL ON SCHEMA s TO "+appOfShop, "GRANT ALL ON s.t TO "+appOfShop)
+			pgConnect(t, target.Address, account, login["password"], account).must("CREATE SCHEMA s", "CREATE TABLE s.t (a int)", "GRANT ALL ON SCHEMA s TO "+appOfShop, "GRANT ALL ON s.t TO "+appOfShop)
+			root.must("GRANT ALL ON DATABASE " + account + " TO " + appOfShop) // it cannot do that itself
 			for range 3 {
 				inside := pgConnect(t, target.Address, appOfShop, "Its-own-1", account)
 				inside.must("BEGIN", "INSERT INTO s.t VALUES (1)")
@@ -140,11 +169,10 @@ func TestWhoWasLetIntoTheOwnDatabaseOnARealPostgreSQL(t *testing.T) {
 		}
 
 		// Somebody whom only a superuser can cut: then nobody else comes in meanwhile, and it is said who it is.
-		login, err := d.Create(bg, manager, account, rights, soon())
-		if err != nil {
+		if _, err := d.Create(bg, manager, account, rights, soon()); err != nil {
 			t.Fatal(err)
 		}
-		pgConnect(t, target.Address, account, login["password"], account).must("GRANT ALL ON DATABASE " + account + " TO " + appOfShop)
+		root.must("GRANT ALL ON DATABASE " + account + " TO " + appOfShop)
 		above := pgConnect(t, target.Address, "postgres", target.Login["password"], account)
 		if err := d.End(bg, manager, account, rights); err == nil || !strings.Contains(err.Error(), "with connections of postgres") {
 			t.Errorf("%v", err)
@@ -202,7 +230,7 @@ func TestAnAccountThatKeepsItselfBusyOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
-// In a database of its own it can prepare that, and then close the database.
+// It can prepare that in a database of its own, and somebody closes the database.
 func TestAClosedDatabaseWithSomethingPreparedOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
 		const account = "aipm_closes_live0015"
@@ -213,7 +241,7 @@ func TestAClosedDatabaseWithSomethingPreparedOnARealPostgreSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		pgConnect(t, target.Address, account, login["password"], account).must("BEGIN; ALTER ROLE CURRENT_USER PASSWORD 'Its-own-3'; PREPARE TRANSACTION 'its-password'")
-		pgConnect(t, target.Address, account, login["password"], "postgres").must("ALTER DATABASE " + account + " ALLOW_CONNECTIONS false")
+		root.must("ALTER DATABASE " + account + " ALLOW_CONNECTIONS false")
 		if err := d.End(bg, target, account, rights); err != nil {
 			t.Error(err)
 		}

@@ -304,18 +304,28 @@ func mysqlSays(of map[string]*mysqlTally) []Right {
 
 const (
 	mysqlEach = "20" // how many connections an account may have at once
-	mysqlHeld = "19" // while the vault holds it: that tells its own lock from one of the owner
+	// mysqlHeld is on an account while the vault holds it, which tells its own lock from one of the owner.
+	// It does nothing else, and an account cannot set it itself. (MySQL takes no DEFAULT to end it.)
+	mysqlHeld = "PASSWORD EXPIRE INTERVAL 9119 DAY"
 )
 
-var mysqlIsHeld = regexp.MustCompile(` MAX_USER_CONNECTIONS ` + mysqlHeld + `( |$)`)
+// mysqlLocked says whether an account is locked, and whether the vault did that.
+func mysqlLocked(ctx context.Context, c *sql.Conn, who string) (locked, held bool, err error) {
+	var is string
+	if err := c.QueryRowContext(ctx, "SHOW CREATE USER "+who).Scan(&is); err != nil {
+		return false, false, err
+	}
+	locked = strings.Contains(is, " ACCOUNT LOCK")
+	return locked, locked && strings.Contains(is, " "+mysqlHeld), nil
+}
 
 // mysqlHold locks an account for a moment, or lets it in again. MariaDB before 10.4 cannot do that.
 func mysqlHold(ctx context.Context, c *sql.Conn, who string, yes bool) error {
-	how := mysqlEach + " ACCOUNT UNLOCK"
+	how := "WITH MAX_USER_CONNECTIONS " + mysqlEach + " PASSWORD EXPIRE NEVER ACCOUNT UNLOCK"
 	if yes {
 		how = mysqlHeld + " ACCOUNT LOCK"
 	}
-	err := statement(ctx, c, "ALTER USER "+who+" WITH MAX_USER_CONNECTIONS "+how)
+	err := statement(ctx, c, "ALTER USER "+who+" "+how)
 	if mysqlError(err, 1064) {
 		return nil
 	}
@@ -352,11 +362,11 @@ func (d MySQL) Restore(ctx context.Context, t Target, given map[string]Values) (
 		if rights == nil {
 			continue
 		}
-		var is string
-		if err := c.QueryRowContext(ctx, "SHOW CREATE USER "+who).Scan(&is); err != nil {
+		_, before, err := mysqlLocked(ctx, c, who)
+		if err != nil {
 			return nil, err
 		}
-		if mysqlIsHeld.MatchString(is) { // an earlier try has locked it, and it can have lost what it is to have
+		if before { // an earlier try has locked it, and it can have lost what it is to have
 			held[who] = true
 			if err := mysqlGive(ctx, c, who, one.user, rights); err != nil {
 				return nil, err
@@ -426,6 +436,16 @@ func mysqlTake(ctx context.Context, c *sql.Conn, given map[string]Values, fold b
 				out[w.account] = strings.TrimPrefix(out[w.account]+"; "+says, "; ")
 			}
 			last = w.account + " (" + brief(w, 1) + ")"
+			if held[who] {
+				continue
+			}
+			locked, _, err := mysqlLocked(ctx, c, who)
+			if err != nil {
+				return nil, err
+			}
+			if locked { // by the owner, who alone lets it in again
+				continue
+			}
 			held[who] = true
 			if err := mysqlHold(ctx, c, who, true); err != nil {
 				return nil, fmt.Errorf("%s has more than the vault gave it, and cannot be locked to take that away: %w", last, err)

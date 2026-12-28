@@ -331,7 +331,7 @@ func pgSweep(t *testing.T, target Target, root pgClient) {
 		}
 		in.c.Close(bg)
 	}
-	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%'`) {
+	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%' OR datname IN ('shop', 'hr')`) {
 		root.must("DROP DATABASE " + name + " WITH (FORCE)")
 	}
 	accounts := lines(`SELECT rolname FROM pg_roles WHERE rolname LIKE 'aipm%' OR rolname IN ('` + appOfShop + `', 'manager')`)
@@ -527,12 +527,9 @@ func TestADatabaseOfItsOwnOnARealPostgreSQL(t *testing.T) {
 		db := pgConnect(t, target.Address, login["user"], login["password"], login["database"])
 		db.must("CREATE TABLE a (id int)", "CREATE SCHEMA more", "CREATE FUNCTION more.f() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END'", "CREATE VIEW v AS SELECT * FROM a")
 		// What could keep the database from being deleted.
-		db.must("BEGIN; INSERT INTO a VALUES (1); PREPARE TRANSACTION 'half'", "ALTER DATABASE "+login["database"]+" SET search_path = more", "ALTER DATABASE "+login["database"]+" IS_TEMPLATE true",
-			"REVOKE ALL ON DATABASE "+login["database"]+" FROM "+account)
-		if _, err := db.ask("ALTER DATABASE " + login["database"] + " ALLOW_CONNECTIONS false"); err == nil {
-			t.Error("the server lets nobody do that from inside: then this test can do more")
-		}
-		pgConnect(t, target.Address, login["user"], login["password"], "postgres").must("ALTER DATABASE " + login["database"] + " ALLOW_CONNECTIONS false")
+		db.must("BEGIN; INSERT INTO a VALUES (1); PREPARE TRANSACTION 'half'", "ALTER ROLE CURRENT_USER SET search_path = more")
+		root.must("ALTER DATABASE "+login["database"]+" SET search_path = more", "ALTER DATABASE "+login["database"]+" IS_TEMPLATE true",
+			"REVOKE ALL ON DATABASE "+login["database"]+" FROM "+account, "ALTER DATABASE "+login["database"]+" ALLOW_CONNECTIONS false")
 
 		other, err := d.Create(bg, target, "aipm_other", Values{"level": "read", "databases": "shop"}, soon())
 		if err != nil {

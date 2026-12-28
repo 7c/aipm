@@ -373,7 +373,7 @@ func TestAnAccountThatWasBeingPutRightOnARealMySQL(t *testing.T) {
 		const other = "aipm_other_live0040"
 		d, has := apart(MySQL{}), Values{"level": "read", "databases": "shopxeu"}
 		as := passing(t, target, root, map[string]Values{other: has})
-		must(t, root, "ALTER USER "+other+"@'%' WITH MAX_USER_CONNECTIONS "+mysqlHeld+" ACCOUNT LOCK", "REVOKE ALL PRIVILEGES, GRANT OPTION FROM "+other+"@'%'")
+		must(t, root, "ALTER USER "+other+"@'%' "+mysqlHeld+" ACCOUNT LOCK", "REVOKE ALL PRIVILEGES, GRANT OPTION FROM "+other+"@'%'")
 		if err := as(other, "").Ping(); err == nil {
 			t.Fatal("it is not locked")
 		}

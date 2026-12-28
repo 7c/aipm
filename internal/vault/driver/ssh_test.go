@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -259,6 +260,40 @@ func TestAServerThatDoesNotLetTheVaultIn(t *testing.T) {
 	_, line := SSH{}.Key(slices.Repeat([]byte{7}, 32))
 	if err == nil || !strings.Contains(err.Error(), line) || !strings.Contains(err.Error(), "authorized_keys") {
 		t.Errorf("it does not say what to do: %v", err)
+	}
+}
+
+// A server takes only so many connections at once of people who have not signed in yet, and hangs up on
+// some of the next ones, by chance, before it says anything.
+func TestAServerWithTooManyAtItsDoor(t *testing.T) {
+	s := serveSSH(t, true, func(_ string, c ssh.Channel) uint32 { io.WriteString(c, "aipm: aipm_shop 2\naipm: listed\n"); return 0 })
+	door := func(turnsAway int32) (Target, *atomic.Int32) {
+		var n atomic.Int32
+		target := s.target(Values{"host_key": ssh.FingerprintSHA256(s.key)})
+		target.Address = listen(t, func(c net.Conn) {
+			if n.Add(1) <= turnsAway {
+				return
+			}
+			on, err := net.Dial("tcp", s.address)
+			if err != nil {
+				return
+			}
+			defer on.Close()
+			go func() { _, _ = io.Copy(on, c); on.Close() }()
+			_, _ = io.Copy(c, on)
+		})
+		return target, &n
+	}
+	target, _ := door(3)
+	if got, err := apart(SSH{}).List(bg, target); err != nil || len(got) != 1 {
+		t.Errorf("it gives up at once: %v %v", got, err)
+	}
+	target, tried := door(1000)
+	if err := apart(SSH{}).End(bg, target, "aipm_shop", nil); err == nil || !strings.Contains(err.Error(), "MaxStartups") {
+		t.Errorf("it does not say what is wrong: %v", err)
+	}
+	if n := tried.Load(); n > 10 {
+		t.Errorf("it knocks %d times", n)
 	}
 }
 
