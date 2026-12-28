@@ -221,7 +221,7 @@ e2e: build ## Real-browser tests against bin/aipm, desktop and phone (Chrome)
 .PHONY: e2e-firefox
 e2e-firefox: build ## The same real-browser tests in Firefox (needs geckodriver)
 	$(call say,"Real-browser tests in Firefox")
-	@AIPM_E2E_BROWSER=firefox ./e2e/run.sh
+	@AIPM_E2E_BROWSER=firefox ./e2e/run.sh && AIPM_E2E_BROWSER=firefox ./e2e/vault.sh
 
 .PHONY: e2e-safari
 e2e-safari: build ## The same real-browser tests in Safari (needs Allow remote automation)

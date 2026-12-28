@@ -58,6 +58,12 @@ test('capabilities show the Firefox window when asked to', () => {
   assert.deepEqual(caps['moz:firefoxOptions'].args, ['-no-remote'])
 })
 
+test('capabilities have Firefox take its passkeys from software, not from the machine', () => {
+  const { prefs } = capabilities('firefox', {}).capabilities.alwaysMatch['moz:firefoxOptions']
+  assert.equal(prefs['security.webauth.webauthn_enable_softtoken'], true)
+  assert.equal(prefs['security.webauth.webauthn_enable_usbtoken'], false)
+})
+
 test('capabilities ask for Safari, and refuse a browser they do not know', () => {
   assert.equal(capabilities('safari', {}).capabilities.alwaysMatch.browserName, 'safari')
   assert.throws(() => capabilities('lynx', {}), /AIPM_WD_BROWSER/)
@@ -87,6 +93,7 @@ function fakeDriver({ chrome = { width: 0, height: 85 }, minWidth = 0, intercept
       }
       if (p === '/window' && req.method === 'DELETE') return reply(res, 200, ['t1'])
       if (p === '/timeouts' || p === '/url' || p === '/actions' || p === '/window') return reply(res, 200, null)
+      if (p === '/webauthn/authenticator') return reply(res, 200, 'a1')
       if (p === '/window/rect') { win = { ...win, ...json, width: Math.max(json.width, minWidth) }; return reply(res, 200, win) }
       if (p === '/element') return reply(res, 200, { 'element-6066-11e4-a52e-4f735466cecf': 'e1' })
       if (p === '/element/e1/click') {
@@ -191,6 +198,14 @@ test('press sends the key to the page and releases it', () => withDriver({}, asy
   assert.ok(driver.calls.some(c => c.path === '/session/s1/actions' && c.method === 'DELETE'))
 }))
 
+test('passkey gives the browser a device that says yes by itself', () => withDriver({}, async ({ driver, wd }) => {
+  const r = await wd('passkey')
+  assert.equal(r.code, 0, r.err)
+  assert.equal(r.out, 'ready')
+  const { body } = driver.calls.find(c => c.path === '/session/s1/webauthn/authenticator')
+  assert.deepEqual(body, { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserConsenting: true, isUserVerified: true })
+}))
+
 test('tab close closes the tab and goes on in one that is left', () => withDriver({}, async ({ driver, wd }) => {
   assert.equal((await wd('tab', 'close')).code, 0)
   const at = driver.calls.findIndex(c => c.method === 'DELETE' && c.path === '/session/s1/window')
@@ -227,7 +242,7 @@ const e2e = dirname(fileURLToPath(import.meta.url))
 
 test('no helper of the shell scripts is defined twice: the second would silently replace the first', () => {
   const names = (file) => [...readFileSync(join(e2e, file), 'utf8').matchAll(/^([a-z_0-9]+)\(\)/gm)].map((m) => m[1])
-  for (const script of ['run.sh', 'live.sh']) {
+  for (const script of ['run.sh', 'live.sh', 'vault.sh']) {
     const all = [...names('lib.sh'), ...names(script)]
     assert.deepEqual(all.filter((n, i) => all.indexOf(n) !== i), [], script)
   }

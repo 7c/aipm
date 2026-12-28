@@ -9,6 +9,7 @@
 # a driver of the owner's own: the vault gives its admin a new password, and the agent an account.
 #
 #   ./e2e/vault.sh                    desktop, then phone (Chrome)
+#   AIPM_E2E_BROWSER=firefox ...      the same in the installed Firefox (geckodriver)
 #   AIPM_E2E_VIEWPORT=phone ...       only one of them; with a port of its own (AIPM_E2E_PORT) both
 #                                     can run at the same time
 #   AIPM_E2E_KEEP=1 ...               keep the work directory
@@ -16,8 +17,9 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN="$ROOT/bin/aipm"
-BROWSER=chrome
+BROWSER=${AIPM_E2E_BROWSER:-chrome}
 PORT=${AIPM_E2E_PORT:-7796}
+WDPORT=${AIPM_E2E_WD_PORT:-$((PORT + 200))}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/aipm-vault-e2e.XXXXXX")
 SESSION="aipm-vault-$$"
 ART="$ROOT/e2e/artifacts"
@@ -32,6 +34,7 @@ cleanup() {
   [ -n "${HOSTILE:-}" ] && kill "$HOSTILE" 2>/dev/null
   [ -n "${CACHE:-}" ] && kill "$CACHE" 2>/dev/null
   ab close >/dev/null 2>&1
+  [ -n "${DRIVER:-}" ] && kill "$DRIVER" 2>/dev/null
   [ -n "${SERVER:-}" ] && kill "$SERVER" 2>/dev/null
   [ -n "${BOARD:-}" ] && kill "$BOARD" 2>/dev/null
   wait 2>/dev/null
@@ -74,7 +77,8 @@ tick() {
   tap_at "[data-e2e=\"m$marked\"]" "tick $1"
 }
 says() { eventually "$1" "document.body.textContent.includes($(quoted "$2"))" "${3:-10}"; }
-json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=eval("("+s+")")'"$1"';console.log(typeof v==="string"?v:JSON.stringify(v))})'; }
+# pluck <path in JavaScript>: that part of the JSON on standard input.
+pluck() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=eval("("+s+")")'"$1"';console.log(typeof v==="string"?v:JSON.stringify(v))})'; }
 
 # confirm <words the question must have>: the owner reads what will happen and uses the passkey.
 confirm() {
@@ -102,7 +106,7 @@ start_vault() {
 # as_aipm <method> <path> [body]: what an AIPM server sends with its key.
 as_aipm() { curl -sS -X "$1" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" ${3:+-d "$3"} "$URL$2"; }
 ask() {
-  as_aipm POST /api/v1/requests "{\"project\":{\"handle\":\"0x995\",\"name\":\"Web shop\"},\"package_id\":\"$PACK\",\"hours\":$1,\"reason\":\"$2\",\"recipient\":\"$PUBLIC\"}" | json .id
+  as_aipm POST /api/v1/requests "{\"project\":{\"handle\":\"0x995\",\"name\":\"Web shop\"},\"package_id\":\"$PACK\",\"hours\":$1,\"reason\":\"$2\",\"recipient\":\"$PUBLIC\"}" | pluck .id
 }
 
 # as_agent <command>...: an agent of the project "Web shop", on the machine of the AIPM server.
@@ -158,7 +162,7 @@ own_kind() {
   press "Change the password…"
   confirm "Change the password of the vault's account on “Orders queue” now, and again every 30 days."
   eventually "then only the vault knows it" "$(q password)?.textContent.includes('known only to the vault, since') === true && $(q password).textContent.includes('changes it every 30 days')"
-  NEW=$(json .password <"$state")
+  NEW=$(pluck .password <"$state")
   case "$NEW" in *_Aa1) ok "the service has a new one" ;; *) ko "the service has a new one" "it is still ${NEW:0:3}…" ;; esac
   quiet
   tidy "a service with a password of its own" 23-password-changed
@@ -170,7 +174,7 @@ own_kind() {
   press "Approve…"
   confirm "for 2 hours."
   eventually "the driver makes the account" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
-  for _ in $(seq 1 50); do as_agent vault --json | json ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
+  for _ in $(seq 1 50); do as_agent vault --json | pluck ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
   # shellcheck disable=SC2016
   out=$(as_agent vault run "$code" -- node -e 'const { readFileSync } = require("fs"); const a = JSON.parse(readFileSync(process.argv[1])).accounts[process.env.ACCESS_USER]; console.log(a?.password === process.env.ACCESS_PASSWORD, a?.rights.level, a?.rights.queues.join(), process.env.ACCESS_ADDRESS)' "$state")
   contains "with the rights of the package, and the agent has its login" "$out" "true read shop.orders 127.0.0.1:5999"
@@ -238,7 +242,7 @@ beforehand() {
   out=$(as_agent vault ask read-the-cache --hours 4 --reason "Look again")
   contains "from now on the agent gets it at once" "$out" "The human allowed this beforehand"
   code=$(echo "$out" | grep -oE 'V[0-9]+' | head -1)
-  for _ in $(seq 1 50); do as_agent vault --json | json ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
+  for _ in $(seq 1 50); do as_agent vault --json | pluck ".asks.find(a => a.code === '$code').status" | grep -q active && break; sleep 0.2; done
   out=$(as_agent vault run "$code" -- node "$ROOT/e2e/redis.mjs" login)
   contains "with an account that the vault made for it" "$out" "the database lets it in"
   contains "more than that waits" "$(as_agent vault ask read-the-cache --hours 1 --reason "Once more")" "The human answers"
@@ -406,8 +410,12 @@ flows() {
   start_vault
   ab set viewport "$2" "$3" >/dev/null 2>&1
   go "/"
-  node "$ROOT/e2e/passkey.mjs" "$(ab get cdp-url | tail -1)" "$WORK/problems-$LABEL" >"$WORK/device" 2>&1 &
-  DEVICE=$!
+  if [ "$BROWSER" = chrome ]; then
+    node "$ROOT/e2e/passkey.mjs" "$(ab get cdp-url | tail -1)" "$WORK/problems-$LABEL" >"$WORK/device" 2>&1 &
+    DEVICE=$!
+  else
+    ab passkey >"$WORK/device" 2>&1
+  fi
   for _ in $(seq 1 50); do grep -qs ready "$WORK/device" && break; sleep 0.1; done
   contains "the browser has a passkey device" "$(cat "$WORK/device")" ready
 
@@ -499,7 +507,7 @@ flows() {
   press "I have it"
   eventually "and never again" "!document.body.textContent.includes('aipm_vault_')"
   contains "the key works" "$(as_aipm GET /api/v1/me)" '"role":"client"'
-  PACK=$(as_aipm GET /api/v1/packages | json '[0].id')
+  PACK=$(as_aipm GET /api/v1/packages | pluck '[0].id')
 
   # --- a project asks, the owner approves
   press "Access"
@@ -526,7 +534,7 @@ flows() {
   field "User" "guest" access; field "Password" "by-hand-1" access
   press "The account is made" access
   eventually "the access runs" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
-  ACCESS=$(as_aipm GET "/api/v1/requests/$REQUEST" | json .access_id)
+  ACCESS=$(as_aipm GET "/api/v1/requests/$REQUEST" | pluck .access_id)
   contains "the AIPM server collects the sealed login" "$(as_aipm GET "/api/v1/accesses/$ACCESS/login")" '"sealed":"'
   press "End now" access
   tap confirm-ok
@@ -611,8 +619,9 @@ flows() {
   press "Sign out"
   eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
   no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "by-hand-7" "by-hand-9" "$NEW" "$KEY" "$NIGHT" "November"
+  [ "$BROWSER" = chrome ] || ab errors >"$WORK/problems-$LABEL" 2>&1 # since the page was opened last
   if [ -s "$WORK/problems-$LABEL" ]; then ko "the browser has nothing to complain about" "$(sort -u "$WORK/problems-$LABEL" | head -5)"; else ok "the browser has nothing to complain about"; fi
-  kill "$SERVER" "$DEVICE" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
+  kill "$SERVER" ${DEVICE:-} 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
   ab close >/dev/null 2>&1
 }
 

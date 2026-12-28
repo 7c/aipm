@@ -4,7 +4,7 @@
 // browser. agent-browser itself only drives Chromium.
 //
 //   node e2e/wd.mjs --session NAME open URL | eval JS | click CSS | dblclick CSS | fill CSS TEXT | press KEY
-//                   | set viewport W H | screenshot FILE | errors | tab new [URL] | tab close | close
+//                   | set viewport W H | screenshot FILE | errors | passkey | tab new [URL] | tab close | close
 //
 //   AIPM_WD_URL      the driver, for example http://127.0.0.1:4444
 //   AIPM_WD_BROWSER  firefox or safari
@@ -27,7 +27,7 @@ const VIEWPORT_TRIES = 4
 const SESSION_NAME = /^[A-Za-z0-9_.-]+$/
 // Errors that mean "not yet": the page is still rendering or something is briefly on top.
 const RETRYABLE = new Set(['no such element', 'element click intercepted', 'element not interactable', 'stale element reference'])
-const USAGE = 'usage: wd.mjs --session NAME open URL | eval JS | click CSS | dblclick CSS | fill CSS TEXT | press KEY | set viewport W H | screenshot FILE | errors | tab new [URL] | tab close | close'
+const USAGE = 'usage: wd.mjs --session NAME open URL | eval JS | click CSS | dblclick CSS | fill CSS TEXT | press KEY | set viewport W H | screenshot FILE | errors | passkey | tab new [URL] | tab close | close'
 
 const KEYS = {
   Enter: '', Tab: '', Escape: '', Esc: '', Backspace: '', Delete: '',
@@ -105,7 +105,9 @@ export function capabilities(browser, env) {
       '-no-remote', // the human's own Firefox may be open; never hand the test over to it
       ...(env.AIPM_WD_PROFILE ? ['-profile', env.AIPM_WD_PROFILE] : []),
     ]
-    return { capabilities: { alwaysMatch: { browserName: 'firefox', 'moz:firefoxOptions': { args } } } }
+    // For the command passkey: a device in software, and never the one of the machine.
+    const prefs = { 'security.webauth.webauthn_enable_softtoken': true, 'security.webauth.webauthn_enable_usbtoken': false }
+    return { capabilities: { alwaysMatch: { browserName: 'firefox', 'moz:firefoxOptions': { args, prefs } } } }
   }
   if (browser === 'safari') return { capabilities: { alwaysMatch: { browserName: 'safari' } } }
   throw new UsageError(`AIPM_WD_BROWSER must be firefox or safari, not ${browser || 'empty'}`)
@@ -254,6 +256,10 @@ const COMMANDS = {
   errors: async ({ wd }) => {
     const list = await wd('POST', '/execute/sync', { script: 'return window.__aipmWdErrors || []', args: [] })
     return list.join('\n')
+  },
+  passkey: async ({ wd }) => {
+    await wd('POST', '/webauthn/authenticator', { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserConsenting: true, isUserVerified: true })
+    return 'ready'
   },
   tab: async ({ wd }, [what, url]) => {
     if (what === 'close') {

@@ -718,7 +718,10 @@ func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid
 		return err
 	}
 	// Not what others built on it: that is theirs, and the error names it.
-	left := s.do(ctx, "DROP OWNED BY "+pgName(account))
+	left := s.do(ctx, "SET lock_timeout = 5000", "DROP OWNED BY "+pgName(account), "SET lock_timeout = "+pgWaits)
+	if e := (*pgconn.PgError)(nil); errors.As(left, &e) && e.Code == "55P03" {
+		left = d.whoHolds(ctx, t, s, database, "DROP OWNED BY "+pgName(account))
+	}
 	if e := (*pgconn.PgError)(nil); errors.As(left, &e) && e.Code == "53200" { // too much for one go
 		if err := s.piecemeal(ctx, oid); err != nil {
 			return errors.Join(left, err)
@@ -749,6 +752,44 @@ func (d PostgreSQL) forget(ctx context.Context, t Target, database, account, oid
 		return fmt.Errorf("%w. Until that is gone it goes on with rights that others gave it, such as on %s", left, all[0])
 	}
 	return fmt.Errorf("%w. Until that is gone it stays there, without any rights", left)
+}
+
+// whoHolds tries a statement once more that has waited in vain for others, and says who these are.
+func (d PostgreSQL) whoHolds(ctx context.Context, t Target, s pgSession, database, statement string) error {
+	beside, err := d.open(ctx, t, database)
+	if err != nil {
+		return err
+	}
+	defer beside.close()
+	over := make(chan error, 1)
+	go func() { over <- s.do(ctx, "SET lock_timeout = 3000", statement, "SET lock_timeout = "+pgWaits) }()
+	pid := strconv.FormatUint(uint64(s.c.PID()), 10)
+	for {
+		select {
+		case err := <-over:
+			return err
+		case <-time.After(200 * time.Millisecond):
+		}
+		all, err := beside.rows(ctx, 3, `SELECT DISTINCT COALESCE(p.owner, a.usename, 'the server')::text, COALESCE(h.pid, 0)::text, COALESCE(p.gid, '')
+			FROM pg_locks w JOIN pg_locks h ON h.granted AND h.pid IS DISTINCT FROM w.pid AND (h.locktype, h.database, h.relation, h.page, h.tuple, h.transactionid, h.virtualxid, h.classid, h.objid, h.objsubid)
+				IS NOT DISTINCT FROM (w.locktype, w.database, w.relation, w.page, w.tuple, w.transactionid, w.virtualxid, w.classid, w.objid, w.objsubid)
+			LEFT JOIN pg_stat_activity a ON a.pid = h.pid LEFT JOIN pg_locks own ON h.pid IS NULL AND own.pid IS NULL AND own.locktype = 'transactionid' AND own.virtualtransaction = h.virtualtransaction
+			LEFT JOIN pg_prepared_xacts p ON p.transaction = own.transactionid
+			WHERE w.pid = $1::int AND NOT w.granted ORDER BY 1, 2 LIMIT 5`, pid)
+		if err != nil || len(all) == 0 {
+			continue
+		}
+		who := make([]string, len(all))
+		for i, one := range all {
+			if who[i] = one[0] + " (SELECT pg_terminate_backend(" + one[1] + "))"; one[2] != "" {
+				who[i] = one[0] + " (ROLLBACK PREPARED " + pgValue(one[2]) + ")"
+			}
+		}
+		if err := <-over; err != nil {
+			return fmt.Errorf("a transaction that is not finished uses it, that of %s: %w", strings.Join(who, ", "), err)
+		}
+		return nil
+	}
 }
 
 // piecemeal deletes what an account made in this database, some of it at a time. Everybody may make large

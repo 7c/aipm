@@ -100,6 +100,43 @@ func TestWhoActsAsAnAccountOnARealPostgreSQL(t *testing.T) {
 	})
 }
 
+// Somebody else uses what an account made, and does not finish. The owner hears who that is.
+func TestWhoUsesWhatIsToGoOnARealPostgreSQL(t *testing.T) {
+	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
+		const account = "aipm_used_live0021"
+		_, app := besidesPostgres(t, target, root)
+		d, rights := apart(PostgreSQL{}), Values{"level": "read", "databases": "shop"}
+		login, err := d.Create(bg, target, account, rights, soon())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.must("GRANT USAGE, CREATE ON SCHEMA app TO " + account)
+		c := pgConnect(t, target.Address, account, login["password"], "shop")
+		c.must("CREATE TABLE app.b (id int)", "GRANT INSERT ON app.b TO "+appOfShop)
+		large := c.must("SELECT lo_from_bytea(0, 'x')")
+		c.must("GRANT ALL ON LARGE OBJECT " + large + " TO " + appOfShop)
+		app.must("BEGIN; INSERT INTO app.b VALUES (1); PREPARE TRANSACTION 'of the ''app'''")
+		pid := app.must("SELECT pg_backend_pid()")
+		other := pgConnect(t, target.Address, appOfShop, "Its-own-1", "shop") // is at work on something else
+		other.must("BEGIN", "SELECT lo_create(0)")
+		open := appOfShop + " (SELECT pg_terminate_backend(" + pid + "))"
+		for _, c := range []struct{ begin, want, end string }{
+			{"SELECT 1", appOfShop + " (ROLLBACK PREPARED 'of the ''app''')", "ROLLBACK PREPARED 'of the ''app'''"},
+			{"BEGIN; SELECT lo_put(" + large + ", 0, 'y')", open, "COMMIT"},
+		} {
+			app.must(c.begin)
+			if err := d.End(bg, target, account, rights); err == nil || strings.Count(err.Error(), c.want) != 1 || strings.Count(err.Error(), appOfShop) != 1 || !strings.Contains(err.Error(), "can no longer sign in") {
+				t.Errorf("%s: it does not say who: %v", c.begin, err)
+			}
+			app.must(c.end)
+		}
+		if err := d.End(bg, target, account, rights); err != nil {
+			t.Error(err)
+		}
+		root.gone()
+	})
+}
+
 // Those whom it let act as itself can let in others, and so on.
 func TestWhoWasLetInByOthersOnARealPostgreSQL(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
