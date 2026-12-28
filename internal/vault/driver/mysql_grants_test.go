@@ -181,8 +181,8 @@ func TestWhatTheOwnerTookAwayOnARealMySQL(t *testing.T) {
 		if was, err := d.Restore(bg, target, map[string]Values{account: rights}); err != nil || len(was) != 0 {
 			t.Errorf("less is not more: %v %v", was, err)
 		}
-		must(t, root, "GRANT SELECT ON shopxeu.* TO "+account+"@'%'")
-		if was, err := d.Restore(bg, target, map[string]Values{account: rights}); err != nil || len(was) != 1 {
+		must(t, root, "GRANT SELECT ON shopxeu.* TO "+account+"@'%'", "GRANT PROCESS ON *.* TO "+account+"@'%'")
+		if was, err := d.Restore(bg, target, map[string]Values{account: rights}); err != nil || was[account] != "PROCESS on everything; SELECT on shopxeu.*" {
 			t.Errorf("now it has more: %v %v", was, err)
 		}
 		db := connect(t, target.Address, account, login["password"], "shop_eu")
@@ -224,7 +224,6 @@ func TestWhatGoesBeyondTheRightsOnMySQL(t *testing.T) {
 		keep, more string
 	}{
 		{"what it was given", mysqlRight{db: `shop\_eu`, all: true, may: []string{"DELETE", "SELECT"}}, write, "DELETE,SELECT", ""},
-		{"on a server without capitals", mysqlRight{db: "HR", all: true, may: []string{"SELECT"}}, write, "SELECT", ""},
 		{"more in the same database", mysqlRight{db: "hr", all: true, may: []string{"DROP", "GRANT OPTION", "SELECT"}}, write, "SELECT", "DROP,GRANT OPTION"},
 		{"a name that stands for several", mysqlRight{db: "shop_eu", all: true, may: []string{"SELECT"}}, write, "", "SELECT"},
 		{"another database", mysqlRight{db: "crm", all: true, may: []string{"SELECT"}}, write, "", "SELECT"},
@@ -237,8 +236,14 @@ func TestWhatGoesBeyondTheRightsOnMySQL(t *testing.T) {
 		{"passing on, beside its own", mysqlRight{may: []string{"GRANT OPTION"}}, its, "", "GRANT OPTION"},
 	} {
 		one.has.user = account
-		if keep, more := mysqlBeyond(one.has, one.rights); strings.Join(keep, ",") != one.keep || strings.Join(more, ",") != one.more {
+		if keep, more := mysqlBeyond(one.has, one.rights, false); strings.Join(keep, ",") != one.keep || strings.Join(more, ",") != one.more {
 			t.Errorf("%s: keeps %q, and more is %q", one.name, keep, more)
+		}
+	}
+	// Where capitals count, that is another database.
+	for fold, want := range map[bool]string{true: "SELECT", false: ""} {
+		if keep, _ := mysqlBeyond(mysqlRight{user: account, db: "HR", all: true, may: []string{"SELECT"}}, write, fold); strings.Join(keep, ",") != want {
+			t.Errorf("a server on which capitals are the same (%v): %q", fold, keep)
 		}
 	}
 }

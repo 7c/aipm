@@ -135,7 +135,7 @@ func TestARoleOnARealPostgreSQLThatActsAsAnother(t *testing.T) {
 func TestTheAdminOfARealPostgreSQLChangesItsPassword(t *testing.T) {
 	onEachPostgres(t, func(t *testing.T, target Target, root pgClient) {
 		_, _ = root.ask("DROP ROLE IF EXISTS keeper")
-		root.must("CREATE ROLE keeper LOGIN CREATEROLE CREATEDB PASSWORD 'Typed-in-pass-1'")
+		root.must("CREATE ROLE keeper LOGIN CREATEROLE CREATEDB PASSWORD 'Typed-in-pass-1' IN ROLE pg_signal_backend")
 		defer root.must("DROP ROLE keeper")
 		login := maps.Clone(target.Login)
 		login["user"], login["password"] = "keeper", "Typed-in-pass-1"

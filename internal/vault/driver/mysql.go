@@ -229,7 +229,7 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		return nil, err
 	}
 	who := "'" + account + "'@'" + from + "'"
-	if err := statement(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 20"); err != nil {
+	if err := statement(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS "+mysqlEach); err != nil {
 		return nil, tooOld(err)
 	}
 	if rights["level"] == own {
@@ -238,13 +238,21 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 			return nil, err
 		}
 	}
-	for _, name := range list {
-		if err := statement(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON `"+mysqlPattern(name)+"`.* TO "+who); err != nil {
-			return nil, err
-		}
+	if err := mysqlGive(ctx, c, who, account, rights); err != nil {
+		return nil, err
 	}
 	host, port, _ := net.SplitHostPort(t.Address)
 	return Values{"host": host, "port": port, "user": account, "password": secret, "database": list[0], "databases": strings.Join(list, ", ")}, nil
+}
+
+// mysqlGive gives an account what its rights say.
+func mysqlGive(ctx context.Context, c *sql.Conn, who, account string, rights Values) error {
+	for _, name := range mysqlWhere(account, rights) {
+		if err := statement(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON "+mysqlName(mysqlPattern(name))+".* TO "+who); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // mysqlUsable refuses a server on which no account can be held to its rights.
@@ -350,14 +358,18 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 	if err := mysqlCut(ctx, c, account); err != nil {
 		return err
 	}
+	var stays []string
 	if rights["level"] == own {
+		if stays, err = mysqlShut(ctx, c, account); err != nil {
+			return err
+		}
 		if err := mysqlDropOwn(ctx, c, account); err != nil {
 			return err
 		}
 	}
-	stays := mysqlStandIns(ctx, c, account)
+	stays = append(stays, mysqlStandIns(ctx, c, account)...)
 	for _, host := range hosts {
-		if err := statement(ctx, c, "DROP USER IF EXISTS '"+account+"'@'"+host+"'"); err != nil {
+		if err := mysqlDrop(ctx, c, account, host); err != nil {
 			return err
 		}
 	}
@@ -368,6 +380,8 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		if err := mysqlDropOwn(ctx, c, account); err != nil { // made again in between
 			return err
 		}
+	} else if err := mysqlStrays(ctx, c, mysqlWhere(account, rights)); err != nil {
+		return err
 	}
 	if hosts, err = mysqlHostsOf(ctx, c, account); err != nil {
 		return err
@@ -417,6 +431,161 @@ func mysqlStandIns(ctx context.Context, c *sql.Conn, account string) (stays []st
 	return stays
 }
 
+// mysqlDrop removes an account, and what it made elsewhere if that keeps it: newer versions of MySQL do
+// not remove an account in whose name something runs, unless the admin login may do more than it needs to.
+func mysqlDrop(ctx context.Context, c *sql.Conn, account, host string) error {
+	who := mysqlRight{user: account, host: host}.who()
+	drop := func() error { return statement(ctx, c, "DROP USER IF EXISTS "+who) }
+	err := drop()
+	if !mysqlError(err, 4006) {
+		return err
+	}
+	// Whatever that is, it can do nothing any more when the account has no rights.
+	if err := statement(ctx, c, "REVOKE ALL PRIVILEGES, GRANT OPTION FROM "+who); err != nil {
+		return err
+	}
+	const from = ` FROM information_schema.`
+	rows, err := c.QueryContext(ctx, `SELECT 'VIEW', TABLE_SCHEMA, TABLE_NAME`+from+`VIEWS WHERE DEFINER = ? UNION ALL SELECT 'EVENT', EVENT_SCHEMA, EVENT_NAME`+from+`EVENTS WHERE DEFINER = ?
+		UNION ALL SELECT ROUTINE_TYPE, ROUTINE_SCHEMA, ROUTINE_NAME`+from+`ROUTINES WHERE DEFINER = ? UNION ALL SELECT 'TRIGGER', TRIGGER_SCHEMA, TRIGGER_NAME`+from+`TRIGGERS WHERE DEFINER = ?`,
+		account+"@"+host, account+"@"+host, account+"@"+host, account+"@"+host)
+	if err != nil {
+		return err
+	}
+	var made [][3]string
+	for rows.Next() {
+		var one [3]string
+		if err = rows.Scan(&one[0], &one[1], &one[2]); err != nil {
+			break
+		}
+		made = append(made, one)
+	}
+	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var stay []string
+	for _, one := range made {
+		if err := statement(ctx, c, "DROP "+one[0]+" IF EXISTS "+mysqlName(one[1])+"."+mysqlName(one[2])); err != nil && len(stay) < 8 {
+			stay = append(stay, strings.ToLower(one[0])+" "+one[1]+"."+one[2])
+		}
+	}
+	if err = drop(); !mysqlError(err, 4006) {
+		return err
+	}
+	if len(stay) == 0 {
+		stay = []string{"it does not see which. Root of the server finds it in the tables VIEWS, EVENTS, ROUTINES and TRIGGERS of information_schema, by its DEFINER"}
+	}
+	return fmt.Errorf("it can no longer sign in and may do nothing any more, but the server keeps it while something is there that it made in a database of others, and the vault's admin login may not delete that: %s", strings.Join(stay, ", "))
+}
+
+// mysqlShut takes from everybody else what they may do in the own database of an account, and cuts who is
+// in there: it goes, and whoever was let in could make it again under its name. It says what could not
+// be taken away.
+func mysqlShut(ctx context.Context, c *sql.Conn, account string) (stays []string, err error) {
+	var all []mysqlRight
+	if err := mysqlRights(ctx, c, false, func(r mysqlRight) {
+		if r.all && r.user != account && (r.db == account || r.db == mysqlPattern(account)) {
+			all = append(all, r)
+		}
+	}); err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		if _, err := c.ExecContext(ctx, "REVOKE "+strings.Join(r.may, ", ")+" ON "+r.at+" FROM ?@?", r.user, r.host); err != nil {
+			stays = append(stays, fmt.Sprintf("Its database is gone, but the account let %s in there, who could make it again under that name, and the vault's admin login may not take that back: %s.", r.who(), OneLine(err.Error())))
+		}
+	}
+	open, err := mysqlConnections(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, one := range open {
+		if strings.EqualFold(one.db, account) {
+			ids = append(ids, one.id)
+		}
+	}
+	// Whoever holds a lock in there without being in it. Not every server says that.
+	for _, query := range []string{
+		"SELECT DISTINCT t.PROCESSLIST_ID FROM performance_schema.metadata_locks l JOIN performance_schema.threads t ON t.THREAD_ID = l.OWNER_THREAD_ID WHERE l.OBJECT_SCHEMA = ? AND t.PROCESSLIST_ID <> CONNECTION_ID()",
+		"SELECT DISTINCT THREAD_ID FROM information_schema.METADATA_LOCK_INFO WHERE TABLE_SCHEMA = ? AND THREAD_ID <> CONNECTION_ID()",
+	} {
+		holders, _ := column(ctx, c, query, account)
+		for _, one := range holders {
+			if id, err := strconv.ParseInt(one, 10, 64); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return stays, mysqlKill(ctx, c, ids)
+}
+
+// mysqlStrays cuts connections that are in one of some databases although their account may do nothing
+// there. A connection keeps what it may in the database that it is in, also when that is taken back: it
+// can have come in by what the account that has ended allowed for a moment. Of one whose account may do
+// something there nobody can tell.
+func mysqlStrays(ctx context.Context, c *sql.Conn, where []string) error {
+	all, err := mysqlConnections(ctx, c)
+	if err != nil {
+		return err
+	}
+	all = slices.DeleteFunc(all, func(one mysqlConnection) bool {
+		return !slices.ContainsFunc(where, func(name string) bool { return strings.EqualFold(name, one.db) })
+	})
+	if len(all) == 0 {
+		return nil
+	}
+	accounts, err := mysqlAccounts(ctx, c)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, one := range accounts {
+		known[one.user] = true
+	}
+	fine := map[string]bool{} // they have rights on everything, or in the name of another account
+	some := "'" + strings.ReplaceAll(mysqlGrants[own], ", ", "', '") + "', 'SUPER'"
+	general, err := column(ctx, c, "SELECT DISTINCT GRANTEE FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE IN ("+some+")")
+	if err != nil {
+		return err
+	}
+	for _, name := range general {
+		user, _ := mysqlGrantee(name)
+		fine[user] = true
+	}
+	// Roles are kept in one of two places, and some are everybody's.
+	for _, query := range []string{"SELECT User FROM mysql.proxies_priv WHERE Proxied_user <> User", "SELECT TO_USER FROM mysql.role_edges", "SELECT User FROM mysql.roles_mapping", "SELECT '' FROM DUAL WHERE @@mandatory_roles <> ''"} {
+		more, err := column(ctx, c, query)
+		if err != nil && !mysqlError(err, 1146) && !mysqlError(err, 1193) {
+			return err
+		}
+		for _, user := range more {
+			fine[user] = true
+		}
+	}
+	may := map[string]bool{} // who and where
+	at := func(user, db string) string { return user + "\n" + strings.ToLower(db) }
+	if err := mysqlRights(ctx, c, false, func(r mysqlRight) {
+		for _, name := range where {
+			if r.at != "" && mysqlIn(r, []string{name}) {
+				may[at(r.user, name)] = true
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	var ids []int64
+	for _, one := range all {
+		switch {
+		case !known[one.user]: // the server itself is at work there
+		case fine[one.user], fine[""], may[at(one.user, one.db)]:
+		case may[at("", one.db)], may[at("PUBLIC", one.db)]: // what these may, everybody may
+		default:
+			ids = append(ids, one.id)
+		}
+	}
+	return mysqlKill(ctx, c, ids)
+}
+
 func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
 	err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`")
 	if mysqlError(err, 3989) { // it was made read-only
@@ -425,7 +594,13 @@ func mysqlDropOwn(ctx context.Context, c *sql.Conn, account string) error {
 		}
 	}
 	if mysqlError(err, 1205) || mysqlError(err, 1969) {
-		return fmt.Errorf("it can no longer sign in, but its database is locked, perhaps by a transaction that it has prepared: XA RECOVER lists them, and XA ROLLBACK ends one (%w)", err)
+		by := "a transaction that it has prepared (XA RECOVER lists them, and XA ROLLBACK ends one)"
+		open, _ := column(ctx, c, `SELECT CONCAT(p.USER, ' (KILL ', p.ID, ')') FROM information_schema.INNODB_TRX t JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
+			WHERE p.ID <> CONNECTION_ID() ORDER BY t.trx_started LIMIT 5`)
+		if len(open) > 0 {
+			by += ", or one that is open there now, such as of " + strings.Join(open, ", ")
+		}
+		return fmt.Errorf("it can no longer sign in, but its database is locked, perhaps by %s: %w", by, err)
 	}
 	return err
 }
@@ -476,8 +651,14 @@ func mysqlPrepared(ctx context.Context, c *sql.Conn) []string {
 }
 
 // mysqlHostsOf lists the hosts that an account is made for; none when it is not there.
-func mysqlHostsOf(ctx context.Context, c *sql.Conn, account string) ([]string, error) {
-	return column(ctx, c, `SELECT host FROM mysql.user WHERE user = ?`, account)
+func mysqlHostsOf(ctx context.Context, c *sql.Conn, account string) (hosts []string, err error) {
+	all, err := mysqlAccounts(ctx, c)
+	for _, one := range all {
+		if one.user == account {
+			hosts = append(hosts, one.host)
+		}
+	}
+	return hosts, err
 }
 
 func column(ctx context.Context, c *sql.Conn, query string, args ...any) ([]string, error) {
@@ -501,7 +682,12 @@ func column(ctx context.Context, c *sql.Conn, query string, args ...any) ([]stri
 func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 	for try := 0; ; try++ {
 		all, err := mysqlConnections(ctx, c)
-		ids := all[account]
+		var ids []int64
+		for _, one := range all {
+			if one.user == account {
+				ids = append(ids, one.id)
+			}
+		}
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -528,8 +714,13 @@ func mysqlKill(ctx context.Context, c *sql.Conn, ids []int64) error {
 	return nil
 }
 
-// mysqlConnections are the numbers of the open connections of each account.
-func mysqlConnections(ctx context.Context, c *sql.Conn) (map[string][]int64, error) {
+// mysqlConnection is one that is open: its number, whose it is, and the database that it is in.
+type mysqlConnection struct {
+	id       int64
+	user, db string
+}
+
+func mysqlConnections(ctx context.Context, c *sql.Conn) ([]mysqlConnection, error) {
 	rows, err := c.QueryContext(ctx, "SHOW PROCESSLIST")
 	if err != nil {
 		return nil, err
@@ -539,21 +730,21 @@ func mysqlConnections(ctx context.Context, c *sql.Conn) (map[string][]int64, err
 	if err != nil {
 		return nil, err
 	}
-	if len(names) < 2 || !strings.EqualFold(names[0], "Id") || !strings.EqualFold(names[1], "User") {
+	if len(names) < 4 || !strings.EqualFold(names[0], "Id") || !strings.EqualFold(names[1], "User") || !strings.EqualFold(names[3], "db") {
 		return nil, errors.New("the server lists its connections in an unknown form")
 	}
 	var id int64
-	var user sql.NullString
-	into := []any{&id, &user}
-	for range names[2:] {
+	var user, db sql.NullString
+	into := []any{&id, &user, new(sql.RawBytes), &db}
+	for range names[4:] {
 		into = append(into, new(sql.RawBytes))
 	}
-	out := map[string][]int64{}
+	var out []mysqlConnection
 	for rows.Next() {
 		if err := rows.Scan(into...); err != nil {
 			return nil, err
 		}
-		out[user.String] = append(out[user.String], id)
+		out = append(out, mysqlConnection{id, user.String, db.String})
 	}
 	return out, rows.Err()
 }
@@ -576,7 +767,7 @@ func (d MySQL) Check(ctx context.Context, t Target) error {
 	if _, err := d.list(ctx, c); err != nil {
 		return fmt.Errorf("it cannot read which accounts there are (SELECT on mysql.*): %w", err)
 	}
-	if _, err := mysqlRights(ctx, c, true); err != nil {
+	if err := mysqlRights(ctx, c, true, func(mysqlRight) {}); err != nil {
 		return fmt.Errorf("it cannot read who may do what (SELECT on mysql.*): %w", err)
 	}
 	grants, err := column(ctx, c, "SHOW GRANTS")
@@ -623,13 +814,25 @@ func (d MySQL) List(ctx context.Context, t Target) ([]Account, error) {
 		return nil, err
 	}
 	open, err := mysqlConnections(ctx, c)
+	of := map[string]int{}
+	for _, one := range open {
+		of[one.user]++
+	}
 	out := make([]Account, len(there))
 	for i, name := range there {
-		out[i] = Account{Name: name, Connections: len(open[name])}
+		out[i] = Account{Name: name, Connections: of[name]}
 	}
 	return out, err
 }
 
 func (MySQL) list(ctx context.Context, c *sql.Conn) ([]string, error) {
-	return column(ctx, c, `SELECT DISTINCT user FROM mysql.user WHERE LEFT(user, ?) = ? ORDER BY user`, len(Prefix), Prefix)
+	all, err := mysqlAccounts(ctx, c)
+	var out []string
+	for _, one := range all {
+		if strings.HasPrefix(one.user, Prefix) {
+			out = append(out, one.user)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), err
 }

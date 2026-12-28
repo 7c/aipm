@@ -51,6 +51,7 @@ type access struct {
 	Problem      string               `json:"problem,omitempty"`
 	Tries        int                  `json:"tries,omitempty"`
 	NextTry      time.Time            `json:"next_try,omitzero"`
+	Gone         time.Time            `json:"gone,omitzero"`    // since when its account is gone, and only what it passed on is not cleared up
 	Look         time.Time            `json:"look,omitzero"`    // until when it is looked whether an account turns up that could not be made
 	Unseen       bool                 `json:"unseen,omitempty"` // an admin login that was typed in later does not see its account
 	Stays        bool                 `json:"stays,omitempty"`  // something is left there, or may be, that the owner has not seen to
@@ -434,7 +435,7 @@ func (t *change) end(a access, by, problem string) {
 
 // over is for when somebody saw that an account is gone, or nobody made it.
 func (t *change) over(a access, state vaultgen.AccessState) {
-	a.State, a.Ended, a.Sealed, a.Others = state, t.at, "", nil
+	a.State, a.Ended, a.Sealed, a.Others, a.Gone = state, t.at, "", nil, time.Time{}
 	t.Accesses[a.ID] = a
 }
 
@@ -704,6 +705,7 @@ func (v *Vault) removeAt(ctx context.Context, service string) {
 // service answers.
 func (v *Vault) remove(ctx context.Context, a access) bool {
 	there, restored, why := v.removeAccount(ctx, a)
+	answers := !errors.Is(why, driver.ErrNoAnswer)
 	left := driver.Left("")
 	if errors.As(why, &left) { // the account is gone all the same
 		why = nil
@@ -725,9 +727,17 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 		if a.State != vaultgen.AccessEnding {
 			return errNothing // the service was removed meanwhile
 		}
+		if open := (unsure{}); errors.As(why, &open) {
+			if a.Gone.IsZero() {
+				a.Gone = t.at
+			}
+			if !notYet(t.at, a.Gone.Add(passedOnFor), passedOnFor) {
+				left, why = open.left+driver.Left(" The vault has tried for half an hour, but "+open.what+": "+problemText(open.why)+"."), nil
+			}
+		}
 		if why == nil {
 			a.Unseen = a.Unseen && !there
-			t.gone(a, Caller{}, clipped(string(left), 1500))
+			t.gone(a, Caller{}, clipped(strings.TrimSpace(string(left)), 1500))
 			return nil
 		}
 		problem := problemText(why)
@@ -742,8 +752,24 @@ func (v *Vault) remove(ctx context.Context, a access) bool {
 		t.Accesses[a.ID] = a
 		return nil
 	})
-	return !errors.Is(why, driver.ErrNoAnswer)
+	return answers
 }
+
+// passedOnFor is how long the vault goes on trying when an account is gone, but not what it passed on.
+// Somebody else at the service can keep it from that for ever, so then the owner is told.
+const passedOnFor = 30 * time.Minute
+
+// unsure is what keeps an access from being over when its account is gone.
+type unsure struct {
+	left driver.Left // what else stays of it
+	what string
+	why  error
+}
+
+func (u unsure) Error() string {
+	return "its account is gone, but " + u.what + " yet: " + u.why.Error()
+}
+func (u unsure) Unwrap() error { return u.why }
 
 // removeAccount has the service remove one, and takes back what it passed on. Of one that may not be
 // there it says whether it was.
@@ -767,11 +793,11 @@ func (v *Vault) removeAccount(ctx context.Context, a access) (there bool, restor
 			return err
 		}
 		if restored, err = v.restore(ctx, d, t, a); err != nil {
-			return fmt.Errorf("its account is gone, but what it may have passed on to others is not taken back yet: %w", err)
+			return unsure{left, "what it may have passed on to others is not taken back", err}
 		}
 		others, err := v.othersAt(ctx, d, t, a)
 		if err != nil {
-			return fmt.Errorf("its account is gone, but what it may have passed on to others cannot be read yet: %w", err)
+			return unsure{left, "what it may have passed on to others cannot be read", err}
 		}
 		if stays := strings.TrimSpace(string(left) + " " + changed(a.Others, others)); stays != "" {
 			return driver.Left(stays)

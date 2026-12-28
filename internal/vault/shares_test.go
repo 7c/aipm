@@ -149,6 +149,67 @@ func TestAnAccessIsNotOverBeforeItWasLookedWhatItPassedOn(t *testing.T) {
 	}
 }
 
+// Somebody else can keep the vault from that for ever. Then the access is over all the same, and the owner
+// is told what nobody could clear up.
+func TestWhatNobodyCanTakeBackDoesNotKeepAnAccessForEver(t *testing.T) {
+	s, d := newSharing(t)
+	d.others = []driver.Right{}
+	a := s.granted(1)
+	s.granted(5)
+	d.left, d.holds = "A lock is still held", errors.New("somebody goes on giving")
+	s.clock.advance(2 * time.Hour)
+	s.tick()
+	for range 29 {
+		if got := s.access(a.Id); got.State != vaultgen.AccessEnding || !strings.Contains(deref(got.Problem, ""), "is not taken back yet: somebody goes on giving") {
+			t.Fatalf("%+v %q", got, deref(got.Problem, ""))
+		}
+		s.clock.advance(time.Minute)
+		s.tick()
+	}
+	s.restarted() // it is still known since when
+	s.unlock()
+	s.v.drivers["fake"] = keyed{d, s.v}
+	s.clock.advance(11 * time.Minute)
+	s.tick()
+	got := s.access(a.Id)
+	if got.State != vaultgen.AccessEnded || !got.NeedsOwner {
+		t.Fatalf("%+v %q", got, deref(got.Problem, ""))
+	}
+	for _, says := range []string{"A lock is still held The vault has tried for half an hour", "is not taken back: somebody goes on giving."} {
+		if !strings.Contains(deref(got.Problem, ""), says) {
+			t.Errorf("%q does not say %q", deref(got.Problem, ""), says)
+		}
+	}
+}
+
+// How long the account itself takes to go has nothing to do with that.
+func TestTheVaultTriesForAnAccountAsLongAsItTakes(t *testing.T) {
+	s, d := newSharing(t)
+	d.others = []driver.Right{}
+	a := s.granted(1)
+	s.fake.down = errDown
+	s.clock.advance(2 * time.Hour)
+	for range 40 {
+		s.tick()
+		s.clock.advance(10 * time.Minute)
+	}
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnding {
+		t.Fatalf("%+v", got)
+	}
+	s.fake.down, d.holds = nil, errors.New("a lock")
+	s.granted(5)
+	s.tick()
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnding || !strings.Contains(deref(got.Problem, ""), "yet: a lock") {
+		t.Fatalf("it has only just begun with that: %+v %q", got, deref(got.Problem, ""))
+	}
+	d.holds = nil
+	s.clock.advance(11 * time.Minute)
+	s.tick()
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnded || got.Problem != nil {
+		t.Fatalf("%+v %q", got, deref(got.Problem, ""))
+	}
+}
+
 // Without knowing who may do what before, nobody could tell afterwards what an account has changed.
 func TestNoAccountIsMadeUnlessItIsKnownWhoMayDoWhat(t *testing.T) {
 	s, d := newSharing(t)

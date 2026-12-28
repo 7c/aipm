@@ -317,10 +317,46 @@ func (c pgClient) mayNot(statements ...string) {
 	}
 }
 
+// pgSweep removes everything of our tests from a server, also what a broken test has prepared there.
+func pgSweep(t *testing.T, target Target, root pgClient) {
+	t.Helper()
+	lines := func(question string) []string {
+		return strings.Fields(root.must(question))
+	}
+	for _, name := range lines(`SELECT DISTINCT database FROM pg_prepared_xacts WHERE owner <> 'postgres' OR database LIKE 'aipm%'`) {
+		_, _ = root.ask("ALTER DATABASE " + name + " ALLOW_CONNECTIONS true")
+		in := pgConnect(t, target.Address, "postgres", target.Login["password"], name)
+		for _, gid := range strings.Split(in.must(`SELECT gid FROM pg_prepared_xacts WHERE database = current_database()`), "\n") {
+			in.must("ROLLBACK PREPARED '" + gid + "'")
+		}
+		in.c.Close(bg)
+	}
+	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%'`) {
+		root.must("DROP DATABASE " + name + " WITH (FORCE)")
+	}
+	accounts := lines(`SELECT rolname FROM pg_roles WHERE rolname LIKE 'aipm%' OR rolname IN ('` + appOfShop + `', 'manager')`)
+	for _, name := range accounts {
+		root.must("ALTER ROLE "+name+" NOLOGIN", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '"+name+"'")
+	}
+	for _, in := range lines(`SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1'`) {
+		c := pgConnect(t, target.Address, "postgres", target.Login["password"], in)
+		for _, name := range accounts {
+			c.must("DROP OWNED BY " + name + " CASCADE")
+		}
+		c.c.Close(bg)
+	}
+	for _, name := range accounts {
+		root.must("DROP ROLE " + name)
+	}
+}
+
 func onEachPostgres(t *testing.T, fn func(t *testing.T, target Target, root pgClient)) {
 	for _, target := range pgServers(t) {
 		t.Run(target.Address, func(t *testing.T) {
 			root := pgConnect(t, target.Address, "postgres", target.Login["password"], "postgres")
+			root.must("SET lock_timeout = '20s'")
+			pgSweep(t, target, root) // what a run that was killed has left
+			t.Cleanup(func() { pgSweep(t, target, root) })
 			for _, name := range []string{"shop", "hr"} {
 				root.must("DROP DATABASE IF EXISTS "+name+" WITH (FORCE)", "CREATE DATABASE "+name)
 			}
@@ -548,7 +584,7 @@ func TestAnAdminOfPostgreSQLThatIsNoSuperuser(t *testing.T) {
 		if err := d.Check(bg, manager); err == nil || !strings.Contains(err.Error(), "INHERIT") {
 			t.Errorf("one that could not end them: %v", err)
 		}
-		root.must("ALTER ROLE manager CREATEROLE CREATEDB INHERIT", "CREATE DATABASE theirs OWNER manager")
+		root.must("ALTER ROLE manager CREATEROLE CREATEDB INHERIT", "GRANT pg_signal_backend TO manager", "CREATE DATABASE theirs OWNER manager")
 		if err := d.Check(bg, manager); err != nil {
 			t.Fatalf("now it has all it takes: %v", err)
 		}

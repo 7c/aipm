@@ -325,6 +325,7 @@ func TestAnAdminLoginThatCannotEndAnythingIsRefused(t *testing.T) {
 		for _, step := range []struct{ grant, says string }{
 			{"GRANT CREATE USER ON *.* TO weak@'%'", "accounts"},
 			{"GRANT SELECT ON mysql.user TO weak@'%'", "who may do what"},
+			{"GRANT SELECT ON mysql.procs_priv TO weak@'%'", "only what it may do itself"},
 			{"GRANT SELECT ON mysql.* TO weak@'%'", "PROCESS"},
 			{"GRANT PROCESS ON *.* TO weak@'%'", "SUPER"},
 		} {
