@@ -24,11 +24,18 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
         <Ref>{r.project.handle}</Ref> of {r.client_name}, <Ago iso={r.asked_at} />
         {r.asked_from && <>, asked from {r.asked_from}</>}
       </p>
-      <ul className="mt-2 text-sm">
-        {r.gives.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
+      {r.gives_said_by ? (
+        <div data-testid="gives-said" className="mt-2 text-sm">
+          <p className="text-xs text-muted">What you are to make by hand. In the words of {r.gives_said_by}</p>
+          <p className="mt-0.5 rounded-lg bg-neutral-fill px-2.5 py-1.5 break-words italic">{r.gives.join("; ")}</p>
+        </div>
+      ) : (
+        <ul className="mt-2 text-sm">
+          {r.gives.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       <div className="mt-2.5 text-sm">
         <p className="text-xs text-muted">Its agent says</p>
         <p className="mt-0.5 rounded-lg bg-neutral-fill px-2.5 py-1.5 break-words whitespace-pre-wrap italic">{r.reason}</p>
@@ -145,7 +152,7 @@ function MadeByHand({ access: a }: { access: Access }) {
       }}
     >
       <p className="text-sm">
-        Make this account yourself: {a.gives.join("; ")}. It is needed until {fmtDateTime(a.ends_at)}. The login goes to the program that asked, and the vault does not keep it.
+        Make this account yourself{a.gives_said_by && `, in the words of ${a.gives_said_by}`}: “{a.gives.join("; ")}”. It is needed until {fmtDateTime(a.ends_at)}. The login goes to the program that asked, and the vault does not keep it.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label="User" mono autoComplete="off" autoCapitalize="none" spellCheck={false} value={user} onChange={(e) => setUser(e.target.value)} required />
@@ -174,7 +181,7 @@ function Ended() {
         <div key={a.id} className="py-2 text-sm">
           {a.project.name}, “{a.package_title}” on {a.service_name}
           <p className="text-xs text-muted">
-            {a.state === "failed" ? `Could not be made${a.problem ? `: ${a.problem}` : ""}` : `Ended ${fmtDateTime(a.ended_at)}, ${a.ended_by === "time" ? "its time was up" : `by ${a.ended_by}`}`}
+            {a.state === "failed" ? `Could not be made${a.problem ? `: ${a.problem}` : ""}` : `Ended ${fmtDateTime(a.ended_at)}, ${a.ended_by === "time" ? "its time was up" : `by ${a.ended_by}`}${a.problem ? `. ${a.problem} Account ${a.account}.` : ""}`}
           </p>
         </div>
       ))}

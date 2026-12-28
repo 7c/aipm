@@ -259,7 +259,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a service that has no access left (owner) */
+        /**
+         * Remove a service that has no access left (owner)
+         * @description When the vault cannot remove an account there, because the service is gone for good or answers nonsense, the answer is 409 with the code `accounts_left`. With `leave_accounts` the service goes all the same, and the confirmation names the accounts that may stay there.
+         */
         delete: operations["removeService"];
         options?: never;
         head?: never;
@@ -677,6 +680,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             used_at?: string;
+            /** @description Somebody wrote it into the vault's file. It does not work */
+            foreign?: boolean;
         };
         /** @description What `navigator.credentials.create` returned, in base64url */
         PasskeyAdd: {
@@ -704,6 +709,8 @@ export interface components {
             help?: string;
             secret?: boolean;
             required?: boolean;
+            /** @description A text of several lines */
+            long?: boolean;
             choices?: components["schemas"]["Choice"][];
         };
         Choice: {
@@ -799,6 +806,8 @@ export interface components {
             package_title: string;
             service_name: string;
             gives: string[];
+            /** @description The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them */
+            gives_said_by?: string;
             hours: number;
             reason: string;
             /** @description The machine it came from, as the AIPM server says */
@@ -837,6 +846,8 @@ export interface components {
             service_name: string;
             package_title: string;
             gives: string[];
+            /** @description The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them */
+            gives_said_by?: string;
             account: string;
             state: components["schemas"]["AccessState"];
             /** @description The owner has to make or remove this account by hand */
@@ -871,6 +882,8 @@ export interface components {
         };
         /** @description A co-admin that may grant does so only within all of these */
         GrantRight: {
+            /** @description The AIPM servers whose requests it may answer: ids, or `*` for every one. A handle names a project only within one server. */
+            clients: string[];
             /** @description Handles, or `*` for every project */
             projects: string[];
             /** @description Ids, or `*` for every service */
@@ -1195,6 +1208,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1242,6 +1256,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1317,7 +1332,9 @@ export interface operations {
     };
     removeService: {
         parameters: {
-            query?: never;
+            query?: {
+                leave_accounts?: boolean;
+            };
             header?: never;
             path: {
                 service: string;
@@ -1338,6 +1355,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1443,6 +1461,7 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1473,6 +1492,7 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1837,6 +1857,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1867,6 +1888,7 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };
@@ -1942,6 +1964,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            423: components["responses"]["Error"];
             428: components["responses"]["Confirm"];
         };
     };

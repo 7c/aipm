@@ -9,6 +9,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -21,7 +22,7 @@ import (
 
 type accessRow struct {
 	id, requestID, clientID, project, projectName, packageTitle string
-	serviceID, service, kind, recipient                         string
+	serviceID, service, kind, recipient, offeredBy              string
 	rights                                                      driver.Values
 	account, state, grantedBy, created, ends                    string
 	ended, endedBy, problem, sealed                             sql.NullString
@@ -30,14 +31,14 @@ type accessRow struct {
 	nextTry                                                     string
 }
 
-const accessQuery = `SELECT a.id, a.request_id, r.client_id, r.project, r.project_name, r.package_title, a.service_id, s.name, s.driver, r.recipient, r.rights,
+const accessQuery = `SELECT a.id, a.request_id, r.client_id, r.project, r.project_name, r.package_title, a.service_id, s.name, s.driver, r.recipient, r.offered_by, r.rights,
 	a.account, a.state, a.granted_by, a.created_at, a.ends_at, a.ended_at, a.ended_by, a.problem, a.sealed, a.made, a.tries, a.next_try
 	FROM accesses a JOIN requests r ON r.id = a.request_id JOIN services s ON s.id = a.service_id `
 
 func scanAccess(sc interface{ Scan(...any) error }) (*accessRow, error) {
 	var a accessRow
 	var rights string
-	if err := sc.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &rights,
+	if err := sc.Scan(&a.id, &a.requestID, &a.clientID, &a.project, &a.projectName, &a.packageTitle, &a.serviceID, &a.service, &a.kind, &a.recipient, &a.offeredBy, &rights,
 		&a.account, &a.state, &a.grantedBy, &a.created, &a.ends, &a.ended, &a.endedBy, &a.problem, &a.sealed, &a.made, &a.tries, &a.nextTry); err != nil {
 		return nil, err
 	}
@@ -48,7 +49,7 @@ func (v *Vault) buildAccess(a *accessRow) vaultgen.Access {
 	state := vaultgen.AccessState(a.state)
 	return vaultgen.Access{NeedsOwner: state == vaultgen.AccessByHand || state == vaultgen.AccessEnding && a.kind == driver.ByHand,
 		Id: a.id, RequestId: a.requestID, Project: vaultgen.Project{Handle: a.project, Name: a.projectName}, ServiceName: a.service,
-		PackageTitle: a.packageTitle, Gives: v.gives(a.kind, a.rights), Account: a.account, State: state, GrantedBy: a.grantedBy,
+		PackageTitle: a.packageTitle, Gives: v.gives(a.kind, a.rights), GivesSaidBy: saidBy(a.kind, a.offeredBy), Account: a.account, State: state, GrantedBy: a.grantedBy,
 		CreatedAt: parseTS(a.created), EndsAt: parseTS(a.ends), EndedAt: timePtr(a.ended), EndedBy: textPtr(a.endedBy), Problem: textPtr(a.problem)}
 }
 
@@ -156,7 +157,7 @@ func (v *Vault) begin(ctx context.Context, by Caller, r *requestRow, hours int, 
 			id, r.id, r.serviceID, accountName(r.projectName), by.said(), byKey, ts(now), ts(now.Add(time.Duration(hours)*time.Hour))); err != nil {
 			return err
 		}
-		return v.note(ctx, t, by, "access.grant", r.project, "%s got “%s” on %s for %s", r.projectName, r.packageTitle, r.service, span(hours))
+		return v.note(ctx, t, by, "access.grant", r.project, "“%s” got “%s” on “%s” for %s", r.projectName, r.packageTitle, r.service, span(hours))
 	})
 	return id, err
 }
@@ -229,7 +230,7 @@ func (v *Vault) create(ctx context.Context, a *accessRow) (string, error) {
 }
 
 func problemText(err error) string {
-	text := strings.Join(strings.Fields(err.Error()), " ")
+	text := driver.OneLine(err.Error())
 	if len(text) > 300 {
 		text = strings.ToValidUTF8(text[:300], "") + "…"
 	}
@@ -242,21 +243,68 @@ const (
 )
 
 // Tick ends what has run out and removes the accounts of what has ended. It runs every few seconds.
-func (v *Vault) Tick(ctx context.Context) error {
-	v.ending.Lock()
-	defer v.ending.Unlock()
+func (v *Vault) Tick(ctx context.Context) error { return v.clean(ctx, false) }
+
+// clean has the accounts of what has ended removed, at all services at the same time: one that does
+// not answer delays only its own. It waits a moment for the result, and what takes longer goes on
+// without it. With queue it also waits for a service at which an earlier round is still at work.
+func (v *Vault) clean(ctx context.Context, queue bool) error {
+	services, err := v.runOut(ctx)
+	if err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
+	done := make(chan error, len(services))
+	for _, id := range services {
+		turn := v.turnAt(id)
+		if !queue && !turn.TryLock() {
+			done <- nil
+			continue
+		}
+		go func() {
+			if queue {
+				turn.Lock()
+			}
+			defer turn.Unlock()
+			done <- v.removeAt(ctx, id)
+		}()
+	}
+	enough := time.After(v.patience)
+	for range services {
+		select {
+		case one := <-done:
+			err = errors.Join(err, one)
+		case <-enough:
+			return err
+		}
+	}
+	return err
+}
+
+// turnAt gives the lock of a service: one round at a time works on its accounts.
+func (v *Vault) turnAt(service string) *sync.Mutex {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.turns[service] == nil {
+		v.turns[service] = &sync.Mutex{}
+	}
+	return v.turns[service]
+}
+
+// runOut ends what has run out, and names the services with accounts to remove.
+func (v *Vault) runOut(ctx context.Context) ([]string, error) {
 	now := ts(v.now())
 	// An account that nobody entered a login for was never made, as far as the vault knows.
 	if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ended', ended_at = ?, ended_by = 'time' WHERE state = 'by_hand' AND ends_at <= ?`, now, now); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', ended_by = 'time', sealed = NULL WHERE state = 'active' AND ends_at <= ?`, now); err != nil {
-		return err
+		return nil, err
 	}
 	// Being made, but not by this process: it stopped in the middle.
 	making, err := v.accessesWhere(ctx, `WHERE a.state = 'making'`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, a := range making {
 		v.mu.Lock()
@@ -264,27 +312,47 @@ func (v *Vault) Tick(ctx context.Context) error {
 		v.mu.Unlock()
 		if !mine {
 			if _, err := v.db.ExecContext(ctx, `UPDATE accesses SET state = 'ending', problem = 'The vault stopped while it made this account.', next_try = '' WHERE id = ? AND state = 'making'`, a.id); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	all, err := v.accessesWhere(ctx, `WHERE a.state = 'ending' AND a.next_try <= ? ORDER BY a.ends_at, a.rowid`, now)
+	rows, err := v.db.QueryContext(ctx, `SELECT DISTINCT service_id FROM accesses WHERE state = 'ending' AND next_try <= ?`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// removeAt removes the accounts of what has ended at one service. When it does not answer, the rest
+// is left for the next round.
+func (v *Vault) removeAt(ctx context.Context, service string) error {
+	all, err := v.accessesWhere(ctx, `WHERE a.state = 'ending' AND a.service_id = ? AND a.next_try <= ? ORDER BY a.tries, a.ends_at, a.rowid`, service, ts(v.now()))
 	if err != nil {
 		return err
 	}
 	for _, a := range all {
-		if err := v.remove(ctx, a); err != nil {
+		if answers, err := v.remove(ctx, a); err != nil || !answers {
 			return err
 		}
 	}
 	return nil
 }
 
-// remove removes the account of one access and says so only when it is gone.
-func (v *Vault) remove(ctx context.Context, a *accessRow) error {
-	say := func(problem string, next time.Time, tries int) error {
+// remove removes the account of one access and says so only when it is gone. It returns whether the
+// service answers.
+func (v *Vault) remove(ctx context.Context, a *accessRow) (bool, error) {
+	say := func(problem string, next time.Time, tries int) (bool, error) {
 		_, err := v.db.ExecContext(ctx, `UPDATE accesses SET problem = ?, next_try = ?, tries = ? WHERE id = ? AND state = 'ending'`, problem, ts(next), tries, a.id)
-		return err
+		return true, err
 	}
 	if a.kind == driver.ByHand {
 		return say(removeByHand, v.now().Add(time.Hour), a.tries)
@@ -292,7 +360,7 @@ func (v *Vault) remove(ctx context.Context, a *accessRow) error {
 	why := v.end(ctx, a)
 	if errors.Is(why, errLocked) {
 		if !a.made && a.problem.String != "" {
-			return nil // why it failed is worth more than that the vault is locked
+			return true, nil // why it failed is worth more than that the vault is locked
 		}
 		return say(waitsForOpen, v.now(), a.tries)
 	}
@@ -304,9 +372,10 @@ func (v *Vault) remove(ctx context.Context, a *accessRow) error {
 		} else if !a.made && a.tries > 0 {
 			problem = a.problem.String
 		}
-		return say(problem, v.now().Add(wait), a.tries+1)
+		_, err := say(problem, v.now().Add(wait), a.tries+1)
+		return !errors.Is(why, driver.ErrNoAnswer), err
 	}
-	return v.gone(ctx, a, Caller{})
+	return true, v.gone(ctx, a, Caller{})
 }
 
 // gone writes down that the account of an access is removed.
@@ -320,18 +389,18 @@ func (v *Vault) gone(ctx context.Context, a *accessRow, by Caller) error {
 			return err
 		}
 		if !a.made {
-			return v.note(ctx, t, by, "access.failed", a.project, "The account of %s on %s could not be made, and nothing is left of it", a.projectName, a.service)
+			return v.note(ctx, t, by, "access.failed", a.project, "The account of “%s” on “%s” could not be made, and nothing is left of it", a.projectName, a.service)
 		}
 		why := "ended by " + a.endedBy.String
 		if a.endedBy.String == "time" || a.endedBy.String == "" {
 			why = "its time was up"
 		}
-		return v.note(ctx, t, by, "access.end", a.project, "The access of %s to %s ended: %s. Its account %s is gone", a.projectName, a.service, why, a.account)
+		return v.note(ctx, t, by, "access.end", a.project, "The access of “%s” to “%s” ended: %s. Its account %s is gone", a.projectName, a.service, why, a.account)
 	})
 }
 
 func (v *Vault) end(ctx context.Context, a *accessRow) error {
-	s, err := v.service(ctx, a.serviceID)
+	s, err := v.anyService(ctx, a.serviceID)
 	if err != nil {
 		return err
 	}
@@ -399,7 +468,7 @@ func (v *Vault) endWhere(ctx context.Context, by Caller, where string, args ...a
 	if n == 0 {
 		return 0, nil
 	}
-	return int(n), v.Tick(context.WithoutCancel(ctx))
+	return int(n), v.clean(ctx, true)
 }
 
 // CollectLogin gives the sealed login to the AIPM server that passed the request on.
@@ -422,10 +491,20 @@ func (v *Vault) CollectLogin(ctx context.Context, c Caller, id string) (vaultgen
 	return vaultgen.SealedLogin{}, fail(409, "ended", "this access has ended")
 }
 
+// ownerWhoOpened is for the word of the owner that needs no passkey. While the vault is locked it
+// cannot tell the owner from somebody who wrote a passkey of their own into its file.
+func (v *Vault) ownerWhoOpened(c Caller) error {
+	if err := onlyOwner(c); err != nil {
+		return err
+	}
+	_, err := v.dataKey()
+	return err
+}
+
 // EnterLogin takes the login of an account that the owner made by hand.
 func (v *Vault) EnterLogin(ctx context.Context, c Caller, id string, login vaultgen.Values) (vaultgen.Access, error) {
 	none := vaultgen.Access{}
-	if err := onlyOwner(c); err != nil {
+	if err := v.ownerWhoOpened(c); err != nil {
 		return none, err
 	}
 	a, err := v.access(ctx, c, id)
@@ -453,7 +532,7 @@ func (v *Vault) EnterLogin(ctx context.Context, c Caller, id string, login vault
 		if n, _ := res.RowsAffected(); n == 0 {
 			return conflict("this access does not wait for a login")
 		}
-		return v.note(ctx, t, c, "access.by_hand", a.project, "The account of %s on %s was made by hand", a.projectName, a.service)
+		return v.note(ctx, t, c, "access.by_hand", a.project, "The account of “%s” on “%s” was made by hand", a.projectName, a.service)
 	}); err != nil {
 		return none, err
 	}
@@ -466,7 +545,7 @@ func (v *Vault) EnterLogin(ctx context.Context, c Caller, id string, login vault
 // MarkRemoved takes the owner's word that an account made by hand is gone.
 func (v *Vault) MarkRemoved(ctx context.Context, c Caller, id string) (vaultgen.Access, error) {
 	none := vaultgen.Access{}
-	if err := onlyOwner(c); err != nil {
+	if err := v.ownerWhoOpened(c); err != nil {
 		return none, err
 	}
 	a, err := v.access(ctx, c, id)

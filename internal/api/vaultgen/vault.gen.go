@@ -124,8 +124,11 @@ type Access struct {
 	EndedBy   *string    `json:"ended_by,omitempty"`
 	EndsAt    time.Time  `json:"ends_at"`
 	Gives     []string   `json:"gives"`
-	GrantedBy string     `json:"granted_by"`
-	Id        string     `json:"id"`
+
+	// GivesSaidBy The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them
+	GivesSaidBy *string `json:"gives_said_by,omitempty"`
+	GrantedBy   string  `json:"granted_by"`
+	Id          string  `json:"id"`
 
 	// NeedsOwner The owner has to make or remove this account by hand
 	NeedsOwner   bool   `json:"needs_owner"`
@@ -327,18 +330,23 @@ type Error struct {
 
 // Field defines model for Field.
 type Field struct {
-	Choices  *[]Choice `json:"choices,omitempty"`
-	Help     *string   `json:"help,omitempty"`
-	Name     string    `json:"name"`
-	Required *bool     `json:"required,omitempty"`
-	Secret   *bool     `json:"secret,omitempty"`
-	Title    string    `json:"title"`
+	Choices *[]Choice `json:"choices,omitempty"`
+	Help    *string   `json:"help,omitempty"`
+
+	// Long A text of several lines
+	Long     *bool  `json:"long,omitempty"`
+	Name     string `json:"name"`
+	Required *bool  `json:"required,omitempty"`
+	Secret   *bool  `json:"secret,omitempty"`
+	Title    string `json:"title"`
 }
 
 // GrantRight A co-admin that may grant does so only within all of these
 type GrantRight struct {
-	MaxHours int `json:"max_hours"`
-	PerDay   int `json:"per_day"`
+	// Clients The AIPM servers whose requests it may answer: ids, or `*` for every one. A handle names a project only within one server.
+	Clients  []string `json:"clients"`
+	MaxHours int      `json:"max_hours"`
+	PerDay   int      `json:"per_day"`
 
 	// Projects Handles, or `*` for every project
 	Projects []string `json:"projects"`
@@ -407,10 +415,13 @@ type PackageWrite struct {
 
 // Passkey defines model for Passkey.
 type Passkey struct {
-	CreatedAt time.Time  `json:"created_at"`
-	Id        string     `json:"id"`
-	Name      string     `json:"name"`
-	UsedAt    *time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Foreign Somebody wrote it into the vault's file. It does not work
+	Foreign *bool      `json:"foreign,omitempty"`
+	Id      string     `json:"id"`
+	Name    string     `json:"name"`
+	UsedAt  *time.Time `json:"used_at,omitempty"`
 }
 
 // PasskeyAdd What `navigator.credentials.create` returned, in base64url
@@ -442,16 +453,19 @@ type Request struct {
 	AskedFrom *string `json:"asked_from,omitempty"`
 
 	// Barred For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may
-	Barred       *string  `json:"barred,omitempty"`
-	ClientName   string   `json:"client_name"`
-	Gives        []string `json:"gives"`
-	Hours        int      `json:"hours"`
-	Id           string   `json:"id"`
-	Note         *string  `json:"note,omitempty"`
-	PackageId    string   `json:"package_id"`
-	PackageTitle string   `json:"package_title"`
-	Project      Project  `json:"project"`
-	Reason       string   `json:"reason"`
+	Barred     *string  `json:"barred,omitempty"`
+	ClientName string   `json:"client_name"`
+	Gives      []string `json:"gives"`
+
+	// GivesSaidBy The co-admin whose words `gives` repeats, for a service by hand. The vault cannot check them
+	GivesSaidBy  *string `json:"gives_said_by,omitempty"`
+	Hours        int     `json:"hours"`
+	Id           string  `json:"id"`
+	Note         *string `json:"note,omitempty"`
+	PackageId    string  `json:"package_id"`
+	PackageTitle string  `json:"package_title"`
+	Project      Project `json:"project"`
+	Reason       string  `json:"reason"`
 
 	// Recipient The public key that the login is sealed for
 	Recipient   string        `json:"recipient"`
@@ -580,6 +594,11 @@ type ListLogParams struct {
 type ListRequestsParams struct {
 	Status  *RequestStatus `form:"status,omitempty" json:"status,omitempty"`
 	Project *string        `form:"project,omitempty" json:"project,omitempty"`
+}
+
+// RemoveServiceParams defines parameters for RemoveService.
+type RemoveServiceParams struct {
+	LeaveAccounts *bool `form:"leave_accounts,omitempty" json:"leave_accounts,omitempty"`
 }
 
 // EndAccessesJSONRequestBody defines body for EndAccesses for application/json ContentType.
@@ -832,7 +851,7 @@ type ClientInterface interface {
 	AddService(ctx context.Context, body AddServiceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveService request
-	RemoveService(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RemoveService(ctx context.Context, service string, params *RemoveServiceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeServiceWithBody request with any body
 	ChangeServiceWithBody(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1419,8 +1438,8 @@ func (c *Client) AddService(ctx context.Context, body AddServiceJSONRequestBody,
 	return c.Client.Do(req)
 }
 
-func (c *Client) RemoveService(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRemoveServiceRequest(c.Server, service)
+func (c *Client) RemoveService(ctx context.Context, service string, params *RemoveServiceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveServiceRequest(c.Server, service, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2892,7 +2911,7 @@ func NewAddServiceRequestWithBody(server string, contentType string, body io.Rea
 }
 
 // NewRemoveServiceRequest generates requests for RemoveService
-func NewRemoveServiceRequest(server string, service string) (*http.Request, error) {
+func NewRemoveServiceRequest(server string, service string, params *RemoveServiceParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2915,6 +2934,28 @@ func NewRemoveServiceRequest(server string, service string) (*http.Request, erro
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.LeaveAccounts != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "leave_accounts", *params.LeaveAccounts, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
 	}
 
 	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
@@ -3376,7 +3417,7 @@ type ClientWithResponsesInterface interface {
 	AddServiceWithResponse(ctx context.Context, body AddServiceJSONRequestBody, reqEditors ...RequestEditorFn) (*AddServiceResponse, error)
 
 	// RemoveServiceWithResponse request
-	RemoveServiceWithResponse(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*RemoveServiceResponse, error)
+	RemoveServiceWithResponse(ctx context.Context, service string, params *RemoveServiceParams, reqEditors ...RequestEditorFn) (*RemoveServiceResponse, error)
 
 	// ChangeServiceWithBodyWithResponse request with any body
 	ChangeServiceWithBodyWithResponse(ctx context.Context, service string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeServiceResponse, error)
@@ -3587,6 +3628,7 @@ type AddClientResponse struct {
 	JSON201      *Done
 	JSON400      *Error
 	JSON403      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -3659,6 +3701,7 @@ type AddCoadminResponse struct {
 	JSON201      *Done
 	JSON400      *Error
 	JSON403      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -3709,6 +3752,7 @@ type ChangeCoadminResponse struct {
 	JSON400      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -3874,6 +3918,7 @@ type AddPackageResponse struct {
 	JSON400      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -3924,6 +3969,7 @@ type ChangePackageResponse struct {
 	JSON400      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -3972,6 +4018,7 @@ type AddPasskeyResponse struct {
 	JSON201      *Done
 	JSON400      *Error
 	JSON403      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -4021,6 +4068,7 @@ type RemovePasskeyResponse struct {
 	JSON403      *Error
 	JSON404      *Error
 	JSON409      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -4222,6 +4270,7 @@ type RemoveServiceResponse struct {
 	JSON403      *Error
 	JSON404      *Error
 	JSON409      *Error
+	JSON423      *Error
 	JSON428      *Confirm
 }
 
@@ -4831,8 +4880,8 @@ func (c *ClientWithResponses) AddServiceWithResponse(ctx context.Context, body A
 }
 
 // RemoveServiceWithResponse request returning *RemoveServiceResponse
-func (c *ClientWithResponses) RemoveServiceWithResponse(ctx context.Context, service string, reqEditors ...RequestEditorFn) (*RemoveServiceResponse, error) {
-	rsp, err := c.RemoveService(ctx, service, reqEditors...)
+func (c *ClientWithResponses) RemoveServiceWithResponse(ctx context.Context, service string, params *RemoveServiceParams, reqEditors ...RequestEditorFn) (*RemoveServiceResponse, error) {
+	rsp, err := c.RemoveService(ctx, service, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5272,6 +5321,13 @@ func ParseAddClientResponse(rsp *http.Response) (*AddClientResponse, error) {
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5392,6 +5448,13 @@ func ParseAddCoadminResponse(rsp *http.Response) (*AddCoadminResponse, error) {
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5485,6 +5548,13 @@ func ParseChangeCoadminResponse(rsp *http.Response) (*ChangeCoadminResponse, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
@@ -5745,6 +5815,13 @@ func ParseAddPackageResponse(rsp *http.Response) (*AddPackageResponse, error) {
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5839,6 +5916,13 @@ func ParseChangePackageResponse(rsp *http.Response) (*ChangePackageResponse, err
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5918,6 +6002,13 @@ func ParseAddPasskeyResponse(rsp *http.Response) (*AddPasskeyResponse, error) {
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
@@ -6005,6 +6096,13 @@ func ParseRemovePasskeyResponse(rsp *http.Response) (*RemovePasskeyResponse, err
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
@@ -6388,6 +6486,13 @@ func ParseRemoveServiceResponse(rsp *http.Response) (*RemoveServiceResponse, err
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 423:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON423 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
 		var dest Confirm
@@ -6793,7 +6898,7 @@ type ServerInterface interface {
 	AddService(w http.ResponseWriter, r *http.Request)
 	// Remove a service that has no access left (owner)
 	// (DELETE /api/v1/services/{service})
-	RemoveService(w http.ResponseWriter, r *http.Request, service string)
+	RemoveService(w http.ResponseWriter, r *http.Request, service string, params RemoveServiceParams)
 	// Change the name, the address, the admin login or the ceiling (owner)
 	// (PATCH /api/v1/services/{service})
 	ChangeService(w http.ResponseWriter, r *http.Request, service string)
@@ -7544,8 +7649,19 @@ func (siw *ServerInterfaceWrapper) RemoveService(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveServiceParams
+
+	// ------------- Optional query parameter "leave_accounts" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "leave_accounts", r.URL.Query(), &params.LeaveAccounts, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "leave_accounts", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RemoveService(w, r, service)
+		siw.Handler.RemoveService(w, r, service, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8157,6 +8273,15 @@ func (response AddClient403JSONResponse) VisitAddClientResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type AddClient423JSONResponse Error
+
+func (response AddClient423JSONResponse) VisitAddClientResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type AddClient428JSONResponse struct{ ConfirmJSONResponse }
 
 func (response AddClient428JSONResponse) VisitAddClientResponse(w http.ResponseWriter) error {
@@ -8262,6 +8387,15 @@ func (response AddCoadmin403JSONResponse) VisitAddCoadminResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type AddCoadmin423JSONResponse Error
+
+func (response AddCoadmin423JSONResponse) VisitAddCoadminResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type AddCoadmin428JSONResponse struct{ ConfirmJSONResponse }
 
 func (response AddCoadmin428JSONResponse) VisitAddCoadminResponse(w http.ResponseWriter) error {
@@ -8348,6 +8482,15 @@ type ChangeCoadmin404JSONResponse Error
 func (response ChangeCoadmin404JSONResponse) VisitChangeCoadminResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeCoadmin423JSONResponse Error
+
+func (response ChangeCoadmin423JSONResponse) VisitChangeCoadminResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -8575,6 +8718,15 @@ func (response AddPackage404JSONResponse) VisitAddPackageResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type AddPackage423JSONResponse Error
+
+func (response AddPackage423JSONResponse) VisitAddPackageResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type AddPackage428JSONResponse struct{ ConfirmJSONResponse }
 
 func (response AddPackage428JSONResponse) VisitAddPackageResponse(w http.ResponseWriter) error {
@@ -8664,6 +8816,15 @@ func (response ChangePackage404JSONResponse) VisitChangePackageResponse(w http.R
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ChangePackage423JSONResponse Error
+
+func (response ChangePackage423JSONResponse) VisitChangePackageResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ChangePackage428JSONResponse struct{ ConfirmJSONResponse }
 
 func (response ChangePackage428JSONResponse) VisitChangePackageResponse(w http.ResponseWriter) error {
@@ -8729,6 +8890,15 @@ type AddPasskey403JSONResponse Error
 func (response AddPasskey403JSONResponse) VisitAddPasskeyResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPasskey423JSONResponse Error
+
+func (response AddPasskey423JSONResponse) VisitAddPasskeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -8807,6 +8977,15 @@ type RemovePasskey409JSONResponse Error
 func (response RemovePasskey409JSONResponse) VisitRemovePasskeyResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemovePasskey423JSONResponse Error
+
+func (response RemovePasskey423JSONResponse) VisitRemovePasskeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -9131,6 +9310,7 @@ func (response AddService428JSONResponse) VisitAddServiceResponse(w http.Respons
 
 type RemoveServiceRequestObject struct {
 	Service string `json:"service"`
+	Params  RemoveServiceParams
 }
 
 type RemoveServiceResponseObject interface {
@@ -9169,6 +9349,15 @@ type RemoveService409JSONResponse Error
 func (response RemoveService409JSONResponse) VisitRemoveServiceResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveService423JSONResponse Error
+
+func (response RemoveService423JSONResponse) VisitRemoveServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(423)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -10535,10 +10724,11 @@ func (sh *strictHandler) AddService(w http.ResponseWriter, r *http.Request) {
 }
 
 // RemoveService operation middleware
-func (sh *strictHandler) RemoveService(w http.ResponseWriter, r *http.Request, service string) {
+func (sh *strictHandler) RemoveService(w http.ResponseWriter, r *http.Request, service string, params RemoveServiceParams) {
 	var request RemoveServiceRequestObject
 
 	request.Service = service
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.RemoveService(ctx, request.(RemoveServiceRequestObject))

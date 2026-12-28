@@ -169,7 +169,7 @@ func (s *api) ChangeService(ctx context.Context, r vaultgen.ChangeServiceRequest
 }
 
 func (s *api) RemoveService(ctx context.Context, r vaultgen.RemoveServiceRequestObject) (vaultgen.RemoveServiceResponseObject, error) {
-	out, err := s.v.RemoveService(ctx, callerOf(ctx), r.Service)
+	out, err := s.v.RemoveService(ctx, callerOf(ctx), r.Service, or(r.Params.LeaveAccounts))
 	if err != nil {
 		return nil, err
 	}

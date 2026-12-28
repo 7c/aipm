@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
 )
 
 // shared is output that is read while the program still writes.
@@ -166,5 +170,44 @@ func TestHowAVaultIsNotServed(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(home, ".aipm-vault")); err == nil {
 			t.Errorf("%v: it made its folder all the same", c.args)
 		}
+	}
+}
+
+// Whatever a database answers, the vault goes on: a program of its own speaks to it, for one call.
+func TestAHostileDatabaseDoesNotStopTheVault(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte{2, 0, 0, 0, 10, 0}) // a greeting that ends where it begins
+			c.Close()
+		}
+	}()
+	program, err := vaultProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := driver.Apart{Driver: vaultDrivers()[0], Program: program}
+	target := driver.Target{Address: ln.Addr().String(), Login: driver.Values{"user": "vaultadmin", "password": "S3cret-Admin-Pass", "tls": "unchecked"}}
+	for range 2 {
+		if err := d.Check(context.Background(), target); err == nil || !strings.Contains(err.Error(), "cannot be understood") || strings.Contains(err.Error(), "S3cret") {
+			t.Errorf("what the vault hears: %v", err)
+		}
+	}
+	// Nobody else starts it.
+	c := exec.Command(os.Args[0], "vault", vaultCallCmd)
+	c.Stdin = strings.NewReader("what is this")
+	if said, err := c.CombinedOutput(); err == nil || !strings.Contains(string(said), "started by the vault") {
+		t.Errorf("by hand: %v %s", err, said)
+	}
+	if strings.Contains(vaultUsage, vaultCallCmd) {
+		t.Error("it is in the help, where it only confuses")
 	}
 }

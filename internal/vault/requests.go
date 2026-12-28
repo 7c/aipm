@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/7c/aipm/internal/api/vaultgen"
@@ -18,8 +19,12 @@ import (
 
 var projectRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 
-// mostWaiting is how many requests of one project may wait at a time.
-const mostWaiting = 20
+// How many requests of one project, and of all projects of one AIPM server, may wait at a time. An
+// agent can name other projects than its own, so the first number alone holds nobody.
+const (
+	mostWaiting     = 20
+	mostWaitingEach = 100
+)
 
 type requestRow struct {
 	id, clientID, clientName, project, projectName string
@@ -29,17 +34,25 @@ type requestRow struct {
 	hours                                          int
 	reason, recipient, status, asked               string
 	answered, answeredBy, note, access, from       sql.NullString
+	offeredBy                                      string
+	stamp                                          []byte
+}
+
+// fields are what was asked: all that an answer relies on.
+func (r *requestRow) fields() []string {
+	raw, _ := json.Marshal(r.rights)
+	return []string{r.id, r.clientID, r.project, r.projectName, r.packageID, r.packageTitle, r.serviceID, string(raw), strconv.Itoa(r.hours), r.reason, r.recipient, r.from.String, r.offeredBy}
 }
 
 const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_name, r.package_id, r.package_title, r.service_id, s.name, s.driver,
-	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from
+	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from, r.offered_by, r.stamp
 	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
 
 func scanRequest(sc interface{ Scan(...any) error }) (*requestRow, error) {
 	var r requestRow
 	var rights string
 	if err := sc.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
-		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from); err != nil {
+		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from, &r.offeredBy, &r.stamp); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal([]byte(rights), &r.rights)
@@ -56,7 +69,16 @@ func (v *Vault) buildRequest(ctx context.Context, c Caller, r *requestRow) vault
 	return vaultgen.Request{Id: r.id, Project: vaultgen.Project{Handle: r.project, Name: r.projectName}, ClientName: r.clientName,
 		PackageId: r.packageID, PackageTitle: r.packageTitle, ServiceName: r.service, Gives: v.gives(r.kind, r.rights), Hours: r.hours, Reason: r.reason,
 		Status: vaultgen.RequestStatus(r.status), AskedAt: parseTS(r.asked), AnsweredAt: timePtr(r.answered), AnsweredBy: textPtr(r.answeredBy),
-		AskedFrom: textPtr(r.from), Recipient: r.recipient, Note: textPtr(r.note), AccessId: textPtr(r.access), Barred: v.barred(ctx, c, r)}
+		AskedFrom: textPtr(r.from), Recipient: r.recipient, Note: textPtr(r.note), AccessId: textPtr(r.access), Barred: v.barred(ctx, c, r), GivesSaidBy: saidBy(r.kind, r.offeredBy)}
+}
+
+// saidBy names the co-admin who wrote the words about what is given, when the vault only repeats
+// them: for a service by hand there is nothing it could check them against.
+func saidBy(kind, offeredBy string) *string {
+	if kind != driver.ByHand || offeredBy == (Caller{Role: vaultgen.RoleOwner}).said() {
+		return nil
+	}
+	return &offeredBy
 }
 
 // request finds one that the caller may see: an AIPM server sees only its own.
@@ -82,7 +104,7 @@ func (v *Vault) GetRequest(ctx context.Context, c Caller, id string) (vaultgen.R
 	return v.buildRequest(ctx, c, r), nil
 }
 
-// ListRequests lists the newest requests first.
+// ListRequests lists those that wait first, and the newest first among them.
 func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.RequestStatus, project string) ([]vaultgen.Request, error) {
 	where, args := `WHERE (? = '' OR r.status = ?) AND (? = '' OR r.project = ?)`, []any{string(status), string(status), project, project}
 	if c.Role == vaultgen.RoleClient {
@@ -90,7 +112,7 @@ func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.Requ
 	} else if err := ownerOrCoadmin(c); err != nil {
 		return nil, err
 	}
-	rows, err := v.db.QueryContext(ctx, requestQuery+where+` ORDER BY r.asked_at DESC, r.rowid DESC LIMIT 200`, args...)
+	rows, err := v.db.QueryContext(ctx, requestQuery+where+` ORDER BY r.status = 'waiting' DESC, r.asked_at DESC, r.rowid DESC LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +177,7 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 	if _, err := recipientKey(in.Recipient); err != nil {
 		return none, err
 	}
-	from := any(nil)
+	from := ""
 	if in.AskedFrom != nil {
 		if from, err = title("the name of the machine", *in.AskedFrom, 100); err != nil {
 			return none, err
@@ -179,21 +201,35 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 	if err := underCeiling(s, d, p.rights, in.Hours); err != nil {
 		return none, err
 	}
-	var n int
-	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests WHERE client_id = ? AND project = ? AND status = 'waiting'`, c.ID, in.Project.Handle).Scan(&n); err != nil {
+	var n, all int
+	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN project = ? THEN 1 END), COUNT(*) FROM requests WHERE client_id = ? AND status = 'waiting'`, in.Project.Handle, c.ID).Scan(&n, &all); err != nil {
 		return none, err
 	}
 	if n >= mostWaiting {
 		return none, conflict("%d requests of this project wait already: take some back first", n)
 	}
+	if all >= mostWaitingEach {
+		return none, conflict("%d requests of this AIPM server wait already: some have to be answered first", all)
+	}
 	id := newID("req")
 	raw, _ := json.Marshal(p.rights)
+	row := &requestRow{id: id, clientID: c.ID, project: in.Project.Handle, projectName: name, packageID: p.id, packageTitle: p.title, serviceID: s.id, rights: p.rights,
+		hours: in.Hours, reason: reason, recipient: in.Recipient, from: sql.NullString{String: from}, offeredBy: p.by}
+	stamp, err := v.stamp("request", row.fields()...)
+	if errors.Is(err, errLocked) { // it gets its stamp when the vault is opened
+		v.mu.Lock()
+		v.asked[id] = row.fields()
+		v.mu.Unlock()
+		stamp = []byte{}
+	} else if err != nil {
+		return none, err
+	}
 	if err := v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, status, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, from, ts(v.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by, status, asked_at, stamp)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, nullable(from), p.by, ts(v.now()), stamp); err != nil {
 			return err
 		}
-		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "%s asks for “%s” on %s for %s", name, p.title, s.name, span(in.Hours))
+		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "“%s” asks for “%s” on “%s” for %s", name, p.title, s.name, span(in.Hours))
 	}); err != nil {
 		return none, err
 	}
@@ -214,8 +250,14 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 	if err != nil {
 		return none, err
 	}
-	if c.Role == vaultgen.RoleCoadmin && c.Rights.Grant == nil {
-		return none, denied("this co-admin may not answer requests")
+	if c.Role == vaultgen.RoleCoadmin {
+		g, err := v.limits(ctx, c)
+		if err != nil {
+			return none, err
+		}
+		if err := itsBusiness(g, r); err != nil {
+			return none, err
+		}
 	}
 	if err := stillWaits(r); err != nil {
 		return none, err
@@ -235,9 +277,12 @@ func (v *Vault) Decline(ctx context.Context, c Caller, id string, note *string) 
 		if n, _ := res.RowsAffected(); n == 0 {
 			return conflict("this request was answered meanwhile")
 		}
-		what := "The request of %s for “%s” was declined"
+		v.mu.Lock()
+		delete(v.asked, id)
+		v.mu.Unlock()
+		what := "The request of “%s” for “%s” was declined"
 		if c.Role == vaultgen.RoleClient {
-			what = "%s took back its request for “%s”"
+			what = "“%s” took back its request for “%s”"
 		}
 		return v.note(ctx, t, c, "request.decline", r.project, what, r.projectName, r.packageTitle)
 	})
@@ -282,19 +327,26 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 	if err != nil {
 		return none, err
 	}
-	if _, err := v.dataKey(); err != nil {
+	if err := v.believed(r); err != nil {
 		return none, err
 	}
+	// The sentence is the vault's own. What others have named, or said, stands below it.
 	yes := true
+	gets := vaultgen.Detail{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")}
+	if who := saidBy(r.kind, r.offeredBy); who != nil {
+		gets.Label, gets.SaidByAgent = "What you are to make by hand, in the words of "+*who, &yes
+	}
 	details := []vaultgen.Detail{
-		{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")},
+		gets,
+		{Label: "On", Text: s.name + ", " + s.address},
 		{Label: "Project", Text: r.projectName + " (" + r.project + ") of " + r.clientName},
+		{Label: "Package", Text: r.packageTitle},
 	}
 	if r.from.String != "" {
 		details = append(details, vaultgen.Detail{Label: "Asked from", Text: r.from.String + ", says " + r.clientName})
 	}
 	return v.perform(ctx, c, &operation{
-		name: "Approve", summary: fmt.Sprintf("Give %s “%s” on %s for %s.", r.projectName, r.packageTitle, s.name, span(hours)),
+		name: "Approve", summary: fmt.Sprintf("Give a project this access for %s.", span(hours)),
 		details: append(details, vaultgen.Detail{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes}),
 		within: func(ctx context.Context, by Caller) error {
 			// What it may do is checked with the granting itself, in run. This is the early no.

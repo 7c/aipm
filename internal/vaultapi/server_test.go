@@ -224,7 +224,7 @@ func TestTheWholeWayOverHTTP(t *testing.T) {
 		b, _ := os.ReadFile(f)
 		written += string(b)
 	}
-	for _, must := range []string{`"path":"/api/v1/services"`, `"by":"owner"`, `"by":"AIPM"`, `"status":428`, `access.grant`, "Web shop got"} {
+	for _, must := range []string{`"path":"/api/v1/services"`, `"by":"owner"`, `"by":"AIPM"`, `"status":428`, `access.grant`, "“Web shop” got"} {
 		if !strings.Contains(written, must) {
 			t.Errorf("the audit log has no %s", must)
 		}
@@ -309,7 +309,7 @@ func TestWhoReachesWhat(t *testing.T) {
 	s := newSite(t)
 	s.setUp()
 	client := s.confirmed("POST", "/api/v1/clients", vaultgen.ClientAdd{Name: "AIPM"})
-	all := vaultgen.CoadminRights{Offer: true, AddServices: true, Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 100, PerDay: 100}}
+	all := vaultgen.CoadminRights{Offer: true, AddServices: true, Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 100, PerDay: 100}}
 	coadmin := s.confirmed("POST", "/api/v1/coadmins", vaultgen.CoadminWrite{Name: "Helper", Rights: all})
 	nobody := *s
 	nobody.cookie = nil

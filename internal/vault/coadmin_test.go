@@ -16,7 +16,7 @@ func (s *shop) coadmin(rights vaultgen.CoadminRights) Caller {
 
 func TestACoadminGrantsWithoutTheOwnerButOnlyWithinItsLimits(t *testing.T) {
 	s := newShop(t)
-	night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 2}})
+	night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 2}})
 
 	r := s.ask(4)
 	done, err := s.v.Approve(ctx, night, r.Id, vaultgen.Approve{})
@@ -45,7 +45,9 @@ func TestACoadminGrantsWithoutTheOwnerButOnlyWithinItsLimits(t *testing.T) {
 	}
 	_, err = s.v.Approve(ctx, night, other.Id, vaultgen.Approve{})
 	refused(t, "another project, whatever it calls itself", err, 403, "project")
-	if _, err = s.v.Decline(ctx, night, other.Id, ptr("Not at night")); err != nil {
+	_, err = s.v.Decline(ctx, night, other.Id, ptr("Not at night"))
+	refused(t, "nor does it decline for that one", err, 403, "project")
+	if _, err = s.v.Decline(ctx, night, s.ask(1).Id, ptr("Not at night")); err != nil {
 		t.Errorf("who may grant may decline: %v", err)
 	}
 
@@ -96,7 +98,7 @@ func TestACoadminOffersUpToTheCeilingAndNoFurther(t *testing.T) {
 
 func TestWhatNoCoadminCanDo(t *testing.T) {
 	s := newShop(t)
-	c := s.coadmin(vaultgen.CoadminRights{Offer: true, AddServices: true, Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 72, PerDay: 100}})
+	c := s.coadmin(vaultgen.CoadminRights{Offer: true, AddServices: true, Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 72, PerDay: 100}})
 	for name, do := range map[string]func() error{
 		"raise a ceiling": func() error {
 			_, err := s.v.ChangeService(ctx, c, s.service, vaultgen.ServiceChange{Ceiling: &vaultgen.Ceiling{Rights: level("3"), MaxHours: 999}})
@@ -106,7 +108,7 @@ func TestWhatNoCoadminCanDo(t *testing.T) {
 			_, err := s.v.ChangeService(ctx, c, s.service, vaultgen.ServiceChange{Login: &vaultgen.Values{"user": "x", "password": "admin-pass"}})
 			return err
 		},
-		"remove a service": func() error { _, err := s.v.RemoveService(ctx, c, s.service); return err },
+		"remove a service": func() error { _, err := s.v.RemoveService(ctx, c, s.service, false); return err },
 		"add a service with a ceiling": func() error {
 			_, err := s.v.AddService(ctx, c, vaultgen.ServiceAdd{Name: "Mine", Driver: "fake", Address: "x:1", Login: vaultgen.Values{"user": "x", "password": "admin-pass"},
 				Ceiling: &vaultgen.Ceiling{Rights: level("3"), MaxHours: 999}})
@@ -140,7 +142,7 @@ func TestWhatNoCoadminCanDo(t *testing.T) {
 func TestTakingTheKeyOfACoadminAway(t *testing.T) {
 	s := newShop(t)
 	done := s.confirmed(s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: vaultgen.CoadminRights{
-		Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 72, PerDay: 100}}}))
+		Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 72, PerDay: 100}}}))
 	night := s.let(done)
 	mine := s.granted(10)
 	r := s.ask(10)
@@ -172,7 +174,7 @@ func TestTakingTheKeyOfACoadminAway(t *testing.T) {
 func TestTheRightsOfACoadminReadAsSentences(t *testing.T) {
 	s := newShop(t)
 	_, err := s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night\nshift", Rights: vaultgen.CoadminRights{Offer: true,
-		Grant: &vaultgen.GrantRight{Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 2}}})
+		Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 2}}})
 	c := s.confirmation(err)
 	text := c.Summary
 	for _, d := range c.Details {
@@ -186,8 +188,8 @@ func TestTheRightsOfACoadminReadAsSentences(t *testing.T) {
 	for name, rights := range map[string]vaultgen.CoadminRights{
 		"nothing at all":  {},
 		"no project":      {Grant: &vaultgen.GrantRight{Services: []string{"*"}, MaxHours: 1, PerDay: 1}},
-		"no such service": {Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"srv_none"}, MaxHours: 1, PerDay: 1}},
-		"no time":         {Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, PerDay: 1}},
+		"no such service": {Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"srv_none"}, MaxHours: 1, PerDay: 1}},
+		"no time":         {Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, PerDay: 1}},
 	} {
 		_, err := s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "X", Rights: rights})
 		refused(t, name, err, 400, "")
@@ -196,7 +198,7 @@ func TestTheRightsOfACoadminReadAsSentences(t *testing.T) {
 
 func TestACoadminIsToldWhatItMayDoAndWhatItMayGrant(t *testing.T) {
 	s := newShop(t)
-	night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 1}})
+	night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 1}})
 	me, err := s.v.Me(ctx, night)
 	if err != nil || me.May == nil || !strings.Contains(strings.Join(*me.May, "\n"), "4 hours") || me.GrantedToday == nil || *me.GrantedToday != 0 {
 		t.Fatalf("%+v %v", me, err)

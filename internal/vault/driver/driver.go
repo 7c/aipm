@@ -39,6 +39,7 @@ type Choice struct{ Value, Title string }
 type Field struct {
 	Name, Title, Help string
 	Secret, Required  bool
+	Long              bool // a text of several lines
 	Choices           []Choice
 }
 
@@ -58,6 +59,11 @@ type Driver interface {
 
 	// Address checks an address and gives it in one form.
 	Address(string) (string, error)
+	// Login checks the fields of an admin login, without asking the service.
+	Login(Values) (Values, error)
+	// Connects says how the admin login gets to the service, and who could read it on the way;
+	// nothing when none is sent.
+	Connects(Values) string
 	// Rights checks what a package is to give, and Ceiling the most that packages may give.
 	Rights(Values) (Values, error)
 	Ceiling(Values) (Values, error)
@@ -100,7 +106,11 @@ func Fill(fields []Field, in Values) (Values, error) {
 		if len(f.Choices) > 0 && !slices.ContainsFunc(f.Choices, func(c Choice) bool { return c.Value == value }) {
 			return nil, fmt.Errorf("%s cannot be %q", f.Title, value)
 		}
-		if len(value) > 4096 || strings.ContainsRune(value, 0) {
+		most := 4096
+		if f.Long {
+			most = 32 << 10
+		}
+		if len(value) > most || strings.ContainsRune(value, 0) {
 			return nil, fmt.Errorf("%s is not usable", f.Title)
 		}
 		out[f.Name] = value
@@ -126,9 +136,12 @@ func (Manual) RightsFields() []Field {
 
 func (Manual) CeilingFields() []Field { return nil }
 
+func (Manual) Login(v Values) (Values, error) { return Fill(nil, v) }
+func (Manual) Connects(Values) string         { return "" }
+
 func (Manual) Address(a string) (string, error) {
-	a = strings.TrimSpace(a)
-	if a == "" || len(a) > 200 || strings.ContainsAny(a, "\n\r\t") {
+	a = OneLine(a)
+	if a == "" || len(a) > 200 {
 		return "", errors.New("say where the service is, such as https://stats.example.com")
 	}
 	return a, nil

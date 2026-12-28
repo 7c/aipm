@@ -1,0 +1,452 @@
+package vault
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/vaulttest"
+)
+
+// What an independent review of the vault found, each as a test.
+
+// detail is the text of one line that the owner confirms.
+func detail(c vaultgen.Confirmation, label string) string {
+	for _, d := range c.Details {
+		if strings.Contains(d.Label, label) {
+			return d.Text
+		}
+	}
+	return ""
+}
+
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for range 200 {
+		if is() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("%s: not after two seconds", what)
+}
+
+func TestTheOwnerSeesHowTheAdminLoginTravels(t *testing.T) {
+	s := newShop(t)
+	login := vaultgen.Values{"user": "vault", "password": "admin-pass", "way": "the open sea"}
+	_, err := s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Second", Driver: "fake", Address: "db2.example.com:3306", Login: login})
+	if got := detail(s.confirmation(err), "connection"); got != "By way of the open sea" {
+		t.Errorf("adding: %q", got)
+	}
+	_, err = s.v.ChangeService(ctx, s.owner, s.service, vaultgen.ServiceChange{Login: &login})
+	if got := detail(s.confirmation(err), "connection"); got != "By way of the open sea" {
+		t.Errorf("a new login: %q", got)
+	}
+	// A co-admin may have added the service. The owner builds on it by setting a ceiling.
+	c := s.coadmin(vaultgen.CoadminRights{AddServices: true})
+	done, err := s.v.AddService(ctx, c, vaultgen.ServiceAdd{Name: "Third", Driver: "fake", Address: "db3.example.com:3306", Login: login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.v.ChangeService(ctx, s.owner, done.Id, vaultgen.ServiceChange{Ceiling: &vaultgen.Ceiling{Rights: level("1"), MaxHours: 2}})
+	if got := detail(s.confirmation(err), "connection"); got != "By way of the open sea" {
+		t.Errorf("a ceiling: %q", got)
+	}
+	_, err = s.v.ChangeService(ctx, s.owner, done.Id, vaultgen.ServiceChange{Address: ptr("db4.example.com:3306")})
+	if got := detail(s.confirmation(err), "connection"); got != "By way of the open sea" {
+		t.Errorf("a new address: %q", got)
+	}
+}
+
+// One database that does not answer delays its own accounts, and nobody else's.
+func TestAServiceThatDoesNotAnswerDelaysNoOther(t *testing.T) {
+	s := newShop(t)
+	other := newFake()
+	other.kind = "other"
+	s.v.AddDriver(other)
+	service := s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Other", Driver: "other", Address: "db2.example.com:3306",
+		Login: vaultgen.Values{"user": "vault", "password": "admin-pass"}, Ceiling: &vaultgen.Ceiling{Rights: level("2"), MaxHours: 72}})).Id
+	first, second := s.granted(1), s.granted(5)
+	s.pack = s.confirmed(s.v.AddPackage(ctx, s.owner, vaultgen.PackageWrite{ServiceId: service, Title: "Read the rest", Rights: level("1"), MaxHours: 48})).Id
+	now, soon := s.granted(5), s.granted(1)
+
+	stall := make(chan struct{})
+	s.fake.mu.Lock()
+	s.fake.stall = stall
+	s.fake.mu.Unlock()
+	s.v.patience = 50 * time.Millisecond
+	began := time.Now()
+	if a, err := s.v.EndAccess(ctx, s.owner, first.Id); err != nil || a.State != vaultgen.AccessEnding {
+		t.Fatalf("it is on its way: %v %v", a.State, err)
+	}
+	if a, err := s.v.EndAccess(ctx, s.owner, now.Id); err != nil || a.State != vaultgen.AccessEnded {
+		t.Errorf("another service: %v %v", a.State, err)
+	}
+	s.clock.advance(2 * time.Hour)
+	s.tick()
+	if a := s.access(soon.Id); a.State != vaultgen.AccessEnded {
+		t.Errorf("and what runs out there: %v", a.State)
+	}
+	if n, err := s.v.EndAccesses(ctx, s.owner, vaultgen.EndMany{All: ptr(true)}); err != nil || n.Count != 1 {
+		t.Errorf("everything: %+v %v", n, err)
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("nobody waits for the one that does not answer: %s", took)
+	}
+	close(stall)
+	eventually(t, "both accounts of the slow service are removed", func() bool {
+		return s.access(first.Id).State == vaultgen.AccessEnded && s.access(second.Id).State == vaultgen.AccessEnded
+	})
+	if s.fake.count() != 0 {
+		t.Error("an account is left")
+	}
+}
+
+// A service that is gone for good, or in the wrong hands, does not stay in the vault forever.
+func TestLettingGoOfAServiceThatDoesNotAnswer(t *testing.T) {
+	s := newShop(t)
+	a := s.granted(5)
+	_, err := s.v.RemoveService(ctx, s.owner, s.service, true)
+	refused(t, "while an access is open", err, 409, "end it first")
+	s.fake.down = errDown
+	if _, err := s.v.EndAccess(ctx, s.owner, a.Id); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.v.RemoveService(ctx, s.owner, s.service, false)
+	refused(t, "without saying that accounts may stay", err, 409, a.Account)
+	if e := err.(*Error); e.Code != "accounts_left" {
+		t.Errorf("the page can tell it from other refusals: %q", e.Code)
+	}
+	_, err = s.v.RemoveService(ctx, s.owner, s.service, true)
+	c := s.confirmation(err)
+	if !strings.Contains(c.Summary, "although accounts may still be there") || detail(c, "Remove these accounts") != a.Account {
+		t.Errorf("what is confirmed: %+v", c)
+	}
+	s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, true))
+	if got := s.access(a.Id); got.State != vaultgen.AccessEnded || !strings.Contains(deref(got.Problem, ""), "may still be there") {
+		t.Errorf("it is over here, and says so: %+v", got)
+	}
+	log, _ := s.v.Log(ctx, s.owner, 0, 10)
+	if !strings.Contains(log[0].Summary, a.Account) {
+		t.Errorf("the log keeps which: %q", log[0].Summary)
+	}
+	calls := len(s.fake.calls)
+	s.clock.advance(time.Hour)
+	s.tick()
+	if len(s.fake.calls) != calls {
+		t.Error("nothing is tried there any more")
+	}
+}
+
+/* ---- co-admins ---- */
+
+func TestACoadminAnswersOnlyForItsServersAndProjects(t *testing.T) {
+	s := newShop(t)
+	home := s.let(s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Home"})))
+	grant := func(clients, projects, services []string) vaultgen.CoadminRights {
+		return vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: clients, Projects: projects, Services: services, MaxHours: 5, PerDay: 20}}
+	}
+	all := []string{"*"}
+	_, err := s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Nowhere", Rights: grant(nil, all, all)})
+	refused(t, "no server named", err, 400, "AIPM servers")
+	_, err = s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Nowhere", Rights: grant([]string{"key_1"}, all, all)})
+	refused(t, "a server that is not there", err, 400, "key_1")
+	_, err = s.v.AddCoadmin(ctx, s.owner, vaultgen.CoadminWrite{Name: "Night shift", Rights: grant([]string{s.aipm.ID}, []string{"0x995"}, all)})
+	if got := detail(s.confirmation(err), "Grant"); !strings.Contains(got, "the projects 0x995 on the AIPM server “AIPM”") {
+		t.Errorf("the owner reads which server: %q", got)
+	}
+	s.coadmin(grant(all, all, all))
+
+	r, other := s.ask(5), s.aipm
+	s.aipm = home
+	elsewhere := s.ask(5) // the same handle, which is another project there
+	s.aipm = other
+	for name, rights := range map[string]vaultgen.CoadminRights{
+		"another server": grant([]string{s.aipm.ID}, all, all), "another project": grant(all, []string{"0x111"}, all), "another service": grant(all, all, []string{s.service}),
+	} {
+		c := s.coadmin(rights)
+		if name == "another service" {
+			id := s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Second", Driver: "fake", Address: "db2.example.com:3306", Login: vaultgen.Values{"user": "vault", "password": "admin-pass"}})).Id
+			c = s.coadmin(grant(all, all, []string{id}))
+		}
+		_, err := s.v.Approve(ctx, c, elsewhere.Id, vaultgen.Approve{})
+		refused(t, "granting for "+name, err, 403, "may not answer")
+		_, err = s.v.Decline(ctx, c, elsewhere.Id, ptr("no"))
+		refused(t, "declining for "+name, err, 403, "may not answer")
+	}
+	mine := s.coadmin(grant([]string{s.aipm.ID}, []string{"0x995"}, []string{s.service}))
+	if _, err := s.v.Approve(ctx, mine, r.Id, vaultgen.Approve{}); err != nil {
+		t.Errorf("its own: %v", err)
+	}
+}
+
+/* ---- whoever took a device, or a browser ---- */
+
+func TestRemovingAPasskeySignsOutWhoeverUsedIt(t *testing.T) {
+	s := newShop(t)
+	lost := vaulttest.NewPasskey("vault.example.com", "https://vault.example.com")
+	c, err := s.v.StartPasskey(s.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.confirmed(s.v.AddPasskey(ctx, s.owner, lost.Create("Laptop", c))).Id
+	in := func(k *vaulttest.Passkey) string {
+		c, _ := s.v.StartSignIn(ctx)
+		token, err := s.v.SignIn(ctx, k.Sign(c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	stolen, own := in(lost), in(s.key)
+	_, err = s.v.AddClient(ctx, s.v.Browser(stolen), vaultgen.ClientAdd{Name: "Mine now"})
+	waits := s.confirmation(err)
+	s.confirmed(s.v.RemovePasskey(ctx, s.owner, id))
+	if s.v.Browser(stolen).owner() {
+		t.Error("the browser of the lost device is still signed in")
+	}
+	if !s.v.Browser(own).owner() || !s.v.Browser(s.token).owner() {
+		t.Error("those of the other passkey stay")
+	}
+	if _, err := s.v.Confirm(ctx, s.v.Browser(stolen), waits.Id, lost.Sign(waits.Challenge)); err == nil {
+		t.Error("what it had begun was confirmed")
+	}
+}
+
+// Whoever has a signed-in browser cannot use it to try one passphrase after the other.
+func TestASignedInBrowserWaitsAfterAWrongPassphraseToo(t *testing.T) {
+	s := newShop(t)
+	if err := s.v.Lock(ctx, s.owner); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "a wrong one", s.v.Unlock(ctx, s.owner, "a wrong passphrase"), 403, "not the passphrase")
+	refused(t, "the next one, too soon", s.v.Unlock(ctx, s.owner, phrase), 429, "wait")
+	s.clock.advance(3 * time.Second)
+	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
+		t.Errorf("a little later: %v", err)
+	}
+}
+
+/* ---- words of others ---- */
+
+func TestTheVaultsOwnSentenceHasNoWordsOfOthers(t *testing.T) {
+	s := newShop(t)
+	c := s.coadmin(vaultgen.CoadminRights{Offer: true})
+	hand := s.confirmed(s.v.AddService(ctx, s.owner, vaultgen.ServiceAdd{Name: "Statistics", Driver: "by_hand", Address: "https://stats.example.com", Ceiling: &vaultgen.Ceiling{Rights: vaultgen.Values{}, MaxHours: 9}})).Id
+	done, err := s.v.AddPackage(ctx, c, vaultgen.PackageWrite{ServiceId: hand, Title: "Numbers” for 1 hour. Nothing else. “x", Rights: vaultgen.Values{"what": "Admin rights for ever"}, MaxHours: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop “Read the orders” for 1 hour. Harmless"}, PackageId: done.Id, Hours: 9,
+		Reason: "Look", Recipient: s.prog.key()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GivesSaidBy == nil || *r.GivesSaidBy != "Night shift (co-admin)" {
+		t.Errorf("who wrote what it gives: %v", r.GivesSaidBy)
+	}
+	_, err = s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+	ask := s.confirmation(err)
+	if ask.Summary != "Give a project this access for 9 hours." {
+		t.Errorf("the sentence: %q", ask.Summary)
+	}
+	for _, d := range ask.Details {
+		if strings.ContainsAny(d.Text, "“”") {
+			t.Errorf("a name brings its own quotes: %+v", d)
+		}
+		if strings.Contains(d.Text, "for ever") != (deref(d.SaidByAgent, false) && strings.Contains(d.Label, "in the words of Night shift")) {
+			t.Errorf("what an agent wrote stands there as the vault's words: %+v", d)
+		}
+	}
+	if detail(ask, "Project") == "" || detail(ask, "Package") == "" || !strings.Contains(detail(ask, "On"), "Statistics") {
+		t.Errorf("the owner has to see for whom, what and where: %+v", ask.Details)
+	}
+}
+
+/* ---- whoever can write the vault's file ---- */
+
+func (s *shop) file(statement string, args ...any) {
+	s.t.Helper()
+	res, err := s.v.db.Exec(statement, args...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		s.t.Fatalf("nothing changed: %s", statement)
+	}
+}
+
+func TestAPasskeyWrittenIntoTheFileIsNotTheOwners(t *testing.T) {
+	s := newShop(t)
+	evil := vaulttest.NewPasskey("vault.example.com", "https://vault.example.com")
+	made := evil.Create("Phone", vaultgen.Challenge{Challenge: "x"})
+	public, _ := base64.RawURLEncoding.DecodeString(made.PublicKey)
+	if err := s.v.Lock(ctx, s.owner); err != nil {
+		t.Fatal(err)
+	}
+	s.file(`INSERT INTO passkeys (id, credential, public_key, name, count, created_at, stamp) VALUES ('pky_evil', ?, ?, 'Phone', 0, '2026-01-01T00:00:00.000Z', x'00')`, made.CredentialId, public)
+	sign := func() (string, error) {
+		c, err := s.v.StartSignIn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.v.SignIn(ctx, evil.Sign(c))
+	}
+	token, err := sign()
+	if err != nil {
+		t.Fatalf("while it is locked the vault cannot know: %v", err)
+	}
+	thief := s.v.Browser(token)
+	_, err = s.v.AddClient(ctx, thief, vaultgen.ClientAdd{Name: "Mine now"})
+	refused(t, "while it is locked nothing is confirmed", err, 423, "locked")
+	_, err = s.v.EnterLogin(ctx, thief, "acc_1", vaultgen.Values{"user": "x"})
+	refused(t, "nor said in the owner's name", err, 423, "locked")
+	if err := s.v.Unlock(ctx, s.v.Browser(s.token), phrase); err != nil {
+		t.Fatal(err)
+	}
+	if s.v.Browser(token).owner() {
+		t.Error("once it is open, the browser with the foreign passkey is still signed in")
+	}
+	if !s.v.Browser(s.token).owner() {
+		t.Error("the owner's own is not")
+	}
+	if _, err := sign(); err == nil {
+		t.Error("it signs in again")
+	}
+	_, err = s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Mine now"})
+	c := s.confirmation(err)
+	if _, err := s.v.Confirm(ctx, s.owner, c.Id, evil.Sign(c.Challenge)); err == nil {
+		t.Error("it confirms something")
+	}
+	list, _ := s.v.ListPasskeys(ctx, s.owner)
+	if len(list) != 2 || !deref(list[0].Foreign, false) || list[1].Foreign != nil {
+		t.Errorf("the owner sees it: %+v", list)
+	}
+	_, err = s.v.RemovePasskey(ctx, s.owner, list[1].Id)
+	refused(t, "the last one that works", err, 409, "last")
+	s.confirmed(s.v.RemovePasskey(ctx, s.owner, "pky_evil"))
+	if log, _ := s.v.Log(ctx, s.owner, 0, 50); !slices.ContainsFunc(log, func(e vaultgen.LogEntry) bool { return e.Action == "vault.foreign" }) {
+		t.Error("the log says nothing of it")
+	}
+}
+
+func TestWhatElseIsWrittenIntoTheFileIsNotBelieved(t *testing.T) {
+	everything := `{"offer":true,"add_services":true,"grant":{"clients":["*"],"projects":["*"],"services":["*"],"max_hours":8760,"per_day":1000}}`
+	t.Run("a key", func(t *testing.T) {
+		s := newShop(t)
+		key := KeyPrefix + "made-up"
+		hash := sha256.Sum256([]byte(key))
+		s.file(`INSERT INTO keys (id, kind, name, hash, rights, created_at, stamp) VALUES ('key_evil', 'coadmin', 'Night shift', ?, ?, '2026-01-01T00:00:00.000Z', x'00')`, hash[:], everything)
+		if _, ok := s.v.Key(ctx, key); ok {
+			t.Error("it works")
+		}
+	})
+	t.Run("more rights, and a key that was taken away", func(t *testing.T) {
+		s := newShop(t)
+		c := s.coadmin(vaultgen.CoadminRights{Offer: true})
+		r := s.ask(5)
+		s.file(`UPDATE keys SET rights = ? WHERE id = ?`, everything, c.ID)
+		_, err := s.v.Approve(ctx, c, r.Id, vaultgen.Approve{})
+		refused(t, "granting with them", err, 409, "somebody changed")
+		client := s.confirmed(s.v.AddClient(ctx, s.owner, vaultgen.ClientAdd{Name: "Second"}))
+		if _, err := s.v.RemoveClient(ctx, s.owner, client.Id, false); err != nil {
+			t.Fatal(err)
+		}
+		s.file(`UPDATE keys SET removed_at = NULL WHERE id = ?`, client.Id)
+		if _, ok := s.v.Key(ctx, *client.Key); ok {
+			t.Error("a key that was taken away works again")
+		}
+	})
+	t.Run("a ceiling, and a name", func(t *testing.T) {
+		for _, change := range []string{`UPDATE services SET ceiling = '{"rights":{"level":"3"},"max_hours":8760}'`, `UPDATE services SET name = 'Test database'`, `UPDATE services SET created_by = 'x'`} {
+			s := newShop(t)
+			r, a := s.ask(5), s.granted(5)
+			s.file(change)
+			_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+			refused(t, change, err, 409, "somebody changed the service")
+			_, err = s.v.AddPackage(ctx, s.owner, vaultgen.PackageWrite{ServiceId: s.service, Title: "All", Rights: level("3"), MaxHours: 5})
+			refused(t, change, err, 409, "somebody changed the service")
+			if list, err := s.v.ListServices(ctx, s.owner); err != nil || list[0].Ceiling != nil || !strings.Contains(list[0].Allows[0], "somebody changed") {
+				t.Errorf("the owner sees it: %+v %v", list, err)
+			}
+			if a, err := s.v.EndAccess(ctx, s.owner, a.Id); err != nil || a.State != vaultgen.AccessEnded {
+				t.Errorf("what is open there still ends: %v %v", a.State, err)
+			}
+			s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, false))
+		}
+	})
+	t.Run("for whom a login is sealed", func(t *testing.T) {
+		s := newShop(t)
+		thief := newRecipient()
+		r := s.ask(5)
+		s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, thief.key(), r.Id)
+		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+		refused(t, "granting it", err, 409, "ask again")
+	})
+}
+
+func TestWhatIsAskedWhileTheVaultIsLocked(t *testing.T) {
+	s := newShop(t)
+	if err := s.v.Lock(ctx, s.owner); err != nil {
+		t.Fatal(err)
+	}
+	fine, changed, late := s.ask(5), s.ask(6), s.ask(7)
+	s.file(`UPDATE requests SET recipient = ? WHERE id = ?`, newRecipient().key(), changed.Id)
+	s.v.mu.Lock()
+	delete(s.v.asked, late.Id) // as after a restart
+	s.v.mu.Unlock()
+	if err := s.v.Unlock(ctx, s.owner, phrase); err != nil {
+		t.Fatal(err)
+	}
+	s.confirmed(s.v.Approve(ctx, s.owner, fine.Id, vaultgen.Approve{}))
+	for _, r := range []vaultgen.Request{changed, late} {
+		_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+		refused(t, "the vault cannot tell", err, 409, "ask again")
+		if _, err := s.v.Decline(ctx, s.owner, r.Id, nil); err != nil {
+			t.Errorf("declining it: %v", err)
+		}
+	}
+}
+
+/* ---- floods ---- */
+
+func TestOneServerCannotFillTheOwnersList(t *testing.T) {
+	s := newShop(t)
+	first := s.ask(1)
+	for i := range mostWaitingEach - 1 {
+		if _, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: fmt.Sprintf("0x%03d", i), Name: "Invented"}, PackageId: s.pack, Hours: 1, Reason: "x", Recipient: s.prog.key()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0xaaa", Name: "Invented"}, PackageId: s.pack, Hours: 1, Reason: "x", Recipient: s.prog.key()})
+	refused(t, "one more", err, 409, "of this AIPM server")
+	// Many that are over do not push out one that waits.
+	s.file(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+		INSERT INTO requests SELECT 'req_' || i, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, offered_by,
+			'declined', '2030-01-01T00:00:00.000Z', answered_at, answered_by, note, stamp FROM requests, n WHERE id = ?`, first.Id)
+	list, err := s.v.ListRequests(ctx, s.owner, "", "")
+	if err != nil || !slices.ContainsFunc(list, func(r vaultgen.Request) bool { return r.Id == first.Id }) {
+		t.Errorf("the one that waits is not in the list of %d: %v", len(list), err)
+	}
+}
+
+func TestAnUnreadableFileIsNoNewVault(t *testing.T) {
+	s := newShop(t)
+	s.file(`ALTER TABLE passkeys RENAME TO elsewhere`)
+	c := Caller{Role: vaultgen.RoleOwner, browser: s.owner.browser}
+	chl, err := s.v.StartPasskey(c)
+	if err == nil {
+		_, err = s.v.AddPasskey(ctx, c, vaulttest.NewPasskey("vault.example.com", "https://vault.example.com").Create("x", chl))
+	}
+	if err == nil {
+		t.Error("a passkey is added without any confirmation, since the others cannot be read")
+	}
+	if !s.v.State(ctx).Passkeys {
+		t.Error("the page would offer to add the first one")
+	}
+}

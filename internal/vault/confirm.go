@@ -31,6 +31,10 @@ type waiting struct {
 func (v *Vault) perform(ctx context.Context, c Caller, op *operation) (vaultgen.Done, error) {
 	switch {
 	case c.owner():
+		// What is confirmed is stamped, and only an open vault can tell whose passkey answers.
+		if _, err := v.dataKey(); err != nil {
+			return vaultgen.Done{}, err
+		}
 		id := newID("cnf")
 		chl, err := v.newChallenge(ctx, id, c.browser)
 		if err != nil {
@@ -79,9 +83,11 @@ func (v *Vault) Confirm(ctx context.Context, c Caller, id string, a vaultgen.Ass
 	if !ok || w.browser != c.browser {
 		return vaultgen.Confirmed{}, notFound("there is nothing to confirm here any more: start again")
 	}
-	if err := v.verify(ctx, a, id, c.browser); err != nil {
+	passkey, err := v.verify(ctx, a, id, c.browser)
+	if err != nil {
 		return vaultgen.Confirmed{}, err
 	}
+	v.answered(c.browser, passkey)
 	v.mu.Lock()
 	delete(v.confirmations, id)
 	v.mu.Unlock()

@@ -6,7 +6,7 @@ import { Button, Empty, ErrorNote, Loading, Panel, Rows, SectionTitle } from "..
 import { span } from "../lib/time";
 import { useDrivers, usePackages, useServices, vault, type Ceiling, type Driver, type Package, type Service, type Values } from "./api";
 import { DriverFields, filled, HoursPicker, kindOf, Labelled, missing } from "./fields";
-import { useDo, usePower } from "./Power";
+import { useDo, useKept, usePower } from "./Power";
 
 const YEAR = 8760;
 
@@ -25,7 +25,7 @@ function Buttons({ save, onCancel, disabled }: { save: string; onCancel: () => v
 
 function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void }) {
   const power = usePower();
-  const act = useDo();
+  const [error, act] = useKept();
   const [kind, setKind] = useState(drivers.find((d) => d.kind !== "by_hand")?.kind ?? drivers[0]?.kind ?? "");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
@@ -54,6 +54,7 @@ function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void
         <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={kind === "by_hand" ? "https://stats.example.com" : "db1.example.com:3306"} value={address} onChange={(e) => setAddress(e.target.value)} required />
         <DriverFields fields={driver.login} values={login} onChange={setLogin} testId="login" />
         {driver.login.length > 0 && <p className="text-xs text-muted">The vault tries this login before it keeps it. No agent and no page ever shows it again.</p>}
+        {error && <ErrorNote>{error}</ErrorNote>}
         <Buttons save="Add the service…" onCancel={onDone} disabled={missing(driver.login, login)} />
       </form>
     </Panel>
@@ -89,7 +90,7 @@ function CeilingForm({ service: s, driver, onDone }: { service: Service; driver:
 
 function LoginForm({ service: s, driver, onDone }: { service: Service; driver: Driver; onDone: () => void }) {
   const power = usePower();
-  const act = useDo();
+  const [error, act] = useKept();
   const [name, setName] = useState(s.name);
   const [address, setAddress] = useState(s.address);
   const [login, setLogin] = useState<Values>({});
@@ -116,6 +117,7 @@ function LoginForm({ service: s, driver, onDone }: { service: Service; driver: D
           <DriverFields fields={typed ? driver.login : driver.login.map((f) => ({ ...f, required: false }))} values={login} onChange={setLogin} testId="new-login" />
         </>
       )}
+      {error && <ErrorNote>{error}</ErrorNote>}
       <Buttons save="Change the service…" onCancel={onDone} disabled={(typed && missing(driver.login, login)) || (!typed && name.trim() === s.name && address.trim() === s.address)} />
     </form>
   );
@@ -182,6 +184,13 @@ function PackageRow({ pack: p, service, driver }: { pack: Package; service: Serv
       </div>
     </div>
   );
+}
+
+/** Removes a service. Where the vault cannot remove what it made there, the owner is asked whether to let it go. */
+async function remove(service: string) {
+  const ask = (leave: boolean) => vault.DELETE("/api/v1/services/{service}", { params: { path: { service }, query: leave ? { leave_accounts: true } : {} } });
+  const answer = await ask(false);
+  return (answer.error as { error?: { code?: string } } | undefined)?.error?.code === "accounts_left" ? ask(true) : answer;
 }
 
 function ServiceCard({ service: s, packages, driver }: { service: Service; packages: Package[]; driver?: Driver }) {
@@ -252,7 +261,7 @@ function ServiceCard({ service: s, packages, driver }: { service: Service; packa
               Try the login
             </Button>
           )}
-          <Button kind="remove" className="min-h-11" onClick={() => act(() => power(() => vault.DELETE("/api/v1/services/{service}", { params: { path: { service: s.id } } }), { done: "The service is removed" }))}>
+          <Button kind="remove" className="min-h-11" onClick={() => act(() => power(() => remove(s.id), { done: "The service is removed" }))}>
             Remove…
           </Button>
         </div>

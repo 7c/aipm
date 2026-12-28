@@ -27,6 +27,7 @@ mkdir -p "$ART"
 
 cleanup() {
   [ -n "${DEVICE:-}" ] && kill "$DEVICE" 2>/dev/null
+  [ -n "${HOSTILE:-}" ] && kill "$HOSTILE" 2>/dev/null
   ab close >/dev/null 2>&1
   [ -n "${SERVER:-}" ] && kill "$SERVER" 2>/dev/null
   [ -n "${BOARD:-}" ] && kill "$BOARD" 2>/dev/null
@@ -143,7 +144,7 @@ board() {
   go /
   press "Approve…"
   eventually "the owner sees which machine asked before the yes" "$(q confirm-power)?.textContent.includes(\"AIPM's own machine, says AIPM\") === true"
-  confirm "Give Web shop “Look at the numbers” on Statistics for 2 hours."
+  confirm "Give a project this access for 2 hours."
   at_board /
   eventually "the board says that the account is to be made by hand" "$(q vault-ask)?.textContent.includes('Make its account yourself') === true" 20
   go /
@@ -247,20 +248,34 @@ flows() {
   eventually "the vault is open" "$(q vault-state)?.textContent === 'Open'"
   tidy "the empty first page" 2-empty
 
-  # --- a service, its ceiling and a package
+  # --- a service that answers with nonsense, to bring the vault down
+  node -e 'require("net").createServer(s => { s.on("error", () => {}); s.end(Buffer.from([2, 0, 0, 0, 10, 0])); }).listen(0, "127.0.0.1", function () { console.log(this.address().port); })' >"$WORK/hostile" &
+  HOSTILE=$!
+  for _ in $(seq 1 50); do [ -s "$WORK/hostile" ] && break; sleep 0.1; done
   press "Services"
   press "Add a service"
+  choose kind mysql
+  field "Name" "Nonsense" add-service
+  field "Address" "127.0.0.1:$(cat "$WORK/hostile")" add-service
+  field "Admin user" "admin" add-service; field "Password" "by-hand-0" add-service
+  tidy "the form for a database" 3-add-database
+  press "Add the service…"
+  eventually "a server that answers with nonsense is refused, and the form says so" "$(q add-service)?.querySelector('[data-testid=error-note]')?.textContent.includes('cannot be understood') === true" 20
+  contains "and the vault lives on" "$(curl -sS "$URL/api/v1/state")" '"state":"open"'
+  kill "$HOSTILE"; wait "$HOSTILE" 2>/dev/null; HOSTILE=""
+
+  # --- a service, its ceiling and a package
   choose kind by_hand
   field "Name" "Statistics" add-service
   field "Address" "https://stats.example.com" add-service
   tidy "the form for a service" 3-add-service
   press "Add the service…"
-  confirm "Add Statistics at https://stats.example.com."
+  confirm "Add “Statistics” at https://stats.example.com."
   says "it needs a ceiling before anything can be offered" "No ceiling yet"
   press "Set the ceiling"
   choose ceiling-hours 24
   press "Set the ceiling…"
-  confirm "Change Statistics."
+  confirm "Change “Statistics”."
   press "Offer a package"
   field "Title" "Look at the numbers" package-form
   field "What the project gets" "Read access to the statistics" package-form
@@ -294,7 +309,8 @@ flows() {
   tidy "a request" 6-request
   choose hours 2
   press "Approve…"
-  eventually "the question says for how long" "$(q confirm-power)?.textContent.includes('Give Web shop “Look at the numbers” on Statistics for 2 hours.') === true"
+  eventually "the question says for how long" "$(q confirm-power)?.textContent.includes('Give a project this access for 2 hours.') === true"
+  eventually "and each part in a line of its own" "[...($(q confirm-power)?.querySelectorAll('dd') ?? [])].map(d => d.textContent).filter(t => ['Statistics, https://stats.example.com', 'Look at the numbers'].includes(t)).length === 2"
   eventually "and marks what the agent said as its words" "$(q agent-words)?.textContent.includes('not checked by the vault') === true"
   tidy "the question" 7-confirm
   press "Cancel" confirm-power
@@ -360,7 +376,7 @@ flows() {
 
   # --- the log, locking, a new start
   press "Log"
-  says "the log says who did it" "Web shop got “Look at the numbers” on Statistics for 2 hours"
+  says "the log says who did it" "“Web shop” got “Look at the numbers” on “Statistics” for 2 hours"
   tidy "the log" 11-log
   press "Lock"
   eventually "locked at once" "$(q locked) !== null"
@@ -368,6 +384,7 @@ flows() {
   field "Passphrase" "not the right one" locked
   press "Open the vault" locked
   eventually "a wrong passphrase does not open it" "$(q locked)?.textContent.includes('not the passphrase') === true"
+  sleep 2.2 # after a wrong one it wants a moment
   field "Passphrase" "$PHRASE" locked
   press "Open the vault" locked
   eventually "the right one does" "$(q locked) === null"
@@ -378,7 +395,7 @@ flows() {
   eventually "after a new start it is locked again" "$(q locked) !== null"
   press "Sign out"
   eventually "signed out, nothing is shown" "$(q door) !== null && !document.body.textContent.includes('Statistics')"
-  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-1" "$KEY" "$NIGHT" "November"
+  no_secrets "no secret is in the audit log" "$DATA/logs" "$PHRASE" "by-hand-0" "by-hand-1" "$KEY" "$NIGHT" "November"
   if [ -s "$WORK/problems-$LABEL" ]; then ko "the browser has nothing to complain about" "$(sort -u "$WORK/problems-$LABEL" | head -5)"; else ok "the browser has nothing to complain about"; fi
   kill "$SERVER" "$DEVICE" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER="" DEVICE=""
   ab close >/dev/null 2>&1

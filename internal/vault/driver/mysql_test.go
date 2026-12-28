@@ -1,11 +1,18 @@
 package driver
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
+	"io"
+	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +28,11 @@ func TestAddressesOfMySQL(t *testing.T) {
 			t.Errorf("%q: %q %v, want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "mysql://db1.example.com", "db1.example.com:0", "db1.example.com:99999", "db1/x", "user@db1.example.com", "db1 example", "unix(/tmp/s)", ":3306"} {
+	for _, in := range []string{"", "mysql://db1.example.com", "db1.example.com:0", "db1.example.com:99999", "db1/x", "user@db1.example.com", "db1 example", "unix(/tmp/s)", ":3306", "root:S3cret@db1.example.com:3306"} {
 		if got, err := (MySQL{}).Address(in); err == nil {
 			t.Errorf("%q is taken as %q", in, got)
+		} else if strings.Contains(err.Error(), "S3cret") {
+			t.Errorf("the error repeats a password: %v", err)
 		}
 	}
 }
@@ -100,9 +109,9 @@ func TestTheCeilingOnMySQL(t *testing.T) {
 func TestWhatRightsOnMySQLGive(t *testing.T) {
 	d := MySQL{}
 	for want, in := range map[string]Values{
-		"Read everything in shop":                                                                                                       {"level": "read", "databases": "shop"},
-		"Read, add, change and delete rows in shop and stats":                                                                           {"level": "write", "databases": "shop, stats"},
-		"Read, add, change and delete rows, and create, change and delete tables, in a, b and c":                                        {"level": "change", "databases": "a, b, c"},
+		"Read everything in shop":                             {"level": "read", "databases": "shop"},
+		"Read, add, change and delete rows in shop and stats": {"level": "write", "databases": "shop, stats"},
+		"Read, add, change and delete rows, and create, change and delete tables, in a, b and c, up to deleting the whole database":     {"level": "change", "databases": "a, b, c"},
 		"A new, empty database of its own. It is deleted with everything in it when the access ends":                                    {"level": "own"},
 		"Read everything in every database, A new, empty database of its own. It is deleted with everything in it when the access ends": {"level": "read", "databases": "*", "own": "yes"},
 	} {
@@ -122,7 +131,16 @@ func servers(t *testing.T) []Target {
 	}
 	var out []Target
 	for _, a := range strings.Split(list, ",") {
-		out = append(out, Target{Address: a, Login: Values{"user": "root", "password": os.Getenv("AIPM_TEST_MYSQL_PASSWORD")}})
+		target := Target{Address: a, Login: Values{"user": "root", "password": os.Getenv("AIPM_TEST_MYSQL_PASSWORD")}}
+		// Nobody has signed the certificate of a test server. The refusal names it, as for an owner.
+		err := MySQL{}.Check(bg, target)
+		if err == nil {
+			t.Fatalf("%s: a certificate that nobody knows is taken", a)
+		}
+		if target.Login["certificate"] = regexp.MustCompile(`([0-9A-F]{2}:){31}[0-9A-F]{2}`).FindString(err.Error()); target.Login["certificate"] == "" {
+			t.Fatalf("%s: %v", a, err)
+		}
+		out = append(out, target)
 	}
 	return out
 }
@@ -166,7 +184,7 @@ var bg = context.Background()
 
 func TestAnAccountOnARealMySQL(t *testing.T) {
 	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
-		d := MySQL{}
+		d := apart(MySQL{})
 		if err := d.Check(bg, target); err != nil {
 			t.Fatalf("root can do everything: %v", err)
 		}
@@ -225,7 +243,7 @@ func TestAnAccountOnARealMySQL(t *testing.T) {
 
 func TestTheLevelsOnARealMySQL(t *testing.T) {
 	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
-		d := MySQL{}
+		d := apart(MySQL{})
 		for _, c := range []struct {
 			level    string
 			yes, not []string
@@ -261,7 +279,10 @@ func TestTheLevelsOnARealMySQL(t *testing.T) {
 
 func TestADatabaseOfItsOwnOnARealMySQL(t *testing.T) {
 	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
-		d, account, rights := MySQL{}, "aipm_own_live0002", Values{"level": "own"}
+		d, account, rights := apart(MySQL{}), "aipm_own_live0002", Values{"level": "own"}
+		if err := d.End(bg, target, account, rights); err != nil { // what an earlier run may have left
+			t.Fatal(err)
+		}
 		login, err := d.Create(bg, target, account, rights)
 		if err != nil {
 			t.Fatal(err)
@@ -289,7 +310,7 @@ func TestAnAdminLoginThatCannotEndAnythingIsRefused(t *testing.T) {
 	onEach(t, func(t *testing.T, target Target, root *sql.DB) {
 		must(t, root, "DROP USER IF EXISTS weak@'%'", "CREATE USER weak@'%' IDENTIFIED BY 'Weak-pass-123'")
 		defer must(t, root, "DROP USER weak@'%'")
-		weak := Target{Address: target.Address, Login: Values{"user": "weak", "password": "Weak-pass-123"}}
+		weak := Target{Address: target.Address, Login: Values{"user": "weak", "password": "Weak-pass-123", "certificate": target.Login["certificate"]}}
 		for _, step := range []struct{ grant, says string }{
 			{"GRANT CREATE USER ON *.* TO weak@'%'", "accounts"},
 			{"GRANT SELECT ON mysql.* TO weak@'%'", "PROCESS"},
@@ -323,6 +344,89 @@ func TestTheDriverTouchesOnlyAccountsOfTheVault(t *testing.T) {
 		}
 		if _, err := (MySQL{}).Create(bg, nowhere, account, Values{"level": "own"}); err == nil || !strings.Contains(err.Error(), "not an account of the vault") {
 			t.Errorf("making %q: %v", account, err)
+		}
+	}
+}
+
+// withoutLock is a real server as MariaDB was before 10.4: it does not know ACCOUNT LOCK.
+func withoutLock(t *testing.T, to string) string {
+	return listen(t, func(c net.Conn) {
+		up, err := net.Dial("tcp", to)
+		if err != nil {
+			return
+		}
+		defer up.Close()
+		g, seq, err := packet(up)
+		if err != nil {
+			return
+		}
+		capabilities := 1 + bytes.IndexByte(g[1:], 0) + 1 + 4 + 8 + 1
+		g[capabilities+1] &^= 0x08 // no encryption, so that what is said can be read here
+		send(c, seq, g)
+		go func() { _, _ = io.Copy(c, up); c.Close() }()
+		for {
+			b, seq, err := packet(c)
+			if err != nil {
+				return
+			}
+			if len(b) > 0 && b[0] == 3 && bytes.Contains(b, []byte("ACCOUNT LOCK")) {
+				send(c, seq+1, append([]byte{0xff, 0x28, 0x04}, "#42000You have an error in your SQL syntax"...))
+				continue
+			}
+			send(up, seq, b)
+		}
+	})
+}
+
+// A program that connects again and again does not keep its account alive, also where it cannot be locked.
+func TestAProgramThatConnectsAgainAndAgain(t *testing.T) {
+	for _, target := range servers(t)[:1] {
+		for _, old := range []bool{false, true} {
+			through := target
+			if old {
+				through = Target{Address: withoutLock(t, target.Address), Login: Values{"user": "root", "password": target.Login["password"], "tls": "unchecked"}}
+			}
+			d, account, rights := MySQL{}, fmt.Sprintf("aipm_again_%v", old), Values{"level": "own"}
+			if err := d.End(bg, target, account, rights); err != nil {
+				t.Fatal(err)
+			}
+			login, err := d.Create(bg, through, account, rights)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stop atomic.Bool
+			var in atomic.Int64
+			var all sync.WaitGroup
+			for range 12 {
+				all.Add(1)
+				go func() {
+					defer all.Done()
+					for !stop.Load() {
+						db := connect(t, target.Address, account, login["password"], "")
+						if db.Ping() == nil {
+							in.Add(1)
+							_, _ = db.Exec("SELECT SLEEP(5)")
+						}
+						db.Close()
+					}
+				}()
+			}
+			time.Sleep(time.Second)
+			if in.Load() == 0 {
+				t.Error("nobody was connected")
+			}
+			began := time.Now()
+			if err := d.End(bg, through, account, rights); err != nil {
+				t.Errorf("without a lock %v: after %s: %v", old, time.Since(began), err)
+			}
+			n := in.Load()
+			time.Sleep(300 * time.Millisecond)
+			if more := in.Load() - n; more > 0 {
+				t.Errorf("without a lock %v: %d came in after its end", old, more)
+			}
+			stop.Store(true)
+			all.Wait()
+			_ = d.End(bg, target, account, rights)
 		}
 	}
 }

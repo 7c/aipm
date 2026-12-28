@@ -5,7 +5,7 @@ import { TextField } from "../components/TextField";
 import { Tick } from "../components/Tick";
 import { Button, ErrorNote, Loading, Panel, Rows, SectionTitle } from "../components/ui";
 import { Ago } from "../lib/time";
-import { useClients, useCoadmins, usePasskeys, useServices, vault, type Coadmin, type CoadminWrite, type Service } from "./api";
+import { useClients, useCoadmins, usePasskeys, useServices, vault, type ClientInfo, type Coadmin, type CoadminWrite, type Service } from "./api";
 import { HoursPicker } from "./fields";
 import { make, thisDevice } from "./passkey";
 import { useDo, usePower } from "./Power";
@@ -25,7 +25,21 @@ function Choice({ label, hint, checked, onChange }: { label: string; hint?: stri
 
 const list = (text: string) => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
 
-function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; services: Service[]; onDone: () => void }) {
+/** Everything there is, also what comes later, or some of it. */
+function Which({ all, each, hint, there, chosen, onChange }: { all: string; each: string; hint: string; there: { id: string; name: string }[]; chosen: string[]; onChange: (ids: string[]) => void }) {
+  const every = chosen.includes("*");
+  return (
+    <div>
+      <Choice label={all} hint={hint} checked={every} onChange={(on) => onChange(on ? ["*"] : [])} />
+      {!every && there.map((one) => <Choice key={one.id} label={`${each} ${one.name}`} checked={chosen.includes(one.id)} onChange={(on) => onChange(on ? [...chosen, one.id] : chosen.filter((id) => id !== one.id))} />)}
+    </div>
+  );
+}
+
+/** What was chosen before, without what is not there any more. */
+const still = (chosen: string[] | undefined, there: { id: string }[]) => chosen?.filter((id) => id === "*" || there.some((one) => one.id === id));
+
+function CoadminForm({ coadmin, services, clients, onDone }: { coadmin?: Coadmin; services: Service[]; clients: ClientInfo[]; onDone: () => void }) {
   const power = usePower();
   const act = useDo();
   const was = coadmin?.rights;
@@ -34,10 +48,11 @@ function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; service
   const [adds, setAdds] = useState(was?.add_services ?? false);
   const [grants, setGrants] = useState(!!was?.grant);
   const [projects, setProjects] = useState(was?.grant && !was.grant.projects.includes("*") ? was.grant.projects.join(", ") : "");
-  const [where, setWhere] = useState<string[]>(was?.grant?.services ?? ["*"]);
+  const [where, setWhere] = useState(still(was?.grant?.services, services) ?? ["*"]);
+  // A handle names a project only within one AIPM server. With one server there is nothing to choose, and it stays with that one.
+  const [from, setFrom] = useState(still(was?.grant?.clients, clients) ?? (clients.length === 1 ? [clients[0]!.id] : ["*"]));
   const [hours, setHours] = useState(was?.grant?.max_hours ?? 8);
   const [perDay, setPerDay] = useState(String(was?.grant?.per_day ?? 10));
-  const everywhere = where.includes("*");
   return (
     <Panel className="p-4">
       <form
@@ -48,7 +63,7 @@ function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; service
           const named = list(projects);
           const body: CoadminWrite = {
             name: name.trim(),
-            rights: { offer, add_services: adds, ...(grants && { grant: { projects: named.length > 0 ? named : ["*"], services: where, max_hours: hours, per_day: Number(perDay) } }) },
+            rights: { offer, add_services: adds, ...(grants && { grant: { clients: from, projects: named.length > 0 ? named : ["*"], services: where, max_hours: hours, per_day: Number(perDay) } }) },
           };
           let done = false;
           await act(async () => {
@@ -72,13 +87,8 @@ function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; service
           <fieldset className="space-y-3 border-l border-line pl-4">
             <legend className="sr-only">Limits for approving</legend>
             <TextField label="Projects" hint="Their handles in AIPM, with commas in between. Leave it empty for every project." mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="0x995, 0x111" value={projects} onChange={(e) => setProjects(e.target.value)} />
-            <div>
-              <Choice label="On every service" hint="Also on those that are added later." checked={everywhere} onChange={(on) => setWhere(on ? ["*"] : [])} />
-              {!everywhere &&
-                services.map((s) => (
-                  <Choice key={s.id} label={`On ${s.name}`} checked={where.includes(s.id)} onChange={(on) => setWhere(on ? [...where, s.id] : where.filter((id) => id !== s.id))} />
-                ))}
-            </div>
+            {(clients.length > 1 || from.length === 0) && <Which all="From every AIPM server" each="From" hint="Also from those that are let in later." there={clients} chosen={from} onChange={setFrom} />}
+            <Which all="On every service" each="On" hint="Also on those that are added later." there={services} chosen={where} onChange={setWhere} />
             <HoursPicker label="Each for at most" testId="grant-hours" value={hours} most={8760} onChange={setHours} />
             <TextField label="How many a day" type="number" inputMode="numeric" min={1} max={1000} value={perDay} onChange={(e) => setPerDay(e.target.value)} required />
           </fieldset>
@@ -87,7 +97,7 @@ function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; service
           <Button className="min-h-11" onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" kind="primary" className="min-h-11" disabled={!(offer || adds || grants) || (grants && where.length === 0)}>
+          <Button type="submit" kind="primary" className="min-h-11" disabled={!(offer || adds || grants) || (grants && (where.length === 0 || from.length === 0))}>
             {coadmin ? "Change its rights…" : "Let it in…"}
           </Button>
         </div>
@@ -115,10 +125,10 @@ function TakeAway({ also, onCancel, onTake }: { also: string; onCancel: () => vo
   );
 }
 
-function CoadminRow({ coadmin: c, services }: { coadmin: Coadmin; services: Service[] }) {
+function CoadminRow({ coadmin: c, services, clients }: { coadmin: Coadmin; services: Service[]; clients: ClientInfo[] }) {
   const act = useDo();
   const [doing, setDoing] = useState<"change" | "remove" | null>(null);
-  if (doing === "change") return <div className="py-3"><CoadminForm coadmin={c} services={services} onDone={() => setDoing(null)} /></div>;
+  if (doing === "change") return <div className="py-3"><CoadminForm coadmin={c} services={services} clients={clients} onDone={() => setDoing(null)} /></div>;
   return (
     <div data-testid="coadmin" className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
       <div className="min-w-0 flex-1 basis-60">
@@ -157,6 +167,7 @@ function CoadminRow({ coadmin: c, services }: { coadmin: Coadmin; services: Serv
 function Coadmins() {
   const coadmins = useCoadmins();
   const services = useServices();
+  const clients = useClients();
   const [adding, setAdding] = useState(false);
   return (
     <section>
@@ -174,11 +185,11 @@ function Coadmins() {
       </SectionTitle>
       <p className="mb-3 text-sm text-muted">Agents that offer services or approve requests without you, each within limits that you set. None can read an admin login, change a ceiling or let anybody in.</p>
       {coadmins.error && <ErrorNote>{errorMessage(coadmins.error)}</ErrorNote>}
-      {adding && services.data && <CoadminForm services={services.data} onDone={() => setAdding(false)} />}
+      {adding && services.data && clients.data && <CoadminForm services={services.data} clients={clients.data} onDone={() => setAdding(false)} />}
       {coadmins.data && coadmins.data.length > 0 && (
         <Rows>
           {coadmins.data.map((c) => (
-            <CoadminRow key={c.id} coadmin={c} services={services.data ?? []} />
+            <CoadminRow key={c.id} coadmin={c} services={services.data ?? []} clients={clients.data ?? []} />
           ))}
         </Rows>
       )}
@@ -265,7 +276,7 @@ function Passkeys() {
   const power = usePower();
   const act = useDo();
   const [name, setName] = useState<string | null>(null);
-  const only = passkeys.data?.length === 1;
+  const only = passkeys.data?.filter((p) => !p.foreign).length === 1;
   return (
     <section>
       <SectionTitle
@@ -311,12 +322,16 @@ function Passkeys() {
       {passkeys.data && (
         <Rows>
           {passkeys.data.map((p) => (
-            <div key={p.id} className="flex items-center gap-3 py-3">
+            <div key={p.id} data-testid={p.foreign ? "foreign-passkey" : "passkey"} className="flex items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold break-words">{p.name}</p>
-                <p className="text-xs text-muted">{p.used_at ? <>Last used <Ago iso={p.used_at} /></> : "Not used yet"}</p>
+                {p.foreign ? (
+                  <p className="text-sm text-bad">Nobody added it here: somebody wrote it into the vault's file. It does not work. Remove it, and find out who could write there.</p>
+                ) : (
+                  <p className="text-xs text-muted">{p.used_at ? <>Last used <Ago iso={p.used_at} /></> : "Not used yet"}</p>
+                )}
               </div>
-              {!only && (
+              {(!only || p.foreign) && (
                 <Button
                   kind="remove"
                   className="min-h-11"

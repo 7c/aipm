@@ -1,19 +1,20 @@
+-- A stamp says that the vault itself wrote what an entry says, see stamp.go.
 CREATE TABLE IF NOT EXISTS vault (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   kdf TEXT NOT NULL, salt BLOB NOT NULL, sealed_key BLOB NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS passkeys (
   id TEXT PRIMARY KEY, credential TEXT NOT NULL UNIQUE, public_key BLOB NOT NULL, name TEXT NOT NULL,
-  count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, used_at TEXT
+  count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, used_at TEXT, stamp BLOB NOT NULL
 );
 -- The keys of co-admins and of AIPM servers. Only a hash is kept; removed ones stay for the log.
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, hash BLOB NOT NULL UNIQUE, rights TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL, used_at TEXT, removed_at TEXT
+  created_at TEXT NOT NULL, used_at TEXT, removed_at TEXT, stamp BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS services (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, driver TEXT NOT NULL, address TEXT NOT NULL, login BLOB NOT NULL,
-  ceiling TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL, removed_at TEXT
+  ceiling TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL, removed_at TEXT, stamp BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS packages (
   id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES services(id), title TEXT NOT NULL, rights TEXT NOT NULL,
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES keys(id), project TEXT NOT NULL, project_name TEXT NOT NULL,
   package_id TEXT NOT NULL REFERENCES packages(id), package_title TEXT NOT NULL, service_id TEXT NOT NULL REFERENCES services(id),
   rights TEXT NOT NULL, hours INTEGER NOT NULL, reason TEXT NOT NULL, recipient TEXT NOT NULL, asked_from TEXT,
-  status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT, note TEXT
+  offered_by TEXT NOT NULL, status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT, note TEXT, stamp BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS requests_by_status ON requests(status, asked_at);
 CREATE TABLE IF NOT EXISTS accesses (

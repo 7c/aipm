@@ -262,6 +262,9 @@ func (m *coadmin) printRequest(st style, r vaultgen.Request) {
 	out := m.Stdout
 	fmt.Fprintf(out, "  %s  %s (%s) wants “%s” on %s for %s\n", st.ref(r.Id), st.bold(r.Project.Name), r.Project.Handle, r.PackageTitle, r.ServiceName, hoursText(r.Hours))
 	for _, line := range r.Gives {
+		if r.GivesSaidBy != nil { // the vault only repeats it
+			line = fmt.Sprintf("in the words of %s: %s", *r.GivesSaidBy, strconv.Quote(line))
+		}
 		fmt.Fprintf(out, "      %s\n", line)
 	}
 	if r.AskedFrom != nil {

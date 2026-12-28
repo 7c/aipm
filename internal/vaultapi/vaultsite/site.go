@@ -159,7 +159,7 @@ func (s *Site) Removed(access string) {
 // CoAdmin lets in a co-admin that may approve requests of every project, and gives its key.
 func (s *Site) CoAdmin(name string, hours int) string {
 	s.t.Helper()
-	return s.CoAdminWith(name, vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: 10}})
+	return s.CoAdminWith(name, vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: 10}})
 }
 
 // CoAdminWith lets in a co-admin with these rights, and gives its key.

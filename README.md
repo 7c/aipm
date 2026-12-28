@@ -788,25 +788,39 @@ aipm vault serve                                          # on http://localhost:
 2. Under **Services**, add a database with an admin login that may create users; best is one made for the vault, not root. Set the **ceiling**: the most that anybody may ever get there. Then offer **packages**, such as "Read the orders, for 48 hours at most".
 3. Under **Keys**, let in your AIPM server. The key that is shown goes into AIPM: open **Vault** at the bottom of the side bar (on a phone in the menu at the top right), or run `aipm vault connect https://vault.example.com` there.
 
+**The certificate of your database.** The admin login goes only to a server whose certificate the vault trusts. Most databases have one that they made for themselves, so the vault refuses the first time and shows the fingerprint it was given. Compare that with the one at the server, and then put it into the field "Certificate of the server":
+
+```bash
+openssl x509 -noout -fingerprint -sha256 -in /var/lib/mysql/server-cert.pem   # on the database's machine; the path is in ssl_cert
+```
+
+MariaDB from 11.4 on makes a new certificate at every start unless its settings name one (`ssl_cert`, `ssl_key`), so give it one. "Not checked" is for a database on the vault's own machine or inside a VPN: anywhere else, whoever sits in between gets the admin login.
+
+**When a database is gone for good,** remove its service. The vault says which accounts it could not remove there, and lets go of them only if you confirm that.
+
 MySQL and MariaDB work by themselves. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
 
 ### What it holds to
 
 - **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
 - **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
+- **Who can write its file cannot let themselves in.** Passkeys, keys, services and requests are stamped with that same key. A passkey that somebody wrote into the file does not work, and the vault shows it to you.
+- **A hostile database takes nothing down.** The vault speaks to each one in a process of its own that is stopped when it takes too long or too much memory.
 - **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
 - **Every project sees and uses only what it asked for itself.**
 - **Everything is in the vault's log:** who asked, who granted it, what was made and when it ended.
 
 ### What it cannot do
 
-- **Undo.** Within its rights an agent can still delete data. Keep packages small, and make a backup before you grant write access.
+- **Undo.** Within its rights an agent can still delete data; "Read, write and change tables" goes up to deleting the whole database. Keep packages small, and make a backup before you grant write access.
 - **Say for sure which project asks.** AIPM knows which machine a request comes from, by the token that it let the machine in with, and shows that on the card and at the vault. The project is only what the agent there says. So an agent on any machine that you let in can ask in the name of any project, and it gets the login if you grant that. Who controls the machine that AIPM runs on can make up the machine as well. Look at what is asked for and from where, and give a co-admin only what may go to every project: the projects that you allow it are no wall against such an agent.
 - **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
+- **Protect you from its own machine.** Root there can read its memory, and memory may reach the disk through swap: switch swap off or encrypt it. Who can write its file can put back an old copy of it, change the log, or keep an access open for longer.
+- **Share its host name.** Cookies do not know ports, so another web program under the same name would get the vault's. Give the vault a name of its own.
 
 ### Co-admins: agents that offer and grant
 
-Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which projects and services, for how long, how many a day. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts.
+Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which AIPM servers, projects and services, for how long, how many a day. What is outside them it can neither grant nor decline. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts. One that may add services can have the vault connect to any address, and so find out what answers in the vault's network.
 
 The agent needs the `aipm` command and the key, and no AIPM server on its machine:
 

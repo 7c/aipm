@@ -23,7 +23,7 @@ func TestANewAddressGetsTheAdminLoginOnlyAfterThePasskey(t *testing.T) {
 	if slices.Contains(s.fake.seen, "evil.example.com:3306") {
 		t.Fatal("a signed-in browser alone sent the admin login to another address")
 	}
-	if len(c.Details) != 1 || !strings.Contains(c.Details[0].Label, "gets the admin login") || c.Details[0].Text != "evil.example.com:3306" {
+	if len(c.Details) != 2 || !strings.Contains(c.Details[0].Label, "gets the admin login") || c.Details[0].Text != "evil.example.com:3306" {
 		t.Errorf("the owner has to see where the login goes: %+v", c.Details)
 	}
 	if _, err := s.v.Confirm(ctx, s.owner, c.Id, s.key.Sign(c.Challenge)); err != nil {
@@ -95,7 +95,7 @@ func TestChangingACoadmin(t *testing.T) {
 	if len(list[0].May) != 1 || !strings.Contains(list[0].May[0], "add a service") {
 		t.Errorf("its rights in sentences: %q", list[0].May)
 	}
-	more := vaultgen.CoadminWrite{Name: "Day shift", Rights: vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 2, PerDay: 5}}}
+	more := vaultgen.CoadminWrite{Name: "Day shift", Rights: vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: 2, PerDay: 5}}}
 	_, err = s.v.ChangeCoadmin(ctx, night, list[0].Id, more)
 	refused(t, "it cannot change itself", err, 403, "owner")
 	_, err = s.v.ChangeCoadmin(ctx, s.owner, "key_nobody", more)
@@ -161,7 +161,7 @@ func TestTheKindsOfServiceTellWhatTheyNeed(t *testing.T) {
 		t.Fatalf("kinds: %+v %v", kinds, err)
 	}
 	for _, k := range kinds {
-		if k.Kind == "fake" && (len(k.Login) != 2 || !deref(k.Login[1].Secret, false) || len(deref(k.Rights[0].Choices, nil)) != 3 || len(k.Ceiling) != 1) {
+		if k.Kind == "fake" && (len(k.Login) != 3 || !deref(k.Login[1].Secret, false) || !deref(k.Login[2].Long, false) || len(deref(k.Rights[0].Choices, nil)) != 3 || len(k.Ceiling) != 1) {
 			t.Errorf("the fields of the fake one: %+v", k)
 		}
 	}

@@ -123,7 +123,7 @@ func TestFromAskingToTheEnd(t *testing.T) {
 	}
 	_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{Hours: ptr(12)})
 	c := s.confirmation(err)
-	if c.Summary != "Give Web shop “Read the orders” on Main database for 12 hours." {
+	if c.Summary != "Give a project this access for 12 hours." {
 		t.Errorf("what the owner confirms: %q", c.Summary)
 	}
 	said := ""
@@ -192,7 +192,7 @@ func TestFromAskingToTheEnd(t *testing.T) {
 		}
 	}
 	all := strings.Join(lines, "\n")
-	for _, want := range []string{"owner: Web shop got “Read the orders” on Main database for 12 hours", "vault: The access of Web shop to Main database ended: its time was up"} {
+	for _, want := range []string{"owner: “Web shop” got “Read the orders” on “Main database” for 12 hours", "vault: The access of “Web shop” to “Main database” ended: its time was up"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the log lacks %q:\n%s", want, all)
 		}
@@ -216,8 +216,8 @@ func TestAnAccountIsNeverCalledGoneBeforeItIs(t *testing.T) {
 	if got := s.access(a.Id); got.State != vaultgen.AccessEnding || len(s.fake.calls) != 3 {
 		t.Fatalf("it keeps trying: %+v %v", got, s.fake.calls)
 	}
-	_, err = s.v.RemoveService(ctx, s.owner, s.service)
-	refused(t, "removing the service meanwhile", err, 409, "access")
+	_, err = s.v.RemoveService(ctx, s.owner, s.service, false)
+	refused(t, "removing the service meanwhile", err, 409, "goes on trying")
 	s.fake.down = nil
 	s.clock.advance(11 * time.Minute)
 	s.tick()
@@ -301,7 +301,7 @@ func TestAfterACrashOrWhileLockedNothingIsForgotten(t *testing.T) {
 // access2 reads an access after a new start, when nobody is signed in.
 func (s *shop) access2(id string) vaultgen.Access {
 	s.t.Helper()
-	s.owner = s.v.Browser(s.v.newBrowser())
+	s.owner = s.v.Browser(s.v.newBrowser(""))
 	return s.access(id)
 }
 
@@ -409,7 +409,7 @@ func TestServicesAndTheirAdminLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	waits := s.ask(1)
-	s.confirmed(s.v.RemoveService(ctx, s.owner, s.service))
+	s.confirmed(s.v.RemoveService(ctx, s.owner, s.service, false))
 	if list, _ = s.v.ListServices(ctx, s.owner); len(list) != 1 {
 		t.Errorf("removed: %+v", list)
 	}

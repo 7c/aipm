@@ -34,6 +34,7 @@ type fixture struct {
 	key   *vaulttest.Passkey
 	owner Caller
 	fake  *fakeDriver
+	token string // of the owner's browser
 }
 
 func open(t *testing.T, dir string, c *clock, fake *fakeDriver) *Vault {
@@ -70,6 +71,7 @@ func setUp(t *testing.T) *fixture {
 	if _, err := f.v.AddPasskey(ctx, f.owner, f.key.Create("Phone", c)); err != nil {
 		t.Fatal(err)
 	}
+	f.token, f.owner = token, f.v.Browser(token)
 	return f
 }
 

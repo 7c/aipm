@@ -9,3 +9,10 @@ func harden() {
 	_, _, _ = syscall.RawSyscall(syscall.SYS_PRCTL, prSetDumpable, 0, 0)
 	_ = syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{})
 }
+
+// staySmall bounds the memory of a program that speaks to a service: a hostile one may announce
+// more than the machine has.
+func staySmall() {
+	const most = 4 << 30 // of addresses; Go sets far more aside than it uses
+	_ = syscall.Setrlimit(syscall.RLIMIT_AS, &syscall.Rlimit{Cur: most, Max: most})
+}

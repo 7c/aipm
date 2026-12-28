@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -37,11 +39,40 @@ func (a *app) cmdVault(args []string) error {
 		return a.vaultList(args)
 	}
 	do, ok := map[string]func([]string) error{"serve": a.vaultServe, "ask": a.vaultAsk, "run": a.vaultRun, "end": a.vaultEnd,
-		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin}[args[0]]
+		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin, vaultCallCmd: a.vaultCall}[args[0]]
 	if !ok {
 		return usageError(vaultUsage)
 	}
 	return do(args[1:])
+}
+
+// vaultCallCmd is what the vault itself starts, for one call to a service. It is in no help.
+const vaultCallCmd = "service-call"
+
+// vaultDrivers are the kinds of services that the vault can handle by itself.
+func vaultDrivers() []driver.Driver { return []driver.Driver{driver.MySQL{}} }
+
+// vaultCall does one call to a service for the vault that started it, and has nothing else of it.
+func (a *app) vaultCall([]string) error {
+	if a.isTerminal(a.Stdin) {
+		return errors.New("the vault starts this itself, for one call to a service")
+	}
+	harden()
+	staySmall()
+	signal.Ignore(os.Interrupt, syscall.SIGTERM) // the vault may be told to stop: what was begun is finished
+	return driver.Serve(a.Stdin, a.Stdout, vaultDrivers()...)
+}
+
+// vaultProgram starts this program again for one call. On Linux it is the one that runs, also
+// after its file was replaced by another version.
+func vaultProgram() (func() *exec.Cmd, error) {
+	file := "/proc/self/exe"
+	if _, err := os.Stat(file); err != nil {
+		if file, err = os.Executable(); err != nil {
+			return nil, fmt.Errorf("the vault starts itself again for each call to a service, and cannot find its own program: %w", err)
+		}
+	}
+	return func() *exec.Cmd { return exec.Command(file, "vault", vaultCallCmd) }, nil
 }
 
 // vaultOrigin is the address of the vault's page: the one it was given, or localhost to try it.
@@ -113,7 +144,13 @@ func (a *app) vaultServe(args []string) error {
 		return err
 	}
 	defer v.Close()
-	v.AddDriver(driver.MySQL{})
+	program, err := vaultProgram()
+	if err != nil {
+		return err
+	}
+	for _, d := range vaultDrivers() {
+		v.AddDriver(driver.Apart{Driver: d, Program: program})
+	}
 	lg, err := audit.New(logsDir, AuditRetentionDays, nil)
 	if err != nil {
 		return fmt.Errorf("audit log directory %s: %w", logsDir, err)
@@ -123,7 +160,7 @@ func (a *app) vaultServe(args []string) error {
 	defer stop()
 	st := a.look()
 	srv := vaultapi.New(v, lg, vaultapi.Options{UI: webui.Dist(), Spec: apispec.VaultYAML, Said: func(e vaultgen.LogEntry) {
-		fmt.Fprintf(a.Stdout, "  %s  %s  %s\n", st.dim(e.At.Local().Format("15:04:05")), st.paint(fmt.Sprintf("%-18s", e.By), cCyan), e.Summary)
+		fmt.Fprintf(a.Stdout, "  %s  %s  %s\n", st.dim(e.At.Local().Format("15:04:05")), st.paint(fmt.Sprintf("%-18s", driver.OneLine(e.By)), cCyan), driver.OneLine(e.Summary))
 	}})
 	// Making an account may take a while, so there is more time for the answer than for the question.
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}

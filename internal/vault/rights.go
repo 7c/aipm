@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +34,14 @@ func (v *Vault) Key(ctx context.Context, key string) (Caller, bool) {
 	var c Caller
 	var kind, rights string
 	var used sql.NullString
-	err := v.db.QueryRowContext(ctx, `SELECT id, kind, name, rights, used_at FROM keys WHERE hash = ? AND removed_at IS NULL`, hash[:]).Scan(&c.ID, &kind, &c.Name, &rights, &used)
+	var stamp []byte
+	err := v.db.QueryRowContext(ctx, `SELECT id, kind, name, rights, used_at, stamp FROM keys WHERE hash = ? AND removed_at IS NULL`, hash[:]).Scan(&c.ID, &kind, &c.Name, &rights, &used, &stamp)
 	if err != nil {
+		return Caller{Role: vaultgen.RoleNone}, false
+	}
+	// While the vault is locked it cannot know. Such a caller asks, reads and ends, and nothing is
+	// granted before it is open.
+	if err := v.genuine(stamp, "key", keyFields(c.ID, kind, c.Name, hash[:], rights)...); err != nil && !errors.Is(err, errLocked) {
 		return Caller{Role: vaultgen.RoleNone}, false
 	}
 	c.Role = vaultgen.RoleClient
@@ -50,13 +57,21 @@ func (v *Vault) Key(ctx context.Context, key string) (Caller, bool) {
 	return c, true
 }
 
+func keyFields(id, kind, name string, hash []byte, rights string) []string {
+	return []string{id, kind, name, hex.EncodeToString(hash), rights}
+}
+
 func (v *Vault) newKey(ctx context.Context, by Caller, kind, name, rights, action, format string, args ...any) (vaultgen.Done, error) {
 	key := KeyPrefix + random(32)
 	hash := sha256.Sum256([]byte(key))
 	done := vaultgen.Done{Id: newID("key"), Key: &key}
+	stamp, err := v.stamp("key", keyFields(done.Id, kind, name, hash[:], rights)...)
+	if err != nil {
+		return vaultgen.Done{}, err
+	}
 	return done, v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO keys (id, kind, name, hash, rights, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			done.Id, kind, name, hash[:], rights, ts(v.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO keys (id, kind, name, hash, rights, created_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			done.Id, kind, name, hash[:], rights, ts(v.now()), stamp); err != nil {
 			return err
 		}
 		return v.note(ctx, t, by, action, "", format, args...)
@@ -104,7 +119,7 @@ func (v *Vault) removeKey(ctx context.Context, c Caller, kind, id, action, what 
 		return vaultgen.Done{}, err
 	}
 	return vaultgen.Done{Id: id}, v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `UPDATE keys SET removed_at = ? WHERE id = ?`, ts(v.now()), id); err != nil {
+		if _, err := t.ExecContext(ctx, `UPDATE keys SET removed_at = ?, stamp = x'' WHERE id = ?`, ts(v.now()), id); err != nil {
 			return err
 		}
 		return v.note(ctx, t, c, action, "", what, name)
@@ -178,13 +193,24 @@ func (v *Vault) checkRights(ctx context.Context, r vaultgen.CoadminRights) ([]va
 		out = append(out, vaultgen.Detail{Label: "Offer", Text: "It may write, change and remove packages, up to the ceiling of each service."})
 	}
 	if g := r.Grant; g != nil {
-		if len(g.Projects) == 0 || len(g.Services) == 0 {
-			return nil, invalid("say for which projects and services the co-admin may grant; * means all of them")
+		if len(g.Clients) == 0 || len(g.Projects) == 0 || len(g.Services) == 0 {
+			return nil, invalid("say for which AIPM servers, projects and services the co-admin may grant; * means all of them")
 		}
 		if g.MaxHours < 1 || g.PerDay < 1 {
 			return nil, invalid("say for how many hours and how often a day the co-admin may grant")
 		}
-		projects, services := "every project", "every service"
+		projects, services, clients := "every project", "every service", "every AIPM server"
+		if !slices.Contains(g.Clients, "*") {
+			var names []string
+			for _, id := range g.Clients {
+				name, err := v.keyName(ctx, kindClient, id)
+				if err != nil {
+					return nil, invalid("there is no AIPM server %q", id)
+				}
+				names = append(names, "“"+name+"”")
+			}
+			clients = "the AIPM server " + strings.Join(names, " or ")
+		}
 		if !slices.Contains(g.Projects, "*") {
 			for _, p := range g.Projects {
 				if !projectRe.MatchString(p) {
@@ -200,11 +226,11 @@ func (v *Vault) checkRights(ctx context.Context, r vaultgen.CoadminRights) ([]va
 				if err != nil {
 					return nil, invalid("there is no service %q", id)
 				}
-				names = append(names, s.name)
+				names = append(names, "“"+s.name+"”")
 			}
 			services = strings.Join(names, ", ")
 		}
-		out = append(out, vaultgen.Detail{Label: "Grant", Text: fmt.Sprintf("It may approve requests of %s for %s, for %s at most, and %d a day.", projects, services, span(g.MaxHours), g.PerDay)})
+		out = append(out, vaultgen.Detail{Label: "Grant", Text: fmt.Sprintf("It may approve requests of %s on %s for %s, for %s at most, and %d a day.", projects, clients, services, span(g.MaxHours), g.PerDay)})
 	}
 	if r.AddServices {
 		out = append(out, vaultgen.Detail{Label: "Add services", Text: "It may add a service with its admin login. Nothing can be offered there before you set a ceiling."})
@@ -257,8 +283,16 @@ func (v *Vault) ChangeCoadmin(ctx context.Context, c Caller, id string, in vault
 	return v.perform(ctx, c, &operation{
 		name: "ChangeCoadmin", summary: fmt.Sprintf("From now on the co-admin “%s” may do this without you.", name), details: details,
 		run: func(ctx context.Context, by Caller) (vaultgen.Done, error) {
+			var hash []byte
+			if err := v.db.QueryRowContext(ctx, `SELECT hash FROM keys WHERE id = ?`, id).Scan(&hash); err != nil {
+				return vaultgen.Done{}, err
+			}
+			stamp, err := v.stamp("key", keyFields(id, kindCoadmin, name, hash, string(rights))...)
+			if err != nil {
+				return vaultgen.Done{}, err
+			}
 			return vaultgen.Done{Id: id}, v.tx(ctx, func(t *sql.Tx) error {
-				res, err := t.ExecContext(ctx, `UPDATE keys SET name = ?, rights = ? WHERE id = ? AND removed_at IS NULL`, name, string(rights), id)
+				res, err := t.ExecContext(ctx, `UPDATE keys SET name = ?, rights = ?, stamp = ? WHERE id = ? AND kind = ? AND removed_at IS NULL`, name, string(rights), stamp, id, kindCoadmin)
 				if err != nil {
 					return err
 				}
@@ -283,26 +317,51 @@ func (v *Vault) RemoveCoadmin(ctx context.Context, c Caller, id string, endAcces
 	return done, err
 }
 
-// mayGrant says why a co-admin may not grant this, if it may not. v.granting is held.
-func (v *Vault) mayGrant(ctx context.Context, by Caller, r *requestRow, hours int) error {
-	// What it may do is read again: it may have changed since the call came in.
-	var raw string
-	if err := v.db.QueryRowContext(ctx, `SELECT rights FROM keys WHERE id = ? AND kind = ? AND removed_at IS NULL`, by.ID, kindCoadmin).Scan(&raw); err != nil {
-		return denied("the key of this co-admin was taken away")
+// limits are what a co-admin may grant now. It is read again, since it may have changed after the
+// call came in.
+func (v *Vault) limits(ctx context.Context, by Caller) (*vaultgen.GrantRight, error) {
+	var name, raw string
+	var hash, stamp []byte
+	if err := v.db.QueryRowContext(ctx, `SELECT name, hash, rights, stamp FROM keys WHERE id = ? AND kind = ? AND removed_at IS NULL`, by.ID, kindCoadmin).Scan(&name, &hash, &raw, &stamp); err != nil {
+		return nil, denied("the key of this co-admin was taken away")
+	}
+	if err := v.genuine(stamp, "key", keyFields(by.ID, kindCoadmin, name, hash, raw)...); err != nil && !errors.Is(err, errLocked) {
+		return nil, err
 	}
 	var rights vaultgen.CoadminRights
 	if err := json.Unmarshal([]byte(raw), &rights); err != nil {
+		return nil, err
+	}
+	if rights.Grant == nil {
+		return nil, denied("this co-admin may not grant anything")
+	}
+	return rights.Grant, nil
+}
+
+// itsBusiness says why a request is none that a co-admin with these limits answers at all.
+func itsBusiness(g *vaultgen.GrantRight, r *requestRow) error {
+	has := func(list []string, one string) bool { return slices.Contains(list, "*") || slices.Contains(list, one) }
+	switch {
+	case !has(g.Clients, r.clientID):
+		return denied("this co-admin may not answer requests of the AIPM server “%s”", r.clientName)
+	case !has(g.Projects, r.project):
+		return denied("this co-admin may not answer requests of the project %s", r.project)
+	case !has(g.Services, r.serviceID):
+		return denied("this co-admin may not answer requests for this service")
+	}
+	return nil
+}
+
+// mayGrant says why a co-admin may not grant this, if it may not. v.granting is held.
+func (v *Vault) mayGrant(ctx context.Context, by Caller, r *requestRow, hours int) error {
+	g, err := v.limits(ctx, by)
+	if err != nil {
 		return err
 	}
-	g := rights.Grant
-	switch {
-	case g == nil:
-		return denied("this co-admin may not grant anything")
-	case !slices.Contains(g.Projects, "*") && !slices.Contains(g.Projects, r.project):
-		return denied("this co-admin may not grant anything to the project %s", r.project)
-	case !slices.Contains(g.Services, "*") && !slices.Contains(g.Services, r.serviceID):
-		return denied("this co-admin may not grant anything on this service")
-	case hours > g.MaxHours:
+	if err := itsBusiness(g, r); err != nil {
+		return err
+	}
+	if hours > g.MaxHours {
 		return denied("this co-admin may grant %s at most", span(g.MaxHours))
 	}
 	n, err := v.grantedToday(ctx, by.ID)

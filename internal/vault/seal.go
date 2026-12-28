@@ -45,11 +45,11 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	if !v.isNew(ctx) {
 		return "", conflict("this vault is set up already")
 	}
-	if err := v.mayTry(); err != nil {
+	if err := v.mayTry(""); err != nil {
 		return "", err
 	}
 	if want := v.SetupCode(); want == "" || !same(code, want) {
-		v.tried(false)
+		v.tried("", false)
 		return "", denied("this is not the code that the vault shows in its terminal")
 	}
 	if len([]rune(passphrase)) < shortestPassphrase {
@@ -79,33 +79,34 @@ func (v *Vault) SetUp(ctx context.Context, code, passphrase string) (string, err
 	v.mu.Lock()
 	v.key, v.setupCode = key, ""
 	v.mu.Unlock()
-	v.tried(true)
-	return v.newBrowser(), nil
+	v.tried("", true)
+	return v.newBrowser(""), nil
 }
 
-// mayTry slows down whoever guesses: each wrong passphrase makes the next try wait longer.
-func (v *Vault) mayTry() error {
+// mayTry slows down whoever guesses: each wrong passphrase makes the next try wait longer. Each
+// passkey of the owner is counted on its own, and everybody who is not signed in together.
+func (v *Vault) mayTry(who string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.now().Before(v.notBefore) {
+	if v.now().Before(v.wrong[who].notBefore) {
 		return fail(429, "too_soon", "that was wrong a moment ago: wait a few seconds and try again")
 	}
 	return nil
 }
 
-func (v *Vault) tried(right bool) {
+func (v *Vault) tried(who string, right bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if right {
-		v.wrong, v.notBefore = 0, time.Time{}
+		clear(v.wrong)
 		return
 	}
-	v.wrong++
-	v.notBefore = v.now().Add(min(time.Duration(1<<min(v.wrong, 6))*time.Second, 30*time.Second))
+	n := v.wrong[who].n + 1
+	v.wrong[who] = guesses{n, v.now().Add(min(time.Duration(1<<min(n, 6))*time.Second, 30*time.Second))}
 }
 
 // Unlock opens the vault. Whoever knows the passphrase may do it; it signs nobody in. The owner,
-// signed in with the passkey, never has to wait for what others have tried.
+// signed in with a passkey, never has to wait for what others have tried.
 func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 	var params string
 	var salt, sealed []byte
@@ -115,16 +116,16 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 	} else if err != nil {
 		return err
 	}
+	who := ""
 	if c.owner() {
+		who = "passkey " + c.passkey
 		v.trying.Lock()
 	} else if !v.trying.TryLock() {
 		return fail(429, "too_soon", "somebody is trying a passphrase right now: wait a few seconds and try again")
 	}
 	defer v.trying.Unlock()
-	if !c.owner() {
-		if err := v.mayTry(); err != nil {
-			return err
-		}
+	if err := v.mayTry(who); err != nil {
+		return err
 	}
 	var kdf kdfParams
 	if err := json.Unmarshal([]byte(params), &kdf); err != nil {
@@ -132,17 +133,21 @@ func (v *Vault) Unlock(ctx context.Context, c Caller, passphrase string) error {
 	}
 	raw, err := openWith(derive(passphrase, salt, kdf), "vault", sealed)
 	if err != nil || len(raw) != 32 {
-		v.tried(false)
+		v.tried(who, false)
 		_ = v.note(ctx, v.db, Caller{}, "vault.unlock_failed", "", "Somebody tried to open the vault with a wrong passphrase")
 		return denied("this is not the passphrase")
 	}
-	v.tried(true)
+	v.tried(who, true)
 	v.mu.Lock()
 	was := v.key != nil
 	v.key = (*[32]byte)(raw)
 	v.mu.Unlock()
 	if was {
 		return nil
+	}
+	if err := v.lookOver(ctx); err != nil {
+		v.forget() // it does not stay open with what it could not look over
+		return err
 	}
 	return v.note(ctx, v.db, Caller{}, "vault.unlock", "", "The vault was opened with its passphrase")
 }

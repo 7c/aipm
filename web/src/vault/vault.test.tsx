@@ -26,7 +26,7 @@ const service = {
 const drivers = [
   {
     kind: "mysql", title: "MySQL or MariaDB",
-    login: [{ name: "user", title: "Admin user", required: true }, { name: "password", title: "Password", secret: true, required: true }],
+    login: [{ name: "user", title: "Admin user", required: true }, { name: "password", title: "Password", secret: true, required: true }, { name: "certificate", title: "Certificate of the server", help: "Its fingerprint, or itself", long: true }],
     rights: [{ name: "level", title: "What it may do", required: true, choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "Databases" }],
     ceiling: [{ name: "level", title: "The most a package may give", choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "In these databases" }],
   },
@@ -198,6 +198,14 @@ describe("what waits", () => {
     expect(sent(calls, "POST", "/api/v1/confirmations/cnf_2")).toHaveLength(1);
   });
 
+  it("shows the words of a co-admin as its words", async () => {
+    mockApi({ ...open, "GET /api/v1/requests": { json: [{ ...request, gives: ["Admin rights"], gives_said_by: "Night shift (co-admin)" }] } });
+    renderApp(<VaultApp />);
+    const words = within(await screen.findByTestId("request")).getByTestId("gives-said");
+    expect(words.textContent).toContain("In the words of Night shift (co-admin)");
+    expect(words.textContent).toContain("Admin rights");
+  });
+
   it("can be declined with a word for the agent", async () => {
     const calls = mockApi({ ...open, "POST /api/v1/requests/req_1/decline": { json: { id: "req_1" } } });
     renderApp(<VaultApp />);
@@ -279,6 +287,43 @@ describe("services", () => {
     expect(sent(calls, "POST", "/api/v1/services")[0]!.body).toEqual({ name: "Second", driver: "mysql", address: "db2.example.com:3306", login: { user: "vault", password: "admin-pass" } });
   });
 
+  it("keep what was typed when the server's certificate is not known, and the fingerprint in sight", async () => {
+    const print = "3F:A0:".repeat(16).slice(0, -1);
+    const calls = mockApi({ ...open, "POST /api/v1/services": { status: 400, json: { error: { code: "bad_request", message: `the server is not known to be the right one. Its fingerprint is ${print}` } } } });
+    renderApp(<VaultApp />, { route: "/services" });
+    await user.click(await screen.findByRole("button", { name: "Add a service" }));
+    const form = await screen.findByTestId("add-service");
+    await user.type(within(form).getByLabelText("Name"), "Second");
+    await user.type(within(form).getByLabelText("Address"), "db2.example.com:3306");
+    await user.type(within(form).getByLabelText("Admin user"), "vault");
+    await user.type(within(form).getByLabelText("Password"), "admin-pass");
+    await user.click(within(form).getByRole("button", { name: "Add the service…" }));
+    expect((await within(form).findByTestId("error-note")).textContent).toContain(print);
+    const certificate = within(form).getByLabelText("Certificate of the server (optional)");
+    expect(certificate.tagName).toBe("TEXTAREA");
+    await user.click(certificate);
+    await user.paste("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----");
+    await user.click(within(form).getByRole("button", { name: "Add the service…" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/services")).toHaveLength(2));
+    expect(sent(calls, "POST", "/api/v1/services")[1]!.body).toMatchObject({ login: { user: "vault", password: "admin-pass", certificate: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" } });
+  });
+
+  it("can be let go of when the vault cannot remove what it made there", async () => {
+    const calls = mockApi({
+      ...open,
+      "DELETE /api/v1/services/srv_1": (c: Call) =>
+        c.search.get("leave_accounts") === "true"
+          ? { status: 428, json: { ...confirmation, operation: "RemoveService", summary: "Remove “Main database” with its packages, although accounts may still be there.", details: [{ label: "Remove these accounts there yourself", text: "aipm_web_shop_abcd2345" }] } }
+          : { status: 409, json: { error: { code: "accounts_left", message: "the vault has not been able to remove what it made" } } },
+    });
+    renderApp(<VaultApp />, { route: "/services" });
+    await user.click(within(await screen.findByTestId("service")).getByRole("button", { name: "Remove…" }));
+    const dialog = await screen.findByTestId("confirm-power");
+    expect(dialog.textContent).toContain("although accounts may still be there");
+    expect(dialog.textContent).toContain("aipm_web_shop_abcd2345");
+    expect(sent(calls, "DELETE", "/api/v1/services/srv_1")).toHaveLength(2);
+  });
+
   it("need the owner while they have no ceiling", async () => {
     mockApi({ ...open, "GET /api/v1/services": { json: [{ ...service, ceiling: undefined, allows: [], created_by: "Helper (co-admin)" }] }, "GET /api/v1/packages": { json: [] } });
     renderApp(<VaultApp />, { route: "/services" });
@@ -310,11 +355,50 @@ describe("who may in", () => {
     expect(within(shown).getByTestId("key-command").textContent).toBe(`aipm vault admin connect ${window.location.origin}`);
     expect(shown.textContent).toContain("aipm vault admin guide");
     expect(sent(calls, "POST", "/api/v1/coadmins")[0]!.body).toEqual({
-      name: "Night shift", rights: { offer: false, add_services: false, grant: { projects: ["0x995", "0x111"], services: ["*"], max_hours: 8, per_day: 10 } },
+      name: "Night shift", rights: { offer: false, add_services: false, grant: { clients: ["key_1"], projects: ["0x995", "0x111"], services: ["*"], max_hours: 8, per_day: 10 } },
     });
     await user.click(screen.getByRole("button", { name: "I have it" }));
     await waitFor(() => expect(screen.queryByTestId("new-key")).toBeNull());
     expect(document.body.textContent).not.toContain("aipm_vault_0123456789abcdef");
+  });
+
+  it("binds a co-admin to the AIPM servers whose requests it may answer", async () => {
+    const refused = { status: 400, json: { error: { code: "bad_request", message: "not now" } } };
+    const calls = mockApi({ ...open, "POST /api/v1/coadmins": refused });
+    const first = renderApp(<VaultApp />, { route: "/keys" });
+    const fill = async () => {
+      await user.click(await screen.findByRole("button", { name: "Let in a co-admin" }));
+      const form = await screen.findByTestId("coadmin-form");
+      await user.type(within(form).getByLabelText("Name"), "Night shift");
+      await user.click(within(form).getByRole("checkbox", { name: "Approve requests without you" }));
+      return form;
+    };
+    const send = (form: HTMLElement) => user.click(within(form).getByRole("button", { name: "Let it in…" }));
+    let form = await fill();
+    expect(form.textContent).not.toContain("From every AIPM server"); // there is only one, and it is bound to that
+    await send(form);
+    await waitFor(() => expect(sent(calls, "POST", "/api/v1/coadmins")).toHaveLength(1));
+    expect(sent(calls, "POST", "/api/v1/coadmins")[0]!.body).toMatchObject({ rights: { grant: { clients: ["key_1"], projects: ["*"], services: ["*"] } } });
+    first.unmount();
+
+    const two = mockApi({ ...open, "POST /api/v1/coadmins": refused, "GET /api/v1/clients": { json: [{ id: "key_1", name: "Office", created_at: at(-99) }, { id: "key_2", name: "Home", created_at: at(-9) }] } });
+    renderApp(<VaultApp />, { route: "/keys" });
+    form = await fill();
+    await user.click(within(form).getByRole("checkbox", { name: "From every AIPM server" }));
+    expect((within(form).getByRole("button", { name: "Let it in…" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(form).getByRole("checkbox", { name: "From Home" }));
+    await send(form);
+    await waitFor(() => expect(sent(two, "POST", "/api/v1/coadmins")).toHaveLength(1));
+    expect(sent(two, "POST", "/api/v1/coadmins")[0]!.body).toMatchObject({ rights: { grant: { clients: ["key_2"] } } });
+  });
+
+  it("shows a passkey that somebody else wrote into the file", async () => {
+    mockApi({ ...open, "GET /api/v1/passkeys": { json: [{ id: "psk_1", name: "Phone", created_at: at(-99) }, { id: "psk_2", name: "Phone 2", created_at: at(-1), foreign: true }] } });
+    renderApp(<VaultApp />, { route: "/keys" });
+    const row = await screen.findByTestId("foreign-passkey");
+    expect(row.textContent).toContain("It does not work");
+    expect(within(row).getByRole("button", { name: "Remove Phone 2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove Phone" })).toBeNull(); // the only one that works
   });
 
   it("lets in an AIPM server and says which command wants the key", async () => {

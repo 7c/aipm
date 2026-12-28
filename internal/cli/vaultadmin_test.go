@@ -27,7 +27,7 @@ func nightShift(t *testing.T, rights vaultgen.CoadminRights) (*fixture, *vaultsi
 }
 
 func mayGrant(hours, perDay int) vaultgen.CoadminRights {
-	return vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: perDay}}
+	return vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Clients: []string{"*"}, Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: perDay}}
 }
 
 var requestID = regexp.MustCompile(`req_[a-z0-9]+`)

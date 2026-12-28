@@ -17,6 +17,10 @@ var realHome, _ = os.UserHomeDir()
 // No test may reach the real home folder: a test that names no AIPM_HOME would otherwise write
 // into the AIPM that is installed on this machine, or talk to its server with its token.
 func TestMain(m *testing.M) {
+	// The vault starts its own program again for each call to a service: in these tests this one.
+	if len(os.Args) == 3 && os.Args[1] == "vault" && os.Args[2] == vaultCallCmd {
+		os.Exit(Run(Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
+	}
 	home, err := os.MkdirTemp("", "aipm-cli-home")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

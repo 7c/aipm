@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Picker } from "../components/kit";
-import { TextField } from "../components/TextField";
+import { TextArea, TextField } from "../components/TextField";
 import { span } from "../lib/time";
 import type { Driver, Field, Values } from "./api";
 import { lengths } from "./words";
@@ -51,6 +51,10 @@ export function DriverFields({ fields, values, onChange, testId }: { fields: Fie
             className="w-full justify-between"
           />
         </Labelled>
+      );
+    if (f.long)
+      return (
+        <TextArea key={f.name} label={label} hint={f.help} mono autoComplete="off" autoCapitalize="none" spellCheck={false} value={values[f.name] ?? ""} onChange={(e) => set(e.target.value)} />
       );
     return (
       <TextField

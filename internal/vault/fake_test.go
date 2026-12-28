@@ -15,6 +15,9 @@ type fakeDriver struct {
 	mu       sync.Mutex
 	accounts map[string]string // name to rights
 	down     error
+	// stall holds every end back until it is closed.
+	stall chan struct{}
+	kind  string
 	// onCreate runs in the middle of making an account.
 	onCreate func()
 	calls    []string
@@ -25,11 +28,20 @@ var errDown = errors.New("not reachable")
 
 func newFake() *fakeDriver { return &fakeDriver{accounts: map[string]string{}} }
 
-func (*fakeDriver) Kind() string  { return "fake" }
+func (f *fakeDriver) Kind() string {
+	if f.kind != "" {
+		return f.kind
+	}
+	return "fake"
+}
 func (*fakeDriver) Title() string { return "Fake" }
 func (*fakeDriver) LoginFields() []driver.Field {
-	return []driver.Field{{Name: "user", Title: "User", Required: true}, {Name: "password", Title: "Password", Secret: true, Required: true}}
+	return []driver.Field{{Name: "user", Title: "User", Required: true}, {Name: "password", Title: "Password", Secret: true, Required: true}, {Name: "way", Title: "Way", Long: true}}
 }
+func (f *fakeDriver) Login(v driver.Values) (driver.Values, error) {
+	return driver.Fill(f.LoginFields(), v)
+}
+func (*fakeDriver) Connects(v driver.Values) string { return "By way of " + v["way"] }
 func (*fakeDriver) RightsFields() []driver.Field {
 	return []driver.Field{{Name: "level", Title: "Level", Required: true, Choices: []driver.Choice{{Value: "1", Title: "Little"}, {Value: "2", Title: "Much"}, {Value: "3", Title: "All"}}}}
 }
@@ -75,6 +87,12 @@ func (f *fakeDriver) Create(_ context.Context, t driver.Target, account string, 
 }
 
 func (f *fakeDriver) End(_ context.Context, _ driver.Target, account string, _ driver.Values) error {
+	f.mu.Lock()
+	stall := f.stall
+	f.mu.Unlock()
+	if stall != nil {
+		<-stall
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "end "+account)

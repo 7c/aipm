@@ -29,7 +29,10 @@ func (MySQL) LoginFields() []Field {
 		{Name: "user", Title: "Admin user", Required: true, Help: "It needs to create users, to pass on the rights that packages give, to read mysql.user, and PROCESS and SUPER or CONNECTION_ADMIN to cut connections"},
 		{Name: "password", Title: "Password", Secret: true, Required: true},
 		{Name: "from", Title: "Accounts may connect from", Help: "A host pattern of MySQL, such as 10.0.0.%. Without one they may connect from everywhere"},
-		{Name: "tls", Title: "Encryption", Choices: []Choice{{"preferred", "If the server offers it"}, {"required", "Always"}, {"verified", "Always, and its certificate is checked"}}},
+		{Name: "tls", Title: "Encryption", Choices: []Choice{{mysqlChecked, "Encrypted, and the server's certificate is checked"}, {mysqlUnchecked, "Not checked: only on one machine or inside a VPN"}},
+			Help: "Without a choice the certificate is checked, since whoever answers in the server's place would get the admin login"},
+		{Name: "certificate", Title: "Certificate of the server", Long: true,
+			Help: "Its SHA-256 fingerprint, or the certificate itself, or that of the authority that signed it. Leave it empty when a public authority did"},
 	}
 }
 
@@ -66,7 +69,8 @@ var mysqlHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9
 
 func (MySQL) Address(a string) (string, error) {
 	a = strings.TrimSpace(a)
-	wrong := fmt.Errorf("%q is not an address: write it as db1.example.com or db1.example.com:3306", a)
+	// It is not repeated: who pastes a whole connection string pastes a password.
+	wrong := errors.New("this is not an address: write it as db1.example.com or db1.example.com:3306, without a user or a password")
 	host, port := a, "3306"
 	if ip, err := netip.ParseAddr(a); err == nil && ip.Zone() == "" {
 		return net.JoinHostPort(ip.String(), port), nil
@@ -230,7 +234,7 @@ func (MySQL) Gives(v Values) []string {
 		case "write":
 			out = append(out, "Read, add, change and delete rows in "+where)
 		case "change":
-			out = append(out, "Read, add, change and delete rows, and create, change and delete tables, in "+where)
+			out = append(out, "Read, add, change and delete rows, and create, change and delete tables, in "+where+", up to deleting the whole database")
 		}
 	}
 	if v["level"] == mysqlOwn || v["own"] == "yes" {
@@ -241,12 +245,26 @@ func (MySQL) Gives(v Values) []string {
 
 /* ---- on the server ---- */
 
-// open connects once. Every statement of an operation runs on this connection.
+// open connects once, after it has seen that the server is the right one. Every statement of an
+// operation runs on this connection.
 func (MySQL) open(ctx context.Context, t Target) (*sql.Conn, func(), error) {
 	c := mysql.NewConfig()
 	c.Net, c.Addr, c.User, c.Passwd = "tcp", t.Address, t.Login["user"], t.Login["password"]
 	c.Timeout, c.ReadTimeout, c.WriteTimeout = 10*time.Second, 20*time.Second, 20*time.Second
-	c.TLSConfig = map[string]string{"": "preferred", "preferred": "preferred", "required": "skip-verify", "verified": "true"}[t.Login["tls"]]
+	c.DialFunc = dialBounded
+	if t.Login["tls"] == mysqlUnchecked {
+		c.TLSConfig = "preferred"
+	} else { // and whatever else is written there
+		k, err := knownCertificate(t.Login["certificate"])
+		if err != nil {
+			return nil, nil, err
+		}
+		host, _, err := net.SplitHostPort(t.Address)
+		if err != nil {
+			return nil, nil, err
+		}
+		c.TLS = k.config(host)
+	}
 	c.InterpolateParams = true
 	c.Logger = &mysql.NopLogger{}
 	connector, err := mysql.NewConnector(c)
@@ -258,13 +276,16 @@ func (MySQL) open(ctx context.Context, t Target) (*sql.Conn, func(), error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		db.Close()
+		if errors.Is(err, mysql.ErrNoTLS) {
+			err = errors.New("the server offers no encryption, so nobody can tell whether it is the right one: switch TLS on there. Only if it is on the vault's machine or inside a VPN, choose that its certificate is not checked")
+		}
 		return nil, nil, err
 	}
 	return conn, func() { conn.Close(); db.Close() }, nil
 }
 
-func exec(ctx context.Context, c *sql.Conn, statement string) error {
-	_, err := c.ExecContext(ctx, statement)
+func statement(ctx context.Context, c *sql.Conn, text string) error {
+	_, err := c.ExecContext(ctx, text)
 	return err
 }
 
@@ -307,7 +328,7 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 	if err != nil {
 		return nil, err
 	}
-	from, err := mysqlHosts(t)
+	from, err := mysqlHosts(t.Login)
 	if err != nil {
 		return nil, err
 	}
@@ -331,18 +352,18 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		return nil, err
 	}
 	who := "'" + account + "'@'" + from + "'"
-	if err := exec(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 20"); err != nil {
+	if err := statement(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 20"); err != nil {
 		return nil, tooOld(err)
 	}
 	if rights["level"] == mysqlOwn {
 		list = []string{account}
-		if err := exec(ctx, c, "CREATE DATABASE `"+account+"`"); err != nil {
+		if err := statement(ctx, c, "CREATE DATABASE `"+account+"`"); err != nil {
 			return nil, err
 		}
 	}
 	for _, name := range list {
 		// In the name of a database, GRANT takes _ and % for wildcards.
-		if err := exec(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON `"+strings.ReplaceAll(name, "_", `\_`)+"`.* TO "+who); err != nil {
+		if err := statement(ctx, c, "GRANT "+mysqlGrants[rights["level"]]+" ON `"+strings.ReplaceAll(name, "_", `\_`)+"`.* TO "+who); err != nil {
 			return nil, err
 		}
 	}
@@ -350,8 +371,8 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 	return Values{"host": host, "port": port, "user": account, "password": secret, "database": list[0], "databases": strings.Join(list, ", ")}, nil
 }
 
-func mysqlHosts(t Target) (string, error) {
-	from := t.Login["from"]
+func mysqlHosts(login Values) (string, error) {
+	from := login["from"]
 	if from == "" {
 		from = "%"
 	}
@@ -384,8 +405,13 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		return err
 	}
 	for _, host := range hosts {
-		// So that it cannot come back while the rest is removed. MariaDB before 10.4 cannot do this.
-		if err := exec(ctx, c, "ALTER USER '"+account+"'@'"+host+"' ACCOUNT LOCK"); err != nil && !mysqlError(err, 1064) {
+		// So that it cannot come back while the rest is removed. MariaDB before 10.4 cannot lock an
+		// account: there it goes first, and what is still connected is cut then.
+		err := statement(ctx, c, "ALTER USER '"+account+"'@'"+host+"' ACCOUNT LOCK")
+		if mysqlError(err, 1064) {
+			err = statement(ctx, c, "DROP USER IF EXISTS '"+account+"'@'"+host+"'")
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -393,12 +419,12 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		return err
 	}
 	if rights["level"] == mysqlOwn {
-		if err := exec(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil {
+		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil {
 			return err
 		}
 	}
 	for _, host := range hosts {
-		if err := exec(ctx, c, "DROP USER IF EXISTS '"+account+"'@'"+host+"'"); err != nil {
+		if err := statement(ctx, c, "DROP USER IF EXISTS '"+account+"'@'"+host+"'"); err != nil {
 			return err
 		}
 	}
@@ -406,7 +432,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 		return err
 	}
 	if rights["level"] == mysqlOwn {
-		if err := exec(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil { // made again in between
+		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil { // made again in between
 			return err
 		}
 	}
@@ -452,7 +478,7 @@ func mysqlCut(ctx context.Context, c *sql.Conn, account string) error {
 			return fmt.Errorf("%d connections of %s do not end", len(ids), account)
 		}
 		for _, id := range ids {
-			if err := exec(ctx, c, "KILL "+strconv.FormatInt(id, 10)); err != nil && !mysqlError(err, 1094) { // it is gone already
+			if err := statement(ctx, c, "KILL "+strconv.FormatInt(id, 10)); err != nil && !mysqlError(err, 1094) { // it is gone already
 				return err
 			}
 		}
@@ -498,7 +524,7 @@ func mysqlConnections(ctx context.Context, c *sql.Conn, account string) ([]int64
 // Check looks for everything that Create and End need: an account that could be made but not ended
 // would be worse than none.
 func (d MySQL) Check(ctx context.Context, t Target) error {
-	from, err := mysqlHosts(t)
+	from, err := mysqlHosts(t.Login)
 	if err != nil {
 		return err
 	}
@@ -534,10 +560,10 @@ func (d MySQL) Check(ctx context.Context, t Target) error {
 	}
 	trial := Prefix + "check_" + strings.ToLower(secret[:12])
 	who := "'" + trial + "'@'" + from + "'"
-	if err := exec(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 1"); err != nil {
+	if err := statement(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 1"); err != nil {
 		return fmt.Errorf("it cannot make an account: %w", tooOld(err))
 	}
-	if err := exec(ctx, c, "DROP USER "+who); err != nil {
+	if err := statement(ctx, c, "DROP USER "+who); err != nil {
 		return fmt.Errorf("it cannot remove the account %s that it made to try: %w", trial, err)
 	}
 	return nil

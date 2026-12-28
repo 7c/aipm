@@ -2,5 +2,7 @@
 
 package cli
 
-// harden does something on Linux only, where a vault is expected to run.
+// Both do something on Linux only, where a vault is expected to run.
 func harden() {}
+
+func staySmall() {}
