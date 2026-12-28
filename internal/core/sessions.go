@@ -669,6 +669,10 @@ func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, 
 // Reap demotes sessions that went silent: working ones become idle, long-silent ones end.
 func (s *Service) Reap(ctx context.Context) error {
 	now := s.now()
+	closed, err := s.closedInAgy(ctx, now)
+	if err != nil {
+		return err
+	}
 	return s.write(ctx, func(t *txn) error {
 		rows, err := s.sessionsWhere(ctx, t, `state != 'ended' AND last_seen < ?`, ts(now.Add(-quietAfter)))
 		if err != nil {
@@ -680,7 +684,7 @@ func (s *Service) Reap(ctx context.Context) error {
 				proj, _ = s.projectByRef(ctx, t, sess.ProjectID)
 			}
 			switch {
-			case now.Sub(sess.LastSeen) > 36*time.Hour && !s.Listening(sess.ID):
+			case (now.Sub(sess.LastSeen) > 36*time.Hour || closed[sess.ID].Equal(sess.LastSeen)) && !s.Listening(sess.ID):
 				err = s.setSessionState(ctx, t, sess, proj, sessEnded, "")
 			case sess.State == sessWorking:
 				err = s.setSessionStateAt(ctx, t, sess, proj, sessIdle, "", sess.LastSeen.Add(quietAfter))
@@ -702,12 +706,61 @@ func resumable(r *sessionRow) bool {
 	return r.Agent == "claude" || r.Agent == "codex"
 }
 
+// agyListEvery is how often agy is asked which conversations are open, while some may be closed.
+const agyListEvery = 10 * time.Minute
+
+// closedInAgy names the sessions of this machine whose conversation agy says is open nowhere, with
+// when each was last seen: Antigravity has no hook for the end of a conversation.
+func (s *Service) closedInAgy(ctx context.Context, now time.Time) (map[string]time.Time, error) {
+	if now.Sub(s.agyAsked) < agyListEvery {
+		return nil, nil
+	}
+	rows, err := s.sessionsWhere(ctx, s.db, `agent = 'antigravity' AND host = ? AND state = 'idle' AND last_seen < ?`, s.Host, ts(now.Add(-quietAfter)))
+	if err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r *sessionRow) bool { return !resumable(r) })
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	s.agyAsked = now
+	states := s.agyStates(ctx)
+	out := map[string]time.Time{}
+	for _, r := range rows {
+		if states[r.NativeID] == "idle" {
+			out[r.ID] = r.LastSeen
+		}
+	}
+	return out, nil
+}
+
+// agyStates asks agy which of its conversations are open in some process, "active", and which are
+// not, "idle". It is empty when agy cannot say.
+func (s *Service) agyStates(ctx context.Context) map[string]string {
+	bin, err := s.LookPath("antigravity")
+	if err != nil {
+		return nil
+	}
+	list, err := s.Output(ctx, bin, "conversations", "list", "--limit", "0")
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(list, "\n") {
+		// id, size, its unit, day, time, state, and then the title, which may say anything
+		if f := strings.Fields(line); len(f) > 5 && (f[5] == "idle" || f[5] == "active") {
+			out[f[0]] = f[5]
+		}
+	}
+	return out
+}
+
 // agyPermissions are the settings for one run of agy that let it use the AIPM tools: without a
 // person there, agy refuses every tool that would have to ask. A list given for one run replaces
 // the human's list of that name, so theirs goes along; what they deny or want to be asked about is
 // in other lists and stays in force (tried with agy 1.6.4).
 func agyPermissions(home string) string {
-	const ours = "mcp(aipm/*)"
+	const ours = "mcp(aipm_aipm/*)" // the plugin's name, then the server's
 	var theirs struct {
 		Permissions struct{ Allow []string }
 	}
@@ -760,6 +813,9 @@ func (s *Service) WakeSession(ctx context.Context, id string) (gen.WakeResult, e
 		// the session already ran in this directory (verified with Codex 0.170).
 		args = []string{"exec", "resume", "--skip-git-repo-check", sess.NativeID, WakePrompt}
 	case "antigravity":
+		if s.agyStates(ctx)[sess.NativeID] == "active" {
+			return out, errConflict("this conversation is still open in a terminal: write in it there")
+		}
 		home, _ := os.UserHomeDir()
 		args = []string{"--conversation", sess.NativeID, "--settings", agyPermissions(home), "-p", WakePrompt}
 	}
@@ -832,6 +888,14 @@ func execDetached(dir, logPath, name string, args ...string) error {
 	case <-time.After(startGrace):
 		return nil
 	}
+}
+
+// runForOutput runs a command that is expected to answer within seconds.
+func runForOutput(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	return string(out), err
 }
 
 func nullBool(v sql.NullBool) *bool {

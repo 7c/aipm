@@ -83,6 +83,10 @@ type Service struct {
 	// agent CLIs; both are replaceable in tests.
 	Exec     func(dir string, logPath string, name string, args ...string) error
 	LookPath func(name string) (string, error)
+	// Output runs a command that answers at once and returns what it prints.
+	Output func(ctx context.Context, name string, args ...string) (string, error)
+
+	agyAsked time.Time // when agy last said which conversations are open; only Reap uses it
 }
 
 // Options configure Open.
@@ -132,6 +136,7 @@ func Open(opts Options) (*Service, error) {
 		linger:       map[string]*time.Timer{},
 		Exec:         execDetached,
 		LookPath:     findAgent,
+		Output:       runForOutput,
 		credsChanged: make(chan struct{}),
 	}
 	s.pairings.init()

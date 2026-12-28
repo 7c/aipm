@@ -7,7 +7,7 @@ What is new in each version of AIPM, newest first. The version at the top may st
 **AIPM on Windows.** The server, the command and the hooks work on Windows 11: projects in `C:\…` folders are registered and found again, hook commands are written so that `cmd`, Git's `bash` and PowerShell all run them, and Claude Code, Codex and Antigravity are found there. See [On Windows](README.md#on-windows).
 
 - **A due day is that day for you too.** `--due 2026-12-30` and "(due 2026-12-30)" in `TODO.md` were kept as midnight where the agent runs. Further west the board showed the day before, and everywhere the todo was overdue as soon as its day began. It is noon of that day now.
-- **Wake an ended conversation of Antigravity's `agy` command** from the board, as for Claude Code and Codex. The run may use the AIPM tools beside what your `agy` settings allow; what you deny there stays denied. Conversations of Antigravity's app are not resumed.
+- **Wake an ended conversation of Antigravity's `agy` command** from the board, as for Claude Code and Codex. The run may use the AIPM tools beside what your `agy` settings allow; what you deny there stays denied. A conversation that was closed counts as ended after a quarter of an hour, no longer after 36 hours. Conversations of Antigravity's app are not resumed.
 - `agy` is found in `~/.local/bin` too, where its installer puts it now.
 - `aipm install antigravity` and `aipm version` say that Antigravity is there when only its app is installed, without the `agy` command.
 - In the rounds on a short screen, the notice "Take it back" no longer lies over the option that the keyboard reaches.

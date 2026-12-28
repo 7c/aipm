@@ -1112,6 +1112,7 @@ type launched struct {
 func fakeTools(s *Service) *[]launched {
 	var runs []launched
 	s.LookPath = func(agent string) (string, error) { return "/usr/local/bin/" + integrations.AgentProgram(agent), nil }
+	s.Output = func(context.Context, string, ...string) (string, error) { return "", errors.New("no answer") }
 	s.Exec = func(dir, logPath, name string, args ...string) error {
 		runs = append(runs, launched{dir, logPath, name, args})
 		return nil

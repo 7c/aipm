@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -212,14 +213,14 @@ func endedAntigravity(t *testing.T, s *Service, clock *fakeClock, transcript str
 }
 
 func TestWakeResumesAConversationOfTheAgyCommand(t *testing.T) {
-	const mine = `{"permissions":{"allow":["mcp(aipm/*)"]}}`
+	const mine = `{"permissions":{"allow":["mcp(aipm_aipm/*)"]}}`
 	for _, c := range []struct{ name, settings, want string }{
 		{"no settings of the human", "", mine},
 		// agy replaces the list a session setting names, and keeps the others: the human's list goes along.
 		{"with what the human allows", `{"model": "m", "permissions": {"allow": ["command(git)"], "deny": ["command(rm)"]}}`,
-			`{"permissions":{"allow":["command(git)","mcp(aipm/*)"]}}`},
-		{"already allowed", `{"permissions": {"allow": ["mcp(aipm/*)", "command(git)"]}}`,
-			`{"permissions":{"allow":["mcp(aipm/*)","command(git)"]}}`},
+			`{"permissions":{"allow":["command(git)","mcp(aipm_aipm/*)"]}}`},
+		{"already allowed", `{"permissions": {"allow": ["mcp(aipm_aipm/*)", "command(git)"]}}`,
+			`{"permissions":{"allow":["mcp(aipm_aipm/*)","command(git)"]}}`},
 		{"settings agy cannot read either", `{ // mine`, mine},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -251,6 +252,97 @@ func TestWakeResumesAConversationOfTheAgyCommand(t *testing.T) {
 				t.Fatalf("arguments: %s", got)
 			}
 		})
+	}
+}
+
+// agyList is what "agy conversations list --limit 0" prints (agy 1.6.4), for these conversations.
+func agyList(rows ...string) string {
+	return "Saved conversations: 9 (total 21.0 MB)\n\nID                                    SIZE      MODIFIED          STATUS  TITLE\n" + strings.Join(rows, "\n") + "\n"
+}
+
+const (
+	agyClosed = "11111111-7157-4b39-9afd-695891d65b77"
+	agyOpen   = "22222222-7157-4b39-9afd-695891d65b77"
+	rowClosed = agyClosed + "  544.0 KB  2026-12-28 00:39  idle    Why is the active list empty"
+	rowOpen   = agyOpen + "  16.9 MB   2026-12-27 16:27  active  Move the idle workers"
+)
+
+// Antigravity does not tell a hook that a conversation was closed, but agy's own list says it.
+func TestAClosedConversationOfAgyEndsWithoutWaitingForDays(t *testing.T) {
+	s, clock := newTestService(t)
+	fakeTools(s)
+	var asked []string
+	list, fails := agyList(rowClosed, rowOpen), error(nil)
+	s.Output = func(_ context.Context, name string, args ...string) (string, error) {
+		asked = append(asked, name+" "+strings.Join(args, " "))
+		return list, fails
+	}
+	mustProject(t, s, "root@/opt/shop")
+	cli, app := "/root/.gemini/antigravity-cli/brain/c/t.jsonl", "/root/.gemini/antigravity/brain/c/t.jsonl"
+	for id, transcript := range map[string]string{agyClosed: cli, agyOpen: cli, "not-in-the-list": cli, "of-the-app": app} {
+		agHook(t, s, "SessionStart", id, "/opt/shop", map[string]any{"transcriptPath": transcript})
+	}
+	state := func(id string) gen.SessionState {
+		t.Helper()
+		all, err := s.ListSessions(ctx, "", true)
+		for _, one := range all {
+			if one.NativeId == id {
+				return one.State
+			}
+		}
+		t.Fatalf("no session %s: %v", id, err)
+		return ""
+	}
+	reap := func(wait time.Duration) {
+		t.Helper()
+		clock.advance(wait)
+		if err := s.Reap(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reap(time.Minute)
+	if len(asked) != 0 {
+		t.Fatalf("while they are busy nobody has to ask agy: %v", asked)
+	}
+	list, fails = "", errors.New("agy is broken")
+	reap(20 * time.Minute)
+	if state(agyClosed) == gen.SessionEnded || len(asked) != 1 || asked[0] != "/usr/local/bin/agy conversations list --limit 0" {
+		t.Fatalf("no answer ends nothing: %s %v", state(agyClosed), asked)
+	}
+	list, fails = agyList(rowClosed, rowOpen), nil
+	reap(time.Minute)
+	if len(asked) != 1 {
+		t.Fatalf("agy is not started every minute: %v", asked)
+	}
+	reap(15 * time.Minute)
+	for id, ended := range map[string]bool{agyClosed: true, agyOpen: false, "not-in-the-list": false, "of-the-app": false} {
+		if got := state(id); (got == gen.SessionEnded) != ended {
+			t.Errorf("%s is %s", id, got)
+		}
+	}
+	// A message in it opens it again.
+	agHook(t, s, "PreInvocation", agyClosed, "/opt/shop", map[string]any{"invocationNum": float64(0), "transcriptPath": cli})
+	if got := state(agyClosed); got != gen.SessionWorking {
+		t.Errorf("it goes on: %s", got)
+	}
+}
+
+// After days without a sign a conversation counts as ended, but its terminal may still be open.
+func TestWakeLeavesAConversationAloneThatIsOpenInATerminal(t *testing.T) {
+	s, clock := newTestService(t)
+	runs := fakeTools(s)
+	s.Output = func(context.Context, string, ...string) (string, error) { return agyList(rowOpen), nil }
+	mustProject(t, s, "root@/opt/shop")
+	agHook(t, s, "SessionStart", agyOpen, "/opt/shop", map[string]any{"transcriptPath": "/root/.gemini/antigravity-cli/brain/c/t.jsonl"})
+	clock.advance(48 * time.Hour)
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.WakeSession(ctx, "antigravity:"+agyOpen)
+	refused(t, "a second writer", err, 409, "open in a terminal")
+	if len(*runs) != 0 {
+		t.Errorf("started %+v", *runs)
 	}
 }
 

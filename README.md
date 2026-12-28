@@ -614,7 +614,7 @@ Every answer is tried on the first rung that applies to the session, and the UI 
 | Resume | The session is resumed headlessly, on your click (Wake on the Sessions tab, or from Cmd+K). It gets its messages at start, may use the AIPM tools, and ends on its own | The session has ended |
 | Copy | You paste a one-line prompt | Always |
 
-Antigravity has the turn-end gate, the checkpoints (the start of a conversation, each of your messages, each step of a turn), Wait (at most 170 seconds a call, then the agent calls again) and Copy. It has no idle wake, since its hooks hold the agent while they run. Resume works for the conversations of its `agy` command: that one run may use the AIPM tools beside what your own settings of `agy` allow, and what you deny there stays denied. Antigravity does not say when a conversation is closed, so for AIPM one has ended only after 36 hours without a sign. A conversation of its app is not resumed: open it in Antigravity and write in it.
+Antigravity has the turn-end gate, the checkpoints (the start of a conversation, each of your messages, each step of a turn), Wait (at most 170 seconds a call, then the agent calls again) and Copy. It has no idle wake, since its hooks hold the agent while they run. Resume works for the conversations of its `agy` command: that one run may use the AIPM tools beside what your own settings of `agy` allow, and what you deny there stays denied. Antigravity does not say when a conversation is closed, so after 15 minutes without a sign AIPM asks `agy` which ones are still open; one that is open in a terminal is never resumed beside it. A conversation of its app is not resumed: open it in Antigravity and write in it.
 
 Verified live with Claude Code 2.1.328: an answer given in the UI reached a parked session in under a second, and the agent acted on it and acknowledged it. An ended session was woken headlessly, did what the waiting note said, acknowledged it and ended again within seconds.
 
@@ -1049,14 +1049,14 @@ What every change needs:
 
 Working and tested: the server, the web UI, the CLI, the MCP tools, the Claude Code plugin, the Codex integration, the Antigravity plugin, the push-back ladder, rounds, standing answers, up next, send-off, todos, the in-app docs, remote mode with TLS, and pairing. The agents were verified against their real CLIs (Claude Code 2.1.328; Codex 0.170 headless and 0.169 in its interactive terminal; Antigravity's `agy` 1.6.3 headless, where a session reported, its tools worked from the plugin's folder, an answer arrived with the next message and a note at the next step).
 
-Tests: Go suites for every package, web unit tests, and more than a thousand checks in a real browser on desktop and phone (`make check`), passing in Chrome. In Firefox 160 on Windows (2026-12-26) all but three of the 2,017 passed, and those three pass since they were repaired.
+Tests: Go suites for every package, web unit tests, and more than a thousand checks in a real browser on desktop and phone (`make check`), passing in Chrome, and in Firefox 160 on Windows.
 
 Not done yet:
 
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).
-- **Antigravity's IDE**: it reads the same plugin as `agy`, but only `agy` was tried. Waking an ended conversation of `agy` was tried up to its sign-in, not yet with an account.
+- **Antigravity's IDE**: it reads the same plugin as `agy`, but only `agy` was tried.
 
 ## Licence
 
