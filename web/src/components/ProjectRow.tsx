@@ -15,7 +15,7 @@ function many(n: number, one: string, more = `${one}s`): string {
 }
 
 /** A project: one row, so that a long list can be read down its columns. */
-export function ProjectRow({ project, waiting = [] }: { project: Project; waiting?: RoundStop[] }) {
+export function ProjectRow({ project, waiting = [], asks = 0 }: { project: Project; waiting?: RoundStop[]; asks?: number }) {
   const meta = ATTENTION[project.attention];
   const plan = project.active_plan;
   const week = weekWords(project.week);
@@ -101,6 +101,11 @@ export function ProjectRow({ project, waiting = [] }: { project: Project; waitin
             ]
               .filter(Boolean)
               .join(", ")}
+          </span>
+        )}
+        {asks > 0 && (
+          <span className="block font-semibold text-warn" data-testid="vault-line">
+            {many(asks, "request for access waits", "requests for access wait")} on you
           </span>
         )}
         {project.now && (

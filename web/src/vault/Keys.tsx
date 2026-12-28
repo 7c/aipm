@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { errorMessage, unwrap } from "../api/client";
 import { askConfirm } from "../components/kit";
+import { TextField } from "../components/TextField";
 import { Tick } from "../components/Tick";
 import { Button, ErrorNote, Loading, Panel, Rows, SectionTitle } from "../components/ui";
 import { Ago } from "../lib/time";
 import { useClients, useCoadmins, usePasskeys, useServices, vault, type Coadmin, type CoadminWrite, type Service } from "./api";
-import { HoursPicker, TextField } from "./fields";
+import { HoursPicker } from "./fields";
 import { make, thisDevice } from "./passkey";
 import { useDo, usePower } from "./Power";
 

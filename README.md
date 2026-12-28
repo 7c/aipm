@@ -756,6 +756,58 @@ Two projects on one database server, two agents, and one of them restarts it. Ne
 
 This comes from the hook that runs before a shell command. It reads the command on the agent's machine, finds the servers that `ssh`, `scp`, `sftp` and `rsync` go to, and sends **only their names**, never the command. Names are forgotten after 7 days. A private address such as 192.168.1.10 may be another machine in every network, so there only agents that run on the same computer are compared. It needs the plugin of this version: run `aipm install claude`, `codex` or `antigravity` again on each machine.
 
+## The Vault: temporary access for agents
+
+> **New, and to try out.** The Vault works and is tested, but nobody independent has looked for holes in it yet. Until this note is gone, give it test databases and not the logins that matter.
+
+Your databases have admin logins, and your agents need small ones. The Vault keeps the admin logins where no agent can reach them. From them it makes accounts for one project, with few rights and for a limited time, each one granted by you.
+
+1. **An agent asks**, with its tool `vault_ask` or in the shell: `aipm vault ask read-the-orders --hours 4 --reason "Find the slow query"`.
+2. **You decide.** The request is on Home and on the **Access** tab of the project, with the agent's reason marked as its words. The button leads to the vault's own page, where you grant it, for a shorter time too, or decline. Granting takes your passkey: a fingerprint, a face or the PIN of your device.
+3. **The vault makes the account**, and the agent hears of it as of any answer. It runs what needs the login:
+
+   ```bash
+   aipm vault run V3 -- npm run report                             # finds ACCESS_HOST, ACCESS_USER, ACCESS_PASSWORD and so on
+   aipm vault run V3 --env DB_PASSWORD=password -- npm run report   # under the name that the program knows
+   ```
+
+   The login is in the environment of that one command, and is masked in what the command prints. It is neither in the chat nor on the board nor in a log.
+4. **It ends.** When the time is up, the vault cuts the connections, removes the account and checks that it is gone. You end one earlier with "End now", and agents do it with `aipm vault end V3` when they are done.
+
+### Set one up
+
+The vault is a program of its own, from the same `aipm` file. **Run it on a machine on which no agent works.** On the machine of your agents they could read its files and its memory, and nothing it does would protect you.
+
+```bash
+aipm vault serve --public-url https://vault.example.com   # behind a TLS proxy on that machine
+aipm vault serve --addr 0.0.0.0:443 --public-url https://vault.example.com --tls-cert C.pem --tls-key K.pem   # with a certificate of its own
+aipm vault serve                                          # on http://localhost:7718, to try it
+```
+
+1. Open its page. It asks for the code from the terminal, a passphrase and a passkey. After every start the vault is locked until you type the passphrase.
+2. Under **Services**, add a database with an admin login that may create users; best is one made for the vault, not root. Set the **ceiling**: the most that anybody may ever get there. Then offer **packages**, such as "Read the orders, for 48 hours at most".
+3. Under **Keys**, let in your AIPM server. The key that is shown goes into AIPM: open **Vault** at the bottom of the side bar (on a phone in the menu at the top right), or run `aipm vault connect https://vault.example.com` there.
+
+MySQL and MariaDB work by themselves. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+
+### What it holds to
+
+- **AIPM cannot approve anything.** It passes requests on. Every operation that hands out power is confirmed with your passkey on the vault's page, and the vault carries out exactly what stood there.
+- **An admin login goes in and never comes out.** It is encrypted with a key made from your passphrase, and that key is only in memory while the vault is open.
+- **A new login is encrypted for the program that asked.** AIPM passes on what it cannot read.
+- **Every project sees and uses only what it asked for itself.**
+- **Everything is in the vault's log:** who asked, who granted it, what was made and when it ended.
+
+### What it cannot do
+
+- **Undo.** Within its rights an agent can still delete data. Keep packages small, and make a backup before you grant write access.
+- **Protect you from the machine of your agents.** Who controls the machine that AIPM runs on can ask in the name of any of its projects, and can collect a login that you grant to one of them. Look at what is asked for, not only at who seems to ask.
+- **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
+
+### Co-admins: agents that offer and grant
+
+Everything on the vault's page is in its API too (the contract is at `/api/vault.yaml` there). Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which projects and services, for how long, how many a day. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts.
+
 ## The web UI
 
 - **Home**: "Needs you" with every open decision, all [work that waits on you](#work-that-waits-on-you) and every todo on which an agent answered you, answerable in place; what changed since you last looked (one line per project, with "I'm caught up"); every project, live, as one list or grouped into [in progress and silent](#in-progress-and-silent).
@@ -981,6 +1033,7 @@ Every agent [stays in its own project](#every-agent-in-its-own-project), the one
 - Without remote mode the server listens on `127.0.0.1` only. It refuses requests with a foreign `Host` or `Origin`, so a web page cannot drive it.
 - In remote mode every API and MCP request needs credentials; looking like the web UI is not enough. See [What protects it](#what-protects-it).
 - Letting machines and browsers in, writing house rules, answering decisions, sending notes, lining up instructions (one project at a time or in a send-off), deleting projects and waking sessions are human-only: they need the web UI (signed in, in remote mode) or the admin token. Only the human's words are ever pushed into an agent session.
+- Logins for databases and servers come from [the Vault](#the-vault-temporary-access-for-agents), a program of its own: AIPM neither keeps them nor can it read them.
 - Agents stay in their own project unless you allow work across projects. See [Every agent in its own project](#every-agent-in-its-own-project).
 - Text supplied by agents is rendered sanitized.
 - The plugin tells every agent by default to keep personal data and credentials out of what it sends, and to say where a secret is kept instead. That is an instruction, not a filter: AIPM does not search what arrives.
@@ -1027,8 +1080,10 @@ make screenshots   # retake the pictures in this README from a demo server
 | `internal/cli/` | Commands, hook pipe, MCP server, installer |
 | `internal/integrations/` | Files installed into agents |
 | `internal/audit/` | Audit log |
+| `internal/vault/`, `internal/vaultapi/` | The Vault: its rules and drivers, and its own API (`api/vault.yaml`) |
+| `internal/vaultlink/` | What AIPM says to a vault |
 | `web/` | React UI (UI SDK, Tailwind) |
-| `e2e/` | Real-browser tests: `run.sh` against a fresh server, `live.sh` against an installed one; agent-browser for Chrome, `wd.mjs` (WebDriver) for Firefox and Safari |
+| `e2e/` | Real-browser tests: `run.sh` against a fresh server, `vault.sh` for the Vault with a passkey in software, `live.sh` against an installed one; agent-browser for Chrome, `wd.mjs` (WebDriver) for Firefox and Safari |
 | `scripts/` | Helper scripts (the version, the third-party notices, the README screenshots) |
 | `assets/` | Pictures used in this README |
 
@@ -1053,6 +1108,7 @@ Tests: Go suites for every package, web unit tests, and more than a thousand che
 
 Not done yet:
 
+- **The Vault**: an independent review, and drivers for SSH servers, PostgreSQL and Redis. Its page was tried in Chrome only.
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).

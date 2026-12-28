@@ -573,14 +573,19 @@ func (l *linking) askToBeLetIn(ctx context.Context, late <-chan piped) (gen.Pair
 		host, _ := hostname()
 		name = machineName(host)
 	}
+	// Stopped now, the command still hears the answer: without the secret in it the request that the
+	// server has by then could not be withdrawn.
+	hearing, enough := context.WithCancel(context.WithoutCancel(ctx))
+	defer enough()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(withdrawWait, enough) })()
 	var asked gen.PairingAsked
-	err := l.call(ctx, "POST", "/api/v1/pairings", "", gen.PairingCreate{Kind: gen.PairingAgent, Name: &name}, &asked)
+	err := l.call(hearing, "POST", "/api/v1/pairings", "", gen.PairingCreate{Kind: gen.PairingAgent, Name: &name}, &asked)
 	var refusal *client.APIError
 	switch {
 	case errors.As(err, &refusal) && (refusal.Status == 401 || refusal.Status == 404):
 		return gen.PairingOutcome{}, fmt.Errorf("the AIPM server at %s is an older version that cannot be asked this way. "+
 			"Update it, or make a token there with `aipm token add <name>` and run: aipm connect %s --token TOKEN", l.to.URL, l.to.URL)
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil:
 		return gen.PairingOutcome{}, context.Cause(ctx)
 	case err != nil:
 		return gen.PairingOutcome{}, err
@@ -589,7 +594,9 @@ func (l *linking) askToBeLetIn(ctx context.Context, late <-chan piped) (gen.Pair
 	}
 	// The code's time is counted here, from now: the clocks of two machines may differ.
 	until := time.Now().Add(time.Duration(asked.ExpiresIn) * time.Second)
-	l.showCode(asked, until)
+	if ctx.Err() == nil {
+		l.showCode(asked, until)
+	}
 
 	waiting, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

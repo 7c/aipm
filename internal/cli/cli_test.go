@@ -294,7 +294,8 @@ func TestHelpVersionAndUnknownCommands(t *testing.T) {
 		!strings.Contains(out, "personal data and credentials") {
 		t.Fatalf("help: %d %q", code, out)
 	}
-	for _, args := range [][]string{{"login", "--help"}, {"connect", "-h"}, {"token", "--help"}, {"serve", "--help"}, {"mcp", "--help"}, {"hook", "--help"}, {"hook", "-h"}} {
+	for _, args := range [][]string{{"login", "--help"}, {"connect", "-h"}, {"token", "--help"}, {"serve", "--help"}, {"mcp", "--help"}, {"hook", "--help"}, {"hook", "-h"},
+		{"token", "list", "-h"}, {"vault", "run", "V1", "--help", "--", "true"}, {"vault", "serve", "--help"}, {"service", "install", "--help"}} {
 		if code, out, _ := f.run("", args...); code != 0 || !strings.Contains(out, "aipm connect <address>") {
 			t.Errorf("%v should print the help and do nothing: %d %q", args, code, out)
 		}

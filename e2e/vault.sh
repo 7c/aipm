@@ -3,7 +3,8 @@
 #
 # Each viewport has a vault of its own, from the first start on: it is set up, a service is added
 # and offered, an AIPM server asks for a project, the owner approves with the passkey, the login
-# arrives sealed, and the access ends.
+# arrives sealed, and the access ends. Then a real AIPM server is connected to it: its agent asks, the
+# board shows what waits, and the login reaches a program of the agent.
 #
 #   ./e2e/vault.sh                    desktop, then phone (Chrome)
 #   AIPM_E2E_VIEWPORT=phone ...       only one of them; with a port of its own (AIPM_E2E_PORT) both
@@ -28,6 +29,7 @@ cleanup() {
   [ -n "${DEVICE:-}" ] && kill "$DEVICE" 2>/dev/null
   ab close >/dev/null 2>&1
   [ -n "${SERVER:-}" ] && kill "$SERVER" 2>/dev/null
+  [ -n "${BOARD:-}" ] && kill "$BOARD" 2>/dev/null
   wait 2>/dev/null
   if [ -n "${AIPM_E2E_KEEP:-}" ] || [ "$fail" -gt 0 ]; then echo "${D}work directory kept: $WORK${N}"; else rm -rf "$WORK"; fi
 }
@@ -76,12 +78,12 @@ confirm() {
   press "Confirm with a passkey" confirm-power
   eventually "and does it once the passkey has answered" "$(q confirm-power) === null"
 }
-# tidy <page>: what every page has to be on every screen.
+# tidy <page> <name of its picture> [testid of the part to look at]: what every page has to be on every screen.
 tidy() {
   no_sideways_scroll "$1"
   if [ "$PHONE" = 1 ]; then
     eventually "$1: every control is large enough for a finger" "(() => { $SEEN
-      const small = [...document.querySelectorAll('button, input, a, [role=combobox]')].filter(seen).filter(e => { const r = (e.closest('label') ?? e).getBoundingClientRect(); return r.height < 43.5; });
+      const small = [...(${3:+$(q "$3") ?? }document).querySelectorAll('button, input, a, [role=combobox]')].filter(seen).filter(e => { const r = (e.closest('label') ?? e).getBoundingClientRect(); return r.height < 43.5; });
       return small.length === 0 || small.map(e => (e.getAttribute('aria-label') ?? e.textContent).trim() + ' ' + e.getBoundingClientRect().height).join('; '); })()" 5
   fi
   ab screenshot "$ART/$LABEL-vault-$2.png" >/dev/null 2>&1
@@ -97,6 +99,80 @@ start_vault() {
 as_aipm() { curl -sS -X "$1" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" ${3:+-d "$3"} "$URL$2"; }
 ask() {
   as_aipm POST /api/v1/requests "{\"project\":{\"handle\":\"0x995\",\"name\":\"Web shop\"},\"package_id\":\"$PACK\",\"hours\":$1,\"reason\":\"$2\",\"recipient\":\"$PUBLIC\"}" | json .id
+}
+
+# as_agent <command>...: an agent of the project "Web shop", on the machine of the AIPM server.
+as_agent() { (cd "$SHOP" && AIPM_URL="http://localhost:$BOARDPORT" AIPM_HOME="$WORK/agent-$LABEL" AIPM_SESSION="claude:e2e-shop" "$BIN" "$@" 2>&1); }
+at_board() { URL="http://localhost:$BOARDPORT" go "$1"; }
+
+# board: AIPM and the vault together, from the page that connects them to the end of an access.
+board() {
+  BOARDPORT=$((PORT + 100)) SHOP="$WORK/shop-$LABEL"
+  mkdir -p "$SHOP" "$WORK/board-$LABEL"
+  (cd "$WORK/board-$LABEL" && AIPM_HOME="$WORK/board-$LABEL/home" AIPM_URL="http://localhost:$BOARDPORT" exec "$BIN" serve --addr "127.0.0.1:$BOARDPORT" >"$WORK/board-$LABEL/out" 2>&1) &
+  BOARD=$!
+  for _ in $(seq 1 50); do curl -fsS "http://localhost:$BOARDPORT/api/v1/health" >/dev/null 2>&1 && break; sleep 0.1; done
+  local handle out
+  handle=$(as_agent project --name "Web shop" --stack go | grep -oE '0x[0-9a-f]+' | head -1)
+  contains "without a vault the agent is told so" "$(as_agent vault)" "not connected"
+
+  at_board /vault
+  says "the board says what to do first" "aipm vault serve"
+  tidy "the page to connect a vault" 13-connect vault-page
+  field "Address of the vault" "http://localhost:$PORT" vault-page
+  field "Key of this server" "aipm_vault_0000" vault-page
+  press "Connect" vault-page
+  says "a wrong key is refused" "the vault does not know this key"
+  field "Key of this server" "$KEY" vault-page
+  press "Connect" vault-page
+  eventually "with the right one it is connected" "$(q vault-link)?.dataset.state === 'open'"
+  eventually "and the key is not on the page" "!document.documentElement.outerHTML.includes('$KEY')"
+  tidy "the page of a connected vault" 14-connected vault-page
+
+  at_board /
+  out=$(as_agent vault ask look-at-the-numbers --hours 2 --reason "Compare the <b>numbers</b>")
+  contains "the agent asks with one command" "$out" "V1"
+  eventually "the board shows by itself what it wants" "$(q vault-ask)?.textContent.includes('“Look at the numbers” on Statistics') === true"
+  eventually "with the words of the agent as they are" "$(q vault-ask)?.textContent.includes('Compare the <b>numbers</b>') === true"
+  eventually "and counts it" "document.title === '(1) AIPM' && $(q needs-you)?.dataset.count === '1'"
+  eventually "it is answered at the vault" "$(q vault-ask)?.querySelector('a[target=_blank]')?.href === 'http://localhost:$PORT/'"
+  tidy "what a project asks for, on the board" 15-ask vault-ask
+  contains "the login is not there yet" "$(as_agent vault run V1 -- true)" "V1"
+
+  go /
+  press "Approve…"
+  confirm "Give Web shop “Look at the numbers” on Statistics for 2 hours."
+  at_board /
+  eventually "the board says that the account is to be made by hand" "$(q vault-ask)?.textContent.includes('Make its account yourself') === true" 20
+  go /
+  field "User" "guest" access; field "Password" "by-hand-2" access
+  press "The account is made" access
+  eventually "the login is handed over" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
+
+  at_board "/p/$handle"
+  tap tab-access
+  eventually "the project's page shows what is open and for how long" "$(q ask-V1)?.textContent.includes('Ends in 1h 59m') === true && $(q ask-V1).textContent.includes('Granted by you')" 20
+  tidy "the access of a project" 16-access access-page
+  # shellcheck disable=SC2016
+  out=$(as_agent vault run V1 -- sh -c 'echo "in as $ACCESS_USER"; [ "$ACCESS_PASSWORD" = by-hand-2 ] && echo "with the password"')
+  contains "a program of the agent finds the login" "$out" "in as guest"
+  contains "all of it" "$out" "with the password"
+  press "End now" access-page
+  tap confirm-ok
+  eventually "ended on the board, the account is to be removed" "$(q vault-ask)?.textContent.includes('Remove the account') === true" 20
+  go /
+  press "I removed it" access
+  at_board "/p/$handle/access"
+  eventually "then nothing is open any more" "$(q asks-over) !== null && $(q vault-ask) === null && $(q access-page).textContent.includes('has no login')" 20
+  tap asks-over
+  eventually "and it is among those that are over" "$(q ask-V1)?.dataset.status === 'ended'"
+  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "$KEY"
+  at_board /vault
+  press "Disconnect" vault-page
+  tap confirm-ok
+  says "disconnected, another one can be connected" "Address of the vault"
+  go / # first, or the browser complains about the live stream that broke off
+  kill "$BOARD"; wait "$BOARD" 2>/dev/null; BOARD=""
 }
 
 flows() {
@@ -204,6 +280,9 @@ flows() {
   press "Decline it"
   eventually "declined, it is gone" "$(q request) === null"
   contains "and the project reads why" "$(as_aipm GET "/api/v1/requests/$REQUEST")" '"note":"Not today"'
+
+  # --- a real AIPM server and its agent
+  board
 
   # --- a co-admin approves by itself, within its limits
   press "Keys"

@@ -18,6 +18,7 @@ You run several projects with AI agents (Claude Code, Codex, Antigravity). Each 
 | Session | One agent session with its state: working, idle, waiting for you in the terminal, ended, and whether it is parked and wakes on a message. |
 | House rule | What you want every agent to do, in your words. AIPM tells it to each session it holds for. |
 | Todo | Something to be done later, for you, for the agents, for the system or for anyone else. It can recur. |
+| Access | A temporary account on a database or another service, which a project asked the vault for and you granted: “Read the orders” (V3). |
 
 ## When a project moves
 
@@ -120,6 +121,17 @@ When an agent's command goes to a server on which another project was in the las
 
 Only the names of the servers leave the agent's machine, never the command, and they are forgotten after 7 days.
 
+## The vault
+
+The vault keeps the admin logins of your databases and services, and gives projects small, temporary accounts. It is a program of its own on a machine where no agent runs; connect it on the **Vault** page.
+
+- **An agent asks** for something that you offer there, for a number of hours, and says why. The request appears on Home and on the **Access** tab of its project.
+- **You answer at the vault**, with your passkey. AIPM can only pass the request on.
+- **The login goes to the program that asked**, in its environment. It is neither on the board nor in the chat nor in a log.
+- **It ends** when the time is up, or earlier with **End now** on the Access tab. An agent that is done ends it itself.
+
+An account that you make by hand, where the vault has no driver, comes back to you when its time is up: remove it, then say so at the vault.
+
 ## Finished plans
 
 Open the **Plan** menu above the roadmap: every plan is under one heading, In progress, Completed, Abandoned or Archived. A completed plan has a green check and says when it was completed and how much of it is done ("completed 3d ago · 2/2 modules").
@@ -214,6 +226,9 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Reply about a todo, close one as not needed | You and agents; your words go to the agents, theirs are shown to you |
 | Archive or restore a finished plan | You and agents; agents decide 14 days after a plan was finished whether it is still relevant |
 | Let a machine or a browser in, take its access back | Only you |
+| Connect a vault, or disconnect it | Only you |
+| Ask the vault for access, and end it | Agents for their own project; you can end any |
+| Grant access | Only you, at the vault, and the co-admins you let in there, within their limits |
 
 On your own machine the web UI is "you". When the server is reachable from other machines it lets nobody in without your word.
 

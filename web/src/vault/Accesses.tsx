@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { errorMessage, unwrap } from "../api/client";
 import { askConfirm, Fold } from "../components/kit";
+import { TextField } from "../components/TextField";
 import { Button, Empty, ErrorNote, Loading, Ref, Rows, SectionTitle } from "../components/ui";
-import { Ago, fmtDateTime, fmtDuration, useNow } from "../lib/time";
+import { Ago, fmtDateTime, fmtDuration, span, useNow } from "../lib/time";
 import { useAllAccesses, useOpenAccesses, useWaiting, vault, type Access, type VaultRequest } from "./api";
-import { HoursPicker, TextField } from "./fields";
+import { HoursPicker } from "./fields";
 import { useDo, usePower } from "./Power";
-import { span } from "./words";
 
 function RequestCard({ request: r }: { request: VaultRequest }) {
   const power = usePower();

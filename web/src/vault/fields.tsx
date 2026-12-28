@@ -1,28 +1,9 @@
-import { useId, type ComponentProps, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Picker } from "../components/kit";
-import { cx } from "../lib/cx";
+import { TextField } from "../components/TextField";
+import { span } from "../lib/time";
 import type { Driver, Field, Values } from "./api";
-import { lengths, span } from "./words";
-
-// On a phone 16 px, or iOS zooms into the page when the field gets the focus.
-const FIELD = "min-h-11 w-full rounded-xl border border-ink bg-panel px-3 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
-
-export function TextField({ label, hint, className, mono, ...input }: { label: string; hint?: string; mono?: boolean } & ComponentProps<"input">) {
-  const id = useId();
-  return (
-    <div className={cx("space-y-1", className)}>
-      <label htmlFor={id} className="block text-sm font-medium">
-        {label}
-      </label>
-      <input {...input} id={id} aria-describedby={hint && `${id}-hint`} className={cx(FIELD, mono && "font-mono")} />
-      {hint && (
-        <p id={`${id}-hint`} className="text-xs text-muted">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
+import { lengths } from "./words";
 
 /** A label over something that is no input of its own, such as a select. */
 export function Labelled({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {

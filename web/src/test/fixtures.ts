@@ -13,6 +13,7 @@ import type {
   RulesStanding,
   Session,
   Todo,
+  VaultAsk,
 } from "../api/client";
 
 const T0 = "2026-11-19T10:00:00Z";
@@ -257,4 +258,25 @@ export function makeStanding(over: Partial<RulesStanding> = {}): RulesStanding {
 export function makeNews(over: Partial<NewsItem> = {}): NewsItem {
   const path = over.path ?? "M6/P2";
   return { plan_code: "PL2", plan_title: "Stripe migration", path, ref: path.split("/").at(-1)!, title: "Retry logic", status: "in_progress", added: false, questions: [], seq: 12, ...over };
+}
+
+/** What a project asked the vault for; a minute ago, unless it says otherwise. */
+export function makeAsk(over: Partial<VaultAsk> = {}): VaultAsk {
+  return {
+    id: "req_1",
+    code: "V3",
+    project_id: "p1",
+    project_handle: "0x995",
+    project_name: "payments-api",
+    service_name: "Main database",
+    package_title: "Read the orders",
+    gives: ["Read everything in shop"],
+    hours: 4,
+    reason: "Find the slow query",
+    status: "waiting",
+    needs_human: true,
+    vault: "https://vault.example.com",
+    asked_at: new Date(Date.now() - 60_000).toISOString(),
+    ...over,
+  };
 }

@@ -3624,10 +3624,11 @@ components:
 
     VaultAsk:
       type: object
-      required: [id, code, project_id, project_handle, project_name, service_name, package_title, gives, hours, reason, status, needs_human, asked_at]
+      required: [id, code, project_id, project_handle, project_name, service_name, package_title, gives, hours, reason, status, needs_human, asked_at, vault]
       properties:
         id: { type: string }
         code: { type: string, description: "Its name in the project, such as V3" }
+        vault: { type: string, description: "The address of the vault that was asked. The human answers there" }
         project_id: { type: string }
         project_handle: { type: string }
         project_name: { type: string }

@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, us
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ApiError, errorMessage, type Plan, type ProjectDetail } from "../api/client";
-import { useArchivePlan, useDeleteProject, usePatchProject, useProject, useRenameProject } from "../api/queries";
+import { useArchivePlan, useDeleteProject, useOverview, usePatchProject, useProject, useRenameProject, useVaultLink } from "../api/queries";
 import { AgentFace, moodOfAttention } from "../components/Bot";
 import { askConfirm, Picker, toast } from "../components/kit";
 import { NoteBox } from "../components/NoteBox";
@@ -149,7 +149,7 @@ export function AllPlansArchived({ detail }: { detail: ProjectDetail }) {
   );
 }
 
-const TAB_IDS = ["roadmap", "board", "decisions", "todos", "activity", "document", "sessions", "rules"] as const;
+const TAB_IDS = ["roadmap", "board", "decisions", "todos", "activity", "document", "sessions", "rules", "access"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
 const TAB_LABEL: Record<TabId, string> = {
@@ -161,6 +161,7 @@ const TAB_LABEL: Record<TabId, string> = {
   sessions: "Sessions",
   todos: "Todos",
   rules: "Rules",
+  access: "Access",
 };
 
 /** Which tab a path under /p/:handle belongs to. */
@@ -407,6 +408,8 @@ export function ProjectLayout() {
   const location = useLocation();
   const { data: detail, isPending, isError, error } = useProject(handle);
   const [noteOpen, setNoteOpen] = useState(false);
+  const vault = useVaultLink();
+  const asks = useOverview().data?.vault_asks.filter((a) => a.project_handle === detail?.project.handle).length ?? 0;
 
   // The route owns the selected tab; local state lets the tab list answer a press at once.
   const routeTab = tabOfPath(location.pathname);
@@ -452,11 +455,13 @@ export function ProjectLayout() {
     sessions: `${base}/sessions`,
     todos: `${base}/todos`,
     rules: `${base}/rules`,
+    access: `${base}/access`,
   };
   const tabCount: Partial<Record<TabId, React.ReactNode>> = {
     decisions: <Count n={openDecisions} warn />,
     sessions: <Count n={liveSessions.length} />,
     todos: <Count n={project.todos_open ?? 0} />,
+    access: <Count n={asks} warn />,
   };
 
   return (
@@ -578,7 +583,7 @@ export function ProjectLayout() {
           aria-label="Project sections"
           className="-mx-3 mb-5 flex gap-x-5 overflow-x-auto border-b border-line px-3 sm:mx-0 sm:flex-wrap sm:px-0"
         >
-          {TAB_IDS.map((id) => (
+          {TAB_IDS.filter((id) => id !== "access" || tab === "access" || vault.data?.connected).map((id) => (
             <TabsTab
               key={id}
               value={id}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -214,8 +215,7 @@ func Run(e Env) int {
 		fmt.Fprintln(e.Stdout, st.heading("aipm"), e.Version)
 		return 0
 	}
-	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		// Asking what a command does must not do it: `aipm login --help` would make a link.
+	if wantsHelp(args) {
 		fmt.Fprint(e.Stdout, st.help(usage))
 		return 0
 	}
@@ -245,6 +245,15 @@ func Run(e Env) int {
 		fmt.Fprintf(e.Stderr, "%s %s\n", errSt.failed("aipm:"), errSt.prose(err.Error()))
 		return 1
 	}
+}
+
+// wantsHelp: asking what a command does must not do it. `aipm login --help` would make a link, and
+// `aipm service install --help` a service. What comes after -- belongs to another command.
+func wantsHelp(args []string) bool {
+	if end := slices.Index(args, "--"); end >= 0 {
+		args = args[:end]
+	}
+	return slices.Contains(args, "-h") || slices.Contains(args, "--help")
 }
 
 type usageError string

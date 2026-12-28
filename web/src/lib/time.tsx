@@ -46,6 +46,12 @@ export function fmtDuration(totalSeconds: number): string {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
 
+/** Hours as people say them. */
+export function span(hours: number): string {
+  if (hours === 1) return "1 hour";
+  return hours >= 48 && hours % 24 === 0 ? `${hours / 24} days` : `${hours} hours`;
+}
+
 /** Time left, to the second: 9:41. */
 export function fmtCountdown(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));

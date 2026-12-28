@@ -39,8 +39,8 @@ export const THEMES: Array<{ value: ThemeChoice; label: string; hint: string }> 
 ];
 
 export const NOTIFY_META: Record<NotifyState, { label: string; title: string }> = {
-  on: { label: "Alerts on", title: "Browser notifications are on: for new decisions, and when somebody asks to be let in. Press to turn off." },
-  off: { label: "Alerts off", title: "Get a browser notification when an agent asks for a decision, or somebody asks to be let in." },
+  on: { label: "Alerts on", title: "Browser notifications are on: for new decisions, requests for access, and when somebody asks to be let in. Press to turn off." },
+  off: { label: "Alerts off", title: "Get a browser notification when an agent asks for a decision or for access, or somebody asks to be let in." },
   blocked: { label: "Alerts blocked", title: "Notifications are blocked for this site in the browser settings." },
   unsupported: { label: "", title: "" },
 };

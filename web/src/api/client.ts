@@ -48,6 +48,8 @@ export type ProjectRules = Schemas["ProjectRules"];
 export type SharedServer = Schemas["SharedServer"];
 export type AgentToken = Schemas["AgentToken"];
 export type SignedInBrowser = Schemas["SignedInBrowser"];
+export type VaultAsk = Schemas["VaultAsk"];
+export type VaultLink = Schemas["VaultLink"];
 
 /**
  * Same-origin client: the UI is served by the AIPM server itself. The origin is spelled out

@@ -6,6 +6,10 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 **AIPM on Windows.** The server, the command and the hooks work on Windows 11: projects in `C:\…` folders are registered and found again, hook commands are written so that `cmd`, Git's `bash` and PowerShell all run them, and Claude Code, Codex and Antigravity are found there. See [On Windows](README.md#on-windows).
 
+**The Vault, to try out.** `aipm vault serve` runs a program of its own that keeps the admin logins of your databases and makes small, temporary accounts from them. Agents ask for one, you grant it with a passkey, and it is removed when its time is up. MySQL and MariaDB work by themselves, everything else by hand, and you may let agents grant within limits you set. AIPM shows what waits for you on Home and has an **Access** tab in each project once a vault is connected. Nobody independent has reviewed it yet: use it with test databases until then. See [The Vault](README.md#the-vault-temporary-access-for-agents).
+
+- `--help` prints the help wherever it stands. `aipm service install --help` installed the service.
+- `aipm connect`, stopped with Ctrl-C at the very moment it asks, withdraws its request then too.
 - **A due day is that day for you too.** `--due 2026-12-30` and "(due 2026-12-30)" in `TODO.md` were kept as midnight where the agent runs. Further west the board showed the day before, and everywhere the todo was overdue as soon as its day began. It is noon of that day now.
 - **Wake an ended conversation of Antigravity's `agy` command** from the board, as for Claude Code and Codex. The run may use the AIPM tools beside what your `agy` settings allow; what you deny there stays denied. A conversation that was closed counts as ended after a quarter of an hour, no longer after 36 hours. Conversations of Antigravity's app are not resumed.
 - `agy` is found in `~/.local/bin` too, where its installer puts it now.

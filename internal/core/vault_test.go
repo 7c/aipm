@@ -101,7 +101,7 @@ func TestAnAskFromTheRequestToItsEnd(t *testing.T) {
 		t.Fatalf("%+v", pv)
 	}
 	a := askFor(t, s, p, 2)
-	if a.Code != "V1" || a.Status != gen.AskWaiting || !a.NeedsHuman || a.ServiceName != "Statistics" || a.ProjectHandle != p.Handle || deref(a.Session, "") != "claude:abc" {
+	if a.Vault != deref(s.VaultLink(ctx).Address, "?") || a.Code != "V1" || a.Status != gen.AskWaiting || !a.NeedsHuman || a.ServiceName != "Statistics" || a.ProjectHandle != p.Handle || deref(a.Session, "") != "claude:abc" {
 		t.Fatalf("%+v", a)
 	}
 	o, err := s.Overview(ctx)

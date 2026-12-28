@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AipmEvent } from "../api/client";
 import { keys } from "../api/queries";
 import { makeEvent } from "../test/fixtures";
-import { affectedKeys, FEED_CAP, isFreshDecision, isFreshTodoAnswer, pushToFeeds } from "./liveCache";
+import { affectedKeys, FEED_CAP, isFreshDecision, isFreshTodoAnswer, isFreshVaultAsk, pushToFeeds } from "./liveCache";
 
 describe("affectedKeys", () => {
   it("always refreshes the overview and the event's project", () => {
@@ -37,6 +37,16 @@ describe("affectedKeys", () => {
     expect(session).toContainEqual(keys.ruleProjects);
     expect(session).toContainEqual(keys.projectRules("0x995"));
     expect(affectedKeys(makeEvent({ type: "decision.answered" }))).toContainEqual(keys.ruleSuggestions);
+  });
+
+  it("refreshes all about the vault when something moves there", () => {
+    const changed = affectedKeys(makeEvent({ type: "vault.changed", project_handle: "0x995" }));
+    expect(changed).toContainEqual(keys.vault);
+    expect(changed).toContainEqual(keys.overview);
+    expect(affectedKeys(makeEvent({ type: "vault.connected", project_handle: null }))).toContainEqual(keys.vault);
+    expect(affectedKeys(makeEvent({ type: "item.status" }))).not.toContainEqual(keys.vault);
+    // Below the same key, so that one event refreshes the link and every project's asks.
+    expect(keys.projectVault("0x995").slice(0, 1)).toEqual(keys.vault);
   });
 
   it("refreshes the document cache when a plan document changes", () => {
@@ -181,5 +191,15 @@ describe("isFreshTodoAnswer", () => {
     expect(isFreshTodoAnswer(makeEvent({ ...answer, data: { answers_human: false } }), now)).toBe(false);
     expect(isFreshTodoAnswer(makeEvent({ ...answer, ts: "2026-11-19T09:00:00Z" }), now)).toBe(false);
     expect(isFreshTodoAnswer(makeEvent({ ...answer, type: "todo.done" }), now)).toBe(false);
+  });
+});
+
+describe("isFreshVaultAsk", () => {
+  it("is true when a project just asked for access, and not for what came of it or for history", () => {
+    const now = Date.parse("2026-11-19T10:01:00Z");
+    const asked = { type: "vault.asked", ts: "2026-11-19T10:00:30Z" };
+    expect(isFreshVaultAsk(makeEvent(asked), now)).toBe(true);
+    expect(isFreshVaultAsk(makeEvent({ ...asked, type: "vault.changed" }), now)).toBe(false);
+    expect(isFreshVaultAsk(makeEvent({ ...asked, ts: "2026-11-19T09:00:00Z" }), now)).toBe(false);
   });
 });

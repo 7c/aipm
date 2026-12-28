@@ -149,7 +149,7 @@ function MessageRow({ message, question, itemTitle }: { message: Message; questi
     <div className="space-y-1.5 py-3" data-testid="message-row" data-message={message.id} data-status={message.status}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         <Pill tone="neutral" flush>
-          {message.kind === "closed" ? "question closed" : message.kind === "todo" ? "about a todo" : message.kind === "reviewed" ? "work in review" : message.kind}
+          {message.kind === "closed" ? "question closed" : message.kind === "todo" ? "about a todo" : message.kind === "reviewed" ? "work in review" : message.kind === "vault" ? "about access" : message.kind}
         </Pill>
         {message.decision_code && (
           <span className="min-w-0 text-fg">

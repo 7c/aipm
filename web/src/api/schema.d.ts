@@ -3109,6 +3109,8 @@ export interface components {
             id: string;
             /** @description Its name in the project, such as V3 */
             code: string;
+            /** @description The address of the vault that was asked. The human answers there */
+            vault: string;
             project_id: string;
             project_handle: string;
             project_name: string;

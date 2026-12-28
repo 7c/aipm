@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { errorMessage, unwrap } from "../api/client";
+import { TextField } from "../components/TextField";
 import { Button, ErrorNote } from "../components/ui";
 import { useRefresh, vault, type State } from "./api";
-import { TextField } from "./fields";
 import { make, sign, thisDevice } from "./passkey";
 
 function Frame({ says, children }: { says: string; children: ReactNode }) {

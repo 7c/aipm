@@ -136,7 +136,7 @@ func findPackage(list []gen.VaultPackage, name string) (gen.VaultPackage, error)
 	return gen.VaultPackage{}, errConflict("%q is there more than once: say %s", name, strings.Join(names, " or "))
 }
 
-const askQuery = `SELECT v.id, v.code, v.project_id, p.handle, p.name, v.service, v.package, v.gives, v.hours, v.reason, v.session, v.status, v.needs_owner,
+const askQuery = `SELECT v.id, v.code, v.vault, v.project_id, p.handle, p.name, v.service, v.package, v.gives, v.hours, v.reason, v.session, v.status, v.needs_owner,
 	v.asked_at, v.answered_at, v.answered_by, v.note, v.access_id, v.account, v.ends_at, v.ended_at, v.problem
 	FROM vault_asks v JOIN projects p ON p.id = v.project_id `
 
@@ -157,7 +157,7 @@ func (s *Service) asksWhere(ctx context.Context, db q, where string, args ...any
 		var a askRow
 		var gives, asked string
 		var session, answered, by, note, access, account, ends, ended, problem sql.NullString
-		if err := rows.Scan(&a.Id, &a.Code, &a.ProjectId, &a.ProjectHandle, &a.ProjectName, &a.ServiceName, &a.PackageTitle, &gives, &a.Hours, &a.Reason, &session,
+		if err := rows.Scan(&a.Id, &a.Code, &a.Vault, &a.ProjectId, &a.ProjectHandle, &a.ProjectName, &a.ServiceName, &a.PackageTitle, &gives, &a.Hours, &a.Reason, &session,
 			&a.Status, &a.NeedsHuman, &asked, &answered, &by, &note, &access, &account, &ends, &ended, &problem); err != nil {
 			return nil, err
 		}

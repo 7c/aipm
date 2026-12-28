@@ -2763,6 +2763,9 @@ type VaultAsk struct {
 
 	// Status `waiting`: nobody has answered; `preparing`: granted, and the account is being made; `active`: the login can be collected; `ending`: the vault is removing the account; `failed`: it was granted, but the account could not be made
 	Status VaultAskStatus `json:"status"`
+
+	// Vault The address of the vault that was asked. The human answers there
+	Vault string `json:"vault"`
 }
 
 // VaultAskCreate defines model for VaultAskCreate.

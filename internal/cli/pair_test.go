@@ -505,6 +505,40 @@ func TestStoppingWithdrawsTheRequest(t *testing.T) {
 	}
 }
 
+// Stopped while the server has the request already and its answer is still on the way: that one is
+// withdrawn as well, or it would stay on the human's screen until its time is up.
+func TestStoppingWhileTheAnswerIsOnItsWay(t *testing.T) {
+	f := newRemoteFixture(t)
+	asked := make(chan struct{})
+	between := f.behind(func(w http.ResponseWriter, r *http.Request, server http.Handler) bool {
+		if r.URL.Path != "/api/v1/pairings" {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, r)
+		close(asked)
+		select {
+		case <-r.Context().Done():
+			panic(http.ErrAbortHandler)
+		case <-time.After(150 * time.Millisecond):
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+		return true
+	})
+	m := f.machine("connect", between.URL).start()
+	<-asked
+	m.signals <- os.Interrupt
+	m.ends(130)
+	m.says("withdrawn")
+	if list := f.svc.ListPairings(); len(list) != 1 || list[0].State != gen.PairingCancelled {
+		t.Errorf("the request should be cancelled: %+v", list)
+	}
+	if strings.Contains(m.out.String(), "APPROVE IT") {
+		t.Errorf("whoever stopped it is not asked for anything any more: %s", m.out)
+	}
+}
+
 // The human may approve in the very moment this machine gives up. Then a token was made that
 // nobody uses, and whoever stopped the command hears of it.
 func TestStoppingJustAfterTheApproval(t *testing.T) {

@@ -26,6 +26,7 @@ AIPM is a local board where one human follows several projects and agent session
 | You need the human to choose | Call `decision_ask` with options and name the item it blocks |
 | You need something of another project, or are asked to do something there | Every agent stays in its own project: the tools refuse the others. Tell the human what you need, or do it in a session that is started there. They can allow work across projects on the Rules page; do not look for a way around |
 | You are about to change something on a server: restart, upgrade, firewall, shared configuration | Call `ground` with its name first. See [Servers that other projects use](#servers-that-other-projects-use) |
+| You need a login for a database or another service | Call `vault` to see what can be had, then `vault_ask`. See [Access to databases and services](#access-to-databases-and-services) |
 | The human asks for the house rules in the repository, or `status` says they are not up to date there | Call `house_rules` with action `sync` and commit the file it names. See [House rules](#house-rules) |
 | You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
@@ -62,6 +63,17 @@ The human writes rules for all their agents in one place, for example "Commit af
 - Where a rule disagrees with the project's own instructions (`AGENTS.md` and the like), go by the project's, and ask with `decision_ask` which one holds.
 - Only the human changes them. When they tell you something that should hold in every project, say that they can make it a house rule on the Rules page of AIPM.
 - In some projects the human wants the rules in the repository too, for people and agents without AIPM. `house_rules` with action `sync` (shell: `aipm rules sync`) writes them into `AGENTS.md`, between two marks, and says which file to commit. Do not edit between the marks: the next sync replaces it.
+
+## Access to databases and services
+
+The human may run a vault: it makes temporary accounts for projects, each one granted by them. If there is one, take logins from it, not from files or environments you come across.
+
+1. `vault` (shell: `aipm vault`) lists what this project can ask for and what it has.
+2. `vault_ask` with the package, the hours you need and one sentence on what it is for. Ask for the smallest package and the shortest time that will do. Then go on with other work, or wait as for an answer: you are told when it is granted or declined.
+3. Run what needs the login in the shell: `aipm vault run V3 -- <command>`. It finds `ACCESS_HOST`, `ACCESS_USER`, `ACCESS_PASSWORD` and so on in its environment; `--env DB_PASSWORD=password` gives it under another name. Never print the login, and write it into no file, commit, plan or note.
+4. `vault_end` as soon as you are done, before its time is up.
+
+If it is declined, do not look for another way in: tell the human what you cannot do without it. Without a vault, ask them to put the login into a file or a secret store.
 
 ## Servers that other projects use
 

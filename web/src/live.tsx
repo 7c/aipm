@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useQueryClient } from "@tanstack/react-query";
 import type { AipmEvent } from "./api/client";
 import { isLockedOut, keys, useMe } from "./api/queries";
-import { affectedKeys, isFreshDecision, isFreshTodoAnswer, pushToFeeds } from "./lib/liveCache";
+import { affectedKeys, isFreshDecision, isFreshTodoAnswer, isFreshVaultAsk, pushToFeeds } from "./lib/liveCache";
 import { createLiveLink, type ChannelLike, type LiveState, type LockManagerLike, type SourceLike } from "./lib/liveLink";
 import { notify } from "./lib/notify";
 
@@ -19,13 +19,19 @@ export const NAVIGATE_EVENT = "aipm:navigate";
 
 function notifyHuman(ev: AipmEvent) {
   const now = Date.now();
-  const decision = isFreshDecision(ev, now);
-  if (!decision && !isFreshTodoAnswer(ev, now)) return;
-  notify(decision ? "AIPM: a decision needs you" : "AIPM: an agent answered you", {
+  const [title, tab] = isFreshDecision(ev, now)
+    ? ["AIPM: a decision needs you", "decisions"]
+    : isFreshTodoAnswer(ev, now)
+      ? ["AIPM: an agent answered you", "todos"]
+      : isFreshVaultAsk(ev, now)
+        ? ["AIPM: a project asks for access", "access"]
+        : [];
+  if (!title) return;
+  notify(title, {
     body: ev.summary,
     tag: ev.decision_id ?? `aipm-${ev.seq}`,
     onPress: () => {
-      const url = ev.project_handle ? `/p/${ev.project_handle}/${decision ? "decisions" : "todos"}` : "/";
+      const url = ev.project_handle ? `/p/${ev.project_handle}/${tab}` : "/";
       window.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail: url }));
     },
   });

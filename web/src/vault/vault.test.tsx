@@ -1,10 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { span } from "../lib/time";
 import { amberIn, mockApi, renderApp, type Call } from "../test/harness";
 import { VaultApp } from "./App";
 import { b64, bytes } from "./passkey";
-import { span } from "./words";
 
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const buffer = (text: string) => new TextEncoder().encode(text).buffer;

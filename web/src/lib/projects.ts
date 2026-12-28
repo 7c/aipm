@@ -14,10 +14,10 @@ export function sortProjects(projects: Project[]): Project[] {
   );
 }
 
-/** How many things wait on the human in each project: questions, work that waits, todos an agent answered. */
-export function needsOf(overview: Pick<Overview, "decisions" | "waiting"> | undefined): Map<string, number> {
+/** How many things wait on the human in each project: questions, work that waits, todos an agent answered, access asked for. */
+export function needsOf(overview: Pick<Overview, "decisions" | "waiting" | "vault_asks"> | undefined): Map<string, number> {
   const needs = new Map<string, number>();
-  for (const n of [...(overview?.decisions ?? []), ...(overview?.waiting ?? [])]) {
+  for (const n of [...(overview?.decisions ?? []), ...(overview?.waiting ?? []), ...(overview?.vault_asks ?? [])]) {
     needs.set(n.project_handle, (needs.get(n.project_handle) ?? 0) + 1);
   }
   return needs;

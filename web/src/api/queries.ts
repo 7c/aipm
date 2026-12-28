@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { DismissReason } from "../lib/dismiss";
-import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas } from "./client";
+import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas, type VaultLink } from "./client";
 
 export const keys = {
   overview: ["overview"] as const,
@@ -36,6 +36,10 @@ export const keys = {
   ruleProjects: ["rules", "projects"] as const,
   ruleSuggestions: ["rules", "suggestions"] as const,
   projectRules: (handle: string) => ["rules", "project", handle] as const,
+  // All about the vault is below "vault", so that one event refreshes it.
+  vault: ["vault"] as const,
+  vaultLink: ["vault", "link"] as const,
+  projectVault: (handle: string) => ["vault", "project", handle] as const,
   decisionAll: ["decision"] as const,
   decision: (id: string) => ["decision", id] as const,
 };
@@ -270,6 +274,46 @@ export function usePatchSettings() {
   return useMutation({
     mutationFn: (v: Schemas["SettingsPatch"]) => unwrap(api.PATCH("/api/v1/settings", { body: v })),
     onSuccess: (data) => qc.setQueryData(keys.settings, data),
+  });
+}
+
+/** The vault this server passes requests on to, and how it is. Nobody tells AIPM when it is locked, so it is asked again. */
+export function useVaultLink(enabled = true) {
+  return useQuery({
+    queryKey: keys.vaultLink,
+    queryFn: () => unwrap(api.GET("/api/v1/vault")),
+    staleTime: 20_000,
+    refetchInterval: 60_000,
+    enabled,
+  });
+}
+
+export function useVaultActions() {
+  const qc = useQueryClient();
+  const onSuccess = (link: VaultLink) => {
+    qc.setQueryData(keys.vaultLink, link);
+    void qc.invalidateQueries({ queryKey: keys.overview });
+  };
+  return {
+    connect: useMutation({ mutationFn: (body: Schemas["VaultConnect"]) => unwrap(api.PUT("/api/v1/vault", { body })), onSuccess }),
+    disconnect: useMutation({ mutationFn: () => unwrap(api.DELETE("/api/v1/vault")), onSuccess }),
+  };
+}
+
+/** What a project can ask the vault for, and what it asked for. */
+export function useProjectVault(handle: string) {
+  return useQuery({
+    queryKey: keys.projectVault(handle),
+    queryFn: () => unwrap(api.GET("/api/v1/projects/{project}/vault", { params: { path: { project: handle } } })),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useEndAccess(handle: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => unwrap(api.POST("/api/v1/projects/{project}/vault/asks/{ask}/end", { params: { path: { project: handle, ask: code } } })),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.vault }),
   });
 }
 

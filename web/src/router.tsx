@@ -1,6 +1,8 @@
 import { useSearchParams, type RouteObject } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Activity } from "./pages/Activity";
+import { ProjectAccess } from "./pages/ProjectAccess";
+import { VaultPage } from "./pages/Vault";
 import { Decisions } from "./pages/Decisions";
 import { DocsApi, DocsConcepts, DocsLayout } from "./pages/Docs";
 import { DocumentPage } from "./pages/DocumentPage";
@@ -39,6 +41,7 @@ export const routes: RouteObject[] = [
       { path: "sendoff", element: <SendoffPage /> },
       { path: "rules", element: <Rules /> },
       { path: "tokens", element: <Tokens /> },
+      { path: "vault", element: <VaultPage /> },
       {
         path: "docs",
         element: <DocsLayout />,
@@ -59,6 +62,7 @@ export const routes: RouteObject[] = [
           { path: "document", element: <DocumentPage /> },
           { path: "sessions", element: <Sessions /> },
           { path: "rules", element: <ProjectRules /> },
+          { path: "access", element: <ProjectAccess /> },
         ],
       },
       { path: "*", element: <NotFound /> },

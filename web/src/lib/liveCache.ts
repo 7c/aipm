@@ -25,6 +25,7 @@ export function affectedKeys(ev: AipmEvent): Array<readonly unknown[]> {
   if (ev.type.startsWith("decision.") || ev.type.startsWith("message.")) out.push(keys.decisionAll, keys.ruleSuggestions);
   if (ev.type.startsWith("message.") || ev.type.startsWith("session.")) out.push(keys.unheeded);
   if (ev.type.startsWith("rules.")) out.push(keys.rules);
+  if (ev.type.startsWith("vault.")) out.push(keys.vault);
   if (ev.type.startsWith("session.") || projectEvent) out.push(keys.heatmap);
   // A session that starts or ends knows the house rules or knows them no more.
   if (ev.type.startsWith("session.")) out.push(keys.ruleProjects, ...(ev.project_handle ? [keys.projectRules(ev.project_handle)] : []));
@@ -57,6 +58,11 @@ export function isFreshDecision(ev: AipmEvent, now: number, maxAgeMs = 60_000): 
 /** So is an agent's answer to what the human wrote about one of their todos. */
 export function isFreshTodoAnswer(ev: AipmEvent, now: number, maxAgeMs = 60_000): boolean {
   return ev.type === "todo.replied" && ev.data?.answers_human === true && isFresh(ev, now, maxAgeMs);
+}
+
+/** So is a project that asks for access. */
+export function isFreshVaultAsk(ev: AipmEvent, now: number, maxAgeMs = 60_000): boolean {
+  return ev.type === "vault.asked" && isFresh(ev, now, maxAgeMs);
 }
 
 function isFresh(ev: AipmEvent, now: number, maxAgeMs: number): boolean {

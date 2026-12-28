@@ -13,6 +13,7 @@ import { Fold } from "../components/kit";
 import { ProjectRow } from "../components/ProjectRow";
 import { SessionChip } from "../components/SessionChip";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
+import { VaultAsks } from "../components/VaultAsks";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, Ref, SectionTitle, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
@@ -396,7 +397,7 @@ export function Home() {
 
   const decisions = data.decisions;
   const waiting = data.waiting ?? [];
-  const needs = decisions.length + waiting.length + terminalWaits.length;
+  const needs = decisions.length + waiting.length + data.vault_asks.length + terminalWaits.length;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
   const needsList = (
@@ -410,6 +411,7 @@ export function Home() {
           theme={projects.find((p) => p.handle === d.project_handle)?.theme}
         />
       ))}
+      <VaultAsks asks={data.vault_asks} />
       <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />
       {answered.shown.length > 0 && (
         <ul className="space-y-2.5">
@@ -449,7 +451,7 @@ export function Home() {
   const rows = (some: Project[]) => (
     <Panel className="divide-y divide-line overflow-hidden">
       {some.map((p) => (
-        <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} />
+        <ProjectRow key={p.id} project={p} waiting={waiting.filter((w) => w.project_handle === p.handle)} asks={data.vault_asks.filter((a) => a.project_handle === p.handle).length} />
       ))}
     </Panel>
   );
@@ -467,7 +469,7 @@ export function Home() {
         </div>
         {nothing ? (
           <p className="max-w-prose text-sm text-muted" data-testid="needs-you-empty">
-            Questions that agents raise, work that waits on you, and todos on which an agent answered you appear here and can be answered in place.
+            Questions that agents raise, work that waits on you, todos on which an agent answered you and access that projects ask for appear here.
           </p>
         ) : (
           needsList

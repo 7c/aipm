@@ -309,6 +309,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
   out.push(
     { key: "page:docs", group: "go", kind: "page", title: "Docs: how AIPM works (concepts)", keywords: "help manual guide documentation explain", quiet: true, run: { type: "go", url: "/docs" } },
     { key: "page:tokens", group: "go", kind: "page", title: "Agent tokens for other machines", keywords: "remote access credentials connect token revoke", quiet: true, run: { type: "go", url: "/tokens" } },
+    { key: "page:vault", group: "go", kind: "page", title: "Vault: temporary accounts for projects", keywords: "access database login password credentials mysql secret connect", quiet: true, run: { type: "go", url: "/vault" } },
     { key: "page:docs-api", group: "go", kind: "page", title: "Docs: API reference", keywords: "help documentation openapi endpoints rest contract", quiet: true, run: { type: "go", url: "/docs/api" } },
   );
   if (ctx.decisions.length === 0) {

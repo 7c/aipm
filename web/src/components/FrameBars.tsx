@@ -183,9 +183,8 @@ export function Rail(p: FrameProps) {
   );
 }
 
-/** Alerts, and on a server with a sign-in the tokens and the way out. */
+/** Alerts, the vault, and on a server with a sign-in the tokens and the way out. */
 function Account({ notify, account, className }: Pick<FrameProps, "notify" | "account"> & { className: string }) {
-  if (notify.state === "unsupported" && !account) return null;
   return (
     <div className="-mx-1 flex flex-wrap gap-x-0.5">
       {notify.state !== "unsupported" && (
@@ -201,6 +200,9 @@ function Account({ notify, account, className }: Pick<FrameProps, "notify" | "ac
           {NOTIFY_META[notify.state].label}
         </Toggle>
       )}
+      <Link to="/vault" data-testid="account-vault" title="Temporary accounts for projects on your databases and services" className={className}>
+        Vault
+      </Link>
       {account && (
         <>
           <Link to="/tokens" data-testid="account-tokens" title="Tokens for agents on other machines" className={className}>
