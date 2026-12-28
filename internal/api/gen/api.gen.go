@@ -2733,6 +2733,9 @@ type VaultAsk struct {
 	AnsweredBy *string   `json:"answered_by,omitempty"`
 	AskedAt    time.Time `json:"asked_at"`
 
+	// AskedFrom The machine it was asked from: the name of its token, or of its network address
+	AskedFrom *string `json:"asked_from,omitempty"`
+
 	// Code Its name in the project, such as V3
 	Code    string     `json:"code"`
 	EndedAt *time.Time `json:"ended_at,omitempty"`
@@ -2809,10 +2812,13 @@ type VaultLink struct {
 // VaultPackage defines model for VaultPackage.
 type VaultPackage struct {
 	// Gives What the account may do
-	Gives       []string `json:"gives"`
-	Id          string   `json:"id"`
-	MaxHours    int      `json:"max_hours"`
-	ServiceName string   `json:"service_name"`
+	Gives    []string `json:"gives"`
+	Id       string   `json:"id"`
+	MaxHours int      `json:"max_hours"`
+
+	// OfferedBy The co-admin that wrote it, an agent. Left out when the human did
+	OfferedBy   *string `json:"offered_by,omitempty"`
+	ServiceName string  `json:"service_name"`
 
 	// Slug The title as a command takes it, such as read-the-orders
 	Slug  string `json:"slug"`

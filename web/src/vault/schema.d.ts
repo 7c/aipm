@@ -614,6 +614,10 @@ export interface components {
             role: "owner" | "coadmin" | "client" | "none";
             name?: string;
             rights?: components["schemas"]["CoadminRights"];
+            /** @description For a co-admin: its rights, in sentences */
+            may?: string[];
+            /** @description For a co-admin: how many requests it has granted in the last 24 hours */
+            granted_today?: number;
         };
         Setup: {
             /** @description The code from the terminal of the vault */
@@ -781,6 +785,11 @@ export interface components {
             reason: string;
             /** @description Public key (X25519, base64url) that the login is sealed for */
             recipient: string;
+            /**
+             * @description The machine the request came from, as the AIPM server knows it: the name of the token that
+             *     this machine was let in with. The project is only what the caller there said it is.
+             */
+            asked_from?: string;
         };
         Request: {
             id: string;
@@ -792,6 +801,10 @@ export interface components {
             gives: string[];
             hours: number;
             reason: string;
+            /** @description The machine it came from, as the AIPM server says */
+            asked_from?: string;
+            /** @description The public key that the login is sealed for */
+            recipient: string;
             status: components["schemas"]["RequestStatus"];
             /** Format: date-time */
             asked_at: string;
@@ -800,6 +813,8 @@ export interface components {
             answered_by?: string;
             note?: string;
             access_id?: string;
+            /** @description For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may */
+            barred?: string;
         };
         Approve: {
             /** @description A shorter time than was asked for */

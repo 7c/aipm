@@ -99,7 +99,8 @@ function Connected({ link }: { link: VaultLink }) {
 
 /** Which vault this AIPM server passes requests on to. */
 export function VaultPage() {
-  const { data: link, isPending, isError, error } = useVaultLink();
+  // Who is on this page looks at how the vault is, after unlocking it for example.
+  const { data: link, isPending, isError, error } = useVaultLink(true, 10_000);
   return (
     <div className="mx-auto max-w-3xl space-y-6" data-testid="vault-page">
       <header>

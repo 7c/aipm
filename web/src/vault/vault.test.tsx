@@ -13,7 +13,7 @@ const challenge = { id: "chl_1", challenge: b64(buffer("sign this")), rp_id: "va
 
 const request = {
   id: "req_1", project: { handle: "0x995", name: "Web shop" }, client_name: "AIPM", package_id: "pkg_1", package_title: "Read the orders",
-  service_name: "Main database", gives: ["Read everything in shop"], hours: 12, reason: "Find the slow query", status: "waiting", asked_at: at(-0.1),
+  service_name: "Main database", gives: ["Read everything in shop"], hours: 12, asked_from: "oldmac", reason: "Find the slow query", status: "waiting", asked_at: at(-0.1),
 };
 const access = {
   id: "acc_1", request_id: "req_0", project: { handle: "0x995", name: "Web shop" }, service_name: "Main database", package_title: "Read the orders",
@@ -147,6 +147,7 @@ describe("what waits", () => {
     const card = await screen.findByTestId("request");
     expect((card).textContent).toContain("Web shop wants “Read the orders”");
     expect((card).textContent).toContain("Read everything in shop");
+    expect((card).textContent).toContain("asked from oldmac");
     expect(amberIn(card).length).toBeGreaterThan(0);
     await user.click(within(card).getByRole("button", { name: "Approve…" }));
     const dialog = await screen.findByTestId("confirm-power");
@@ -305,7 +306,9 @@ describe("who may in", () => {
     await user.click(within(form).getByRole("button", { name: "Let it in…" }));
     await user.click(await screen.findByRole("button", { name: "Confirm with a passkey" }));
     const shown = await screen.findByTestId("new-key");
-    expect((shown).textContent).toContain("aipm_vault_0123456789abcdef");
+    expect(shown.textContent).toContain("aipm_vault_0123456789abcdef");
+    expect(within(shown).getByTestId("key-command").textContent).toBe(`aipm vault admin connect ${window.location.origin}`);
+    expect(shown.textContent).toContain("aipm vault admin guide");
     expect(sent(calls, "POST", "/api/v1/coadmins")[0]!.body).toEqual({
       name: "Night shift", rights: { offer: false, add_services: false, grant: { projects: ["0x995", "0x111"], services: ["*"], max_hours: 8, per_day: 10 } },
     });

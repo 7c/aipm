@@ -3083,6 +3083,8 @@ export interface components {
             /** @description What the account may do */
             gives: string[];
             max_hours: number;
+            /** @description The co-admin that wrote it, an agent. Left out when the human did */
+            offered_by?: string;
         };
         ProjectVault: {
             link: components["schemas"]["VaultLink"];
@@ -3122,6 +3124,8 @@ export interface components {
             reason: string;
             /** @description The session that asked */
             session?: string;
+            /** @description The machine it was asked from: the name of its token, or of its network address */
+            asked_from?: string;
             status: components["schemas"]["VaultAskStatus"];
             /** @description It waits for the human on the vault's page: for an answer, or for an account that is made or removed by hand */
             needs_human: boolean;

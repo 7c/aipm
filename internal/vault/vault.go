@@ -20,7 +20,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -215,7 +214,7 @@ func (v *Vault) State(ctx context.Context) vaultgen.State {
 }
 
 // Me says who the caller is.
-func (v *Vault) Me(c Caller) vaultgen.Me {
+func (v *Vault) Me(ctx context.Context, c Caller) (vaultgen.Me, error) {
 	out := vaultgen.Me{Role: c.Role}
 	if out.Role == "" {
 		out.Role = vaultgen.RoleNone
@@ -224,9 +223,14 @@ func (v *Vault) Me(c Caller) vaultgen.Me {
 		out.Name = &c.Name
 	}
 	if c.Role == vaultgen.RoleCoadmin {
-		out.Rights = &c.Rights
+		n, err := v.grantedToday(ctx, c.ID)
+		if err != nil {
+			return out, err
+		}
+		may := v.inSentences(ctx, c.Rights)
+		out.Rights, out.May, out.GrantedToday = &c.Rights, &may, &n
 	}
-	return out
+	return out, nil
 }
 
 /* ---- signed-in browsers: they are only in memory, so a start signs everybody out ---- */
@@ -311,12 +315,7 @@ func deref[T any](p *T, or T) T {
 
 // title makes a name fit for one line of a page and a log, whoever wrote it.
 func title(what, text string, most int) (string, error) {
-	text = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200b || r == 0xfeff {
-			return ' ' // also what turns the direction of writing: a sentence must read as it is
-		}
-		return r
-	}, text)), " ")
+	text = driver.OneLine(text)
 	if text == "" {
 		return "", invalid("%s is missing", what)
 	}

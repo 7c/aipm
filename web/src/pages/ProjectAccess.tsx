@@ -143,6 +143,7 @@ export function ProjectAccess() {
                 <p className="text-muted">
                   {p.gives.join("; ")}, for {span(p.max_hours)} at most
                 </p>
+                {p.offered_by && <p className="text-xs text-muted">Offered by the co-admin {p.offered_by}, an agent</p>}
               </div>
             ))}
           </Rows>

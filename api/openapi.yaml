@@ -3589,6 +3589,7 @@ components:
         service_name: { type: string }
         gives: { type: array, items: { type: string }, description: What the account may do }
         max_hours: { type: integer }
+        offered_by: { type: string, description: "The co-admin that wrote it, an agent. Left out when the human did" }
 
     ProjectVault:
       type: object
@@ -3638,6 +3639,7 @@ components:
         hours: { type: integer }
         reason: { type: string, description: The agent's words }
         session: { type: string, description: The session that asked }
+        asked_from: { type: string, description: "The machine it was asked from: the name of its token, or of its network address" }
         status: { $ref: "#/components/schemas/VaultAskStatus" }
         needs_human: { type: boolean, description: "It waits for the human on the vault's page: for an answer, or for an account that is made or removed by hand" }
         asked_at: { type: string, format: date-time }

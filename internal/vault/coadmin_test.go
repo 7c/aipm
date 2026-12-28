@@ -193,3 +193,67 @@ func TestTheRightsOfACoadminReadAsSentences(t *testing.T) {
 		refused(t, name, err, 400, "")
 	}
 }
+
+func TestACoadminIsToldWhatItMayDoAndWhatItMayGrant(t *testing.T) {
+	s := newShop(t)
+	night := s.coadmin(vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"0x995"}, Services: []string{s.service}, MaxHours: 4, PerDay: 1}})
+	me, err := s.v.Me(ctx, night)
+	if err != nil || me.May == nil || !strings.Contains(strings.Join(*me.May, "\n"), "4 hours") || me.GrantedToday == nil || *me.GrantedToday != 0 {
+		t.Fatalf("%+v %v", me, err)
+	}
+	if owner, err := s.v.Me(ctx, s.owner); err != nil || owner.May != nil || owner.GrantedToday != nil {
+		t.Errorf("the owner has no such limits: %+v %v", owner, err)
+	}
+
+	mine := s.ask(12)
+	other, err := s.v.Ask(ctx, s.aipm, vaultgen.Ask{Project: vaultgen.Project{Handle: "0x111", Name: "Blog"}, PackageId: s.pack, Hours: 1, Reason: "Me too", Recipient: s.prog.key()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	barred := func(c Caller) map[string]*string {
+		t.Helper()
+		list, err := s.v.ListRequests(ctx, c, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*string{}
+		for _, r := range list {
+			out[r.Id] = r.Barred
+		}
+		return out
+	}
+	got := barred(night)
+	if got[mine.Id] != nil {
+		t.Errorf("it may grant this one for a shorter time: %s", *got[mine.Id])
+	}
+	if got[other.Id] == nil || !strings.Contains(*got[other.Id], "0x111") {
+		t.Errorf("and not one of another project: %v", got[other.Id])
+	}
+	for id, why := range barred(s.owner) {
+		if why != nil {
+			t.Errorf("the owner is told %q about %s", *why, id)
+		}
+	}
+	if _, err := s.v.Approve(ctx, night, mine.Id, vaultgen.Approve{Hours: ptr(4)}); err != nil {
+		t.Fatal(err)
+	}
+	next := s.ask(1)
+	got = barred(night)
+	if got[next.Id] == nil || !strings.Contains(*got[next.Id], "1 a day") {
+		t.Errorf("nothing more on this day: %v", got[next.Id])
+	}
+	if got[mine.Id] != nil {
+		t.Errorf("nothing is said about one that was answered: %s", *got[mine.Id])
+	}
+	if me, _ = s.v.Me(ctx, night); *me.GrantedToday != 1 {
+		t.Errorf("granted today: %d", *me.GrantedToday)
+	}
+}
+
+func TestANameCarriesNothingUnseen(t *testing.T) {
+	// U+009B begins a command of the terminal, just as ESC [ does; U+202E turns the line around.
+	got, err := title("the name", "Web\u009b2J\u202e shop\u200b\x1b", 80)
+	if err != nil || got != "Web 2J shop" {
+		t.Errorf("%q %v", got, err)
+	}
+}

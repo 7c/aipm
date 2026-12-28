@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -152,9 +151,12 @@ func (a *app) vaultList(args []string) error {
 		fmt.Fprintln(out, st.dim("  nothing"))
 	}
 	for _, pack := range pv.Packages {
-		fmt.Fprintf(out, "  %s  %s on %s, for %s at most\n", st.ref(pack.Slug), st.bold(pack.Title), pack.ServiceName, hoursText(pack.MaxHours))
+		fmt.Fprintf(out, "  %s  “%s” on %s, for %s at most\n", st.ref(pack.Slug), st.bold(pack.Title), pack.ServiceName, hoursText(pack.MaxHours))
 		for _, line := range pack.Gives {
 			fmt.Fprintf(out, "      %s\n", st.dim(line))
+		}
+		if pack.OfferedBy != nil {
+			fmt.Fprintf(out, "      %s\n", st.dim("offered by the co-admin “"+*pack.OfferedBy+"”, an agent"))
 		}
 	}
 	if len(pv.Packages) > 0 {
@@ -200,7 +202,7 @@ func (a *app) printAsk(st style, ask gen.VaultAsk) {
 	case gen.AskFailed:
 		how = st.bad("its account could not be made")
 	}
-	fmt.Fprintf(a.Stdout, "  %s  %s on %s: %s\n", st.ref(ask.Code), st.bold(ask.PackageTitle), ask.ServiceName, how)
+	fmt.Fprintf(a.Stdout, "  %s  “%s” on %s: %s\n", st.ref(ask.Code), st.bold(ask.PackageTitle), ask.ServiceName, how)
 	if ask.Problem != nil {
 		fmt.Fprintf(a.Stdout, "      %s\n", st.warn(*ask.Problem))
 	}
@@ -363,8 +365,9 @@ func (a *app) openLogin(ask gen.VaultAsk, sealed string) (map[string]string, err
 }
 
 var (
-	notInName  = regexp.MustCompile(`[^A-Z0-9]+`)
-	secretPart = regexp.MustCompile(`(?i)pass|secret|token|key|url|uri|dsn`)
+	notInName = regexp.MustCompile(`[^A-Z0-9]+`)
+	// openPart are the parts of a login that may be printed. Whatever else there is may be a secret.
+	openPart = regexp.MustCompile(`(?i)^(user|username|host|hostname|address|port|databases?|schema)$`)
 )
 
 // loginEnv is the login as variables of an environment, and which of their values are secret.
@@ -373,8 +376,10 @@ func loginEnv(login map[string]string, wanted []string) (env, secrets []string, 
 	for name, value := range login {
 		names = append(names, name)
 		env = append(env, "ACCESS_"+strings.Trim(notInName.ReplaceAllString(strings.ToUpper(name), "_"), "_")+"="+value)
-		if secretPart.MatchString(name) {
-			secrets = append(secrets, value)
+		if !openPart.MatchString(notInName.ReplaceAllString(strings.ToUpper(name), "")) {
+			// Also as programs write it on their way: in an address, and for signing in over HTTP.
+			secrets = append(secrets, value, url.QueryEscape(value), url.PathEscape(value), base64.StdEncoding.EncodeToString([]byte(value)),
+				base64.StdEncoding.EncodeToString([]byte(login["user"]+":"+value)))
 		}
 	}
 	sort.Strings(names)
@@ -391,13 +396,14 @@ func loginEnv(login map[string]string, wanted []string) (env, secrets []string, 
 }
 
 // runWith runs a command and passes on how it ended. What it prints is masked where it would show a
-// secret, except on a terminal, where a person sits.
+// secret, except to a person at a terminal. Agents make terminals of their own, so whoever has a
+// session is no person.
 func (a *app) runWith(command, env, secrets []string) error {
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Env, cmd.Dir, cmd.Stdin = append(os.Environ(), env...), a.Cwd, a.Stdin
 	var masks []*mask
 	masked := func(w io.Writer) io.Writer {
-		if w == nil || a.isTerminal(w) {
+		if w == nil || a.isTerminal(w) && SessionFromEnv(a.Getenv) == "" {
 			return w
 		}
 		m := newMask(w, secrets)
@@ -500,16 +506,9 @@ func (a *app) vaultConnect(args []string) error {
 	if len(pos) != 1 {
 		return usageError(vaultConnectUsage)
 	}
-	if a.Stdin != nil && a.isTerminal(a.Stdin) {
-		fmt.Fprintf(a.Stdout, "The key that the vault showed for this AIPM server: ")
-	}
-	key := ""
-	if a.Stdin != nil {
-		line, err := bufio.NewReader(io.LimitReader(a.Stdin, 4096)).ReadString('\n')
-		if err != nil && err != io.EOF {
-			return err
-		}
-		key = strings.TrimSpace(line)
+	key, err := a.lineFrom("The key that the vault showed for this AIPM server: ")
+	if err != nil {
+		return err
 	}
 	c, err := a.humanClient(flags)
 	if err != nil {

@@ -37,7 +37,7 @@ func (a *api) GetProjectVault(ctx context.Context, r gen.GetProjectVaultRequestO
 }
 
 func (a *api) AskVault(ctx context.Context, r gen.AskVaultRequestObject) (gen.AskVaultResponseObject, error) {
-	out, err := a.s.svc.AskVault(ctx, r.Project, val(r.Body), val(r.Params.XAIPMSession))
+	out, err := a.s.svc.AskVault(ctx, r.Project, val(r.Body), coreCaller(ctx))
 	if err != nil {
 		return nil, err
 	}

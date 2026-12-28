@@ -28,18 +28,18 @@ type requestRow struct {
 	rights                                         driver.Values
 	hours                                          int
 	reason, recipient, status, asked               string
-	answered, answeredBy, note, access             sql.NullString
+	answered, answeredBy, note, access, from       sql.NullString
 }
 
 const requestQuery = `SELECT r.id, r.client_id, k.name, r.project, r.project_name, r.package_id, r.package_title, r.service_id, s.name, s.driver,
-	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id
+	r.rights, r.hours, r.reason, r.recipient, r.status, r.asked_at, r.answered_at, r.answered_by, r.note, a.id, r.asked_from
 	FROM requests r JOIN keys k ON k.id = r.client_id JOIN services s ON s.id = r.service_id LEFT JOIN accesses a ON a.request_id = r.id `
 
 func scanRequest(sc interface{ Scan(...any) error }) (*requestRow, error) {
 	var r requestRow
 	var rights string
 	if err := sc.Scan(&r.id, &r.clientID, &r.clientName, &r.project, &r.projectName, &r.packageID, &r.packageTitle, &r.serviceID, &r.service, &r.kind,
-		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access); err != nil {
+		&rights, &r.hours, &r.reason, &r.recipient, &r.status, &r.asked, &r.answered, &r.answeredBy, &r.note, &r.access, &r.from); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal([]byte(rights), &r.rights)
@@ -52,11 +52,11 @@ func (v *Vault) gives(kind string, rights driver.Values) []string {
 	return []string{}
 }
 
-func (v *Vault) buildRequest(r *requestRow) vaultgen.Request {
+func (v *Vault) buildRequest(ctx context.Context, c Caller, r *requestRow) vaultgen.Request {
 	return vaultgen.Request{Id: r.id, Project: vaultgen.Project{Handle: r.project, Name: r.projectName}, ClientName: r.clientName,
 		PackageId: r.packageID, PackageTitle: r.packageTitle, ServiceName: r.service, Gives: v.gives(r.kind, r.rights), Hours: r.hours, Reason: r.reason,
 		Status: vaultgen.RequestStatus(r.status), AskedAt: parseTS(r.asked), AnsweredAt: timePtr(r.answered), AnsweredBy: textPtr(r.answeredBy),
-		Note: textPtr(r.note), AccessId: textPtr(r.access)}
+		AskedFrom: textPtr(r.from), Recipient: r.recipient, Note: textPtr(r.note), AccessId: textPtr(r.access), Barred: v.barred(ctx, c, r)}
 }
 
 // request finds one that the caller may see: an AIPM server sees only its own.
@@ -79,7 +79,7 @@ func (v *Vault) GetRequest(ctx context.Context, c Caller, id string) (vaultgen.R
 	if err != nil {
 		return vaultgen.Request{}, err
 	}
-	return v.buildRequest(r), nil
+	return v.buildRequest(ctx, c, r), nil
 }
 
 // ListRequests lists the newest requests first.
@@ -95,15 +95,23 @@ func (v *Vault) ListRequests(ctx context.Context, c Caller, status vaultgen.Requ
 		return nil, err
 	}
 	defer rows.Close()
-	out := []vaultgen.Request{}
+	var found []*requestRow
 	for rows.Next() {
 		r, err := scanRequest(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, v.buildRequest(r))
+		found = append(found, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close() // there is one connection to the database, and building may need it
+	out := make([]vaultgen.Request, len(found))
+	for i, r := range found {
+		out[i] = v.buildRequest(ctx, c, r)
+	}
+	return out, nil
 }
 
 // recipientKey reads the public key that a login is sealed for.
@@ -147,6 +155,12 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 	if _, err := recipientKey(in.Recipient); err != nil {
 		return none, err
 	}
+	from := any(nil)
+	if in.AskedFrom != nil {
+		if from, err = title("the name of the machine", *in.AskedFrom, 100); err != nil {
+			return none, err
+		}
+	}
 	p, err := v.pack(ctx, in.PackageId)
 	if err != nil {
 		return none, err
@@ -175,8 +189,8 @@ func (v *Vault) Ask(ctx context.Context, c Caller, in vaultgen.Ask) (vaultgen.Re
 	id := newID("req")
 	raw, _ := json.Marshal(p.rights)
 	if err := v.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, status, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, ts(v.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO requests (id, client_id, project, project_name, package_id, package_title, service_id, rights, hours, reason, recipient, asked_from, status, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`, id, c.ID, in.Project.Handle, name, p.id, p.title, s.id, string(raw), in.Hours, reason, in.Recipient, from, ts(v.now())); err != nil {
 			return err
 		}
 		return v.note(ctx, t, c, "request.ask", in.Project.Handle, "%s asks for “%s” on %s for %s", name, p.title, s.name, span(in.Hours))
@@ -272,13 +286,16 @@ func (v *Vault) Approve(ctx context.Context, c Caller, id string, in vaultgen.Ap
 		return none, err
 	}
 	yes := true
+	details := []vaultgen.Detail{
+		{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")},
+		{Label: "Project", Text: r.projectName + " (" + r.project + ") of " + r.clientName},
+	}
+	if r.from.String != "" {
+		details = append(details, vaultgen.Detail{Label: "Asked from", Text: r.from.String + ", says " + r.clientName})
+	}
 	return v.perform(ctx, c, &operation{
 		name: "Approve", summary: fmt.Sprintf("Give %s “%s” on %s for %s.", r.projectName, r.packageTitle, s.name, span(hours)),
-		details: []vaultgen.Detail{
-			{Label: "It gets", Text: strings.Join(d.Gives(r.rights), "; ")},
-			{Label: "Project", Text: r.projectName + " (" + r.project + ") of " + r.clientName},
-			{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes},
-		},
+		details: append(details, vaultgen.Detail{Label: "Its agent says", Text: r.reason, SaidByAgent: &yes}),
 		within: func(ctx context.Context, by Caller) error {
 			// What it may do is checked with the granting itself, in run. This is the early no.
 			v.granting.Lock()

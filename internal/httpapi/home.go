@@ -62,6 +62,10 @@ var reaches = map[string]scope{
 	"IngestHook": noProject,
 }
 
+// sinceHomes are operations from after commands began to say where they work. No older command knows
+// them, so whoever says nothing here is refused, and not taken for one.
+var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true}
+
 // partInPath are the things in a project that a path can name.
 var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo}
 
@@ -91,6 +95,9 @@ func (s *Server) homeGate(f gen.StrictHandlerFunc, operationID string) gen.Stric
 
 func (s *Server) mayDo(ctx context.Context, request any, operationID string) error {
 	c := coreCaller(ctx)
+	if sinceHomes[operationID] {
+		c.Older = false
+	}
 	if c.Older && !c.Human {
 		note(ctx, "home", "not said")
 	}

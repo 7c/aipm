@@ -464,3 +464,46 @@ func TestAnAccountByHand(t *testing.T) {
 		t.Errorf("an account that was never made needs no removal: %+v", got)
 	}
 }
+
+func TestTheOwnerSeesWhichMachineAsked(t *testing.T) {
+	s := newShop(t)
+	in := vaultgen.Ask{Project: vaultgen.Project{Handle: "0x995", Name: "Web shop"}, PackageId: s.ask(1).PackageId, Hours: 1, Reason: "x", Recipient: s.prog.key(), AskedFrom: ptr("old\nmac")}
+	r, err := s.v.Ask(ctx, s.aipm, in)
+	if err != nil || deref(r.AskedFrom, "") != "old mac" || r.Recipient != in.Recipient {
+		t.Fatalf("%+v %v", r, err)
+	}
+	_, err = s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+	said := ""
+	for _, d := range s.confirmation(err).Details {
+		if d.Label == "Asked from" {
+			said = d.Text
+		}
+	}
+	if said != "old mac, says AIPM" {
+		t.Errorf("%q", said)
+	}
+	in.AskedFrom = ptr(strings.Repeat("x", 101))
+	_, err = s.v.Ask(ctx, s.aipm, in)
+	refused(t, "a long name", err, 400, "100")
+}
+
+// What a service says to its admin may name the admin's account.
+func TestAnAIPMServerIsNotToldWhatTheServiceSaid(t *testing.T) {
+	s := newShop(t)
+	s.fake.onCreate = func() { s.fake.down = errors.New("Access denied for user 'vault_admin'") }
+	r := s.ask(1)
+	_, err := s.v.Approve(ctx, s.owner, r.Id, vaultgen.Approve{})
+	c := s.confirmation(err)
+	if _, err := s.v.Confirm(ctx, s.owner, c.Id, s.key.Sign(c.Challenge)); err == nil {
+		t.Fatal("it cannot be made")
+	}
+	for _, by := range []Caller{s.owner, s.aipm} {
+		list, err := s.v.ListAccesses(ctx, by, false, "")
+		if err != nil || len(list) != 1 || list[0].Problem == nil {
+			t.Fatalf("%+v %v", list, err)
+		}
+		if knows := strings.Contains(*list[0].Problem, "vault_admin"); knows != (by.Role == vaultgen.RoleOwner) {
+			t.Errorf("%s: %q", by.Role, *list[0].Problem)
+		}
+	}
+}

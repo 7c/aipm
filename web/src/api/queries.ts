@@ -278,12 +278,12 @@ export function usePatchSettings() {
 }
 
 /** The vault this server passes requests on to, and how it is. Nobody tells AIPM when it is locked, so it is asked again. */
-export function useVaultLink(enabled = true) {
+export function useVaultLink(enabled = true, every = 60_000) {
   return useQuery({
     queryKey: keys.vaultLink,
     queryFn: () => unwrap(api.GET("/api/v1/vault")),
-    staleTime: 20_000,
-    refetchInterval: 60_000,
+    staleTime: Math.min(20_000, every),
+    refetchInterval: every,
     enabled,
   });
 }

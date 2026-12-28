@@ -22,6 +22,7 @@ function RequestCard({ request: r }: { request: VaultRequest }) {
       </h3>
       <p className="mt-0.5 text-xs text-muted">
         <Ref>{r.project.handle}</Ref> of {r.client_name}, <Ago iso={r.asked_at} />
+        {r.asked_from && <>, asked from {r.asked_from}</>}
       </p>
       <ul className="mt-2 text-sm">
         {r.gives.map((line) => (

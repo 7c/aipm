@@ -62,7 +62,10 @@ func nonEmpty(v string) *string {
 
 // ConnectVault connects this server to a vault, if the vault lets it in.
 func (s *Service) ConnectVault(ctx context.Context, in gen.VaultConnect) (gen.VaultLink, error) {
-	if err := s.vault.Connect(ctx, in.Address, in.Key); err != nil {
+	s.vaultSync.Lock()
+	err := s.vault.Connect(ctx, in.Address, in.Key)
+	s.vaultSync.Unlock()
+	if err != nil {
 		return gen.VaultLink{}, fromVault(err)
 	}
 	link := s.VaultLink(ctx)
@@ -73,8 +76,11 @@ func (s *Service) ConnectVault(ctx context.Context, in gen.VaultConnect) (gen.Va
 
 // DisconnectVault forgets the vault. What is open there ends there.
 func (s *Service) DisconnectVault(ctx context.Context) (gen.VaultLink, error) {
+	s.vaultSync.Lock()
 	was := s.vault.Address()
-	if err := s.vault.Forget(); err != nil {
+	err := s.vault.Forget()
+	s.vaultSync.Unlock()
+	if err != nil {
 		return gen.VaultLink{}, err
 	}
 	link := s.VaultLink(ctx)
@@ -86,28 +92,37 @@ func (s *Service) DisconnectVault(ctx context.Context) (gen.VaultLink, error) {
 	})
 }
 
-// slug writes a title the way a command takes it: "Read the orders" is read-the-orders.
-func slug(title string) string {
+// Slug writes a title the way a command takes it: "Read the orders" is read-the-orders.
+func Slug(title string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), "-")
 }
 
-// packageList is what can be asked for, each with a name of its own that a command can take.
+// packageList is what can be asked for, each with a name of its own that a command can take. A name
+// that two of them could have belongs to neither: agents may write titles, and none of them is to
+// take the name of a package that somebody else offers.
 func packageList(packs []vaultgen.Package) []gen.VaultPackage {
-	many := map[string]int{}
-	for _, p := range packs {
-		many[slug(p.Title)]++
+	names := func(p vaultgen.Package) [2]string {
+		title := Slug(p.Title)
+		return [2]string{title, Slug(p.ServiceName) + "-" + title}
 	}
-	out, used := make([]gen.VaultPackage, 0, len(packs)), map[string]bool{}
+	claims := map[string]int{}
 	for _, p := range packs {
-		name := slug(p.Title)
-		if many[name] > 1 {
-			name = slug(p.ServiceName) + "-" + name
+		for _, name := range names(p) {
+			claims[name]++
 		}
-		if slug(p.Title) == "" || used[name] {
-			name = p.Id
+	}
+	out := make([]gen.VaultPackage, 0, len(packs))
+	for _, p := range packs {
+		one := gen.VaultPackage{Id: p.Id, Slug: p.Id, Title: p.Title, ServiceName: p.ServiceName, Gives: p.Gives, MaxHours: p.MaxHours}
+		if both := names(p); both[0] != "" && claims[both[0]] == 1 {
+			one.Slug = both[0]
+		} else if both[0] != "" && claims[both[1]] == 1 {
+			one.Slug = both[1]
 		}
-		used[name] = true
-		out = append(out, gen.VaultPackage{Id: p.Id, Slug: name, Title: p.Title, ServiceName: p.ServiceName, Gives: p.Gives, MaxHours: p.MaxHours})
+		if by, ok := strings.CutSuffix(p.CreatedBy, coadminMark); ok {
+			one.OfferedBy = &by
+		}
+		out = append(out, one)
 	}
 	return out
 }
@@ -137,8 +152,11 @@ func findPackage(list []gen.VaultPackage, name string) (gen.VaultPackage, error)
 }
 
 const askQuery = `SELECT v.id, v.code, v.vault, v.project_id, p.handle, p.name, v.service, v.package, v.gives, v.hours, v.reason, v.session, v.status, v.needs_owner,
-	v.asked_at, v.answered_at, v.answered_by, v.note, v.access_id, v.account, v.ends_at, v.ended_at, v.problem
+	v.asked_at, v.answered_at, v.answered_by, v.note, v.access_id, v.account, v.ends_at, v.ended_at, v.problem, v.asked_from
 	FROM vault_asks v JOIN projects p ON p.id = v.project_id `
+
+// askOpen are the statuses of an ask that is not over.
+const askOpen = `('waiting', 'preparing', 'active', 'ending')`
 
 type askRow struct {
 	gen.VaultAsk
@@ -156,15 +174,15 @@ func (s *Service) asksWhere(ctx context.Context, db q, where string, args ...any
 	for rows.Next() {
 		var a askRow
 		var gives, asked string
-		var session, answered, by, note, access, account, ends, ended, problem sql.NullString
+		var session, answered, by, note, access, account, ends, ended, problem, from sql.NullString
 		if err := rows.Scan(&a.Id, &a.Code, &a.Vault, &a.ProjectId, &a.ProjectHandle, &a.ProjectName, &a.ServiceName, &a.PackageTitle, &gives, &a.Hours, &a.Reason, &session,
-			&a.Status, &a.NeedsHuman, &asked, &answered, &by, &note, &access, &account, &ends, &ended, &problem); err != nil {
+			&a.Status, &a.NeedsHuman, &asked, &answered, &by, &note, &access, &account, &ends, &ended, &problem, &from); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(gives), &a.Gives); err != nil {
 			return nil, err
 		}
-		a.Session, a.AnsweredBy, a.Note, a.Account, a.Problem = strPtr(session), strPtr(by), strPtr(note), strPtr(account), strPtr(problem)
+		a.AskedFrom, a.Session, a.AnsweredBy, a.Note, a.Account, a.Problem = strPtr(from), strPtr(session), strPtr(by), strPtr(note), strPtr(account), strPtr(problem)
 		a.AskedAt, a.AnsweredAt, a.EndsAt, a.EndedAt, a.access = parseTS(asked), parseTSPtr(answered), parseTSPtr(ends), parseTSPtr(ended), access.String
 		if a.Status == gen.AskActive && a.EndsAt != nil && s.now().Sub(*a.EndsAt) > vaultLate {
 			a.NeedsHuman, a.Problem = true, ptr("Its time is up, but the vault has not ended it. Is it locked, or not running?")
@@ -184,7 +202,7 @@ func plainAsks(rows []askRow) []gen.VaultAsk {
 
 // waitingAsks are those that wait for the human at the vault, oldest first.
 func (s *Service) waitingAsks(ctx context.Context) ([]gen.VaultAsk, error) {
-	rows, err := s.asksWhere(ctx, s.db, `WHERE v.vault = ? AND p.archived = 0 AND v.status NOT IN ('declined', 'taken_back', 'ended', 'failed') ORDER BY v.asked_at, v.rowid`, s.vault.Address())
+	rows, err := s.asksWhere(ctx, s.db, `WHERE v.vault = ? AND p.archived = 0 AND v.status IN `+askOpen+` ORDER BY v.asked_at, v.rowid`, s.vault.Address())
 	return slices.DeleteFunc(plainAsks(rows), func(a gen.VaultAsk) bool { return !a.NeedsHuman }), err
 }
 
@@ -204,7 +222,10 @@ func (s *Service) ProjectVault(ctx context.Context, ref string) (gen.ProjectVaul
 		}
 		_ = s.SyncVault(ctx) // what is known is shown either way
 	}
-	rows, err := s.asksWhere(ctx, s.db, `WHERE v.project_id = ? AND v.vault = ? ORDER BY v.asked_at DESC, v.rowid DESC LIMIT 100`, p.ID, s.vault.Address())
+	// All that is not over, however much was asked for since, and the newest of the rest.
+	rows, err := s.asksWhere(ctx, s.db, `WHERE v.project_id = ?1 AND v.vault = ?2 AND (v.status IN `+askOpen+` OR v.rowid IN
+		(SELECT o.rowid FROM vault_asks o WHERE o.project_id = ?1 AND o.vault = ?2 AND o.status NOT IN `+askOpen+` ORDER BY o.asked_at DESC, o.rowid DESC LIMIT 100))
+		ORDER BY v.asked_at DESC, v.rowid DESC`, p.ID, s.vault.Address())
 	out.Asks = plainAsks(rows)
 	return out, err
 }
@@ -226,12 +247,15 @@ func (s *Service) vaultAtStart(ctx context.Context, db q, proj *projectRow) (str
 }
 
 // AskVault passes on what a project asks for.
-func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreate, session string) (gen.VaultAsk, error) {
+func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreate, c Caller) (gen.VaultAsk, error) {
 	var none gen.VaultAsk
+	session := c.Session
 	p, err := s.projectByRef(ctx, s.db, ref)
 	if err != nil {
 		return none, err
 	}
+	s.vaultSync.Lock()
+	defer s.vaultSync.Unlock()
 	packs, err := s.vault.Packages(ctx)
 	if err != nil {
 		return none, fromVault(err)
@@ -241,8 +265,11 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 		return none, err
 	}
 	address := s.vault.Address()
-	r, err := s.vault.Ask(ctx, vaultgen.Ask{Project: vaultgen.Project{Handle: p.Handle, Name: p.Name}, PackageId: pack.Id, Hours: in.Hours, Reason: in.Reason, Recipient: in.Recipient})
+	r, err := s.vault.Ask(ctx, vaultgen.Ask{Project: vaultgen.Project{Handle: p.Handle, Name: p.Name}, PackageId: pack.Id, Hours: in.Hours, Reason: in.Reason, Recipient: in.Recipient, AskedFrom: nonEmpty(c.From)})
 	if err != nil {
+		if e := (*vaultlink.Error)(nil); !errors.As(err, &e) || e.Status == http.StatusServiceUnavailable {
+			s.vaultLost = append(s.vaultLost, in.Recipient) // it may have arrived there all the same
+		}
 		return none, fromVault(err)
 	}
 	gives, _ := json.Marshal(r.Gives)
@@ -252,9 +279,9 @@ func (s *Service) AskVault(ctx context.Context, ref string, in gen.VaultAskCreat
 			return err
 		}
 		code := fmt.Sprintf("V%d", n)
-		if _, err := t.ExecContext(ctx, `INSERT INTO vault_asks (id, project_id, code, vault, service, package, gives, hours, reason, session, status, needs_owner, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, r.Id, p.ID, code, address, r.ServiceName, r.PackageTitle, string(gives), r.Hours, r.Reason,
-			emptyNull(sessionField(session)), string(gen.AskWaiting), ts(s.now())); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO vault_asks (id, project_id, code, vault, service, package, gives, hours, reason, session, asked_from, status, needs_owner, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, r.Id, p.ID, code, address, r.ServiceName, r.PackageTitle, string(gives), r.Hours, r.Reason,
+			emptyNull(sessionField(session)), emptyNull(c.From), string(gen.AskWaiting), ts(s.now())); err != nil {
 			return err
 		}
 		return t.emit(ctx, evt{Type: "vault.asked", Project: p, Session: sessionField(session), Actor: actorOf(session),
@@ -311,6 +338,7 @@ func (s *Service) openAsk(ctx context.Context, ref, name string) (*projectRow, a
 		err = errConflict("access %s was taken back before anybody answered", a.Code)
 	case a.Status == gen.AskFailed:
 		err = errConflict("access %s was granted, but its account could not be made", a.Code)
+	case a.Status == gen.AskEnding && deref(a.Problem, "") == askLookThere: // the human says when it is over
 	case a.Status == gen.AskEnding, a.Status == gen.AskEnded:
 		err = errConflict("access %s has ended", a.Code)
 	}
@@ -328,6 +356,8 @@ func (s *Service) CollectVaultLogin(ctx context.Context, ref, name string) (gen.
 		return out, errConflict("nobody has answered access %s yet", a.Code)
 	case a.Status == gen.AskPreparing:
 		return out, errConflict("the account of access %s is still being made", a.Code)
+	case a.Status == gen.AskEnding:
+		return out, errConflict("access %s has ended", a.Code)
 	}
 	out.Sealed, err = s.vault.Login(ctx, a.access)
 	return out, fromVault(err)
@@ -346,6 +376,10 @@ func (s *Service) EndVaultAsk(ctx context.Context, ref, name string, c Caller) (
 	} else {
 		words, err = "ended", s.vault.End(ctx, a.access)
 	}
+	if e := (*vaultlink.Error)(nil); c.Human && errors.As(err, &e) && e.Status == http.StatusNotFound {
+		// The vault forgot it, and the human was asked to look there.
+		err = s.settle(ctx, a, standsAt{status: gen.AskEnded, itself: true, problem: askForgotten})
+	}
 	if err != nil {
 		return none, fromVault(err)
 	}
@@ -362,28 +396,87 @@ func (s *Service) EndVaultAsk(ctx context.Context, ref, name string, c Caller) (
 	return a.VaultAsk, err
 }
 
+// endAsksOf ends all that a project has open at the vault.
+func (s *Service) endAsksOf(ctx context.Context, ref string) error {
+	p, err := s.projectByRef(ctx, s.db, ref)
+	if err != nil {
+		return err
+	}
+	open, err := s.asksWhere(ctx, s.db, `WHERE v.project_id = ? AND v.vault = ? AND v.status IN ('waiting', 'preparing', 'active')`, p.ID, s.vault.Address())
+	if err != nil {
+		return err
+	}
+	for _, a := range open {
+		if _, err := s.EndVaultAsk(ctx, p.Handle, a.Id, Caller{Human: true}); err != nil {
+			if now, e := s.ask(ctx, p, a.Id); e == nil && (now.Status == gen.AskEnding || askRank[now.Status] == askRank[gen.AskEnded]) {
+				continue // it was over already
+			}
+			return errConflict("%s has access %s at the vault, and that cannot be ended now: %v. Open the vault and try again, or disconnect it if it is gone for good", p.label(), a.Code, err)
+		}
+	}
+	return nil
+}
+
+const (
+	askForgotten = "The vault does not know it any more under the key of this server."
+	askLookThere = askForgotten + " Look there whether it is still open, and end it there. Then mark it as ended here."
+)
+
+// forgotten is how an ask stands of which the vault says that there is none. That is so after this
+// server was let in anew: what was granted under its old key can still be open. Requests that waited
+// are not, the vault declined them when it took the old key away.
+func (s *Service) forgotten(a askRow) standsAt {
+	over := standsAt{status: gen.AskEnded, problem: askForgotten}
+	if a.Status == gen.AskWaiting {
+		return over
+	}
+	ends := a.AskedAt
+	if a.AnsweredAt != nil {
+		ends = *a.AnsweredAt
+	}
+	ends = ends.Add(time.Duration(a.Hours) * time.Hour)
+	if a.EndsAt != nil {
+		ends = *a.EndsAt
+	}
+	if s.now().Sub(ends) > vaultLate {
+		over.onTime = true
+		return over
+	}
+	return standsAt{status: a.Status, needsOwner: true, problem: askLookThere}
+}
+
 // standsAt is what the vault says about a request, in AIPM's words.
 type standsAt struct {
 	status     gen.VaultAskStatus
 	needsOwner bool
-	// Who answered or ended it: the human, the project itself through this server, its time, or else
-	// the co-admin named in by.
-	byHuman, itself, onTime     bool
-	by                          string
-	note, access, account       string
-	problem                     string
-	answeredAt, endsAt, endedAt *time.Time
+	// Who answered it, for good: a grant stays the one's who gave it, whoever ends it.
+	answeredBy string
+	// Who answered or ended it last: the human, the project itself through this server, its time, or
+	// else, if somebody is known at all, a co-admin.
+	byHuman, itself, onTime, somebody bool
+	note, access, account             string
+	problem                           string
+	answeredAt, endsAt, endedAt       *time.Time
 }
 
 const coadminMark = " (co-admin)"
 
+// nameAt is a name that the vault gives, as AIPM writes it.
+func nameAt(by string) string {
+	if by == "owner" {
+		return ownerHuman
+	}
+	name := []rune(strings.TrimSuffix(by, coadminMark))
+	return string(name[:min(len(name), 60)])
+}
+
 func standing(r vaultgen.Request, a *vaultgen.Access) standsAt {
 	by := deref(r.AnsweredBy, "")
-	out := standsAt{status: gen.AskWaiting, needsOwner: true, by: strings.TrimSuffix(by, coadminMark), byHuman: by == "owner", itself: by == r.ClientName,
-		note: deref(r.Note, ""), answeredAt: r.AnsweredAt}
-	if out.byHuman {
-		out.by = ownerHuman
+	if by == "" && a != nil {
+		by = a.GrantedBy // it was granted after the vault said how the request stands
 	}
+	out := standsAt{status: gen.AskWaiting, needsOwner: true, answeredBy: nameAt(by), somebody: by != "", byHuman: by == "owner", itself: by == r.ClientName,
+		note: deref(r.Note, ""), answeredAt: r.AnsweredAt}
 	switch {
 	case r.Status == vaultgen.RequestDeclined && out.itself:
 		out.status, out.needsOwner = gen.AskTakenBack, false
@@ -395,9 +488,10 @@ func standing(r vaultgen.Request, a *vaultgen.Access) standsAt {
 	if a == nil {
 		return out
 	}
-	out.access, out.account, out.needsOwner, out.problem = a.Id, a.Account, a.NeedsOwner, deref(a.Problem, "")
-	if a.NeedsOwner {
-		out.problem = "" // what the vault tells its owner to do is not for an agent to read here
+	// Why something did not work is not passed on: it is what the service said to its admin.
+	out.access, out.account, out.needsOwner = a.Id, a.Account, a.NeedsOwner
+	if a.Problem != nil && !a.NeedsOwner {
+		out.problem = "The vault's page says why, to the human."
 	}
 	out.endsAt, out.endedAt = &a.EndsAt, a.EndedAt
 	switch a.State {
@@ -412,8 +506,7 @@ func standing(r vaultgen.Request, a *vaultgen.Access) standsAt {
 	}
 	if out.status == gen.AskEnding || out.status == gen.AskEnded {
 		ended := deref(a.EndedBy, "")
-		out.by, out.byHuman, out.itself = strings.TrimSuffix(ended, coadminMark), ended == "owner", ended == r.ClientName
-		out.onTime = ended == "time"
+		out.somebody, out.byHuman, out.itself, out.onTime = ended != "", ended == "owner", ended == r.ClientName, ended == "time"
 	}
 	return out
 }
@@ -431,8 +524,8 @@ func (s *Service) SyncVault(ctx context.Context) error {
 	if address == "" {
 		return nil
 	}
-	open, err := s.asksWhere(ctx, s.db, `WHERE v.vault = ? AND v.status IN ('waiting', 'preparing', 'active', 'ending')`, address)
-	if err != nil || len(open) == 0 {
+	open, err := s.asksWhere(ctx, s.db, `WHERE v.vault = ? AND v.status IN `+askOpen, address)
+	if err != nil || len(open)+len(s.vaultLost) == 0 {
 		return err
 	}
 	requests, accesses, err := s.vault.All(ctx)
@@ -446,13 +539,16 @@ func (s *Service) SyncVault(ctx context.Context) error {
 	for i := range accesses {
 		made[accesses[i].RequestId] = &accesses[i]
 	}
+	if err := s.takeBackLost(ctx, requests); err != nil {
+		return fromVault(err)
+	}
 	for _, a := range open {
 		r, known := of[a.Id]
 		if !known { // an older one than the list goes back to, or one that the vault has lost
 			if r, err = s.vault.Request(ctx, a.Id); err != nil {
 				var e *vaultlink.Error
 				if errors.As(err, &e) && e.Status == http.StatusNotFound {
-					if err := s.settle(ctx, a, standsAt{status: gen.AskEnded, problem: "The vault does not know it any more."}); err != nil {
+					if err := s.settle(ctx, a, s.forgotten(a)); err != nil {
 						return err
 					}
 					continue
@@ -470,6 +566,27 @@ func (s *Service) SyncVault(ctx context.Context) error {
 	return nil
 }
 
+// takeBackLost ends what the vault has and this server never heard of, because the answer was lost.
+func (s *Service) takeBackLost(ctx context.Context, requests []vaultgen.Request) error {
+	for _, r := range requests {
+		if !slices.Contains(s.vaultLost, r.Recipient) {
+			continue
+		}
+		var err error
+		switch {
+		case r.Status == vaultgen.RequestWaiting:
+			err = s.vault.TakeBack(ctx, r.Id)
+		case r.AccessId != nil:
+			err = s.vault.End(ctx, *r.AccessId)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	s.vaultLost = nil
+	return nil
+}
+
 // settle writes down how an ask stands now, and tells the project if that is news.
 func (s *Service) settle(ctx context.Context, was askRow, now standsAt) error {
 	return s.write(ctx, func(t *txn) error {
@@ -477,8 +594,10 @@ func (s *Service) settle(ctx context.Context, was askRow, now standsAt) error {
 		if err != nil {
 			return err
 		}
-		var status string
-		if err := t.QueryRowContext(ctx, `SELECT status FROM vault_asks WHERE id = ?`, was.Id).Scan(&status); err != nil {
+		// How it is written down, and not how it is shown: that depends on the clock too.
+		var status, problem string
+		var needsOwner bool
+		if err := t.QueryRowContext(ctx, `SELECT status, needs_owner, COALESCE(problem, '') FROM vault_asks WHERE id = ?`, was.Id).Scan(&status, &needsOwner, &problem); err != nil {
 			return err
 		}
 		old := gen.VaultAskStatus(status)
@@ -491,19 +610,15 @@ func (s *Service) settle(ctx context.Context, was askRow, now standsAt) error {
 				*to = ts(*at)
 			}
 		}
-		by := now.by
-		if old != gen.AskWaiting {
-			by = "" // who answered is written down already
-		}
 		if now.status == gen.AskEnded && ended == nil {
 			ended = ts(s.now())
 		}
 		if _, err := t.ExecContext(ctx, `UPDATE vault_asks SET status = ?, needs_owner = ?, answered_at = COALESCE(?, answered_at), answered_by = COALESCE(answered_by, ?), note = ?,
 			access_id = COALESCE(?, access_id), account = COALESCE(?, account), ends_at = COALESCE(?, ends_at), ended_at = ?, problem = ? WHERE id = ?`,
-			string(now.status), now.needsOwner, answered, emptyNull(by), emptyNull(now.note), emptyNull(now.access), emptyNull(now.account), endsAt, ended, emptyNull(now.problem), was.Id); err != nil {
+			string(now.status), now.needsOwner, answered, emptyNull(now.answeredBy), emptyNull(now.note), emptyNull(now.access), emptyNull(now.account), endsAt, ended, emptyNull(now.problem), was.Id); err != nil {
 			return err
 		}
-		if now.status == old && now.needsOwner == was.NeedsHuman && now.problem == deref(was.Problem, "") {
+		if now.status == old && now.needsOwner == needsOwner && now.problem == problem {
 			return nil
 		}
 		actor := "system"
@@ -527,12 +642,13 @@ var askWords = map[gen.VaultAskStatus]string{gen.AskWaiting: "waits for an answe
 	gen.AskEnding: "ending", gen.AskEnded: "ended", gen.AskDeclined: "declined", gen.AskTakenBack: "taken back", gen.AskFailed: "its account could not be made"}
 
 // vaultNews is what the agents of a project are told about an ask, if anything. The words come from
-// AIPM, and from the human if they wrote some. What an agent wrote is not among them: not the title
-// of the package and not what a co-admin says, only where they can be read.
+// AIPM, and from the human if they wrote some. What an agent wrote is not among them, nor what only
+// the vault says: not the title of the package, not what a co-admin says and not its name, only where
+// they can be read.
 func vaultNews(p *projectRow, code string, old gen.VaultAskStatus, now standsAt) (body, text string) {
 	who := "The human"
 	if !now.byHuman {
-		who = fmt.Sprintf("The co-admin “%s”, an agent that the human let decide,", now.by)
+		who = "A co-admin, an agent that the human let decide,"
 	}
 	about := fmt.Sprintf("access %s for project %s", code, p.label())
 	switch {
@@ -552,10 +668,10 @@ func vaultNews(p *projectRow, code string, old gen.VaultAskStatus, now standsAt)
 		}
 		return fmt.Sprintf("Access %s was declined", code), text
 	case now.status == gen.AskFailed:
-		return fmt.Sprintf("Access %s could not be made", code), fmt.Sprintf("[AIPM] %s was granted, but its account could not be made. `aipm vault` shows why. The human sees it at the vault too.", upperFirst(about))
+		return fmt.Sprintf("Access %s could not be made", code), fmt.Sprintf("[AIPM] %s was granted, but its account could not be made. The human sees why at the vault.", upperFirst(about))
 	case now.itself, old == gen.AskEnding, old == gen.AskActive && now.onTime:
 		return "", ""
-	case now.by == "" || askRank[old] < askRank[gen.AskActive]:
+	case !now.somebody || askRank[old] < askRank[gen.AskActive]:
 		return fmt.Sprintf("Access %s has ended", code), fmt.Sprintf("[AIPM] %s has ended before its time was up or before it could be used. Ask again if you still need it.", upperFirst(about))
 	default:
 		return fmt.Sprintf("Access %s was ended", code), fmt.Sprintf("[AIPM] %s ended %s before its time. Its login no longer works. Ask again only if you still need it.", who, about)
@@ -564,23 +680,37 @@ func vaultNews(p *projectRow, code string, old gen.VaultAskStatus, now standsAt)
 
 func upperFirst(v string) string { return strings.ToUpper(v[:1]) + v[1:] }
 
+// vaultRhythm says when to look at the vault: soon while something is asked, else rarely.
+type vaultRhythm struct {
+	next   time.Time
+	failed bool
+}
+
+func (r *vaultRhythm) due(at time.Time, busy bool) bool {
+	return busy && !r.failed || !at.Before(r.next)
+}
+
+func (r *vaultRhythm) looked(at time.Time, busy bool, err error) {
+	r.failed = err != nil
+	if r.failed || !busy {
+		r.next = at.Add(vaultLater - vaultSoon/2)
+	}
+}
+
 // RunVault keeps what projects asked for up to date until ctx ends.
 func (s *Service) RunVault(ctx context.Context) {
 	tick := time.NewTicker(vaultSoon)
 	defer tick.Stop()
-	var next time.Time
+	var rhythm vaultRhythm
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case at := <-tick.C:
-			if at.Before(next) {
-				continue
-			}
 			var busy bool
 			_ = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM vault_asks WHERE vault = ? AND status IN ('waiting', 'preparing', 'ending'))`, s.vault.Address()).Scan(&busy)
-			if err := s.SyncVault(ctx); err != nil || !busy {
-				next = at.Add(vaultLater - vaultSoon/2)
+			if rhythm.due(at, busy) {
+				rhythm.looked(at, busy, s.SyncVault(ctx))
 			}
 		}
 	}

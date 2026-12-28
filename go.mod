@@ -11,6 +11,7 @@ require (
 	github.com/oapi-codegen/runtime v1.8.0
 	golang.org/x/crypto v0.47.0
 	golang.org/x/sys v0.40.0
+	golang.org/x/term v0.39.0
 	modernc.org/sqlite v1.46.1
 )
 

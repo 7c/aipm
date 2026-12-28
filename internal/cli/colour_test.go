@@ -213,6 +213,7 @@ var changing = []struct {
 }{
 	{regexp.MustCompile(`(127\.0\.0\.1|localhost):\d+`), "ADDRESS"},
 	{regexp.MustCompile(`0x[0-9a-f]+`), "HANDLE"},
+	{regexp.MustCompile(`\b(req|srv|acc|pkg)_[0-9a-f]+`), "${1}_ID"},
 	{regexp.MustCompile(`/[^\s']*/(TestEveryCommand[^/\s']*)/\d+`), "DIR"},
 	{regexp.MustCompile(`\b(msg|tok|agt|prj|plan)_[0-9a-zA-Z]+`), "ID"},
 	{regexp.MustCompile(`aipm_[a-z_]*[0-9a-f]{16,}`), "SECRET"},
@@ -349,6 +350,14 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	}
 	site.MakeByHand(site.Approve(asked.Asks[1].Id), vaultgen.Values{"user": "guest"})
 	run(0, "vault")
+	run(0, "vault", "admin", "guide")
+	if code, _, errOut := f.run(site.CoAdminWith("Night shift", mayGrant(4, 1))+"\n", "vault", "admin", "connect", site.URL); code != 0 {
+		t.Fatal(errOut)
+	}
+	run(0, "vault", "admin")
+	run(0, "vault", "admin", "services")
+	run(0, "vault", "admin", "wait")
+	run(3, "vault", "admin", "wait", "--timeout", "1")
 	run(0, "vault", "end", "V1")
 	run(0, "vault", "end", "V2")
 	run(0, "vault")

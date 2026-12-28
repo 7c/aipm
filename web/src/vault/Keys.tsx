@@ -54,7 +54,8 @@ function CoadminForm({ coadmin, services, onDone }: { coadmin?: Coadmin; service
           await act(async () => {
             done = await power(() => (coadmin ? vault.PUT("/api/v1/coadmins/{coadmin}", { params: { path: { coadmin: coadmin.id } }, body }) : vault.POST("/api/v1/coadmins", { body })), {
               done: "Its rights are changed",
-              keyFor: `“${body.name}” calls the vault with it.`,
+              keyFor: `“${body.name}” runs this on its machine and gives the key when it is asked for. Then it reads what the job is: aipm vault admin guide.`,
+              run: `aipm vault admin connect ${window.location.origin}`,
             });
           });
           if (done) onDone();

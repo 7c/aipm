@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
-import type { VaultAsk, VaultLink } from "../api/client";
-import { useVaultLink } from "../api/queries";
+import { errorMessage, type VaultAsk, type VaultLink } from "../api/client";
+import { useEndAccess, useVaultLink } from "../api/queries";
 import { Since, span } from "../lib/time";
 import { AgentFace } from "./Bot";
-import { buttonClass, Pill, Ref, Titled } from "./ui";
+import { askConfirm, toast } from "./kit";
+import { Button, buttonClass, Pill, Ref, Titled } from "./ui";
 
 /** “Read the orders” on Main database. */
 export const accessTitle = (a: VaultAsk) => `“${a.package_title}” on ${a.service_name}`;
@@ -37,10 +38,32 @@ export function AgentReason({ text }: { text: string }) {
 
 /** What the human has to do at the vault, and since when. */
 function todo(a: VaultAsk): { words: string; since?: string } {
-  if (a.status === "preparing") return { words: `Make its account yourself: ${a.gives.join("; ")}. Then enter its login at the vault.`, since: a.answered_at };
+  if (a.problem) return { words: a.problem, since: a.ends_at ?? a.answered_at };
+  if (a.status === "preparing") return { words: `Make its account yourself, with this and nothing else: “${a.gives.join("; ")}”. Then enter its login at the vault.`, since: a.answered_at };
   if (a.status === "ending") return { words: `Its time is up. Remove the account ${a.account ?? "you made for it"} yourself, then say so at the vault.`, since: a.ends_at };
-  if (a.status === "active") return { words: a.problem ?? "Look at it in the vault.", since: a.ends_at };
+  if (a.status === "active") return { words: "Look at it in the vault.", since: a.ends_at };
   return { words: "", since: a.asked_at };
+}
+
+/** For an access that the vault does not know any more, or does not end: the human looks there and says that it is over. */
+function MarkEnded({ ask: a }: { ask: VaultAsk }) {
+  const end = useEndAccess(a.project_handle);
+  return (
+    <Button
+      className="min-h-11 max-sm:w-full"
+      disabled={end.isPending}
+      onClick={async () => {
+        const yes = await askConfirm({
+          title: `Mark the access ${a.code} of ${a.project_name} as ended?`,
+          description: "Look at the vault first. AIPM ends it there if it can. If the vault does not know it any more under the key of this server, it stays open there until you end it there.",
+          confirmLabel: "Mark as ended",
+        });
+        if (yes) end.mutate(a.code, { onSuccess: () => toast.success("Marked as ended"), onError: (e) => toast.error("Could not end it", { description: errorMessage(e) }) });
+      }}
+    >
+      Mark as ended
+    </Button>
+  );
 }
 
 /** What waits for the human at the vault. It is answered there and not here: only there is the passkey. */
@@ -87,10 +110,12 @@ export function VaultAsks({ asks, inProject }: { asks: VaultAsk[]; inProject?: b
                   <p>
                     {a.gives.join("; ")}, for {span(a.hours)}
                   </p>
+                  {a.asked_from && <p className="text-xs text-muted">Asked from {a.asked_from}</p>}
                   <AgentReason text={a.reason} />
                 </>
               )}
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
+                {a.problem && <MarkEnded ask={a} />}
                 <ToVault address={a.vault} kind="primary">
                   {words ? "Go to the vault" : "Answer at the vault"}
                 </ToVault>

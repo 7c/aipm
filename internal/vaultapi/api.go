@@ -81,7 +81,11 @@ func (s *api) GetState(ctx context.Context, _ vaultgen.GetStateRequestObject) (v
 }
 
 func (s *api) GetMe(ctx context.Context, _ vaultgen.GetMeRequestObject) (vaultgen.GetMeResponseObject, error) {
-	return vaultgen.GetMe200JSONResponse(s.v.Me(callerOf(ctx))), nil
+	out, err := s.v.Me(ctx, callerOf(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return vaultgen.GetMe200JSONResponse(out), nil
 }
 
 func (s *api) StartSignIn(ctx context.Context, _ vaultgen.StartSignInRequestObject) (vaultgen.StartSignInResponseObject, error) {

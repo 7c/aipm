@@ -349,7 +349,8 @@ func hasWork(ctx context.Context, t *txn, projectID string) (bool, error) {
 	var work int
 	err := t.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM plans WHERE project_id = ?1)
 		+ (SELECT COUNT(*) FROM decisions WHERE project_id = ?1) + (SELECT COUNT(*) FROM todos WHERE project_id = ?1)
-		+ (SELECT COUNT(*) FROM queue_entries WHERE project_id = ?1) + (SELECT COUNT(*) FROM messages WHERE project_id = ?1)`,
+		+ (SELECT COUNT(*) FROM queue_entries WHERE project_id = ?1) + (SELECT COUNT(*) FROM messages WHERE project_id = ?1)
+		+ (SELECT COUNT(*) FROM vault_asks WHERE project_id = ?1)`,
 		projectID).Scan(&work)
 	return work > 0, err
 }
@@ -793,8 +794,12 @@ func keepEnds(ctx context.Context, t *txn, projectID string) error {
 	return err
 }
 
-// DeleteProject removes a project and everything in it (human action).
+// DeleteProject removes a project and everything in it (human action). What is open for it at the
+// vault ends first: afterwards nobody here would know of it.
 func (s *Service) DeleteProject(ctx context.Context, ref string) error {
+	if err := s.endAsksOf(ctx, ref); err != nil {
+		return err
+	}
 	return s.write(ctx, func(t *txn) error {
 		p, err := s.projectByRef(ctx, t, ref)
 		if err != nil {

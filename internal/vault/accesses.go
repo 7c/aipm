@@ -100,7 +100,12 @@ func (v *Vault) ListAccesses(ctx context.Context, c Caller, open bool, project s
 	}
 	out := []vaultgen.Access{}
 	for _, a := range rows {
-		out = append(out, v.buildAccess(a))
+		one := v.buildAccess(a)
+		if c.Role == vaultgen.RoleClient && one.Problem != nil {
+			seen := "The vault's page says why." // the words of a service may name its admin's account
+			one.Problem = &seen
+		}
+		out = append(out, one)
 	}
 	return out, nil
 }

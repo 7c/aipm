@@ -156,6 +156,9 @@ type Approve struct {
 
 // Ask defines model for Ask.
 type Ask struct {
+	// AskedFrom The machine the request came from, as the AIPM server knows it: the name of the token that
+	// this machine was let in with. The project is only what the caller there said it is.
+	AskedFrom *string `json:"asked_from,omitempty"`
 	Hours     int     `json:"hours"`
 	PackageId string  `json:"package_id"`
 	Project   Project `json:"project"`
@@ -362,6 +365,11 @@ type LoginByHand struct {
 
 // Me defines model for Me.
 type Me struct {
+	// GrantedToday For a co-admin: how many requests it has granted in the last 24 hours
+	GrantedToday *int `json:"granted_today,omitempty"`
+
+	// May For a co-admin: its rights, in sentences
+	May    *[]string      `json:"may,omitempty"`
 	Name   *string        `json:"name,omitempty"`
 	Rights *CoadminRights `json:"rights,omitempty"`
 	Role   MeRole         `json:"role"`
@@ -425,21 +433,30 @@ type Project struct {
 
 // Request defines model for Request.
 type Request struct {
-	AccessId     *string       `json:"access_id,omitempty"`
-	AnsweredAt   *time.Time    `json:"answered_at,omitempty"`
-	AnsweredBy   *string       `json:"answered_by,omitempty"`
-	AskedAt      time.Time     `json:"asked_at"`
-	ClientName   string        `json:"client_name"`
-	Gives        []string      `json:"gives"`
-	Hours        int           `json:"hours"`
-	Id           string        `json:"id"`
-	Note         *string       `json:"note,omitempty"`
-	PackageId    string        `json:"package_id"`
-	PackageTitle string        `json:"package_title"`
-	Project      Project       `json:"project"`
-	Reason       string        `json:"reason"`
-	ServiceName  string        `json:"service_name"`
-	Status       RequestStatus `json:"status"`
+	AccessId   *string    `json:"access_id,omitempty"`
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+	AnsweredBy *string    `json:"answered_by,omitempty"`
+	AskedAt    time.Time  `json:"asked_at"`
+
+	// AskedFrom The machine it came from, as the AIPM server says
+	AskedFrom *string `json:"asked_from,omitempty"`
+
+	// Barred For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may
+	Barred       *string  `json:"barred,omitempty"`
+	ClientName   string   `json:"client_name"`
+	Gives        []string `json:"gives"`
+	Hours        int      `json:"hours"`
+	Id           string   `json:"id"`
+	Note         *string  `json:"note,omitempty"`
+	PackageId    string   `json:"package_id"`
+	PackageTitle string   `json:"package_title"`
+	Project      Project  `json:"project"`
+	Reason       string   `json:"reason"`
+
+	// Recipient The public key that the login is sealed for
+	Recipient   string        `json:"recipient"`
+	ServiceName string        `json:"service_name"`
+	Status      RequestStatus `json:"status"`
 }
 
 // RequestStatus defines model for RequestStatus.

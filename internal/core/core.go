@@ -81,7 +81,10 @@ type Service struct {
 	pairings pairings
 
 	vault     *vaultlink.Link
-	vaultSync sync.Mutex // one look at the vault at a time
+	vaultSync sync.Mutex // one look at the vault at a time, and nothing is asked or connected meanwhile
+	// vaultLost are the public keys of asks whose answer never came. If the vault has them, they are
+	// taken back at the next look. Held under vaultSync.
+	vaultLost []string
 
 	// Exec starts an external command for wake and queue delivery, and LookPath finds the
 	// agent CLIs; both are replaceable in tests.

@@ -138,17 +138,37 @@ func (v *Vault) ListCoadmins(ctx context.Context, c Caller) ([]vaultgen.Coadmin,
 		if one.GrantedToday, err = v.grantedToday(ctx, k.id); err != nil {
 			return nil, err
 		}
-		one.May = []string{}
-		if details, err := v.checkRights(ctx, one.Rights); err != nil {
-			one.May = append(one.May, "What it was allowed is not there any more: "+err.Error())
-		} else {
-			for _, d := range details {
-				one.May = append(one.May, d.Text)
-			}
-		}
+		one.May = v.inSentences(ctx, one.Rights)
 		out = append(out, one)
 	}
 	return out, nil
+}
+
+// inSentences says what a co-admin may do.
+func (v *Vault) inSentences(ctx context.Context, r vaultgen.CoadminRights) []string {
+	details, err := v.checkRights(ctx, r)
+	if err != nil {
+		return []string{"What it was allowed is not there any more: " + err.Error()}
+	}
+	out := make([]string, len(details))
+	for i, d := range details {
+		out[i] = d.Text
+	}
+	return out
+}
+
+// barred is why a co-admin may not grant a request that waits, not even for an hour; nothing when it may.
+func (v *Vault) barred(ctx context.Context, c Caller, r *requestRow) *string {
+	if c.Role != vaultgen.RoleCoadmin || r.status != string(vaultgen.RequestWaiting) {
+		return nil
+	}
+	v.granting.Lock()
+	defer v.granting.Unlock()
+	if err := v.mayGrant(ctx, c, r, 1); err != nil {
+		why := err.Error()
+		return &why
+	}
+	return nil
 }
 
 // checkRights checks what a co-admin is to be allowed, and says it in sentences.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Prefix begins the name of every account that the vault makes. A driver touches no other one.
@@ -18,6 +19,18 @@ const ByHand = "by_hand"
 
 // Values are the values of a driver's fields.
 type Values map[string]string
+
+// OneLine makes a text fit for one line of a page, a log or a terminal, whoever wrote it: without
+// control characters, also those that begin a command of a terminal, and without what turns the
+// direction of writing. A sentence has to read as it is.
+func OneLine(text string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x200b || r == 0xfeff {
+			return ' '
+		}
+		return r
+	}, text)), " ")
+}
 
 // Choice is one value a field may have.
 type Choice struct{ Value, Title string }
@@ -122,7 +135,7 @@ func (Manual) Address(a string) (string, error) {
 }
 
 func (m Manual) Rights(v Values) (Values, error) {
-	out, err := Fill(m.RightsFields(), v)
+	out, err := Fill(m.RightsFields(), Values{"what": OneLine(v["what"])})
 	if err == nil && len(out["what"]) > 300 {
 		err = errors.New("What the project gets is longer than 300 characters")
 	}

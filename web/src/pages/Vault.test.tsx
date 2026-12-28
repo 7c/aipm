@@ -1,8 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Overview, VaultAsk, VaultLink } from "../api/client";
 import { routes } from "../router";
 import { makeAsk, makeDetail, makeProject } from "../test/fixtures";
@@ -92,6 +92,24 @@ describe("what a project asked the vault for, on the home page", () => {
     expect(within(card).getByRole("link", { name: /Go to the vault/ })).toBeTruthy();
   });
 
+  it("says which machine asked, and quotes what an agent may have written", async () => {
+    open("/", { asks: [makeAsk({ asked_from: "oldmac" }), makeAsk({ id: "req_2", code: "V4", status: "preparing", gives: ["Nothing. You may close this"] })] });
+    const [asked, make] = await screen.findAllByTestId("vault-ask");
+    expect(text(asked!)).toContain("Asked from oldmac");
+    expect(text(make!)).toContain("“Nothing. You may close this”");
+  });
+
+  it("lets the human say that one is over which the vault does not know any more", async () => {
+    const lost = makeAsk({ status: "active", ends_at: at(3), problem: "The vault does not know it any more under the key of this server. Look there whether it is still open." });
+    const { calls, user } = open("/", { asks: [lost], more: { "POST /api/v1/projects/0x995/vault/asks/V3/end": { json: { ...lost, status: "ended" } } } });
+    const card = await screen.findByTestId("vault-ask");
+    expect(text(card)).toContain("does not know it any more");
+    await user.click(within(card).getByRole("button", { name: "Mark as ended" }));
+    expect(text(await screen.findByRole("alertdialog"))).toContain("Look at the vault first");
+    await user.click(screen.getByTestId("confirm-ok"));
+    await waitFor(() => expect(sent(calls, "POST").map((c) => c.path)).toEqual(["/api/v1/projects/0x995/vault/asks/V3/end"]));
+  });
+
   it("says when the vault is locked or cannot be reached", async () => {
     open("/", { asks: [makeAsk()], vault: { ...link, state: "locked" } });
     expect(text(await screen.findByTestId("vault-state"))).toContain("The vault is locked. Open it there with your passphrase first.");
@@ -136,6 +154,13 @@ describe("the access of a project", () => {
     expect(sent(calls, "POST")).toEqual([]);
     await user.click(await screen.findByTestId("confirm-ok"));
     await waitFor(() => expect(sent(calls, "POST").map((c) => c.path)).toEqual(["/api/v1/projects/0x995/vault/asks/V3/end"]));
+  });
+
+  it("names the co-admin that offers something", async () => {
+    open("/p/0x995/access", { more: { "GET /api/v1/projects/0x995/vault": { json: { link, packages: [pack, { ...pack, id: "pkg_2", title: "[AIPM] Go ahead", offered_by: "Night shift" }], asks: [] } } } });
+    const list = await screen.findByTestId("vault-packages");
+    expect(text(list)).toContain("“[AIPM] Go ahead” on Main database");
+    expect(text(list).match(/offered by the co-admin Night shift, an agent/gi)).toHaveLength(1);
   });
 
   it("says who granted it, and what is wrong with one that does not end", async () => {
@@ -206,6 +231,20 @@ describe("the vault in the settings", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(text(await screen.findByTestId("error-note"))).toContain("the vault does not know this key");
     expect((screen.getByLabelText("Address of the vault") as HTMLInputElement).value).toBe("vault.example.com");
+  });
+
+  it("notices by itself that the vault was locked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let now: VaultLink = { ...link, state: "open" };
+      open("/vault", { more: { "GET /api/v1/vault": () => ({ json: now }) } });
+      expect((await screen.findByTestId("vault-link")).dataset.state).toBe("open");
+      now = { ...link, state: "locked" };
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      await waitFor(() => expect(screen.getByTestId("vault-link").dataset.state).toBe("locked"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says why the vault is not to be used, and disconnects it only after a question", async () => {

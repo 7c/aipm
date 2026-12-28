@@ -23,7 +23,7 @@ import (
 	"github.com/7c/aipm/internal/webui"
 )
 
-const vaultUsage = "aipm vault   |   " + vaultAskUsage + "\n" + vaultRunUsage + "\n" + vaultEndUsage + "\n" + vaultConnectUsage + "\naipm vault disconnect\n" + vaultServeUsage
+const vaultUsage = "aipm vault   |   " + vaultAskUsage + "\n" + vaultRunUsage + "\n" + vaultEndUsage + "\n" + vaultConnectUsage + "\naipm vault disconnect\naipm vault admin   (for an agent that the human let in as a co-admin: aipm vault admin guide)\n" + vaultServeUsage
 
 const vaultServeUsage = "aipm vault serve [--addr HOST:PORT] [--data DIR] [--logs DIR] [--public-url https://HOST] [--tls-cert C.pem --tls-key K.pem] [--plain-http]"
 
@@ -37,7 +37,7 @@ func (a *app) cmdVault(args []string) error {
 		return a.vaultList(args)
 	}
 	do, ok := map[string]func([]string) error{"serve": a.vaultServe, "ask": a.vaultAsk, "run": a.vaultRun, "end": a.vaultEnd,
-		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect}[args[0]]
+		"connect": a.vaultConnect, "disconnect": a.vaultDisconnect, "admin": a.vaultAdmin}[args[0]]
 	if !ok {
 		return usageError(vaultUsage)
 	}

@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS packages (
 CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES keys(id), project TEXT NOT NULL, project_name TEXT NOT NULL,
   package_id TEXT NOT NULL REFERENCES packages(id), package_title TEXT NOT NULL, service_id TEXT NOT NULL REFERENCES services(id),
-  rights TEXT NOT NULL, hours INTEGER NOT NULL, reason TEXT NOT NULL, recipient TEXT NOT NULL,
+  rights TEXT NOT NULL, hours INTEGER NOT NULL, reason TEXT NOT NULL, recipient TEXT NOT NULL, asked_from TEXT,
   status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_by_status ON requests(status, asked_at);

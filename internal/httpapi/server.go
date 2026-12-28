@@ -330,8 +330,14 @@ func (s *Server) sessionGate(next http.Handler) http.Handler {
 // session the caller names. Authority comes from the first part only.
 func coreCaller(ctx context.Context) core.Caller {
 	c := callerOf(ctx)
-	out := core.Caller{Human: c.role == gen.MeRoleHuman}
+	out := core.Caller{Human: c.role == gen.MeRoleHuman, From: c.name}
 	if r := requestOf(ctx); r != nil {
+		if out.From == "" {
+			out.From = clientAddress(r)
+			if ip := net.ParseIP(out.From); ip != nil && ip.IsLoopback() {
+				out.From = "AIPM's own machine"
+			}
+		}
 		out.Session = r.Header.Get(sessionHeader)
 		if said, err := url.PathUnescape(r.Header.Get(homeHeader)); err == nil {
 			out.Home = said
@@ -412,7 +418,7 @@ func holdsSecrets(method, path string) bool {
 	if strings.HasPrefix(path, "/api/v1/projects/") {
 		return strings.Contains(path, "/vault/asks/") && strings.HasSuffix(path, "/login")
 	}
-	return method != http.MethodGet && (strings.HasPrefix(path, "/api/v1/login") || strings.HasPrefix(path, "/api/v1/pairings") || path == "/api/v1/vault")
+	return method != http.MethodGet && (strings.HasPrefix(path, "/api/v1/login") || strings.HasPrefix(path, "/api/v1/pairings") || strings.HasPrefix(path, "/api/v1/vault"))
 }
 
 // note adds a field to the audit record of the request being handled. Handlers use it to say

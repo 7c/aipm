@@ -20,6 +20,7 @@ import (
 
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/api/vaultgen"
+	"github.com/7c/aipm/internal/vault/driver"
 )
 
 const (
@@ -102,9 +103,9 @@ func (l *Link) now() config {
 // Address is where the vault is, or nothing while there is none.
 func (l *Link) Address() string { return l.now().Address }
 
-// clean makes the address of a vault of what a person typed. The key goes there with every call, so
+// CleanAddress makes the address of a vault of what a person typed. The key goes there with every call, so
 // it has to be https, except on this machine.
-func clean(raw string) (string, error) {
+func CleanAddress(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
 	if !strings.Contains(text, "://") {
 		text = "https://" + text
@@ -123,7 +124,7 @@ func clean(raw string) (string, error) {
 
 // Connect tries a key at a vault and keeps both when it is let in.
 func (l *Link) Connect(ctx context.Context, address, key string) error {
-	address, err := clean(address)
+	address, err := CleanAddress(address)
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,7 @@ func (l *Link) Connect(ctx context.Context, address, key string) error {
 		return unreachable("what answers at %s is no vault", address)
 	}
 	raw, _ := json.Marshal(conf)
-	if err := writePrivate(l.path, raw); err != nil {
+	if err := WritePrivate(l.path, raw); err != nil {
 		return err
 	}
 	l.mu.Lock()
@@ -155,8 +156,8 @@ func (l *Link) Connect(ctx context.Context, address, key string) error {
 	return nil
 }
 
-// writePrivate writes a file that only this user can read, whole or not at all.
-func writePrivate(path string, raw []byte) error {
+// WritePrivate writes a file that only this user can read, whole or not at all.
+func WritePrivate(path string, raw []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".vault-*") // made with 0600
 	if err != nil {
 		return err
@@ -254,6 +255,7 @@ func (l *Link) call(ctx context.Context, conf config, method, path string, in, o
 	if err != nil {
 		return unreachable("the vault at %s cannot be reached: %v", conf.Address, err)
 	}
+	raw = tamed(raw, conf.Key)
 	if res.StatusCode/100 == 2 && (out == nil || json.Unmarshal(raw, out) == nil) {
 		return nil
 	}
@@ -264,6 +266,47 @@ func (l *Link) call(ctx context.Context, conf config, method, path string, in, o
 		return unreachable("what answers at %s is no vault (%s %s: %d)", conf.Address, method, path, res.StatusCode)
 	}
 	return &Error{res.StatusCode, e.Error.Code, e.Error.Message}
+}
+
+// longest is how long a text from the vault may be, in characters: more than any it takes itself.
+const longest = 1000
+
+// tamed makes what a vault says fit to be shown, to people and to agents: each text on one line, of
+// a length that fits, and without the key. Only a sealed login is passed on as it is.
+func tamed(raw []byte, key string) []byte {
+	var v any
+	in := json.NewDecoder(bytes.NewReader(raw))
+	in.UseNumber()
+	if in.Decode(&v) != nil {
+		return raw // whoever reads it says that this is no vault
+	}
+	var tame func(v any) any
+	tame = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			text := []rune(driver.OneLine(strings.ReplaceAll(v, key, "…")))
+			if len(text) > longest {
+				return string(text[:longest]) + "…"
+			}
+			return string(text)
+		case []any:
+			for i := range v {
+				v[i] = tame(v[i])
+			}
+		case map[string]any:
+			for name := range v {
+				if name != "sealed" {
+					v[name] = tame(v[name])
+				}
+			}
+		}
+		return v
+	}
+	out, err := json.Marshal(tame(v))
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // Packages lists what can be asked for.

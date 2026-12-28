@@ -134,6 +134,7 @@ board() {
   contains "the agent asks with one command" "$out" "V1"
   eventually "the board shows by itself what it wants" "$(q vault-ask)?.textContent.includes('“Look at the numbers” on Statistics') === true"
   eventually "with the words of the agent as they are" "$(q vault-ask)?.textContent.includes('Compare the <b>numbers</b>') === true"
+  eventually "and the machine it comes from" "$(q vault-ask)?.textContent.includes(\"Asked from AIPM's own machine\") === true"
   eventually "and counts it" "document.title === '(1) AIPM' && $(q needs-you)?.dataset.count === '1'"
   eventually "it is answered at the vault" "$(q vault-ask)?.querySelector('a[target=_blank]')?.href === 'http://localhost:$PORT/'"
   tidy "what a project asks for, on the board" 15-ask vault-ask
@@ -141,6 +142,7 @@ board() {
 
   go /
   press "Approve…"
+  eventually "the owner sees which machine asked before the yes" "$(q confirm-power)?.textContent.includes(\"AIPM's own machine, says AIPM\") === true"
   confirm "Give Web shop “Look at the numbers” on Statistics for 2 hours."
   at_board /
   eventually "the board says that the account is to be made by hand" "$(q vault-ask)?.textContent.includes('Make its account yourself') === true" 20
@@ -166,7 +168,47 @@ board() {
   eventually "then nothing is open any more" "$(q asks-over) !== null && $(q vault-ask) === null && $(q access-page).textContent.includes('has no login')" 20
   tap asks-over
   eventually "and it is among those that are over" "$(q ask-V1)?.dataset.status === 'ended'"
-  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "$KEY"
+
+  # the server gets a new key. What was opened under the old one is still open at the vault.
+  as_agent vault ask look-at-the-numbers --hours 2 --reason "Compare again" >/dev/null
+  go /
+  press "Approve…"
+  confirm "for 2 hours."
+  field "User" "guest" access; field "Password" "by-hand-3" access
+  press "The account is made" access
+  eventually "a second access runs" "$(q access)?.textContent.includes('Ends in 1h 59m') === true"
+  contains "and the agent sees it" "$(as_agent vault)" "ends in 1h 59m"
+  local old=$KEY
+  press "Keys"
+  press "Take its key away" client
+  press "Take it away now" client
+  eventually "the server's key is taken away" "$(q client) === null"
+  press "Let in an AIPM server"
+  press "Let it in…"
+  confirm "Let in the AIPM server “AIPM”"
+  eventually "it gets a new one" "/aipm_vault_[0-9a-f]+/.test($(q new-key)?.textContent)"
+  KEY=$(js "$(q new-key).textContent.match(/aipm_vault_[0-9a-f]+/)[0]" | tr -d '"')
+  press "I have it"
+  at_board /vault
+  eventually "the board says that the vault refuses it" "$(q vault-link)?.dataset.state === 'refused'" 15
+  press "Disconnect" vault-page
+  tap confirm-ok
+  field "Address of the vault" "http://localhost:$PORT" vault-page
+  field "Key of this server" "$KEY" vault-page
+  press "Connect" vault-page
+  eventually "with the new key it is connected again" "$(q vault-link)?.dataset.state === 'open'"
+  at_board /
+  eventually "what the vault does not know any more is not called ended" "$(q vault-ask)?.textContent.includes('still open') === true" 40
+  tidy "an access that the vault does not know" 17-forgotten vault-ask
+  press "Mark as ended" vault-ask
+  tap confirm-ok
+  eventually "the human looked there and says that it is over" "$(q vault-ask) === null"
+  go /
+  eventually "at the vault it runs until it is ended there" "$(q access)?.textContent.includes('Ends in 1h 5') === true"
+  press "End now" access
+  tap confirm-ok
+  press "I removed it" access
+  no_secrets "no login and no key is in what AIPM wrote" "$WORK/board-$LABEL/logs" "by-hand-2" "by-hand-3" "$old" "$KEY"
   at_board /vault
   press "Disconnect" vault-page
   tap confirm-ok
@@ -296,11 +338,17 @@ flows() {
   confirm "Let in the co-admin “Night shift”."
   eventually "its key is shown too" "$(q new-key) !== null"
   NIGHT=$(js "$(q new-key).textContent.match(/aipm_vault_[0-9a-f]+/)[0]" | tr -d '"')
+  eventually "with the command that takes it" "$(q key-command)?.textContent === 'aipm vault admin connect $URL'"
+  tidy "the key of a co-admin" 9-coadmin-key new-key
   press "I have it"
   as_night() { KEY=$NIGHT as_aipm "$@"; }
+  night() { (cd "$WORK" && AIPM_HOME="$WORK/night-$LABEL" "$BIN" vault admin "$@" 2>&1); }
+  contains "an agent connects with it, on a machine without AIPM" "$(echo "$NIGHT" | night connect "$URL")" "2 hours at most"
   REQUEST=$(ask 4 "At night")
-  contains "longer than it may is refused" "$(as_night POST "/api/v1/requests/$REQUEST/approve" '{}')" "may grant 2 hours at most"
-  contains "what is within its limits is done without the owner" "$(as_night POST "/api/v1/requests/$REQUEST/approve" '{"hours":2}')" '"id":"acc_'
+  contains "it hears what is asked for" "$(night wait --timeout 5)" "its agent says: \"At night\""
+  contains "longer than it may is refused" "$(night approve "$REQUEST")" "may grant 2 hours at most"
+  contains "what is within its limits is done without the owner" "$(night approve "$REQUEST" --hours 2)" "Granted"
+  contains "and it is open" "$(night)" "acc_"
   contains "it cannot raise its own limits" "$(as_night GET /api/v1/coadmins)" '"forbidden"'
   eventually "the owner sees that it did" "$(q coadmin)?.textContent.includes('approved 1 in the last 24 hours') === true || (window.dispatchEvent(new Event('visibilitychange')), false)" 70
   tidy "the keys" 10-keys

@@ -594,6 +594,8 @@ components:
           x-enum-varnames: [RoleOwner, RoleCoadmin, RoleClient, RoleNone]
         name: { type: string }
         rights: { $ref: "#/components/schemas/CoadminRights" }
+        may: { type: array, items: { type: string }, description: "For a co-admin: its rights, in sentences" }
+        granted_today: { type: integer, description: "For a co-admin: how many requests it has granted in the last 24 hours" }
 
     Setup:
       type: object
@@ -808,10 +810,15 @@ components:
         hours: { type: integer, minimum: 1, maximum: 8760 }
         reason: { type: string, description: The agent's words }
         recipient: { type: string, description: "Public key (X25519, base64url) that the login is sealed for" }
+        asked_from:
+          type: string
+          description: |
+            The machine the request came from, as the AIPM server knows it: the name of the token that
+            this machine was let in with. The project is only what the caller there said it is.
 
     Request:
       type: object
-      required: [id, project, client_name, package_id, package_title, service_name, gives, hours, reason, status, asked_at]
+      required: [id, project, client_name, package_id, package_title, service_name, gives, hours, reason, recipient, status, asked_at]
       properties:
         id: { type: string }
         project: { $ref: "#/components/schemas/Project" }
@@ -822,12 +829,15 @@ components:
         gives: { type: array, items: { type: string } }
         hours: { type: integer }
         reason: { type: string }
+        asked_from: { type: string, description: "The machine it came from, as the AIPM server says" }
+        recipient: { type: string, description: The public key that the login is sealed for }
         status: { $ref: "#/components/schemas/RequestStatus" }
         asked_at: { type: string, format: date-time }
         answered_at: { type: string, format: date-time }
         answered_by: { type: string }
         note: { type: string }
         access_id: { type: string }
+        barred: { type: string, description: "For a co-admin, while the request waits: why it may not grant it, not even for a shorter time. Left out when it may" }
 
     Approve:
       type: object

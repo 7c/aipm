@@ -159,8 +159,13 @@ func (s *Site) Removed(access string) {
 // CoAdmin lets in a co-admin that may approve requests of every project, and gives its key.
 func (s *Site) CoAdmin(name string, hours int) string {
 	s.t.Helper()
-	return *s.Confirm("POST", "/api/v1/coadmins", vaultgen.CoadminWrite{Name: name, Rights: vaultgen.CoadminRights{
-		Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: 10}}}).Key
+	return s.CoAdminWith(name, vaultgen.CoadminRights{Grant: &vaultgen.GrantRight{Projects: []string{"*"}, Services: []string{"*"}, MaxHours: hours, PerDay: 10}})
+}
+
+// CoAdminWith lets in a co-admin with these rights, and gives its key.
+func (s *Site) CoAdminWith(name string, rights vaultgen.CoadminRights) string {
+	s.t.Helper()
+	return *s.Confirm("POST", "/api/v1/coadmins", vaultgen.CoadminWrite{Name: name, Rights: rights}).Key
 }
 
 // Lock locks the vault, and Down takes its server away.

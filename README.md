@@ -801,12 +801,25 @@ MySQL and MariaDB work by themselves. For everything else there is "by hand": yo
 ### What it cannot do
 
 - **Undo.** Within its rights an agent can still delete data. Keep packages small, and make a backup before you grant write access.
-- **Protect you from the machine of your agents.** Who controls the machine that AIPM runs on can ask in the name of any of its projects, and can collect a login that you grant to one of them. Look at what is asked for, not only at who seems to ask.
+- **Say for sure which project asks.** AIPM knows which machine a request comes from, by the token that it let the machine in with, and shows that on the card and at the vault. The project is only what the agent there says. So an agent on any machine that you let in can ask in the name of any project, and it gets the login if you grant that. Who controls the machine that AIPM runs on can make up the machine as well. Look at what is asked for and from where, and give a co-admin only what may go to every project: the projects that you allow it are no wall against such an agent.
 - **End an access while it is locked or not running.** It does so as soon as it is open again, and never says "removed" before it has checked.
 
 ### Co-admins: agents that offer and grant
 
-Everything on the vault's page is in its API too (the contract is at `/api/vault.yaml` there). Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which projects and services, for how long, how many a day. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts.
+Under **Keys** you can let in a co-admin: a key for an agent that may offer packages, grant requests or add services without you, each only if you tick it, and within limits: which projects and services, for how long, how many a day. It can neither raise a ceiling nor change its own rights nor see an admin login. What it does carries its name, here and there. Its key protects no more than the machine it lies on, so the limits are what counts.
+
+The agent needs the `aipm` command and the key, and no AIPM server on its machine:
+
+```bash
+aipm vault admin connect https://vault.example.com   # it asks for the key, or reads it from its input
+aipm vault admin guide                               # what the job is, written for the agent
+aipm vault admin                                     # what it may do, what waits, and what is open
+aipm vault admin wait --timeout 540                  # until something new is asked for
+aipm vault admin approve req_… --hours 2             # or: decline req_… --note "Reading is enough for that"
+aipm vault admin offer "Main database" --title "Read the orders" --hours 48 --right level=read --right databases=shop
+```
+
+Tell it yourself what it may grant and what it should leave to you: the guide has it ask you first. Everything on the vault's page and in this command is in the vault's API, too. The contract is at `/api/vault.yaml` there.
 
 ## The web UI
 

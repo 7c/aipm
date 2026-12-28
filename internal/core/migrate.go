@@ -143,6 +143,7 @@ var migrations = []string{
 	   UNIQUE (project_id, code));
 	 CREATE INDEX IF NOT EXISTS idx_vault_asks_open ON vault_asks (vault, status);
 	 ALTER TABLE projects ADD COLUMN vault_seq INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE vault_asks ADD COLUMN asked_from TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in
