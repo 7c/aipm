@@ -785,20 +785,33 @@ aipm vault serve                                          # on http://localhost:
 ```
 
 1. Open its page. It asks for the code from the terminal, a passphrase and a passkey. After every start the vault is locked until you type the passphrase.
-2. Under **Services**, add a database with an admin login that may create users; best is one made for the vault, not root. Set the **ceiling**: the most that anybody may ever get there. Then offer **packages**, such as "Read the orders, for 48 hours at most".
+2. Under **Services**, add a [database](#databases) or a [Linux server](#linux-servers). A database takes an admin login that may create users; best is one made for the vault, not root. Set the **ceiling**: the most that anybody may ever get there. Then offer **packages**, such as "Read the orders, for 48 hours at most".
 3. Under **Keys**, let in your AIPM server. The key that is shown goes into AIPM: open **Vault** at the bottom of the side bar (on a phone in the menu at the top right), or run `aipm vault connect https://vault.example.com` there.
 
 **The certificate of your database.** The admin login goes only to a server whose certificate the vault trusts. Most databases have one that they made for themselves, so the vault refuses the first time and shows the fingerprint it was given. Compare that with the one at the server, and then put it into the field "Certificate of the server":
 
 ```bash
-openssl x509 -noout -fingerprint -sha256 -in /var/lib/mysql/server-cert.pem   # on the database's machine; the path is in ssl_cert
+openssl x509 -noout -fingerprint -sha256 -in /var/lib/mysql/server-cert.pem   # on the database's machine
 ```
 
-MariaDB from 11.4 on makes a new certificate at every start unless its settings name one (`ssl_cert`, `ssl_key`), so give it one. "Not checked" is for a database on the vault's own machine or inside a VPN: anywhere else, whoever sits in between gets the admin login.
+Where the file is, the settings of the database say: `ssl_cert` in MySQL and MariaDB, `ssl_cert_file` in PostgreSQL, `tls-cert-file` in Redis and Valkey. PostgreSQL, Redis and Valkey may not encrypt at all yet: then switch it on there. MariaDB from 11.4 on makes a new certificate at every start unless its settings name one (`ssl_cert`, `ssl_key`), so give it one. "Not checked" is for a database on the vault's own machine or inside a VPN: anywhere else, whoever sits in between gets the admin login.
 
 **When a database is gone for good,** remove its service. The vault says which accounts it could not remove there, and lets go of them only if you confirm that.
 
-MySQL and MariaDB work by themselves, and so do Linux servers. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+MySQL, MariaDB, PostgreSQL, Redis and Valkey work by themselves, and so do Linux servers. For everything else there is "by hand": you make the account and enter its login, and the vault reminds you to remove it.
+
+### Databases
+
+| Kind | What can be given | The admin login |
+|---|---|---|
+| MySQL, MariaDB | Reading, writing, or also changing tables, in the databases that you name; or a new database of its own | May create users, pass on what packages give (`WITH GRANT OPTION`), read `mysql.user`, and cut connections (`PROCESS`, and `SUPER` or `CONNECTION_ADMIN`) |
+| PostgreSQL 14 or newer | Reading or writing in the databases that you name; or a new database of its own | A superuser, or a role with `CREATEROLE` that owns the tables, and with `CREATEDB` for new databases |
+| Redis 6.2 or newer, Valkey | Reading or writing the keys that you name, such as `shop:*` | `default` with its password, or a user that may do everything |
+
+A database of its own is deleted with everything in it when the access ends. What else to know:
+
+- **PostgreSQL:** an access has the tables that are there when it begins, and none that are made later, nor those of extensions. The server itself lets nobody in with the login after its end, also when the vault is locked; a connection that is open then stays until the vault is back. Give the address of the server itself, not of a PgBouncer in front of it.
+- **Redis and Valkey** know no end time, so an access ends when the vault can end it, as with MySQL. A key means the same key in each of the numbered databases. Redis keeps its users in memory: after a restart, or when a replica takes over, the login is gone early. If you write them into a file yourself (`ACL SAVE`, `CONFIG REWRITE`), do it again after the access has ended, or its login comes back with the next start. The vault works with a server that stands alone, not with a cluster.
 
 ### Linux servers
 

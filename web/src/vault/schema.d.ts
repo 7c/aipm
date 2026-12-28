@@ -727,6 +727,8 @@ export interface components {
         Driver: {
             kind: string;
             title: string;
+            /** @description An address as this kind of service has it */
+            example: string;
             /** @description The vault signs in with a key of its own */
             own_key: boolean;
             /** @description What the admin login consists of */

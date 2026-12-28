@@ -312,7 +312,10 @@ type Done struct {
 type Driver struct {
 	// Ceiling What a ceiling can say
 	Ceiling []Field `json:"ceiling"`
-	Kind    string  `json:"kind"`
+
+	// Example An address as this kind of service has it
+	Example string `json:"example"`
+	Kind    string `json:"kind"`
 
 	// Login What the admin login consists of
 	Login []Field `json:"login"`

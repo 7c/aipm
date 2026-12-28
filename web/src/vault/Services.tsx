@@ -68,8 +68,6 @@ function OwnKey({ driver, address }: { driver: Driver; address: string }) {
   );
 }
 
-const example: Record<string, string> = { by_hand: "https://stats.example.com", ssh: "web1.example.com" };
-
 /** Who uses a service at this moment. */
 function Connected({ check }: { check: ServiceCheck }) {
   if (check.connected.length === 0) return null;
@@ -115,7 +113,7 @@ function AddService({ drivers, onDone }: { drivers: Driver[]; onDone: () => void
           <Picker label="Kind" testId="kind" value={kind} onChange={(k) => (setKind(k), setLogin({}), forget())} options={drivers.map((d) => ({ value: d.kind, label: d.title }))} className="w-full justify-between" />
         </Labelled>
         <TextField label="Name" hint="As you speak of it, such as: Main database" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} required />
-        <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={example[kind] ?? "db1.example.com:3306"} value={address} onChange={(e) => setAddress(e.target.value)} required />
+        <TextField label="Address" mono autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={driver.example} value={address} onChange={(e) => setAddress(e.target.value)} required />
         {driver.own_key && <OwnKey driver={driver} address={address} />}
         <DriverFields fields={driver.login} values={login} onChange={setLogin} testId="login" />
         {driver.login.length > 0 && !driver.own_key && <p className="text-xs text-muted">The vault tries this login before it keeps it. No agent and no page ever shows it again.</p>}

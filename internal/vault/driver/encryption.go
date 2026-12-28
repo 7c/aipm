@@ -19,9 +19,38 @@ import (
 // who that is, unless its owner has said that nobody else can be on the way there.
 
 const (
-	mysqlChecked   = "checked"
-	mysqlUnchecked = "unchecked"
+	checked   = "checked"
+	unchecked = "unchecked"
 )
+
+// encryptionFields are those of an admin login that say how it gets to the server.
+func encryptionFields() []Field {
+	return []Field{
+		{Name: "tls", Title: "Encryption", Choices: []Choice{{checked, "Encrypted, and the server's certificate is checked"}, {unchecked, "Not checked: only on one machine or inside a VPN"}},
+			Help: "Without a choice the certificate is checked, since whoever answers in the server's place would get the admin login"},
+		{Name: "certificate", Title: "Certificate of the server", Long: true,
+			Help: "Its SHA-256 fingerprint, or the certificate itself, or that of the authority that signed it. Leave it empty when a public authority did"},
+	}
+}
+
+// encryption is how to connect to a server with this login: not at all without encryption, unless
+// its owner chose that. Whatever else is written there counts as no choice.
+func encryption(t Target) (c *tls.Config, optional bool, err error) {
+	if t.Login["tls"] == unchecked {
+		return nil, true, nil
+	}
+	k, err := knownCertificate(t.Login["certificate"])
+	if err != nil {
+		return nil, false, err
+	}
+	host, _, err := net.SplitHostPort(t.Address)
+	if err != nil {
+		return nil, false, err
+	}
+	return k.config(host), false, nil
+}
+
+var errNoEncryption = errors.New("the server offers no encryption, so nobody can tell whether it is the right one: switch TLS on there. Only if it is on the vault's machine or inside a VPN, choose that its certificate is not checked")
 
 var hexFingerprint = regexp.MustCompile(`^(?i:sha-?256[: =]*|sha256 fingerprint=)?([0-9A-Fa-f]{2}(?::?[0-9A-Fa-f]{2}){31})$`)
 
@@ -118,29 +147,22 @@ func (k known) config(host string) *tls.Config {
 	}
 }
 
-// Login checks an admin login before anything is sent anywhere.
-func (d MySQL) Login(v Values) (Values, error) {
-	out, err := Fill(d.LoginFields(), v)
-	if err != nil {
-		return nil, err
+// checkEncryption looks at what an owner entered, before anything is sent anywhere.
+func checkEncryption(v Values) error {
+	if _, err := knownCertificate(v["certificate"]); err != nil {
+		return err
 	}
-	if _, err := mysqlHosts(out); err != nil {
-		return nil, err
+	if v["tls"] == unchecked && v["certificate"] != "" {
+		return errors.New("there is a certificate, but Encryption says that it is not checked: choose one of the two")
 	}
-	if _, err := knownCertificate(out["certificate"]); err != nil {
-		return nil, err
-	}
-	if out["tls"] == mysqlUnchecked && out["certificate"] != "" {
-		return nil, errors.New("there is a certificate, but Encryption says that it is not checked: choose one of the two")
-	}
-	return out, nil
+	return nil
 }
 
-// Connects says how the admin login gets to the server.
-func (MySQL) Connects(v Values) string {
+// connects says how the admin login gets to the server.
+func connects(v Values) string {
 	k, err := knownCertificate(v["certificate"])
 	switch {
-	case v["tls"] == mysqlUnchecked:
+	case v["tls"] == unchecked:
 		return "Not checked: whoever sits between the vault and the server can read the admin login. Only for one machine, or inside a VPN"
 	case err != nil:
 		return "Not usable: " + err.Error()

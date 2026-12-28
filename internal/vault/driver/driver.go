@@ -65,6 +65,8 @@ type Account struct {
 type Driver interface {
 	Kind() string
 	Title() string
+	// Example is an address as Address takes it.
+	Example() string
 	LoginFields() []Field
 	RightsFields() []Field
 	CeilingFields() []Field
@@ -166,8 +168,9 @@ type Manual struct{}
 
 var errManual = errors.New("accounts of this service are made and removed by hand")
 
-func (Manual) Kind() string  { return ByHand }
-func (Manual) Title() string { return "By hand" }
+func (Manual) Kind() string    { return ByHand }
+func (Manual) Title() string   { return "By hand" }
+func (Manual) Example() string { return "https://stats.example.com" }
 
 func (Manual) LoginFields() []Field { return nil }
 

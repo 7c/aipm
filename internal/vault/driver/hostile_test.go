@@ -28,7 +28,7 @@ import (
 // The program of these tests is the one that speaks to a service too, as aipm is.
 func TestMain(m *testing.M) {
 	if os.Getenv("AIPM_TEST_DRIVER") != "" {
-		if err := Serve(os.Stdin, os.Stdout, MySQL{}, SSH{}, oddDriver{}); err != nil {
+		if err := Serve(os.Stdin, os.Stdout, MySQL{}, SSH{}, PostgreSQL{}, Redis{}, oddDriver{}); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

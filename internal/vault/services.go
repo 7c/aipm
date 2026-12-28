@@ -181,7 +181,7 @@ func (v *Vault) ListDrivers(c Caller) ([]vaultgen.Driver, error) {
 	out := []vaultgen.Driver{}
 	for _, kind := range v.order {
 		d := v.drivers[kind]
-		out = append(out, vaultgen.Driver{Kind: kind, Title: d.Title(), OwnKey: hasOwnKey(d), Login: fields(d.LoginFields()), Rights: fields(d.RightsFields()), Ceiling: fields(d.CeilingFields())})
+		out = append(out, vaultgen.Driver{Kind: kind, Title: d.Title(), Example: d.Example(), OwnKey: hasOwnKey(d), Login: fields(d.LoginFields()), Rights: fields(d.RightsFields()), Ceiling: fields(d.CeilingFields())})
 	}
 	return out, nil
 }

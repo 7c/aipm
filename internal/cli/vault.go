@@ -50,7 +50,9 @@ func (a *app) cmdVault(args []string) error {
 const vaultCallCmd = "service-call"
 
 // vaultDrivers are the kinds of services that the vault can handle by itself.
-func vaultDrivers() []driver.Driver { return []driver.Driver{driver.MySQL{}, driver.SSH{}} }
+func vaultDrivers() []driver.Driver {
+	return []driver.Driver{driver.MySQL{}, driver.PostgreSQL{}, driver.Redis{}, driver.SSH{}}
+}
 
 // vaultCall does one call to a service for the vault that started it, and has nothing else of it.
 func (a *app) vaultCall([]string) error {

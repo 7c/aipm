@@ -25,14 +25,14 @@ const service = {
 };
 const drivers = [
   {
-    kind: "mysql", title: "MySQL or MariaDB",
+    kind: "mysql", title: "MySQL or MariaDB", example: "db1.example.com:3306",
     login: [{ name: "user", title: "Admin user", required: true }, { name: "password", title: "Password", secret: true, required: true }, { name: "certificate", title: "Certificate of the server", help: "Its fingerprint, or itself", long: true }],
     rights: [{ name: "level", title: "What it may do", required: true, choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "Databases" }],
     ceiling: [{ name: "level", title: "The most a package may give", choices: [{ value: "read", title: "Read" }, { value: "write", title: "Read and write" }] }, { name: "databases", title: "In these databases" }],
   },
 ];
 const linux = {
-  kind: "ssh", title: "Linux server (SSH)", own_key: true,
+  kind: "ssh", title: "Linux server (SSH)", own_key: true, example: "web1.example.com",
   login: [{ name: "user", title: "Admin user", help: "root when you leave this empty" }, { name: "host_key", title: "Host key of the server" }],
   rights: [{ name: "groups", title: "Groups" }], ceiling: [{ name: "groups", title: "Groups" }],
 };
@@ -355,11 +355,13 @@ describe("services", () => {
     await user.type(within(form).getByLabelText("Address"), "no address");
     await waitFor(() => expect(box.textContent).toContain("this is no address of a server"));
     expect(box.textContent).not.toContain(line);
+    expect(within(form).getByLabelText<HTMLInputElement>("Address").placeholder).toBe("web1.example.com");
     // What went wrong with one kind says nothing about another, and what was typed stays.
     await user.click(within(form).getByTestId("kind"));
     await user.click(await screen.findByRole("option", { name: "MySQL or MariaDB" }));
     expect(within(form).queryByTestId("error-note")).toBeNull();
     expect(within(form).getByLabelText<HTMLInputElement>("Address").value).toBe("no address");
+    expect(within(form).getByLabelText<HTMLInputElement>("Address").placeholder).toBe("db1.example.com:3306");
   });
 
   it("say who is connected right now when their login is tried", async () => {

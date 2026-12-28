@@ -43,7 +43,8 @@ func (f *fakeDriver) Kind() string {
 	}
 	return "fake"
 }
-func (*fakeDriver) Title() string { return "Fake" }
+func (*fakeDriver) Title() string   { return "Fake" }
+func (*fakeDriver) Example() string { return "db1.example.com:3306" }
 func (*fakeDriver) LoginFields() []driver.Field {
 	return []driver.Field{{Name: "user", Title: "User", Required: true}, {Name: "password", Title: "Password", Secret: true, Required: true}, {Name: "way", Title: "Way", Long: true}}
 }

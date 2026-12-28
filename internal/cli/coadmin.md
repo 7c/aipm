@@ -38,7 +38,7 @@ Offer the smallest thing that is useful, and give it a title that says what it i
 
 ## If you may add services
 
-`aipm vault admin add "Main database" --driver mysql --address db1.example.com:3306 < login.json` reads the admin login as JSON from its input, such as `{"user": "…", "password": "…", "certificate": "…"}`. Never give it as an argument and never print it. Remove the file afterwards. `aipm vault admin services --json` names the fields of each driver. The login goes in and never comes out again. Nothing can be offered there before the human has set a ceiling.
+`aipm vault admin add "Main database" --driver mysql --address db1.example.com:3306 < login.json` reads the admin login as JSON from its input, such as `{"user": "…", "password": "…", "certificate": "…"}`. Never give it as an argument and never print it. Remove the file afterwards. The other drivers are `postgresql` and `redis` (Valkey too), and `aipm vault admin services --json` names the fields of each. The login goes in and never comes out again. Nothing can be offered there before the human has set a ceiling.
 
 A Linux server takes no login. The vault signs in there with a key of its own: `aipm vault admin key ssh web1.example.com` shows the line for `~/.ssh/authorized_keys` of its admin user. When it is there, `echo '{}' | aipm vault admin add "Web server" --driver ssh --address web1.example.com`. The first time that names the host key which the server showed. Compare it at the server itself (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), then give it: `{"host_key": "SHA256:…"}`, and `"user"` when the admin user is not root.
 

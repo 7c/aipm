@@ -194,12 +194,27 @@ func TestAHostileDatabaseDoesNotStopTheVault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := driver.Apart{Driver: vaultDrivers()[0], Program: program}
 	target := driver.Target{Address: ln.Addr().String(), Login: driver.Values{"user": "vaultadmin", "password": "S3cret-Admin-Pass", "tls": "unchecked"}}
-	for range 2 {
-		if err := d.Check(context.Background(), target); err == nil || !strings.Contains(err.Error(), "cannot be understood") || strings.Contains(err.Error(), "S3cret") {
-			t.Errorf("what the vault hears: %v", err)
+	kinds := []string{}
+	for _, one := range vaultDrivers() {
+		kinds = append(kinds, one.Kind())
+		if address, err := one.Address(one.Example()); err != nil || address == "" {
+			t.Errorf("%s: its own example is no address: %v", one.Kind(), err)
 		}
+		if one.Kind() == "ssh" {
+			continue // it takes no login, see vaultssh_test.go
+		}
+		d := driver.Apart{Driver: one, Program: program}
+		for range 2 {
+			if err := d.Check(context.Background(), target); err == nil || strings.Contains(err.Error(), "S3cret") || strings.Contains(err.Error(), "does not know") {
+				t.Errorf("%s: what the vault hears: %v", one.Kind(), err)
+			} else if one.Kind() == "mysql" && !strings.Contains(err.Error(), "cannot be understood") {
+				t.Errorf("what the vault hears: %v", err)
+			}
+		}
+	}
+	if got := strings.Join(kinds, " "); got != "mysql postgresql redis ssh" {
+		t.Errorf("the vault knows %s", got)
 	}
 	// Nobody else starts it.
 	c := exec.Command(os.Args[0], "vault", vaultCallCmd)

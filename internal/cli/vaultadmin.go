@@ -39,7 +39,7 @@ aipm vault admin end <access>
 aipm vault admin services                      what is there, what can be offered, and what is
 aipm vault admin offer <service> --title "Read the orders" --hours 48 [--right level=read]...
 aipm vault admin withdraw <package>
-aipm vault admin add <name> --driver mysql --address db1.example.com:3306   (the login comes as JSON on its input)
+aipm vault admin add <name> --driver mysql --address db1.example.com:3306   (or postgresql, redis, ssh; the login comes as JSON on its input)
 aipm vault admin key ssh web1.example.com      the line that lets the vault in at a server, before you add it
 aipm vault admin check <service>               whether the vault still gets in there, and who is connected
 aipm vault admin connect https://vault.example.com   (it asks for the key, or reads it from its input; never give the key as an argument)

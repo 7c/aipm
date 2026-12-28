@@ -255,6 +255,13 @@ flows() {
   press "Add a service"
   choose kind ssh
   eventually "a server is let in by its address" "$(q own-key)?.textContent.includes('Type the address first') === true"
+  local kind example
+  for kind in "postgresql pg1.example.com:5432" "redis cache1.example.com:6379"; do
+    example=${kind#* }; kind=${kind% *}
+    choose kind "$kind"
+    eventually "$kind has a form of its own, with an address as it looks there" "$(q add-service)?.querySelector('input[placeholder=$(quoted "$example")]') !== null && $(q add-service).textContent.includes('Admin user')"
+    tidy "the form for $kind" "3-add-$kind"
+  done
   choose kind mysql
   field "Name" "Nonsense" add-service
   field "Address" "127.0.0.1:$(cat "$WORK/hostile")" add-service

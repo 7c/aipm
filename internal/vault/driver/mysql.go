@@ -19,26 +19,41 @@ import (
 // MySQL makes accounts on MySQL (5.7 and later) and MariaDB (10.2 and later).
 type MySQL struct{}
 
-func (MySQL) Kind() string  { return "mysql" }
-func (MySQL) Title() string { return "MySQL or MariaDB" }
+func (MySQL) Kind() string    { return "mysql" }
+func (MySQL) Title() string   { return "MySQL or MariaDB" }
+func (MySQL) Example() string { return "db1.example.com:3306" }
 
 // LoginFields are those of an account that may make accounts and pass on rights.
 func (MySQL) LoginFields() []Field {
-	return []Field{
+	return append([]Field{
 		{Name: "user", Title: "Admin user", Required: true, Help: "It needs to create users, to pass on the rights that packages give, to read mysql.user, and PROCESS and SUPER or CONNECTION_ADMIN to cut connections"},
 		{Name: "password", Title: "Password", Secret: true, Required: true},
 		{Name: "from", Title: "Accounts may connect from", Help: "A host pattern of MySQL, such as 10.0.0.%. Without one they may connect from everywhere"},
-		{Name: "tls", Title: "Encryption", Choices: []Choice{{mysqlChecked, "Encrypted, and the server's certificate is checked"}, {mysqlUnchecked, "Not checked: only on one machine or inside a VPN"}},
-			Help: "Without a choice the certificate is checked, since whoever answers in the server's place would get the admin login"},
-		{Name: "certificate", Title: "Certificate of the server", Long: true,
-			Help: "Its SHA-256 fingerprint, or the certificate itself, or that of the authority that signed it. Leave it empty when a public authority did"},
-	}
+	}, encryptionFields()...)
 }
 
-// The levels, from little to much. The last ones include the first ones.
-var mysqlLevels = []Choice{{"read", "Read"}, {"write", "Read and write"}, {"change", "Read, write and change tables"}}
+// Login checks an admin login before anything is sent anywhere.
+func (d MySQL) Login(v Values) (Values, error) {
+	out, err := Fill(d.LoginFields(), v)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := mysqlHosts(out); err != nil {
+		return nil, err
+	}
+	return out, checkEncryption(out)
+}
 
-const mysqlOwn = "own"
+func (MySQL) Connects(v Values) string { return connects(v) }
+
+var mysqlDatabases = databases{
+	levels:  []Choice{{"read", "Read"}, {"write", "Read and write"}, {"change", "Read, write and change tables"}},
+	name:    regexp.MustCompile(`^[A-Za-z0-9_$-]{1,64}$`),
+	pattern: regexp.MustCompile(`^[A-Za-z0-9_$*-]{1,64}$`),
+	system: func(name string) bool {
+		return slices.Contains([]string{"mysql", "information_schema", "performance_schema", "sys"}, strings.ToLower(name))
+	},
+}
 
 // mysqlGrants are the privileges of each level. What would stay behind in a database of others and
 // run in the name of an account that is gone is not among them: views, triggers, routines, events.
@@ -46,23 +61,15 @@ var mysqlGrants = map[string]string{
 	"read":   "SELECT, SHOW VIEW",
 	"write":  "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE",
 	"change": "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES",
-	mysqlOwn: "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER, EVENT",
+	own:      "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER, EVENT",
 }
 
-func (MySQL) RightsFields() []Field {
-	return []Field{
-		{Name: "level", Title: "What it may do", Required: true, Choices: append(slices.Clone(mysqlLevels), Choice{mysqlOwn, "Everything, in a new database of its own"})},
-		{Name: "databases", Title: "Databases", Help: "Their names, with commas in between. Leave it empty for a database of its own"},
-	}
-}
+func (MySQL) RightsFields() []Field  { return mysqlDatabases.rightsFields("") }
+func (MySQL) CeilingFields() []Field { return mysqlDatabases.ceilingFields() }
 
-func (MySQL) CeilingFields() []Field {
-	return []Field{
-		{Name: "level", Title: "The most a package may give", Choices: mysqlLevels},
-		{Name: "databases", Title: "In these databases", Help: "Names with commas in between; * stands for any characters, such as shop_*"},
-		{Name: "own", Title: "New databases of their own", Choices: []Choice{{"yes", "Allowed"}, {"no", "Not allowed"}}},
-	}
-}
+func (MySQL) Rights(v Values) (Values, error)     { return mysqlDatabases.rights(v) }
+func (MySQL) Ceiling(v Values) (Values, error)    { return mysqlDatabases.ceiling(v) }
+func (MySQL) Within(rights, ceiling Values) error { return mysqlDatabases.within(rights, ceiling) }
 
 func (MySQL) Address(a string) (string, error) {
 	return hostPort(a, "3306", "db1.example.com or db1.example.com:3306")
@@ -71,154 +78,22 @@ func (MySQL) Address(a string) (string, error) {
 func (MySQL) Key([]byte) (Values, string) { return nil, "" }
 
 var (
-	mysqlDatabase = regexp.MustCompile(`^[A-Za-z0-9_$-]{1,64}$`)
-	mysqlPattern  = regexp.MustCompile(`^[A-Za-z0-9_$*-]{1,64}$`)
-	mysqlFrom     = regexp.MustCompile(`^[A-Za-z0-9.%_:/-]{1,60}$`)
-	mysqlAccount  = regexp.MustCompile(`^aipm_[a-z0-9_]{1,27}$`)
+	mysqlFrom = regexp.MustCompile(`^[A-Za-z0-9.%_:/-]{1,60}$`)
+	accountOf = regexp.MustCompile(`^aipm_[a-z0-9_]{1,27}$`)
 )
-
-// systemDatabase says whether a database holds what every right rests on, or is the own one of an account.
-func systemDatabase(name string) bool {
-	name = strings.ToLower(name)
-	return slices.Contains([]string{"mysql", "information_schema", "performance_schema", "sys"}, name) || strings.HasPrefix(name, Prefix)
-}
-
-func names(list string, allowed *regexp.Regexp) ([]string, error) {
-	var out []string
-	for _, name := range strings.Split(list, ",") {
-		name = strings.TrimSpace(name)
-		if name == "" || slices.Contains(out, name) {
-			continue
-		}
-		if !allowed.MatchString(name) {
-			return nil, fmt.Errorf("%q is not the name of a database", name)
-		}
-		if systemDatabase(name) {
-			return nil, fmt.Errorf("%s is never given: it belongs to the server or to one account", name)
-		}
-		out = append(out, name)
-	}
-	return out, nil
-}
-
-func (d MySQL) Rights(v Values) (Values, error) {
-	out, err := Fill(d.RightsFields(), v)
-	if err != nil {
-		return nil, err
-	}
-	list, err := names(out["databases"], mysqlDatabase)
-	switch {
-	case err != nil:
-		return nil, err
-	case out["level"] == mysqlOwn && len(list) > 0:
-		return nil, errors.New("a database of its own is new: name no other databases with it")
-	case out["level"] != mysqlOwn && len(list) == 0:
-		return nil, errors.New("Databases is missing")
-	}
-	if len(list) > 0 {
-		out["databases"] = strings.Join(list, ", ")
-	}
-	return out, nil
-}
-
-func (d MySQL) Ceiling(v Values) (Values, error) {
-	out, err := Fill(d.CeilingFields(), v)
-	if err != nil {
-		return nil, err
-	}
-	list, err := names(out["databases"], mysqlPattern)
-	switch {
-	case err != nil:
-		return nil, err
-	case out["level"] == "" && len(list) > 0:
-		return nil, errors.New("say what a package may give at most in these databases")
-	case out["level"] != "" && len(list) == 0:
-		return nil, errors.New("say in which databases")
-	case out["level"] == "" && out["own"] != "yes":
-		return nil, errors.New("this would allow nothing: name databases, or allow new ones")
-	}
-	if len(list) > 0 {
-		out["databases"] = strings.Join(list, ", ")
-	}
-	return out, nil
-}
-
-func mysqlRank(level string) int {
-	return slices.IndexFunc(mysqlLevels, func(c Choice) bool { return c.Value == level })
-}
-
-func (MySQL) Within(rights, ceiling Values) error {
-	if rights["level"] == mysqlOwn {
-		if ceiling["own"] != "yes" {
-			return errors.New("new databases of their own are not allowed here")
-		}
-		return nil
-	}
-	most := mysqlRank(ceiling["level"])
-	if most < 0 {
-		return errors.New("only new databases of their own are allowed here")
-	}
-	if rank := mysqlRank(rights["level"]); rank < 0 || rank > most {
-		return fmt.Errorf("%q is more than %q", rights["level"], ceiling["level"])
-	}
-	allowed, err := names(ceiling["databases"], mysqlPattern)
-	if err != nil {
-		return err
-	}
-	list, err := names(rights["databases"], mysqlDatabase)
-	if err != nil {
-		return err
-	}
-	for _, name := range list {
-		if !slices.ContainsFunc(allowed, func(pattern string) bool { return matches(pattern, name) }) {
-			return fmt.Errorf("the database %s is not among those allowed", name)
-		}
-	}
-	return nil
-}
-
-// matches compares a name with a pattern in which * stands for any characters.
-func matches(pattern, name string) bool {
-	parts := strings.Split(pattern, "*")
-	if len(parts) == 1 {
-		return pattern == name
-	}
-	if !strings.HasPrefix(name, parts[0]) {
-		return false
-	}
-	name = name[len(parts[0]):]
-	last := parts[len(parts)-1]
-	for _, part := range parts[1 : len(parts)-1] {
-		i := strings.Index(name, part)
-		if i < 0 {
-			return false
-		}
-		name = name[i+len(part):]
-	}
-	return strings.HasSuffix(name, last)
-}
 
 func (MySQL) Gives(v Values) []string {
 	out := []string{}
-	if list := strings.Split(v["databases"], ", "); mysqlRank(v["level"]) >= 0 {
-		where := strings.Join(list, ", ")
-		if n := len(list); n > 1 {
-			where = strings.Join(list[:n-1], ", ") + " and " + list[n-1]
-		}
-		if where == "*" {
-			where = "every database"
-		}
-		switch v["level"] {
-		case "read":
-			out = append(out, "Read everything in "+where)
-		case "write":
-			out = append(out, "Read, add, change and delete rows in "+where)
-		case "change":
-			out = append(out, "Read, add, change and delete rows, and create, change and delete tables, in "+where+", up to deleting the whole database")
-		}
+	switch v["level"] {
+	case "read":
+		out = append(out, "Read everything in "+where(v))
+	case "write":
+		out = append(out, "Read, add, change and delete rows in "+where(v))
+	case "change":
+		out = append(out, "Read, add, change and delete rows, and create, change and delete tables, in "+where(v)+", up to deleting the whole database")
 	}
-	if v["level"] == mysqlOwn || v["own"] == "yes" {
-		out = append(out, "A new, empty database of its own. It is deleted with everything in it when the access ends")
+	if v["level"] == own || v["own"] == "yes" {
+		out = append(out, ownDatabase)
 	}
 	return out
 }
@@ -232,18 +107,12 @@ func (MySQL) open(ctx context.Context, t Target) (*sql.Conn, func(), error) {
 	c.Net, c.Addr, c.User, c.Passwd = "tcp", t.Address, t.Login["user"], t.Login["password"]
 	c.Timeout, c.ReadTimeout, c.WriteTimeout = 10*time.Second, 20*time.Second, 20*time.Second
 	c.DialFunc = dialBounded
-	if t.Login["tls"] == mysqlUnchecked {
+	secure, optional, err := encryption(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.TLS = secure; optional {
 		c.TLSConfig = "preferred"
-	} else { // and whatever else is written there
-		k, err := knownCertificate(t.Login["certificate"])
-		if err != nil {
-			return nil, nil, err
-		}
-		host, _, err := net.SplitHostPort(t.Address)
-		if err != nil {
-			return nil, nil, err
-		}
-		c.TLS = k.config(host)
 	}
 	c.InterpolateParams = true
 	c.Logger = &mysql.NopLogger{}
@@ -257,7 +126,7 @@ func (MySQL) open(ctx context.Context, t Target) (*sql.Conn, func(), error) {
 	if err != nil {
 		db.Close()
 		if errors.Is(err, mysql.ErrNoTLS) {
-			err = errors.New("the server offers no encryption, so nobody can tell whether it is the right one: switch TLS on there. Only if it is on the vault's machine or inside a VPN, choose that its certificate is not checked")
+			err = errNoEncryption
 		}
 		return nil, nil, err
 	}
@@ -275,7 +144,7 @@ func mysqlError(err error, number uint16) bool {
 }
 
 func ours(account string) error {
-	if !mysqlAccount.MatchString(account) {
+	if !accountOf.MatchString(account) {
 		return fmt.Errorf("%q is not an account of the vault", account)
 	}
 	return nil
@@ -317,7 +186,7 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 		return nil, err
 	}
 	defer done()
-	list, _ := names(rights["databases"], mysqlDatabase)
+	list, _ := mysqlDatabases.list(rights["databases"], mysqlDatabases.name)
 	for _, name := range list {
 		var n int
 		if err := c.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?`, name).Scan(&n); err != nil {
@@ -335,7 +204,7 @@ func (d MySQL) Create(ctx context.Context, t Target, account string, rights Valu
 	if err := statement(ctx, c, "CREATE USER "+who+" IDENTIFIED BY '"+secret+"' WITH MAX_USER_CONNECTIONS 20"); err != nil {
 		return nil, tooOld(err)
 	}
-	if rights["level"] == mysqlOwn {
+	if rights["level"] == own {
 		list = []string{account}
 		if err := statement(ctx, c, "CREATE DATABASE `"+account+"`"); err != nil {
 			return nil, err
@@ -398,7 +267,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 	if err := mysqlCut(ctx, c, account); err != nil {
 		return err
 	}
-	if rights["level"] == mysqlOwn {
+	if rights["level"] == own {
 		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil {
 			return err
 		}
@@ -411,7 +280,7 @@ func (d MySQL) End(ctx context.Context, t Target, account string, rights Values)
 	if err := mysqlCut(ctx, c, account); err != nil {
 		return err
 	}
-	if rights["level"] == mysqlOwn {
+	if rights["level"] == own {
 		if err := statement(ctx, c, "DROP DATABASE IF EXISTS `"+account+"`"); err != nil { // made again in between
 			return err
 		}

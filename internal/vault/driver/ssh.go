@@ -25,8 +25,9 @@ import (
 // itself stops taking when the time is up, so nobody shares a login and an end is an end.
 type SSH struct{}
 
-func (SSH) Kind() string  { return "ssh" }
-func (SSH) Title() string { return "Linux server (SSH)" }
+func (SSH) Kind() string    { return "ssh" }
+func (SSH) Title() string   { return "Linux server (SSH)" }
+func (SSH) Example() string { return "web1.example.com" }
 
 func (SSH) LoginFields() []Field {
 	return []Field{
@@ -58,7 +59,7 @@ func (SSH) Address(a string) (string, error) {
 
 var (
 	unixName   = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-	sshAccount = mysqlAccount // both allow 32 characters
+	sshAccount = accountOf // both allow 32 characters
 	// A command of sudo's rules, without anything that has a meaning there.
 	sshCommand = regexp.MustCompile(`^/[A-Za-z0-9_./+-]+( [A-Za-z0-9_./:=,@%+-]+)*$`)
 )

@@ -725,10 +725,11 @@ components:
 
     Driver:
       type: object
-      required: [kind, title, own_key, login, rights, ceiling]
+      required: [kind, title, example, own_key, login, rights, ceiling]
       properties:
         kind: { type: string }
         title: { type: string }
+        example: { type: string, description: An address as this kind of service has it }
         own_key: { type: boolean, description: The vault signs in with a key of its own, which has to be let in there first }
         login: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What the admin login consists of }
         rights: { type: array, items: { $ref: "#/components/schemas/Field" }, description: What a package can say }
