@@ -77,6 +77,51 @@ function speaker(reply: Todo["replies"][number]): string {
   return i < 0 ? "An agent" : sessionIdLabel(reply.by);
 }
 
+type Reply = Todo["replies"][number];
+
+/**
+ * What became of the human's words: they go to the project's agents as a message, and an agent
+ * says when it has read them and what it did. One quiet line under the words; none of it asks
+ * anything of the human.
+ */
+function Became({ delivery }: { delivery: NonNullable<Reply["delivery"]> }) {
+  const who = sessionIdLabel(delivery.session) || "an agent";
+  return (
+    <p data-testid="todo-reply-delivery" data-status={delivery.status} className="max-w-[85%] text-right text-xs break-words text-muted">
+      {delivery.status === "queued" && "Waiting for an agent to read it"}
+      {delivery.status === "delivered" && (
+        <>
+          Delivered to {who}
+          {delivery.at && (
+            <>
+              {" "}
+              <Ago iso={delivery.at} />
+            </>
+          )}
+          , not acknowledged yet
+        </>
+      )}
+      {delivery.status === "acked" && (
+        <>
+          <span className="font-semibold text-ok">Acknowledged</span> by {who}
+          {delivery.at && (
+            <>
+              {" "}
+              <Ago iso={delivery.at} />
+            </>
+          )}
+          {/* An agent's words: shown as text, never as markup. */}
+          {delivery.reply && (
+            <>
+              : <span className="text-fg">{delivery.reply}</span>
+            </>
+          )}
+        </>
+      )}
+    </p>
+  );
+}
+
 /** The words between the human and agents about a todo, oldest first, as speech bubbles. */
 export function Exchange({ replies }: { replies: Todo["replies"] }) {
   return (
@@ -90,7 +135,7 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
             key={r.id}
             data-testid="todo-reply-bubble"
             data-human={r.human ? "true" : "false"}
-            className={cx("flex", r.human ? "justify-end" : "justify-start")}
+            className={cx("flex flex-col gap-0.5", r.human ? "items-end" : "items-start")}
           >
             <div className={cx("bubble max-w-[85%] px-3 py-1.5 text-sm", r.human ? "bg-info-soft" : "control")}>
               <div className="flex flex-wrap items-baseline gap-x-1.5 text-2xs text-muted">
@@ -102,6 +147,7 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
                 {words}
               </p>
             </div>
+            {r.human && r.delivery && <Became delivery={r.delivery} />}
           </li>
         );
       })}

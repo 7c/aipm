@@ -426,6 +426,9 @@ func (a *app) cmdTodo(args []string) error {
 			extra = ", " + core.RecurrenceWords(out.Recurrence)
 		}
 		a.done("Todo %s added, for %s%s.\n", todoWords(st, out), out.Owner, extra)
+		if asksTheHuman(out) {
+			fmt.Fprintln(a.Stdout, "  "+askInstead(st, out))
+		}
 		return nil
 
 	case "done", "reopen", "rm", "remove", "delete":
@@ -573,4 +576,17 @@ func (a *app) cmdTodo(args []string) error {
 		return nil
 	}
 	return usageError(todoUsage)
+}
+
+// asksTheHuman says whether a todo is a question for the human in the clothes of a todo: such a
+// thing is a decision (core.WhereToAsk). What the human wrote for themselves is theirs to word.
+func asksTheHuman(t gen.Todo) bool {
+	return t.Owner == "human" && t.CreatedBy != "human" && t.State == gen.TodoStateOpen && core.AsksAQuestion(t.Title)
+}
+
+// askInstead tells the agent that wrote such a todo what to do with it.
+func askInstead(st style, t gen.Todo) string {
+	return fmt.Sprintf("%s reads like a question for the human. What they have to choose or answer is a decision, and a todo is for what only they can do: "+
+		"ask it with `aipm ask \"...\" --option key=\"...\" --recommend key`, then take the todo back with `aipm todo done %s --not-needed -m \"asked as a decision\"`.",
+		st.named(t.Title, t.Code), t.Code)
 }

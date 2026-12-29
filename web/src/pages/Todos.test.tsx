@@ -7,7 +7,7 @@ import type { Overview, ProjectDetail, Todo } from "../api/client";
 import { makeTodo } from "../test/fixtures";
 import { routes } from "../router";
 import { makeDetail, makeProject } from "../test/fixtures";
-import { mockApi, newQueryClient } from "../test/harness";
+import { amberIn, mockApi, newQueryClient } from "../test/harness";
 
 const weekly = { every: 1, unit: "week" } as const;
 const todos: Todo[] = [
@@ -41,6 +41,124 @@ function open(extra: Parameters<typeof mockApi>[0] = {}, data: ProjectDetail = d
 
 const row = (code: string) => screen.getByTestId(`todo-${code}`);
 const sent = (calls: ReturnType<typeof mockApi>, method: string) => calls.filter((c) => c.method === method && c.path.includes("todos")).at(-1);
+
+// A list long enough to be narrowed down: the six above, and six more.
+const many: Todo[] = [
+  ...todos,
+  makeTodo({ id: "t10", code: "T10", title: "Call the bank about the card", owner: "human", metadata: { file: "notes/bank.md" }, created_at: "2026-11-10T09:00:00Z" }),
+  makeTodo({ id: "t11", code: "T11", title: "Check the supplier login", owner: "human", metadata: { file: "notes/suppliers.md" }, created_at: "2026-11-12T09:00:00Z", later_until: "2099-01-01T00:00:00Z" }),
+  makeTodo({ id: "t12", code: "T12", title: "Sort the old statistics", owner: "human", metadata: { file: "notes/suppliers.md" }, created_at: "2026-11-11T09:00:00Z" }),
+  makeTodo({ id: "t13", code: "T13", title: "Add the second DNS provider", metadata: { file: "notes/dns.md" } }),
+  makeTodo({ id: "t14", code: "T14", title: "Renew the certificate", owner: "ops" }),
+  makeTodo({ id: "t15", code: "T15", title: "Archive the old bank exports", state: "done", done_at: "2026-11-18T00:00:00Z", done_by: "claude:3f9a1c2e-0000", done_count: 1 }),
+];
+
+function openMany(at = "/p/0x995/todos") {
+  const calls = mockApi({ "GET /api/v1/overview": { json: overview }, "GET /api/v1/projects/0x995": { json: makeDetail({ project, todos: many }) } });
+  const router = createMemoryRouter(routes, { initialEntries: [at] });
+  render(
+    <QueryClientProvider client={newQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { calls, router, user: userEvent.setup() };
+}
+
+const shownCodes = () => screen.queryAllByTestId(/^todo-T\d+$/).map((r) => r.getAttribute("data-testid")!.slice(5));
+
+describe("a long list of todos", () => {
+  it("has nothing to narrow it down while it is short", async () => {
+    open();
+    await screen.findByTestId("todos-page");
+    expect(screen.queryByTestId("todo-filters")).toBeNull();
+  });
+
+  it("is narrowed down by words, says how many it shows, and keeps that in the address", async () => {
+    const { user, router } = openMany();
+    await screen.findByTestId("todos-page");
+    expect(screen.queryByTestId("todo-filter-count")).toBeNull();
+    const search = screen.getByTestId("todo-search");
+    await user.type(search, "bank");
+    await waitFor(() => expect(shownCodes()).toEqual(["T10"]));
+    expect(document.activeElement).toBe(screen.getByTestId("todo-search")); // typing goes on where it was
+    expect(screen.getByTestId("todo-filter-count").textContent).toContain("1 of 10");
+    expect(router.state.location.search).toBe("?q=bank");
+    // The tabs count what they would show: one that is finished has the word too.
+    expect(screen.getByTestId("todo-filter-all").textContent).toContain("2");
+    await user.click(screen.getByTestId("todo-filter-all"));
+    await waitFor(() => expect(shownCodes()).toEqual(["T10", "T15"]));
+    expect(router.state.location.search).toBe("?q=bank&list=all");
+    await user.click(screen.getByTestId("todo-filters-clear"));
+    await waitFor(() => expect(shownCodes().length).toBe(12));
+    expect((screen.getByTestId("todo-search") as HTMLInputElement).value).toBe("");
+    expect(router.state.location.search).toBe("?list=all"); // which list is no filter: it stays
+  });
+
+  it("shows those for one owner, or only what is late or put off", async () => {
+    const { user, router } = openMany();
+    await screen.findByTestId("todos-page");
+    await user.click(screen.getByTestId("todo-filter-for"));
+    await user.click(await screen.findByTestId("todo-filter-for-option-human"));
+    await waitFor(() => expect(screen.getAllByTestId("todo-section").map((s) => s.getAttribute("data-owner"))).toEqual(["human"]));
+    expect(shownCodes()).toEqual(["T1", "T10", "T11", "T12", "T5"]); // and its chore that rests
+    expect(router.state.location.search).toBe("?for=human");
+    await user.click(screen.getByTestId("todo-filter-show"));
+    await user.click(await screen.findByTestId("todo-filter-show-option-later"));
+    await waitFor(() => expect(shownCodes()).toEqual(["T11"]));
+    expect(screen.getByTestId("todo-filter-count").textContent).toContain("1 of 10");
+    await user.click(screen.getByTestId("todo-filter-show"));
+    await user.click(await screen.findByTestId("todo-filter-show-option-late"));
+    await waitFor(() => expect(shownCodes()).toEqual(["T1"]));
+  });
+
+  it("shows the todos with one value of the metadata after a click on it", async () => {
+    const { user, router } = openMany();
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T12")).getByRole("button", { name: "Only todos with file notes/suppliers.md" }));
+    await waitFor(() => expect(shownCodes()).toEqual(["T11", "T12"]));
+    expect(router.state.location.search).toBe("?meta=file%3Dnotes%2Fsuppliers.md");
+    const chip = screen.getByTestId("todo-filter-meta");
+    expect(chip.textContent).toContain("file notes/suppliers.md");
+    await user.click(within(chip).getByRole("button", { name: "Show todos with any file again" }));
+    await waitFor(() => expect(shownCodes().length).toBe(10));
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("puts the oldest or the newest first, without hiding anything", async () => {
+    const { user } = openMany();
+    await screen.findByTestId("todos-page");
+    await user.click(screen.getByTestId("todo-filter-order"));
+    await user.click(await screen.findByTestId("todo-filter-order-option-oldest"));
+    const mine = () => within(screen.getAllByTestId("todo-section")[0]!).getAllByTestId(/^todo-T\d+$/).map((r) => r.getAttribute("data-testid")!.slice(5));
+    await waitFor(() => expect(mine()).toEqual(["T10", "T12", "T11", "T1"]));
+    expect(screen.queryByTestId("todo-filter-count")).toBeNull();
+  });
+
+  it("says when nothing matches, which is not the same as nothing to do, and keeps the way out", async () => {
+    const { user } = openMany("/p/0x995/todos?q=xylophone");
+    await screen.findByTestId("todos-page");
+    expect((screen.getByTestId("todo-search") as HTMLInputElement).value).toBe("xylophone"); // the address is the filter
+    const none = screen.getByTestId("todos-no-match");
+    expect(none.textContent).toContain("No todo matches");
+    expect(screen.queryByTestId("todos-all-done")).toBeNull();
+    expect(shownCodes()).toEqual([]);
+    await user.click(within(none).getByRole("button", { name: "Show all of them" }));
+    await waitFor(() => expect(shownCodes().length).toBe(10));
+  });
+
+  it("folds a section away and brings it back", async () => {
+    const { user } = openMany();
+    await screen.findByTestId("todos-page");
+    const fold = within(screen.getAllByTestId("todo-section")[0]!).getByTestId("todo-section-fold");
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    await user.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(shownCodes()).not.toContain("T1");
+    expect(shownCodes()).toContain("T13");
+    await user.click(fold);
+    expect(shownCodes()).toContain("T1");
+  });
+});
 
 describe("the todos tab", () => {
   it("is a tab of the project with a count of what is to be done", async () => {
@@ -99,6 +217,39 @@ describe("the todos tab", () => {
     await user.click(screen.getByTestId("todo-filter-all"));
     await user.click(within(row("T6")).getByTestId("todo-tick"));
     await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t6", body: { done: false } }));
+  });
+
+  it("offers to take a tick back, right after it and on the row for as long as the server lets it", async () => {
+    const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+    const ticked = { ...todos[0]!, state: "done", resolution: "done", done_at: new Date().toISOString(), done_by: "human", done_count: 1, undo_until: soon } as Todo;
+    const { user, calls } = open({
+      "PATCH /api/v1/todos/t1": { json: ticked },
+      "POST /api/v1/todos/t1/undo": { json: todos[0] },
+    });
+    await screen.findByTestId("todos-page");
+    await user.click(within(row("T1")).getByTestId("todo-tick"));
+    // A notice says what was ticked, by its title, and can take it back: the row has left the list by then.
+    const notice = await screen.findByTestId("toast");
+    expect(notice.textContent).toContain("Ticked off");
+    expect(notice.textContent).toContain("Rotate the API key");
+    expect(notice.textContent).toContain("T1");
+    await user.click(within(notice).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(sent(calls, "POST")).toMatchObject({ path: "/api/v1/todos/t1/undo" }));
+  });
+
+  it("keeps Undo on a row that the human just ticked, and on no other", async () => {
+    const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+    const just = makeTodo({ id: "t7", code: "T7", title: "Sign the contract", owner: "human", state: "done", done_at: new Date().toISOString(), done_by: "human", done_count: 1, undo_until: soon });
+    const byAgent = makeTodo({ id: "t8", code: "T8", title: "Ship it", state: "done", done_at: new Date().toISOString(), done_by: "claude:3f9a1c2e-0000", done_count: 1, undo_until: soon });
+    const { user, calls } = open({ "POST /api/v1/todos/t7/undo": { json: { ...just, state: "open" } } }, makeDetail({ project, todos: [...todos, just, byAgent] }));
+    await screen.findByTestId("todos-page");
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(within(row("T6")).queryByTestId("todo-undo")).toBeNull(); // done long ago
+    expect(within(row("T8")).queryByTestId("todo-undo")).toBeNull(); // an agent's tick is the agent's to take back
+    const undo = within(row("T7")).getByTestId("todo-undo");
+    expect(undo.textContent).toBe("Undo");
+    await user.click(undo);
+    await waitFor(() => expect(sent(calls, "POST")).toMatchObject({ path: "/api/v1/todos/t7/undo" }));
   });
 
   it("adds a todo for someone, once or with a rhythm", async () => {
@@ -298,6 +449,35 @@ describe("the todos tab", () => {
     expect(within(row("T8")).getByTestId("todo-resolution").textContent).toContain("Not needed");
     expect(within(row("T8")).getByTestId("todo-reply-bubble").textContent).toContain("closed it as not needed");
     expect(within(row("T8")).queryByTestId("todo-not-needed")).toBeNull();
+  });
+
+  it("says under each of the human's replies what became of it", async () => {
+    const at = "2026-11-19T09:06:00Z";
+    const said = (id: string, text: string, delivery: NonNullable<Todo["replies"][number]["delivery"]>) =>
+      ({ id, by: "human", human: true, kind: "reply", text, created_at: "2026-11-19T09:05:00Z", message_id: delivery.message_id, delivery }) as const;
+    const talked = makeTodo({
+      id: "t7", code: "T7", title: "Order a larger machine", owner: "human",
+      replies: [
+        said("r1", "Take the 64 GB one", { message_id: "msg_1", status: "acked", session: "claude:3f9a1c2e-0000", via: "stop", at, reply: "Ordered <b>it</b>, it comes on Friday" }),
+        { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "reply", text: "Anything else?", created_at: "2026-11-19T09:10:00Z" },
+        said("r3", "And a spare disk", { message_id: "msg_2", status: "delivered", session: "claude:3f9a1c2e-0000", via: "stop", at }),
+        said("r4", "By Friday please", { message_id: "msg_3", status: "queued" }),
+      ],
+    });
+    open({}, makeDetail({ project, todos: [...todos, talked] }));
+    await screen.findByTestId("todos-page");
+    const bubbles = within(row("T7")).getAllByTestId("todo-reply-bubble");
+    const became = bubbles.map((b) => within(b).queryByTestId("todo-reply-delivery"));
+    expect(became.map((e) => e?.getAttribute("data-status") ?? null)).toEqual(["acked", null, "delivered", "queued"]);
+    expect(became[0]!.textContent).toContain("Acknowledged by Claude 3f9a1c2e");
+    // What the agent said it did is an agent's words: text, never markup.
+    expect(became[0]!.textContent).toContain("Ordered <b>it</b>, it comes on Friday");
+    expect(became[0]!.querySelector("b")).toBeNull();
+    expect(became[2]!.textContent).toContain("Delivered to Claude 3f9a1c2e");
+    expect(became[2]!.textContent).toContain("not acknowledged yet");
+    expect(became[3]!.textContent).toContain("Waiting for an agent");
+    // None of it needs the human: no amber.
+    expect(became.flatMap((e) => (e ? amberIn(e) : []))).toEqual([]);
   });
 
   it("goes through the human's todos one at a time, and says which were put off", async () => {

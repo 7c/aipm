@@ -2571,9 +2571,12 @@ type Todo struct {
 	Resolution *TodoResolution `json:"resolution,omitempty"`
 
 	// State `open` to be done; `resting` a recurring todo that was done and is not due again yet; `done` finished for good
-	State     TodoState `json:"state"`
-	Title     string    `json:"title"`
-	UpdatedAt time.Time `json:"updated_at"`
+	State TodoState `json:"state"`
+	Title string    `json:"title"`
+
+	// UndoUntil Until when who last ticked it off or closed it (`done_by`) can take that back; absent when there is nothing to take back
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // TodoCreate defines model for TodoCreate.
@@ -2640,6 +2643,7 @@ type TodoReply struct {
 	// By `human` or the agent session that wrote it
 	By        string    `json:"by"`
 	CreatedAt time.Time `json:"created_at"`
+	Delivery  *Delivery `json:"delivery,omitempty"`
 
 	// Human Whether the human wrote it
 	Human bool   `json:"human"`
@@ -3163,6 +3167,15 @@ type DeleteTodoParams struct {
 
 // UpdateTodoParams defines parameters for UpdateTodo.
 type UpdateTodoParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// UndoTodoParams defines parameters for UndoTodo.
+type UndoTodoParams struct {
 	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
 	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
 	// underscores and starts with a letter or a digit. Anything else is refused with 400
@@ -3708,6 +3721,9 @@ type ClientInterface interface {
 	UpdateTodoWithBody(ctx context.Context, todo string, params *UpdateTodoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	UpdateTodo(ctx context.Context, todo string, params *UpdateTodoParams, body UpdateTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UndoTodo request
+	UndoTodo(ctx context.Context, todo string, params *UndoTodoParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTokens request
 	ListTokens(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5261,6 +5277,18 @@ func (c *Client) UpdateTodoWithBody(ctx context.Context, todo string, params *Up
 
 func (c *Client) UpdateTodo(ctx context.Context, todo string, params *UpdateTodoParams, body UpdateTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTodoRequest(c.Server, todo, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UndoTodo(ctx context.Context, todo string, params *UndoTodoParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUndoTodoRequest(c.Server, todo, params)
 	if err != nil {
 		return nil, err
 	}
@@ -9435,6 +9463,55 @@ func NewUpdateTodoRequestWithBody(server string, todo string, params *UpdateTodo
 	return req, nil
 }
 
+// NewUndoTodoRequest generates requests for UndoTodo
+func NewUndoTodoRequest(server string, todo string, params *UndoTodoParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "todo", todo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/todos/%s/undo", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListTokensRequest generates requests for ListTokens
 func NewListTokensRequest(server string) (*http.Request, error) {
 	var err error
@@ -10045,6 +10122,9 @@ type ClientWithResponsesInterface interface {
 	UpdateTodoWithBodyWithResponse(ctx context.Context, todo string, params *UpdateTodoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTodoResponse, error)
 
 	UpdateTodoWithResponse(ctx context.Context, todo string, params *UpdateTodoParams, body UpdateTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTodoResponse, error)
+
+	// UndoTodoWithResponse request
+	UndoTodoWithResponse(ctx context.Context, todo string, params *UndoTodoParams, reqEditors ...RequestEditorFn) (*UndoTodoResponse, error)
 
 	// ListTokensWithResponse request
 	ListTokensWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTokensResponse, error)
@@ -12197,6 +12277,31 @@ func (r UpdateTodoResponse) StatusCode() int {
 	return 0
 }
 
+type UndoTodoResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Todo
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UndoTodoResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UndoTodoResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListTokensResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -13471,6 +13576,15 @@ func (c *ClientWithResponses) UpdateTodoWithResponse(ctx context.Context, todo s
 		return nil, err
 	}
 	return ParseUpdateTodoResponse(rsp)
+}
+
+// UndoTodoWithResponse request returning *UndoTodoResponse
+func (c *ClientWithResponses) UndoTodoWithResponse(ctx context.Context, todo string, params *UndoTodoParams, reqEditors ...RequestEditorFn) (*UndoTodoResponse, error) {
+	rsp, err := c.UndoTodo(ctx, todo, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUndoTodoResponse(rsp)
 }
 
 // ListTokensWithResponse request returning *ListTokensResponse
@@ -16886,6 +17000,53 @@ func ParseUpdateTodoResponse(rsp *http.Response) (*UpdateTodoResponse, error) {
 	return response, nil
 }
 
+// ParseUndoTodoResponse parses an HTTP response from a UndoTodoWithResponse call
+func ParseUndoTodoResponse(rsp *http.Response) (*UndoTodoResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UndoTodoResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Todo
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListTokensResponse parses an HTTP response from a ListTokensWithResponse call
 func ParseListTokensResponse(rsp *http.Response) (*ListTokensResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -17396,6 +17557,9 @@ type ServerInterface interface {
 	// Change a todo, tick it off (`done` true), close it as not needed, reopen it (`done` false) or reply about it
 	// (PATCH /api/v1/todos/{todo})
 	UpdateTodo(w http.ResponseWriter, r *http.Request, todo string, params UpdateTodoParams)
+	// Take back the last tick or close of a todo
+	// (POST /api/v1/todos/{todo}/undo)
+	UndoTodo(w http.ResponseWriter, r *http.Request, todo string, params UndoTodoParams)
 	// Agent tokens (never the token values)
 	// (GET /api/v1/tokens)
 	ListTokens(w http.ResponseWriter, r *http.Request)
@@ -20037,6 +20201,55 @@ func (siw *ServerInterfaceWrapper) UpdateTodo(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// UndoTodo operation middleware
+func (siw *ServerInterfaceWrapper) UndoTodo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "todo" -------------
+	var todo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "todo", r.PathValue("todo"), &todo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "todo", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UndoTodoParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoTodo(w, r, todo, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTokens operation middleware
 func (siw *ServerInterfaceWrapper) ListTokens(w http.ResponseWriter, r *http.Request) {
 
@@ -20356,6 +20569,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/settings", wrapper.PatchSettings)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/todos/{todo}", wrapper.DeleteTodo)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/todos/{todo}", wrapper.UpdateTodo)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/todos/{todo}/undo", wrapper.UndoTodo)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/tokens", wrapper.ListTokens)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/tokens", wrapper.CreateToken)
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/tokens/{token}", wrapper.RevokeToken)
@@ -23314,6 +23528,51 @@ func (response UpdateTodo404JSONResponse) VisitUpdateTodoResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type UndoTodoRequestObject struct {
+	Todo   string `json:"todo"`
+	Params UndoTodoParams
+}
+
+type UndoTodoResponseObject interface {
+	VisitUndoTodoResponse(w http.ResponseWriter) error
+}
+
+type UndoTodo200JSONResponse Todo
+
+func (response UndoTodo200JSONResponse) VisitUndoTodoResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UndoTodo403JSONResponse struct{ ErrorJSONResponse }
+
+func (response UndoTodo403JSONResponse) VisitUndoTodoResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UndoTodo404JSONResponse Error
+
+func (response UndoTodo404JSONResponse) VisitUndoTodoResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UndoTodo409JSONResponse Error
+
+func (response UndoTodo409JSONResponse) VisitUndoTodoResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListTokensRequestObject struct {
 }
 
@@ -23781,6 +24040,9 @@ type StrictServerInterface interface {
 	// Change a todo, tick it off (`done` true), close it as not needed, reopen it (`done` false) or reply about it
 	// (PATCH /api/v1/todos/{todo})
 	UpdateTodo(ctx context.Context, request UpdateTodoRequestObject) (UpdateTodoResponseObject, error)
+	// Take back the last tick or close of a todo
+	// (POST /api/v1/todos/{todo}/undo)
+	UndoTodo(ctx context.Context, request UndoTodoRequestObject) (UndoTodoResponseObject, error)
 	// Agent tokens (never the token values)
 	// (GET /api/v1/tokens)
 	ListTokens(ctx context.Context, request ListTokensRequestObject) (ListTokensResponseObject, error)
@@ -26411,6 +26673,33 @@ func (sh *strictHandler) UpdateTodo(w http.ResponseWriter, r *http.Request, todo
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateTodoResponseObject); ok {
 		if err := validResponse.VisitUpdateTodoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UndoTodo operation middleware
+func (sh *strictHandler) UndoTodo(w http.ResponseWriter, r *http.Request, todo string, params UndoTodoParams) {
+	var request UndoTodoRequestObject
+
+	request.Todo = todo
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UndoTodo(ctx, request.(UndoTodoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UndoTodo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UndoTodoResponseObject); ok {
+		if err := validResponse.VisitUndoTodoResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

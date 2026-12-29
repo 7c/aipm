@@ -14,11 +14,50 @@ import (
 // instruction, not a filter: AIPM does not search what arrives for names or keys.
 const KeepPrivate = "Keep personal data and credentials out of everything you send to AIPM."
 
+// WhereToAsk is the rule every agent has by default for what it needs of the human: one place for
+// each kind of thing. Without it some ask in a todo ("Decide: ..."), some in a decision and some in
+// the note of a module, and the human looks in three places for what waits on them (the human,
+// 2026-12-29: "draw clear rules for that by default").
+const WhereToAsk = "Ask the human in one place for each kind of thing. What they have to choose or answer, also a yes or no or an approval, " +
+	"is a decision: decision_ask, with options and the one you recommend. What only they can do with their own hands (sign in, pay, press a button, " +
+	"send a file, look at something) is a todo for the human. The note of a module or phase says where the work stands; when it waits on them it names " +
+	"that decision or todo, and asks nothing itself. A reply on a todo answers what was said there and opens no new question."
+
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
-	"raise questions for the human with decision_ask, and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"and when you talk to the human name things by title with the ref beside it " +
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
 	"and call todo_sync to mirror it on the board and to get what the human did there."
+
+// asksFirst are the first words of a title that asks the human to choose or to answer.
+var asksFirst = []string{"decide", "choose ", "pick ", "select ", "which ", "should ", "shall ", "approve ", "confirm whether ", "confirm if ",
+	"is it ok", "ok to ", "okay to ", "do we ", "do you ", "can we ", "may we ", "yes or no"}
+
+// AsksAQuestion says whether the title of a todo reads like a question for the human: it ends in
+// a question mark, or begins with a word such as Decide, Choose or Approve. Such a thing is a
+// decision. It is a hint for the agent that wrote it, and nothing is refused for it.
+func AsksAQuestion(title string) bool {
+	title = strings.ToLower(strings.TrimSpace(title))
+	if strings.HasSuffix(title, "?") {
+		return true
+	}
+	for _, first := range asksFirst {
+		if !strings.HasPrefix(title, first) {
+			continue
+		}
+		// "Decide" is a whole word: a decision log is none.
+		rest := title[len(first):]
+		if strings.HasSuffix(first, " ") || rest == "" || !unicodeLetter(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+func unicodeLetter(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return r >= 'a' && r <= 'z' || r > 127
+}
 
 func lastRef(path string) string {
 	if i := strings.LastIndex(path, "/"); i >= 0 {

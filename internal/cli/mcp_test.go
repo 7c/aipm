@@ -369,6 +369,28 @@ func TestMCPProjectOpenTagsTheDominantStacks(t *testing.T) {
 	}
 }
 
+// Every agent is told where to ask the human what, and is told again when it files a question as a todo.
+func TestMCPSaysWhereToAskTheHumanWhat(t *testing.T) {
+	f := newFixture(t)
+	cs := connectMCP(t, f, f.dir)
+	for _, want := range []string{"decision_ask for what they choose or answer", "only they can do", "asks nothing itself"} {
+		if text := cs.InitializeResult().Instructions; !strings.Contains(text, want) {
+			t.Errorf("the instructions do not say %q:\n%s", want, text)
+		}
+	}
+	if _, isErr := call(t, cs, "project_open", map[string]any{"name": "Shop"}); isErr {
+		t.Fatal("project_open failed")
+	}
+	text, isErr := call(t, cs, "todo_add", map[string]any{"title": "Decide which statistics to store", "owner": "human"})
+	if isErr || !strings.Contains(text, "reads like a question for the human") || !strings.Contains(text, "ask it with decision_ask") ||
+		!strings.Contains(text, "todo_update with action not_needed, todo T1") || strings.Contains(text, "aipm ") {
+		t.Errorf("a question as a todo, in the words of the tools: %v %q", isErr, text)
+	}
+	if text, _ = call(t, cs, "todo_add", map[string]any{"title": "Put the staging key in .env", "owner": "human"}); strings.Contains(text, "question") {
+		t.Errorf("something to do: %q", text)
+	}
+}
+
 func TestMCPTodoTools(t *testing.T) {
 	f := newFixture(t)
 	cs := connectMCP(t, f, f.dir)

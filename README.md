@@ -650,9 +650,21 @@ What you typed into the note goes along. The work a question held up goes on, an
 
 The agents on each machine need the new instructions for this: run `aipm install claude` or `aipm install codex` there again after the update.
 
+## Where agents ask you what
+
+Agents need three kinds of things of you, and each has one place. Every agent is told so by default, with the tools, in the skill and at the start of a session:
+
+| An agent needs | It uses | So you find it |
+|---|---|---|
+| A choice or an answer: which way, yes or no, an approval | A decision, with options and the one it recommends | Under Decisions, on Home and in the rounds, answered with one key |
+| Something only you can do: sign in, pay, press a button, send a file, look at something | A todo for you | In the project's Todos and in "Your todos" on Home |
+| To say where the work stands | The note of a module or phase. When it waits on you, the note names that decision or todo and asks nothing itself | On the roadmap |
+
+A reply on a todo is for what was said about that todo, not for a new question. An agent that adds a todo for you that reads like a question ("Decide: ...", "Approve ...", anything that ends in a question mark) is told at once to ask it as a decision and to take the todo back. Nothing is refused for it, and it is said once, when the todo is new.
+
 ## Work that waits on you
 
-An agent often stops a module or phase on you without a question: look at the site, choose a day, put a key in a file. It writes that as a todo for you, sets the item to "waiting on you" and names the todo in its note: "Waiting for your look through the site (T5)". You answer it where you see it, instead of in the chat:
+An agent often stops a module or phase on you without a question, for something only you can do: look at the site, sign in somewhere, put a key in a file. It writes that as a todo for you, sets the item to "waiting on you" and names the todo in its note: "Waiting for your look through the site (T5)". You answer it where you see it, instead of in the chat:
 
 - **On the roadmap**, under the item: the todos of yours it waits on, each with its tick, and **Reply**.
 - **On Home**, under "Needs you", and **in the rounds**, where N writes the reply.
@@ -1035,6 +1047,8 @@ Each project has a todo list, in its Todos tab. Its main copy is a plain file, `
 - **Dates**: every row says when the todo was added and by whom, how long it has been waiting, when it is due ("due Nov 23, in 4d", or how long it is overdue), and once it is done, when and by whom. Point at a date for the exact time. `aipm todo` says the same.
 - **Metadata**: free key and value pairs on a todo, for example `file=db/migrate.go`, `priority=high`, a link. Plus details as markdown, an optional due date, and the plan item it belongs to.
 - **Named like everything else**: a title with its code beside it, "Update the dependencies (T3)".
+- **A tick by mistake is taken back.** A todo that you tick off or close leaves the list, so a notice says which one it was and offers **Undo**; its row, under All or "Done for now", keeps an Undo of its own for ten minutes. Undo puts the todo back exactly as it was: with the day it was due, without the round that a chore would otherwise count, and still put off if it was. Opening it again by hand does none of that. What the tick told the agents is withdrawn if they have not read it; if they have, one line tells them that it was taken back. Over the API: `POST /api/v1/todos/{todo}/undo`, for who ticked it, until the todo's `undo_until`.
+- **A long list is narrowed down.** From eight todos on, the tab has a field that finds words in the title, the code, the details, the metadata and what was said about a todo, and three choices: who it is for, which to show (late, with a day, put off, answered by an agent, coming back) and in which order. A click on a value of the metadata, such as a file, shows the todos that have it. All that is chosen has to hold at once, the tab says how many of the list it shows, and it stands in the address of the page: a view can be kept as a bookmark and is still there after a reload. Sections fold away, and one with more than fifty rows shows the rest when asked.
 
 Agents keep the file, so they tick off your todos too once they are done: you said so in the chat, or the agent can see it is ("Put the staging key in .env", and the key is there). The board says who ticked each one off. A few rules keep the list yours:
 
@@ -1050,7 +1064,7 @@ Agents keep the file, so they tick off your todos too once they are done: you sa
 | Reply, then "Send and tick off" | Your words with the tick |
 | Not needed, with or without why | That the todo is closed as not needed any more: it does not do it and stops waiting for it. A recurring todo stops coming back |
 
-When a module or phase waits on the todo, the message names it, as for a tick. The agent answers on the todo (`aipm todo reply T5 "the 64 GB one"`, or the `todo_update` tool with action `reply`). The exchange shows under the todo as speech bubbles, yours on the right, and the card says "Claude answered" until you write again or the todo is done. Until then the todo is also under "Needs you" on Home and in the rounds, with the same answers, and a browser that may send you notifications tells you. An agent's words are shown as text, never as markup, and are pushed into no other session. Agents close a todo as not needed with `aipm todo done T5 --not-needed -m "why"`; a todo for you that you closed, only you open again.
+When a module or phase waits on the todo, the message names it, as for a tick. The agent answers on the todo (`aipm todo reply T5 "the 64 GB one"`, or the `todo_update` tool with action `reply`). The exchange shows under the todo as speech bubbles, yours on the right, and the card says "Claude answered" until you write again or the todo is done. Under each of your replies stands what became of it: that it waits for an agent, that it was delivered and to which session, or that the agent acknowledged it, with the line the agent said it did with it (`delivery` on a reply in the API). One that an agent went on without acknowledging is listed on Home with the other answers that got no reaction. Until then the todo is also under "Needs you" on Home and in the rounds, with the same answers, and a browser that may send you notifications tells you. An agent's words are shown as text, never as markup, and are pushed into no other session. Agents close a todo as not needed with `aipm todo done T5 --not-needed -m "why"`; a todo for you that you closed, only you open again.
 
 ### TODO.md and the board
 

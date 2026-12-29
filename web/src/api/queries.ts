@@ -1,4 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { forgetUndo, offerUndo } from "../lib/undoTick";
 import type { DismissReason } from "../lib/dismiss";
 import { api, inTime, unwrap, type Pairing, type ProjectDetail, type Schemas, type VaultLink } from "./client";
 
@@ -410,6 +411,14 @@ export function useQueueActions(handle: string) {
 /** The project's todo list: add, change (or tick off with `done`), remove. */
 export function useTodoActions(handle: string) {
   const refresh = useRefreshAll();
+  // Puts a todo back as it was before the human ticked it off or closed it.
+  const undo = useMutation({
+    mutationFn: (id: string) => unwrap(api.POST("/api/v1/todos/{todo}/undo", { params: { path: { todo: id } } })),
+    onSuccess: (todo) => {
+      forgetUndo(todo.id);
+      refresh();
+    },
+  });
   return {
     add: useMutation({
       mutationFn: (v: Schemas["TodoCreate"]) =>
@@ -421,8 +430,14 @@ export function useTodoActions(handle: string) {
         const { id, ...body } = v;
         return unwrap(api.PATCH("/api/v1/todos/{todo}", { params: { path: { todo: id } }, body }));
       },
-      onSuccess: refresh,
+      onSuccess: (todo, v) => {
+        refresh();
+        // A tick or a close takes the row out of the list: say what it was, with a way back.
+        if (v.done === true || v.not_needed === true) offerUndo(todo, (id) => undo.mutateAsync(id));
+        else forgetUndo(todo.id);
+      },
     }),
+    undo,
     remove: useMutation({
       mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/todos/{todo}", { params: { path: { todo: id } } })),
       onSuccess: refresh,

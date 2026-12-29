@@ -23,17 +23,33 @@ AIPM is a local board where one human follows several projects and agent session
 | You start a module or phase | Call `item_update` with status `in_progress` |
 | You finish one | Call `item_update` with status `done` and a one-line note on the result |
 | Something blocks you | Call `item_update` with status `blocked` and a note saying what blocks it |
-| You need the human to choose | Call `decision_ask` with options and name the item it blocks |
+| You need the human to choose or to answer, also a yes or no | Call `decision_ask` with options and name the item it blocks. Never a todo, and never a question in a note. See [Where to ask the human what](#where-to-ask-the-human-what) |
 | You need something of another project, or are asked to do something there | Every agent stays in its own project: the tools refuse the others. Tell the human what you need, or do it in a session that is started there. They can allow work across projects on the Rules page; do not look for a way around |
 | You are about to change something on a server: restart, upgrade, firewall, shared configuration | Call `ground` with its name first. See [Servers that other projects use](#servers-that-other-projects-use) |
 | You need a login for a database or another service | Call `vault` to see what can be had, then `vault_ask`. See [Access to databases and services](#access-to-databases-and-services) |
 | The human asks for the house rules in the repository, or `status` says they are not up to date there | Call `house_rules` with action `sync` and commit the file it names. See [House rules](#house-rules) |
-| You need the human to do something: look at the site, choose a day, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
+| You need the human to do something that only they can do: look at the site, sign in somewhere, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id and, in `reply`, one line on what you did with it: the human reads it beside their words |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
 | The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
+
+## Where to ask the human what
+
+The human looks in one place for each kind of thing. Put what you need of them where they look for it:
+
+| What you need | Where it goes | Not |
+|---|---|---|
+| **A choice or an answer:** which way, yes or no, an approval, what they want | A decision: `decision_ask` with a question that stands on its own, two to four options and the one you recommend. Name the module or phase it blocks in `item` | A todo that begins with "Decide:", "Choose" or "Approve", or ends in a question mark. A question inside the note of a module or phase |
+| **Something only they can do** with their own hands: sign in, pay, press a button in an app, put a secret into a file, send a document, look at something | A todo under `## For the human` in `TODO.md`, then `todo_sync`. If a module or phase waits on it, its note names the code of the todo | A decision with the one option "Done" |
+| **Their look at work of yours** before it counts as done | `item_update` with status `review` and a note on what to look at | A todo "Review ..." for a module or phase |
+| **Where the work stands,** what blocks it, what comes next | The note of `item_update` | A question. A note is read, it has no options and is answered nowhere: it asks nothing itself, and when the item waits on the human it names the decision or the todo that they answer |
+| **An answer to what they wrote on a todo** | `todo_update` with action `reply` | A new question that has nothing to do with that todo: that is a decision |
+
+One question is one decision: do not put three into one, and do not ask in the chat what you also ask on the board. If you can go on without the answer, set `non_blocking`.
+
+When you add a todo for the human that reads like a question, AIPM says so with the result. Ask it as a decision then, and take the todo back as not needed.
 
 ## Waiting on the human
 

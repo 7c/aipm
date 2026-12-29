@@ -75,6 +75,52 @@ func TestTheHumanRepliesToATodoAndTheAgentAnswersOnIt(t *testing.T) {
 	}
 }
 
+// What the human writes on a todo goes to the agents as a message. The todo says what became of
+// it: waiting, delivered to which session, acknowledged, and what the agent said it did with it.
+func TestAReplyOnATodoSaysWhatBecameOfIt(t *testing.T) {
+	s, clock, p, _, todos := waitingShop(t)
+	clock.advance(time.Minute)
+	id := todos["T2"].Id
+	td := answerTodo(t, s, id, gen.TodoPatch{Reply: ptr("Take the 64 GB one")}, asHuman)
+	said := td.Replies[0]
+	if said.Delivery == nil || said.Delivery.Status != gen.Queued || said.Delivery.MessageId != deref(said.MessageId, "") || said.Delivery.Session != nil || said.Delivery.Reply != nil {
+		t.Fatalf("waiting for an agent: %+v", said.Delivery)
+	}
+	clock.advance(time.Minute)
+	inbox, err := s.GetInbox(ctx, p.Handle, agentA, 0, "poll")
+	if err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("the agent reads it: %v %+v", err, inbox)
+	}
+	said = todoState(t, s, id).Replies[0]
+	if said.Delivery == nil || said.Delivery.Status != gen.Delivered || deref(said.Delivery.Session, "") != agentA || deref(said.Delivery.Via, "") != "poll" || said.Delivery.At == nil {
+		t.Fatalf("delivered, to whom and how: %+v", said.Delivery)
+	}
+	delivered := *said.Delivery.At
+	clock.advance(time.Minute)
+	if _, err := s.AckInbox(ctx, p.Handle, []string{inbox.Messages[0].Id}, "Ordered the 64 GB machine", agentA); err != nil {
+		t.Fatal(err)
+	}
+	// The agent answers on the todo as well: its words go into no session, and say nothing of that kind.
+	td = answerTodo(t, s, id, gen.TodoPatch{Reply: ptr("It comes on Friday")}, asAgentA)
+	said = td.Replies[0]
+	if said.Delivery == nil || said.Delivery.Status != gen.Acked || deref(said.Delivery.Reply, "") != "Ordered the 64 GB machine" || said.Delivery.At == nil || !said.Delivery.At.After(delivered) {
+		t.Errorf("acknowledged, with what the agent did: %+v", said.Delivery)
+	}
+	if len(td.Replies) != 2 || td.Replies[1].Human || td.Replies[1].Delivery != nil {
+		t.Errorf("an agent's words: %+v", td.Replies)
+	}
+	// And in a list of todos, as in one.
+	all, err := s.ListTodos(ctx, p.Handle, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range all {
+		if one.Id == id && (len(one.Replies) != 2 || one.Replies[0].Delivery == nil || one.Replies[0].Delivery.Status != gen.Acked) {
+			t.Errorf("in the list: %+v", one.Replies)
+		}
+	}
+}
+
 func TestTheHumanClosesATodoAsNotNeeded(t *testing.T) {
 	s, clock, p, plan, todos := waitingShop(t)
 	clock.advance(time.Minute)

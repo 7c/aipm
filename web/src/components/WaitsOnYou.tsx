@@ -32,13 +32,8 @@ export function TodoTicks({ handle, todos, onTick }: { handle: string; todos: To
               onClick={() =>
                 onTick
                   ? onTick(todo)
-                  : actions.change.mutate(
-                      { id: todo.id, done: true },
-                      {
-                        onSuccess: () => toast.success("Ticked off", { description: "The agent is told at its next checkpoint." }),
-                        onError: (err) => toast.error(`Not ticked off: ${todo.title}`, { description: errorMessage(err) }),
-                      },
-                    )
+                  : // What was ticked, and the way to take it back, is said by the notice that every tick gets.
+                    actions.change.mutate({ id: todo.id, done: true }, { onError: (err) => toast.error(`Not ticked off: ${todo.title}`, { description: errorMessage(err) }) })
               }
               className="pressable grid size-7 shrink-0 place-items-center rounded-lg border border-ink bg-panel font-bold text-transparent hover:text-faint max-md:size-11"
             >

@@ -258,6 +258,33 @@ func TestTodoFileGetsWhatHappenedOnTheBoard(t *testing.T) {
 	}
 }
 
+// A question for the human is a decision, not a todo. An agent that writes one as a todo is told
+// so at once, with how to ask it; nothing is refused, and it is told once, when the todo is new.
+func TestATodoThatReadsLikeAQuestionIsToBeADecision(t *testing.T) {
+	f := newTodoFile(t, "# TODO", "", "## For the human", "", "- [ ] Decide which statistics to store", "- [ ] Put the staging key in .env", "", "## For agents", "", "- [ ] Decide how to split the importer")
+	out := f.sync()
+	want(t, "the sync", out, "A QUESTION FOR THE HUMAN IS A DECISION", "Decide which statistics to store (T1)", "aipm ask", "aipm todo done T1 --not-needed")
+	if strings.Contains(out, "staging key (T2) reads") || strings.Contains(out, "split the importer (T3) reads") {
+		t.Errorf("what only the human can do, and what is for agents, is no question for the human:\n%s", out)
+	}
+	if b := f.board(); b["T1"].State != gen.TodoStateOpen {
+		t.Errorf("it is on the board all the same: %+v", b["T1"])
+	}
+	if out = f.sync(); strings.Contains(out, "A QUESTION") {
+		t.Errorf("told again with the next sync:\n%s", out)
+	}
+
+	// And with the command that adds one.
+	_, out, _ = f.run("", "todo", "add", "Approve the new price list", "--for", "human")
+	want(t, "the command", out, "Approve the new price list (T4)", "reads like a question", "aipm ask", "aipm todo done T4 --not-needed")
+	if _, out, _ = f.run("", "todo", "add", "Renew the domain at the registrar", "--for", "human"); strings.Contains(out, "question") {
+		t.Errorf("something to do:\n%s", out)
+	}
+	if _, out, _ = f.run("", "todo", "add", "Decide how to cache the feed"); strings.Contains(out, "question") {
+		t.Errorf("a todo for agents:\n%s", out)
+	}
+}
+
 func TestTodoFileRestoresWhatAIPMLost(t *testing.T) {
 	lost := newTodoFile(t, "# TODO", "", "- [ ] Make CI faster (T9)", "- [x] Write the guide (T12)", "- [ ] Just thought of", "", "## For the human", "- [ ] Give me the key (T4)", "- [x] Approve the budget (T11)")
 	out := lost.sync()

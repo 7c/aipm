@@ -919,6 +919,39 @@ func TestTodoAnswersOverREST(t *testing.T) {
 	}
 }
 
+// A tick is taken back over REST by who made it, once.
+func TestATickIsTakenBackOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens, td, out obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human"}, &td, agent)
+	if td["undo_until"] != nil {
+		t.Fatalf("a new todo has nothing to take back: %v", td)
+	}
+	url := "/api/v1/todos/" + td["id"].(string)
+	if code := e.do("POST", url+"/undo", nil, nil, asHuman); code != 409 {
+		t.Fatalf("nothing was ticked: %d", code)
+	}
+	if code := e.do("PATCH", url, obj{"done": true}, &out, asHuman); code != 200 || out["state"] != "done" || out["undo_until"] == nil {
+		t.Fatalf("ticked off, and it says until when that can be taken back: %d %v", code, out)
+	}
+	if code := e.do("POST", url+"/undo", nil, nil, agent); code != 403 {
+		t.Fatalf("an agent takes back the human's tick: %d", code)
+	}
+	var back obj
+	if code := e.do("POST", url+"/undo", nil, &back, asHuman); code != 200 || back["state"] != "open" || back["undo_until"] != nil || back["done_at"] != nil {
+		t.Fatalf("taken back: %d %v", code, back)
+	}
+	if code := e.do("POST", url+"/undo", nil, nil, asHuman); code != 409 {
+		t.Fatalf("taken back twice: %d", code)
+	}
+	if code := e.do("POST", "/api/v1/todos/tod_none/undo", nil, nil, asHuman); code != 404 {
+		t.Fatalf("a todo that is not there: %d", code)
+	}
+}
+
 // A finished plan is archived and restored over REST; who did it is what was authenticated, not
 // a name the caller gives.
 func TestPlansAreArchivedOverREST(t *testing.T) {

@@ -1,9 +1,9 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Todo } from "../api/client";
 import { useTodoActions } from "../api/queries";
-import { Fold, Picker, type PickerOption } from "../components/kit";
+import { Chevron, Fold, Picker, type PickerOption } from "../components/kit";
 import { Markdown } from "../components/Markdown";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
 import { Button, buttonClass, Code, Empty, ErrorNote, Ref, Rows, Titled } from "../components/ui";
@@ -11,6 +11,8 @@ import { cx } from "../lib/cx";
 import { sessionIdLabel } from "../lib/status";
 import { fmtDuration, useNow } from "../lib/time";
 import { dayWords, dueChange, dueWords, groupTodos, localDay, metadataText, ownerLabel, parseMetadata, recurrenceWords, repeatValue, REPEATS, waitingWords } from "../lib/todos";
+import { filterOf, filterParams, isFiltering, matchesFilter, NO_FILTER, ORDERS, ownersOf, SHOWS, sortTodos, type TodoFilter } from "../lib/todoFilter";
+import { undoable } from "../lib/undoTick";
 import { useProjectContext } from "./ProjectLayout";
 
 // On a phone 16 px, or iOS zooms into the page when the field gets the focus.
@@ -166,7 +168,7 @@ function TickMark({ state }: { state: Todo["state"] }) {
 }
 
 /** Under the title: first when it is due, how long it waits and who said what, then the rest, on one quiet line. */
-function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwner?: boolean }) {
+function TodoFacts({ todo, now, showOwner, onMeta }: { todo: Todo; now: number; showOwner?: boolean; onMeta?: (key: string, value: string) => void }) {
   const due = dueWords(todo, now);
   const waiting = waitingWords(todo, now);
   const added = dayWords(todo.created_at, now);
@@ -212,7 +214,23 @@ function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwne
       .sort()
       .map((k) => (
         <span key={`meta-${k}`} className="min-w-0">
-          {k} <span className="font-mono text-[0.92em] break-all text-fg">{todo.metadata[k]}</span>
+          {k}{" "}
+          {onMeta ? (
+            // In a long list a value such as a file is a way to those that belong together. What can be
+            // hit is taller than the words, as with the tick.
+            <button
+              type="button"
+              data-testid="todo-meta"
+              aria-label={`Only todos with ${k} ${todo.metadata[k]}`}
+              title={`Only todos with ${k} ${todo.metadata[k]}`}
+              onClick={() => onMeta(k, todo.metadata[k]!)}
+              className="text-left font-mono text-[0.92em] break-all text-fg underline decoration-line decoration-1 underline-offset-2 hover:decoration-ink max-md:-my-3 max-md:py-3"
+            >
+              {todo.metadata[k]}
+            </button>
+          ) : (
+            <span className="font-mono text-[0.92em] break-all text-fg">{todo.metadata[k]}</span>
+          )}
         </span>
       )),
     added && (
@@ -236,7 +254,7 @@ function TodoFacts({ todo, now, showOwner }: { todo: Todo; now: number; showOwne
   return <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted tabular-nums">{facts}</div>;
 }
 
-function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; showOwner?: boolean }) {
+function TodoRow({ todo, actions, showOwner, onMeta }: { todo: Todo; actions: Actions; showOwner?: boolean; onMeta?: (key: string, value: string) => void }) {
   const now = useNow();
   const [editing, setEditing] = useState(false);
   const [answering, setAnswering] = useState<AnswerMode | null>(null);
@@ -245,6 +263,12 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
 
   const buttons = (
     <>
+      {/* The notice with Undo goes after a moment: the row keeps the way back for as long as there is one. */}
+      {undoable(todo, now) && (
+        <Button small data-testid="todo-undo" className="max-md:min-h-11 max-md:px-3.5" disabled={actions.undo.isPending} onClick={() => actions.undo.mutate(todo.id)}>
+          Undo
+        </Button>
+      )}
       <Button small kind="ghost" data-testid="todo-reply" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("reply")}>
         Reply
       </Button>
@@ -295,7 +319,7 @@ function TodoRow({ todo, actions, showOwner }: { todo: Todo; actions: Actions; s
             <div className={cx("text-sm font-medium", !open && "text-muted")}>
               <Titled title={todo.title} code={todo.code} className={todo.state === "done" ? "line-through" : undefined} />
             </div>
-            <TodoFacts todo={todo} now={now} showOwner={showOwner} />
+            <TodoFacts todo={todo} now={now} showOwner={showOwner} onMeta={onMeta} />
             {todo.notes && (
               <Fold summary="Details" testId="todo-notes">
                 <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{todo.notes}</Markdown>
@@ -369,19 +393,122 @@ function AddTodo({ actions }: { actions: Actions }) {
   );
 }
 
+/** From this many todos on a list is not read at a glance any more, and can be narrowed down. */
+const FILTERS_FROM = 8;
+/** A section shows this many rows, and the rest when asked: what is looked for is found with the filters. */
+const ROWS_AT_FIRST = 50;
+/** A select cannot have "" as a value. */
+const ANY = "@any";
+
+/** Narrows a long list down: by words, by who it is for, by what is the matter with it, and in which order. */
+function Filters({ f, change, owners }: { f: TodoFilter; change: (next: Partial<TodoFilter>) => void; owners: string[] }) {
+  const pick = <K extends "owner" | "show" | "order">(key: K) => (value: string) => change({ [key]: value === ANY ? "" : value } as Partial<TodoFilter>);
+  return (
+    <div className="flex flex-col gap-2 lg:flex-row lg:items-center" role="search" aria-label="Narrow the todos down" data-testid="todo-filters">
+      {/* The glass tells it from the field above, which adds a todo. */}
+      <label className="relative block min-w-0 flex-1">
+        <svg viewBox="0 0 16 16" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5 14 14" />
+        </svg>
+        <input
+          type="search"
+          value={f.q}
+          onChange={(e) => change({ q: e.target.value })}
+          placeholder="Find by words, code or file…"
+          aria-label="Find todos by words in their title, code, details or metadata"
+          data-testid="todo-search"
+          className="w-full rounded-xl border border-ink bg-panel py-1.5 pr-2.5 pl-8 text-sm text-fg placeholder:text-faint max-md:min-h-11 max-md:text-[1rem]"
+        />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Picker
+          label="Who it is for"
+          testId="todo-filter-for"
+          value={f.owner || ANY}
+          onChange={pick("owner")}
+          options={[{ value: ANY, label: "For anyone" }, ...owners.map((o) => ({ value: o, label: ownerLabel(o) }))]}
+        />
+        <Picker label="Which to show" testId="todo-filter-show" value={f.show || ANY} onChange={pick("show")} options={SHOWS.map((o) => ({ value: o.value || ANY, label: o.label }))} />
+        <Picker label="In which order" testId="todo-filter-order" value={f.order || ANY} onChange={pick("order")} options={ORDERS.map((o) => ({ value: o.value || ANY, label: o.label }))} />
+      </div>
+    </div>
+  );
+}
+
+/** How many of the list a filter shows, the value of the metadata that was chosen, and the way back. */
+function Narrowed({ f, change, shown, of }: { f: TodoFilter; change: (next: Partial<TodoFilter>) => void; shown: number; of: number }) {
+  const at = f.meta.indexOf("=");
+  const key = f.meta.slice(0, at);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" data-testid="todo-narrowed">
+      <span data-testid="todo-filter-count" aria-live="polite" className="tabular-nums">
+        Showing {shown} of {of}
+      </span>
+      {f.meta && (
+        <span data-testid="todo-filter-meta" className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-neutral-fill py-0.5 pr-0.5 pl-2 text-fg">
+          <span className="min-w-0 break-all">
+            {key} <span className="font-mono text-[0.92em]">{f.meta.slice(at + 1)}</span>
+          </span>
+          <button
+            type="button"
+            aria-label={`Show todos with any ${key} again`}
+            title={`Show todos with any ${key} again`}
+            onClick={() => change({ meta: "" })}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-panel hover:text-fg max-md:size-11"
+          >
+            <svg viewBox="0 0 12 12" className="size-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+            </svg>
+          </button>
+        </span>
+      )}
+      <Button small kind="ghost" data-testid="todo-filters-clear" className="max-md:min-h-11 max-md:px-3.5" onClick={() => change({ ...NO_FILTER, list: f.list, order: f.order })}>
+        Clear
+      </Button>
+    </div>
+  );
+}
+
 /**
  * The project's todo list: what is to be done, by who it is for, with recurring todos that
  * rest after they are done and come back by themselves. The main copy is the project's
- * TODO.md, which agents keep and mirror here.
+ * TODO.md, which agents keep and mirror here. A long list can be narrowed down; what is chosen
+ * stands in the address.
  */
 export function Todos() {
   const { detail, handle } = useProjectContext();
   const actions = useTodoActions(handle);
-  const [filter, setFilter] = useState<"todo" | "all">("todo");
+  const now = useNow();
+  const [params, setParams] = useSearchParams();
+  const f = useMemo(() => filterOf(params), [params]);
+  const change = useCallback(
+    (next: Partial<TodoFilter>) => setParams((before) => filterParams({ ...filterOf(before), ...next }, before), { replace: true }),
+    [setParams],
+  );
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
   const todos = detail.todos ?? [];
-  const groups = useMemo(() => groupTodos(todos), [todos]);
-  const failure = [actions.add, actions.change, actions.remove].find((m) => m.isError)?.error;
+  const long = todos.length >= FILTERS_FROM;
+  // A short list has no filters to see, so none works on it either, whatever the address says.
+  const filtering = long && isFiltering(f);
+  const all = f.list === "all";
+  const matching = useMemo(() => (filtering ? todos.filter((t) => matchesFilter(t, f, now)) : todos), [todos, f, filtering, now]);
+  const groups = useMemo(() => {
+    const g = groupTodos(matching);
+    const order = long ? f.order : "";
+    return { sections: g.sections.map((s) => ({ ...s, todos: sortTodos(s.todos, order) })), resting: sortTodos(g.resting, order), done: sortTodos(g.done, order) };
+  }, [matching, long, f.order]);
+  const toDo = groups.sections.reduce((n, s) => n + s.todos.length, 0) + groups.resting.length;
+  const shown = toDo + (all ? groups.done.length : 0);
+  const failure = [actions.add, actions.change, actions.undo, actions.remove].find((m) => m.isError)?.error;
   const list = "divide-y divide-line";
+  const onMeta = long ? (key: string, value: string) => change({ meta: `${key}=${value}` }) : undefined;
+  const toggle = (set: ReadonlySet<string>, key: string) => {
+    const next = new Set(set);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  };
 
   return (
     <div className="space-y-8" data-testid="todos-page">
@@ -397,62 +524,103 @@ export function Todos() {
         </div>
       ) : (
         <>
-          <SegmentedControl
-            value={filter}
-            onValueChange={(next) => setFilter(next === "all" ? "all" : "todo")}
-            aria-label="Which todos to show"
-            className="flex gap-1.5 mb-6"
-          >
-            {(
-              [
-                ["todo", "To do", groups.sections.reduce((n, s) => n + s.todos.length, 0) + groups.resting.length],
-                ["all", "All", todos.length],
-              ] as const
-            ).map(([key, label, count]) => (
-              <SegmentedControlItem
-                key={key}
-                value={key}
-                data-testid={`todo-filter-${key}`}
-                data-active={filter === key ? "true" : undefined}
-                className={cx(
-                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium max-md:min-h-11 max-md:px-3.5",
-                  filter === key ? "bg-accent-soft text-accent" : "text-muted hover:bg-neutral-fill hover:text-fg",
-                )}
-              >
-                {label}
-                <span className="text-2xs font-normal tabular-nums">{count}</span>
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
+          <div className="mb-6 space-y-3">
+            <SegmentedControl
+              value={all ? "all" : "todo"}
+              onValueChange={(next) => change({ list: next === "all" ? "all" : "" })}
+              aria-label="Which todos to show"
+              className="flex gap-1.5"
+            >
+              {(
+                [
+                  ["todo", "To do", toDo],
+                  ["all", "All", matching.length],
+                ] as const
+              ).map(([key, label, count]) => (
+                <SegmentedControlItem
+                  key={key}
+                  value={key}
+                  data-testid={`todo-filter-${key}`}
+                  data-active={(all ? "all" : "todo") === key ? "true" : undefined}
+                  className={cx(
+                    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium max-md:min-h-11 max-md:px-3.5",
+                    (all ? "all" : "todo") === key ? "bg-accent-soft text-accent" : "text-muted hover:bg-neutral-fill hover:text-fg",
+                  )}
+                >
+                  {label}
+                  <span className="text-2xs font-normal tabular-nums">{count}</span>
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            {long && <Filters f={f} change={change} owners={ownersOf(todos)} />}
+            {filtering && <Narrowed f={f} change={change} shown={shown} of={todos.filter((t) => all || t.state !== "done").length} />}
+          </div>
 
-          {groups.sections.map((s) => (
-            <section key={s.owner} data-testid="todo-section" data-owner={s.owner} aria-label={s.label}>
-              <h2 className="flex items-center gap-2 font-semibold mb-2.5 text-lg">
-                {s.label}
-                <span className="text-xs leading-4 font-normal text-muted tabular-nums">{s.todos.length}</span>
-                {s.owner === "human" && s.todos.length > 1 && (
-                  <Link
-                    to={`/rounds/todos?project=${handle}`}
-                    data-testid="todos-go-through"
-                    className={buttonClass("default", true, "ml-auto max-md:min-h-11 max-md:px-3.5 md:ml-2")}
-                  >
-                    Go through them
-                  </Link>
+          {groups.sections.map((s) => {
+            const open = !folded.has(s.owner);
+            const rows = filtering || whole.has(s.owner) ? s.todos : s.todos.slice(0, ROWS_AT_FIRST);
+            return (
+              <section key={s.owner} data-testid="todo-section" data-owner={s.owner} aria-label={s.label}>
+                <h2 className="flex items-center gap-2 font-semibold mb-2.5 text-lg">
+                  {long ? (
+                    <button
+                      type="button"
+                      data-testid="todo-section-fold"
+                      aria-expanded={open}
+                      onClick={() => setFolded((before) => toggle(before, s.owner))}
+                      className="-ml-1.5 inline-flex items-center gap-2 rounded-lg px-1.5 text-left hover:bg-neutral-fill max-md:min-h-11"
+                    >
+                      <Chevron className={cx("text-muted transition-transform", open && "rotate-90")} />
+                      {s.label}
+                      <span className="text-xs leading-4 font-normal text-muted tabular-nums">{s.todos.length}</span>
+                    </button>
+                  ) : (
+                    <>
+                      {s.label}
+                      <span className="text-xs leading-4 font-normal text-muted tabular-nums">{s.todos.length}</span>
+                    </>
+                  )}
+                  {s.owner === "human" && s.todos.length > 1 && (
+                    <Link
+                      to={`/rounds/todos?project=${handle}`}
+                      data-testid="todos-go-through"
+                      className={buttonClass("default", true, "ml-auto max-md:min-h-11 max-md:px-3.5 md:ml-2")}
+                    >
+                      Go through them
+                    </Link>
+                  )}
+                </h2>
+                {open && (
+                  <Rows>
+                    <ul className={list}>
+                      {rows.map((t) => (
+                        <TodoRow key={t.id} todo={t} actions={actions} onMeta={onMeta} />
+                      ))}
+                    </ul>
+                    {rows.length < s.todos.length && (
+                      <Button small data-testid="todo-section-more" className="mt-3 max-md:min-h-11 max-md:px-3.5" onClick={() => setWhole((before) => toggle(before, s.owner))}>
+                        Show all {s.todos.length}
+                      </Button>
+                    )}
+                  </Rows>
                 )}
-              </h2>
-              <Rows>
-                <ul className={list}>
-                  {s.todos.map((t) => (
-                    <TodoRow key={t.id} todo={t} actions={actions} />
-                  ))}
-                </ul>
-              </Rows>
-            </section>
-          ))}
-          {groups.sections.length === 0 && (
-            <p className="text-sm text-muted" data-testid="todos-all-done">
-              Everything is done for now.
-            </p>
+              </section>
+            );
+          })}
+          {filtering && shown === 0 ? (
+            <div className="text-sm text-muted" data-testid="todos-no-match">
+              <p>No todo matches what you chose{!all && matching.length > 0 ? `; ${matching.length} that ${matching.length === 1 ? "is" : "are"} finished ${matching.length === 1 ? "does" : "do"}, under All` : ""}.</p>
+              <Button small className="mt-2 max-md:min-h-11 max-md:px-3.5" onClick={() => change({ ...NO_FILTER, list: f.list, order: f.order })}>
+                Show all of them
+              </Button>
+            </div>
+          ) : (
+            groups.sections.length === 0 &&
+            !filtering && (
+              <p className="text-sm text-muted" data-testid="todos-all-done">
+                Everything is done for now.
+              </p>
+            )
           )}
 
           {groups.resting.length > 0 && (
@@ -463,20 +631,20 @@ export function Todos() {
               <Rows>
                 <ul className={list}>
                   {groups.resting.map((t) => (
-                    <TodoRow key={t.id} todo={t} actions={actions} showOwner />
+                    <TodoRow key={t.id} todo={t} actions={actions} showOwner onMeta={onMeta} />
                   ))}
                 </ul>
               </Rows>
             </section>
           )}
 
-          {filter === "all" && groups.done.length > 0 && (
+          {all && groups.done.length > 0 && (
             <section data-testid="todo-done" aria-label="Done">
               <h2 className="font-semibold mb-2.5 text-lg">Done</h2>
               <Rows>
                 <ul className={list}>
                   {groups.done.map((t) => (
-                    <TodoRow key={t.id} todo={t} actions={actions} showOwner />
+                    <TodoRow key={t.id} todo={t} actions={actions} showOwner onMeta={onMeta} />
                   ))}
                 </ul>
               </Rows>

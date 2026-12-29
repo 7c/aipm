@@ -138,6 +138,22 @@ func (a *app) syncTodoFile(ctx context.Context, p *gen.Project, path string) err
 			fmt.Fprintln(a.Stdout, l)
 		}
 	}
+	// Said once, when the todo is new: the list is the agent's, and an old one may be meant as it is.
+	before := make(map[string]bool, len(board))
+	for _, t := range board {
+		before[t.Id] = true
+	}
+	asked := false
+	for _, t := range now {
+		if before[t.Id] || !asksTheHuman(t) {
+			continue
+		}
+		if !asked {
+			st.section(a.Stdout, "A QUESTION FOR THE HUMAN IS A DECISION", &started)
+			asked = true
+		}
+		fmt.Fprintln(a.Stdout, "  "+askInstead(st, t))
+	}
 	return nil
 }
 

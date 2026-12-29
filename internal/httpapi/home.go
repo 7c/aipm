@@ -41,7 +41,7 @@ var reaches = map[string]scope{
 	"ListProjectDecisions": inProject, "AskDecision": inProject, "GetDecision": inProject, "WithdrawDecision": inProject, "RecordChatAnswer": inProject,
 	"GetInbox": inProject, "AckInbox": inProject, "ListMessages": inProject, "GetQueue": inProject,
 	"GetProjectRules": inProject, "ReportRulesFiles": inProject,
-	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "DeleteTodo": inProject,
+	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "UndoTodo": inProject, "DeleteTodo": inProject,
 	"GetProjectVault": inProject, "AskVault": inProject, "CollectVaultLogin": inProject, "EndVaultAsk": inProject,
 
 	"ListProjects": narrowed, "EnsureProject": narrowed, "ListSessions": narrowed, "ListDecisions": narrowed,

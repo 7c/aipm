@@ -1374,6 +1374,30 @@ export interface paths {
         patch: operations["updateTodo"];
         trace?: never;
     };
+    "/api/v1/todos/{todo}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Todo id */
+                todo: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back the last tick or close of a todo
+         * @description Puts a todo back exactly as it was before it was last ticked off or closed as not needed: to be done, with the day it was due, how often a recurring one was done, and that it was put off. Reopening (`done` false) does not do that. Only who ticked or closed it can take that back, and only until `undo_until`.
+         *     What the tick told the project's agents is withdrawn where it has not gone out yet, with the words that came with it. Where it has gone out, the words stay in the todo's exchange and the agents are told that the tick was taken back.
+         */
+        post: operations["undoTodo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vault": {
         parameters: {
             query?: never;
@@ -2034,6 +2058,11 @@ export interface components {
             done_by?: string | null;
             /** @description How many times it was ticked off */
             done_count: number;
+            /**
+             * Format: date-time
+             * @description Until when who last ticked it off or closed it (`done_by`) can take that back; absent when there is nothing to take back
+             */
+            undo_until?: string | null;
             /** @description Whether a mirrored list (the project's TODO.md) ever had it */
             listed: boolean;
             /** @description Free key and value pairs, for example a file, a link or a priority */
@@ -2111,6 +2140,7 @@ export interface components {
             text: string;
             /** @description The message that took the human's words to the agents */
             message_id?: string | null;
+            delivery?: components["schemas"]["Delivery"];
             /** Format: date-time */
             created_at: string;
         };
@@ -5639,6 +5669,40 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    undoTodo: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Todo id */
+                todo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The todo as it was before */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Todo"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     getVault: {

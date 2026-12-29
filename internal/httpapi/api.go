@@ -650,6 +650,14 @@ func (a *api) UpdateTodo(ctx context.Context, r gen.UpdateTodoRequestObject) (ge
 	return gen.UpdateTodo200JSONResponse(out), nil
 }
 
+func (a *api) UndoTodo(ctx context.Context, r gen.UndoTodoRequestObject) (gen.UndoTodoResponseObject, error) {
+	out, err := a.s.svc.UndoTodo(ctx, r.Todo, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.UndoTodo200JSONResponse(out), nil
+}
+
 func (a *api) DeleteTodo(ctx context.Context, r gen.DeleteTodoRequestObject) (gen.DeleteTodoResponseObject, error) {
 	if err := a.s.svc.DeleteTodo(ctx, r.Todo, coreCaller(ctx)); err != nil {
 		return nil, err

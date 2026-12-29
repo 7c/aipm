@@ -256,18 +256,20 @@ func (s *Service) waitingStops(ctx context.Context, projects map[string]*gen.Pro
 
 // tellWhatWasTicked tells the agent when the human ticks off a todo that a module or phase waits
 // on. The item keeps the status the agent gave it: the agent moves it on.
-func (s *Service) tellWhatWasTicked(ctx context.Context, t *txn, proj *projectRow, td gen.Todo) error {
+func (s *Service) tellWhatWasTicked(ctx context.Context, t *txn, proj *projectRow, td gen.Todo) (messages []string, err error) {
 	waiting, err := s.itemsWaitingOn(ctx, t, proj, td)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for i := range waiting {
 		it := &waiting[i]
-		if _, err := s.createMessage(ctx, t, proj, kindTodo, "", it.ID, "Ticked off: "+todoLabel(td), renderTicked(proj, it, td), ""); err != nil {
-			return err
+		id, err := s.createMessage(ctx, t, proj, kindTodo, "", it.ID, "Ticked off: "+todoLabel(td), renderTicked(proj, it, td), "")
+		if err != nil {
+			return nil, err
 		}
+		messages = append(messages, id)
 	}
-	return nil
+	return messages, nil
 }
 
 // itemsWaitingOn lists the modules and phases of the project's live plans that wait on a todo of

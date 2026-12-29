@@ -171,20 +171,20 @@ func RecurrenceWords(r *gen.TodoRecurrence) string {
 
 const todoSelect = `SELECT t.id, t.project_id, p.handle, t.code, t.ref, t.title, t.notes, t.owner, t.recur_every, t.recur_unit,
 	t.due_at, t.done_at, t.done_by, t.done_count, t.metadata, i.path, i.title, t.created_by, t.created_at, t.updated_at, t.listed IS NOT NULL,
-	t.not_needed, t.later_until
+	t.not_needed, t.later_until, t.before_tick
 	FROM todos t JOIN projects p ON p.id = t.project_id LEFT JOIN items i ON i.id = t.item_id`
 
 func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 	var (
 		t                                    gen.Todo
 		ref, due, doneAt, doneBy, path, item sql.NullString
-		unit, later                          sql.NullString
+		unit, later, before                  sql.NullString
 		every                                sql.NullInt64
 		meta, created, updated               string
 		notNeeded                            bool
 	)
 	if err := sc.Scan(&t.Id, &t.ProjectId, &t.ProjectHandle, &t.Code, &ref, &t.Title, &t.Notes, &t.Owner, &every, &unit,
-		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated, &t.Listed, &notNeeded, &later); err != nil {
+		&due, &doneAt, &doneBy, &t.DoneCount, &meta, &path, &item, &t.CreatedBy, &created, &updated, &t.Listed, &notNeeded, &later, &before); err != nil {
 		return t, err
 	}
 	t.Ref, t.DueAt, t.DoneAt, t.DoneBy = strPtr(ref), parseTSPtr(due), parseTSPtr(doneAt), strPtr(doneBy)
@@ -204,6 +204,11 @@ func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 		t.Resolution = &r
 	} else if until := parseTSPtr(later); until != nil && until.After(now) {
 		t.LaterUntil = until
+	}
+	if was := todoBeforeOf(before); was != nil && t.State != gen.TodoStateOpen {
+		if until := was.At.Add(undoFor); until.After(now) {
+			t.UndoUntil = &until
+		}
 	}
 	t.Replies = []gen.TodoReply{}
 	return t, nil
@@ -496,10 +501,10 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 			if mayChange(td, who, changeReopen) != nil {
 				return false, Forbidden("the human ticked this round off: only they can close it before it is due again")
 			}
-			_, err := t.ExecContext(ctx, `UPDATE todos SET not_needed = 1, done_by = ?, later_until = NULL, updated_at = ? WHERE id = ?`, who.Name(), ts(now), td.Id)
+			_, err := t.ExecContext(ctx, `UPDATE todos SET not_needed = 1, done_by = ?, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`, who.Name(), ts(now), td.Id)
 			return true, err
 		}
-		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, not_needed = 1, later_until = NULL, updated_at = ? WHERE id = ?`,
+		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, not_needed = 1, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`,
 			ts(now), who.Name(), ts(now), td.Id)
 		return true, err
 	}
@@ -514,7 +519,7 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 		if td.Recurrence != nil {
 			due = ts(nextDue(now, td.Recurrence.Every, string(td.Recurrence.Unit)))
 		}
-		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, not_needed = 0, due_at = ?, later_until = NULL, updated_at = ? WHERE id = ?`,
+		_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = done_count + 1, not_needed = 0, due_at = ?, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`,
 			ts(now), who.Name(), due, ts(now), td.Id)
 		return true, err
 	}
@@ -523,10 +528,10 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 	}
 	if td.Recurrence != nil {
 		// Resting or closed: due again now. That it was done before stays on record.
-		_, err := t.ExecContext(ctx, `UPDATE todos SET due_at = ?, not_needed = 0, later_until = NULL, updated_at = ? WHERE id = ?`, ts(now), ts(now), td.Id)
+		_, err := t.ExecContext(ctx, `UPDATE todos SET due_at = ?, not_needed = 0, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`, ts(now), ts(now), td.Id)
 		return true, err
 	}
-	_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = NULL, done_by = NULL, not_needed = 0, later_until = NULL, updated_at = ? WHERE id = ?`, ts(now), td.Id)
+	_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = NULL, done_by = NULL, not_needed = 0, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`, ts(now), td.Id)
 	return true, err
 }
 
@@ -622,6 +627,11 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 		}
 		add("due_at", v)
 	}
+	if dueChanged || recurring != (td.Recurrence != nil) || done != (td.DoneAt != nil) || in.Recurrence != nil && td.Recurrence != nil && *in.Recurrence != *td.Recurrence {
+		// When it is due or how often it comes back is another todo than the one that was ticked: that
+		// tick is no longer taken back.
+		add("before_tick", nil)
+	}
 	if len(set) == 0 {
 		return false, nil
 	}
@@ -665,6 +675,7 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 		if err != nil {
 			return err
 		}
+		var was *todoBefore // what it was before this request ticked it off or closed it
 		changed, err := s.applyTodoPatch(ctx, t, td, in, who)
 		if err != nil {
 			return err
@@ -687,9 +698,15 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 			if err := mayChange(td, who, change); err != nil {
 				return err
 			}
+			if was, err = s.todoBefore(ctx, t, td.Id, who); err != nil {
+				return err
+			}
 			ticked, err := s.setTodoDone(ctx, t, td, done, closing, who)
 			if err != nil {
 				return err
+			}
+			if !ticked || !done {
+				was = nil // nothing happened, or it was opened again: nothing to take back
 			}
 			if ticked {
 				if td, err = s.todoByID(ctx, t, id); err != nil {
@@ -710,8 +727,12 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 					return err
 				}
 				if kind == gen.TodoReplyKindDone && words == "" && who.Human {
-					if err := s.tellWhatWasTicked(ctx, t, proj, td); err != nil {
+					told, err := s.tellWhatWasTicked(ctx, t, proj, td)
+					if err != nil {
 						return err
+					}
+					if was != nil {
+						was.Messages = append(was.Messages, told...)
 					}
 				}
 			}
@@ -722,7 +743,19 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 			}
 		}
 		if words != "" || kind == gen.TodoReplyKindNotNeeded {
-			if err := s.answerTodo(ctx, t, proj, td, kind, words, who); err != nil {
+			reply, message, err := s.answerTodo(ctx, t, proj, td, kind, words, who)
+			if err != nil {
+				return err
+			}
+			if was != nil && kind != gen.TodoReplyKindReply {
+				was.Reply = reply
+				if message != "" {
+					was.Messages = append(was.Messages, message)
+				}
+			}
+		}
+		if was != nil {
+			if err := s.keepTodoBefore(ctx, t, id, was); err != nil {
 				return err
 			}
 		}

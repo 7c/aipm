@@ -146,6 +146,9 @@ var migrations = []string{
 	`ALTER TABLE vault_asks ADD COLUMN asked_from TEXT;`,
 	// Since when an agent of the project waits for the vault to be opened at all.
 	`ALTER TABLE projects ADD COLUMN vault_shut TEXT;`,
+	// What a todo was before it was last ticked off or closed, by whom and when, as JSON: for as long
+	// as that can be taken back.
+	`ALTER TABLE todos ADD COLUMN before_tick TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

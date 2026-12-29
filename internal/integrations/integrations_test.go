@@ -177,3 +177,17 @@ func TestHookCommandsOnWindows(t *testing.T) {
 		t.Errorf("a server is started without a shell: %v", got)
 	}
 }
+
+// The skill says where to ask the human what, in one place, and nowhere tells an agent to put a
+// choice on the todo list.
+func TestTheSkillSaysWhereToAskTheHumanWhat(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"## Where to ask the human what", "`decision_ask`", "only they can do", "asks nothing itself", "Decide:"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+	if strings.Contains(skill, "choose a day") {
+		t.Error("the skill still gives a choice as an example of a todo")
+	}
+}

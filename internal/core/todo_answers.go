@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -34,12 +35,11 @@ func replyWords(in *string) (string, error) {
 
 // answerTodo adds who's words about a todo to its exchange. The human's words, with the tick or
 // close they came with, go to the agents as one message.
-func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td gen.Todo, kind gen.TodoReplyKind, words string, who Caller) error {
-	messageID := ""
+func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td gen.Todo, kind gen.TodoReplyKind, words string, who Caller) (id, messageID string, err error) {
 	if who.Human {
 		waiting, err := s.itemsWaitingOn(ctx, t, proj, td)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		itemID, body := "", words
 		if len(waiting) > 0 {
@@ -49,21 +49,21 @@ func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td g
 			body = "Not needed any more: " + todoLabel(td)
 		}
 		if messageID, err = s.createMessage(ctx, t, proj, kindTodo, "", itemID, body, renderTodoAnswer(proj, td, kind, words, waiting), ""); err != nil {
-			return err
+			return "", "", err
 		}
 	}
-	id := newID("rpl")
+	id = newID("rpl")
 	if _, err := t.ExecContext(ctx, `INSERT INTO todo_replies (id, todo_id, author, human, kind, body, message_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
 		id, td.Id, who.Name(), who.Human, string(kind), words, emptyNull(messageID), ts(s.now())); err != nil {
-		return err
+		return "", "", err
 	}
 	if words == "" {
-		return nil // the close was told as todo.done
+		return id, messageID, nil // the close was told as todo.done
 	}
 	if !who.Human {
 		// Something new on a todo the human put off: it is up again.
 		if _, err := t.ExecContext(ctx, `UPDATE todos SET later_until = NULL WHERE id = ?`, td.Id); err != nil {
-			return err
+			return "", "", err
 		}
 	}
 	actor := "An agent"
@@ -76,10 +76,10 @@ func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td g
 	}
 	now, err := s.todoByID(ctx, t, td.Id)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	_, answers := agentAnswered(now)
-	return t.emit(ctx, evt{Type: "todo.replied", Project: proj, Session: session, Actor: who.Name(),
+	return id, messageID, t.emit(ctx, evt{Type: "todo.replied", Project: proj, Session: session, Actor: who.Name(),
 		Summary: fmt.Sprintf("%s replied about todo %s for %s", actor, todoLabel(td), td.Owner),
 		Data:    map[string]any{"todo_id": td.Id, "code": td.Code, "owner": td.Owner, "reply_id": id, "answers_human": answers}})
 }
@@ -195,22 +195,33 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 		for i := range part {
 			args[i] = part[i].Id
 		}
-		rows, err := db.QueryContext(ctx, `SELECT id, todo_id, author, human, kind, body, message_id, created_at FROM todo_replies
-			WHERE todo_id IN (?`+strings.Repeat(",?", len(part)-1)+`) ORDER BY rowid`, args...)
+		// With what became of the message that took the human's words to the agents.
+		rows, err := db.QueryContext(ctx, `SELECT r.id, r.todo_id, r.author, r.human, r.kind, r.body, r.message_id, r.created_at,
+			m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at, m.reply
+			FROM todo_replies r LEFT JOIN messages m ON m.id = r.message_id
+			WHERE r.todo_id IN (?`+strings.Repeat(",?", len(part)-1)+`) ORDER BY r.rowid`, args...)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var (
-				r                 gen.TodoReply
-				todoID, kind, at2 string
-				message           *string
+				r                                gen.TodoReply
+				todoID, kind, at2                string
+				message                          *string
+				status, via, to, at3, acked, did sql.NullString
 			)
-			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2); err != nil {
+			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2, &status, &via, &to, &at3, &acked, &did); err != nil {
 				rows.Close()
 				return err
 			}
 			r.Kind, r.MessageId, r.CreatedAt = gen.TodoReplyKind(kind), message, parseTS(at2)
+			if message != nil && status.Valid {
+				when := parseTSPtr(at3)
+				if status.String == msgAcked {
+					when = parseTSPtr(acked)
+				}
+				r.Delivery = &gen.Delivery{MessageId: *message, Status: gen.DeliveryStatus(status.String), Via: strPtr(via), Session: strPtr(to), At: when, Reply: strPtr(did)}
+			}
 			if i, ok := at[todoID]; ok {
 				todos[i].Replies = append(todos[i].Replies, r)
 			}

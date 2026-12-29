@@ -37,10 +37,10 @@ Rules:
 - When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
 - When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more.
-- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished. A note on a waiting item says what the human is to do.
-- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: committed, it outlives anything AIPM loses. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
-- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. If AIPM cannot be reached, keep the file all the same. What the human ticked off, only they reopen. Every line with a box goes to the board: keep personal data and credentials out of it.
-Item statuses: todo, in_progress, waiting_decision, blocked, review, done, skipped.`
+- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
+- One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file, look at something); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
+- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
+- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. What the human ticked off, only they reopen.`
 
 // noPrivate closes the description of every tool that takes words of the agent's own: a
 // subagent may see the tools and not the instructions.
@@ -67,6 +67,9 @@ var mcpWording = strings.NewReplacer(
 	"or close the question with --not-needed", "or close the question with not_needed",
 	"with `aipm todo rm <code>`", "with todo_update (action remove)",
 	"with `aipm todo done <code>`", "with todo_update (action done)",
+	"ask it with `aipm ask \"...\" --option key=\"...\" --recommend key`", "ask it with decision_ask",
+	"then take the todo back with `aipm todo done ", "then take the todo back: todo_update with action not_needed, todo ",
+	" --not-needed -m \"asked as a decision\"`.", ".",
 	"In full: `aipm rules`", "In full: the house_rules tool",
 	"`aipm rules sync` in a project", "house_rules (action sync) in a project",
 	"Write them: `aipm rules sync`", "Write them with house_rules (action sync)",
@@ -672,7 +675,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
-		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority." + noPrivate},
+		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority. A todo for the human is for what only they can do; what they have to choose or answer is asked with decision_ask." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				args := append([]string{"add", in.Title}, optArgs("--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note, "--item", in.Item, "--ref", in.Ref)...)

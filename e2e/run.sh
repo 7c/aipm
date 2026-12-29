@@ -635,6 +635,21 @@ todos_flow() {
   eventually "the human can open it again" "$(trow T2)?.dataset.state === 'open'"
   js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
   eventually "and tick it off themselves" "$(trow T2)?.dataset.state === 'done' && /^done today by you$/.test($(trow T2)?.querySelector('[data-testid=todo-done-at]')?.textContent ?? '')"
+  # A tick by mistake: a notice says what it was and takes it back, and so does the row when the notice has gone.
+  eventually "a notice says what was ticked off, by its title" "(t => t != null && t.textContent.includes('Ticked off') && t.textContent.includes('Hand over the staging key ($n) (T2)'))($(q toast))"
+  [ "$width" -lt 600 ] && eventually "its Undo is a comfortable tap target" "$(q toast-action)?.getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "the notice with Undo"
+  js "$(q toast-action).click(); true" >/dev/null
+  eventually "Undo in the notice takes the tick back" "$(trow T2)?.dataset.state === 'open' && $(trow T2)?.querySelector('[data-testid=todo-done-at]') == null"
+  eventually "and the notice goes" "$(q toast) === null" 5
+  contains "the agent's list has it to be done again" "$(chores todo)" "Hand over the staging key ($n) (T2)"
+  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
+  eventually "ticked again, its row offers Undo too" "$(trow T2)?.dataset.state === 'done' && $(trow T2)?.querySelector('[data-testid=todo-undo]')?.textContent === 'Undo'"
+  [ "$width" -lt 600 ] && eventually "which is a comfortable tap target" "$(trow T2).querySelector('[data-testid=todo-undo]').getBoundingClientRect().height >= 44" 3
+  js "$(trow T2).querySelector('[data-testid=todo-undo]').click(); true" >/dev/null
+  eventually "Undo on the row takes it back as well" "$(trow T2)?.dataset.state === 'open'"
+  js "$(trow T2).querySelector('[data-testid=todo-tick]').click(); true" >/dev/null
+  eventually "and it is ticked off for good" "$(trow T2)?.dataset.state === 'done' && /^done today by you$/.test($(trow T2)?.querySelector('[data-testid=todo-done-at]')?.textContent ?? '')"
   contains "what the human ticked off, the agent cannot open again" "$(chores todo reopen T2 2>&1)" "only they can reopen it"
   eventually "it stays done" "$(trow T2)?.dataset.state === 'done'"
   tap "todo-filter-todo"
@@ -692,7 +707,15 @@ todo_answers_flow() {
   js "$(trow T1).querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
   eventually "the reply shows as the human's speech bubble, and the todo stays open" "$(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]')?.textContent.includes('Which size do you mean? ($n)') === true && $(trow T1)?.dataset.state === 'open'"
   no_sideways_scroll "a todo with a reply"
-  contains "the agent gets the human's words" "$(asked inbox)" "Which size do you mean? ($n)"
+  # What became of the words stands under them: nobody has read them, an agent has, and what it did with them.
+  local became="$(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=true] [data-testid=todo-reply-delivery]')"
+  eventually "under the reply it says that it waits for an agent" "$became?.dataset.status === 'queued' && $became.textContent.includes('Waiting for an agent')"
+  local got; got=$(asked inbox)
+  contains "the agent gets the human's words" "$got" "Which size do you mean? ($n)"
+  eventually "then that it was delivered, and to whom, without reload" "$became?.dataset.status === 'delivered' && /Delivered to Claude e2e-answ/.test($became.textContent) && $became.textContent.includes('not acknowledged yet')"
+  asked ack "$(echo "$got" | grep -o 'msg_[a-z0-9]*' | head -1)" -m "Looking up the sizes <i>($n)</i>" >/dev/null
+  eventually "and that the agent acknowledged it, with what it said it did, as text" "$became?.dataset.status === 'acked' && /Acknowledged by Claude e2e-answ/.test($became.textContent) && $became.textContent.includes('Looking up the sizes <i>($n)</i>') && $became.querySelector('i') === null"
+  no_sideways_scroll "a reply with what became of it"
   contains "the agent answers on the todo" "$(asked todo reply T1 "The 64 GB one <b>($n)</b>")" "shown to the human"
   eventually "the agent's answer shows without reload, as text and not markup" "$(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=false]')?.textContent.includes('The 64 GB one <b>($n)</b>') === true && $(trow T1)?.querySelector('[data-testid=todo-reply-bubble] b') === null"
   eventually "the card says the agent answered" "$(trow T1)?.querySelector('[data-testid=todo-answered]')?.textContent.includes('Claude answered') === true"
@@ -762,6 +785,58 @@ todo_answers_flow() {
 
 run todo_answers_flow desktop 1280 900 1
 run todo_answers_flow phone 390 844 2
+
+# A project with many todos: the list is narrowed down by words, by who it is for and by a value of
+# the metadata, and what is chosen stands in the address.
+todo_filters_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A long list of todos, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/long$n" name="Long list $n"
+  mkdir -p "$dir/.git"
+  long() { (cd "$dir" && AIPM_SESSION="claude:e2e-long$n" "$BIN" "$@"); }
+  trow() { echo "$(q "todo-$1")"; }
+  local rows="document.querySelectorAll('[data-testid=todos-page] li[data-testid^=todo-T]').length"
+  long project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  local i; for i in 1 2 3 4 5 6; do long todo add "Check partner $i ($n)" --for human --meta file=notes/partners.md >/dev/null; done
+  long todo add "Call the bank about the card ($n)" --for human --meta file=notes/bank.md >/dev/null
+  long todo add "Write the release notes ($n)" >/dev/null
+  long todo add "Rebuild the search index ($n)" --for system >/dev/null
+  go "/p/$handle/todos"
+  eventually "a long list can be searched, and narrowed down three ways" "$(q todo-filters) != null && $(q todo-search) != null && $(q todo-filter-for) != null && $(q todo-filter-show) != null && $(q todo-filter-order) != null && $rows === 9"
+  [ "$width" -lt 600 ] && eventually "the field and the choices are comfortable tap targets" "[...document.querySelectorAll('[data-testid=todo-search], [data-testid=todo-filter-for], [data-testid=todo-filter-show], [data-testid=todo-filter-order], [data-testid=todo-section-fold]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "a long list with its filters"
+  ab screenshot "$ART/todo-filters-$label.png" >/dev/null 2>&1
+  ab fill '[data-testid="todo-search"]' "bank" >/dev/null 2>&1 || ko "type into the search"
+  eventually "words narrow it down, and it says how many it shows" "$rows === 1 && $(trow T7) != null && $(q todo-filter-count)?.textContent.includes('Showing 1 of 9') === true"
+  eventually "what is chosen stands in the address" "location.search === '?q=bank'"
+  go "/p/$handle/todos?q=bank"
+  eventually "so it is still there after a reload" "$rows === 1 && $(q todo-search)?.value === 'bank'"
+  ab screenshot "$ART/todo-filters-narrowed-$label.png" >/dev/null 2>&1
+  tap "todo-filters-clear"
+  eventually "Clear shows all of them again" "$rows === 9 && $(q todo-search)?.value === '' && location.search === ''"
+  js "$(trow T2).querySelector('[data-testid=todo-meta]').click(); true" >/dev/null
+  eventually "a click on a file shows the todos with that file" "$rows === 6 && $(q todo-filter-meta)?.textContent.includes('notes/partners.md') === true && $(q todo-filter-count)?.textContent.includes('Showing 6 of 9') === true"
+  [ "$width" -lt 600 ] && eventually "what takes the file out again is a comfortable tap target" "$(q todo-filter-meta).querySelector('button').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a list narrowed down to a file"
+  js "$(q todo-filter-meta).querySelector('button').click(); true" >/dev/null
+  eventually "and it can be taken out again" "$rows === 9 && $(q todo-filter-meta) === null"
+  tap "todo-filter-for"
+  tap "todo-filter-for-option-system"
+  eventually "one owner can be chosen" "$rows === 1 && [...document.querySelectorAll('[data-testid=todo-section]')].map(s => s.dataset.owner).join() === 'system' && location.search === '?for=system'"
+  ab fill '[data-testid="todo-search"]' "partner" >/dev/null 2>&1 || ko "type into the search"
+  eventually "it says when nothing matches, and how to get out" "$rows === 0 && $(q todos-no-match)?.textContent.includes('No todo matches') === true && $(q todo-search) != null"
+  js "$(q todos-no-match).querySelector('button').click(); true" >/dev/null
+  eventually "which shows all of them" "$rows === 9"
+  js "document.querySelector('[data-testid=todo-section][data-owner=human] [data-testid=todo-section-fold]').click(); true" >/dev/null
+  eventually "a section folds away" "$rows === 2 && document.querySelector('[data-testid=todo-section][data-owner=human] [data-testid=todo-section-fold]').getAttribute('aria-expanded') === 'false'"
+  js "document.querySelector('[data-testid=todo-section][data-owner=human] [data-testid=todo-section-fold]').click(); true" >/dev/null
+  eventually "and comes back" "$rows === 9"
+}
+
+run todo_filters_flow desktop 1280 900 1
+run todo_filters_flow phone 390 844 2
 
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {
@@ -1272,6 +1347,7 @@ JSON
   no_sideways_scroll "home with work that waits on you"
   js "$(card M1).querySelector('[data-testid=waits-todo-tick]').click(); true" >/dev/null
   eventually "ticked off on Home, it leaves the list" "$(card M1) === undefined"
+  eventually "and a notice there offers to take the tick back" "(t => t != null && t.textContent.includes('Look through the site on your phone ($n) (T1)') && $(q toast-action)?.textContent === 'Undo')($(q toast))"
   out=$(site inbox)
   contains "the agent is told what the human ticked off" "$out" "ticked off their todo \"Look through the site on your phone ($n)\" (T1)"
   contains "and which item waited on it" "$out" "Your look through the site ($n) (M1) waits on it"

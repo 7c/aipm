@@ -23,7 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/react/select";
-import { Toast, ToastDescription, ToastRegion, ToastTitle, toast } from "@ui-sdk/react/toast";
+import { Toast, ToastAction, ToastDescription, ToastRegion, ToastTitle, toast } from "@ui-sdk/react/toast";
 import { cx } from "../lib/cx";
 import { AgentFace } from "./Bot";
 import { buttonClass } from "./ui";
@@ -263,10 +263,14 @@ export function Toasts() {
         <Toast
           data-testid="toast"
           // It floats over the page, and only what went wrong has a colour.
-          className="card rounded-2xl bg-panel px-3.5 py-2.5 text-fg shadow-(--popup-shadow) data-[type=error]:border-bad data-[type=error]:bg-bad-soft data-[type=error]:text-bad"
+          className="card flex items-center gap-3 rounded-2xl bg-panel px-3.5 py-2.5 text-fg shadow-(--popup-shadow) data-[type=error]:border-bad data-[type=error]:bg-bad-soft data-[type=error]:text-bad"
         >
-          <ToastTitle className="text-sm font-semibold" />
-          <ToastDescription className="text-xs" />
+          <div className="min-w-0 flex-1">
+            <ToastTitle className="text-sm font-semibold" />
+            <ToastDescription className="text-xs break-words" />
+          </div>
+          {/* What it offers, such as Undo: only a toast that has an action shows one. */}
+          <ToastAction data-testid="toast-action" className={buttonClass("default", true, "shrink-0 max-md:min-h-11 max-md:px-3.5")} />
         </Toast>
       )}
     </ToastRegion>
