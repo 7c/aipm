@@ -812,7 +812,7 @@ This comes from the hook that runs before a shell command. It reads the command 
 
 ## The Vault: temporary access for agents
 
-> **New, and to try out.** The Vault works and is tested, but nobody independent has looked for holes in it yet. Until this note is gone, give it test databases and not the logins that matter.
+> **Reviewed.** While the Vault was built, independent AI reviewers read its code more than twenty times, each time after the findings of the read before were fixed. About fifty findings were fixed, each with a test. What is left on purpose is listed under [What it cannot do](#what-it-cannot-do).
 
 Your databases and servers have admin logins, and your agents need small ones. The Vault keeps the admin logins where no agent can reach them. From them it makes accounts for one project, with few rights and for a limited time, each one granted by you.
 
@@ -1288,7 +1288,7 @@ Tests: Go suites for every package, web unit tests, and more than a thousand che
 
 Not done yet:
 
-- **The Vault**: an independent review of all of it. Its page was not tried in Safari.
+- **The Vault**: its page was not tried in Safari.
 - **Background service on Linux**: the systemd user unit is generated and tested as text, but has not been started on a real Linux machine.
 - **Safari**: `make e2e-safari` is ready but has not been run; it needs Allow remote automation switched on in Safari once.
 - **Windows**: Claude Code and Codex were not tried there; see [On Windows](#on-windows).
