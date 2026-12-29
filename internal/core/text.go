@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,10 +24,16 @@ const WhereToAsk = "Ask the human in one place for each kind of thing. What they
 	"send a file, look at something) is a todo for the human. The note of a module or phase says where the work stands; when it waits on them it names " +
 	"that decision or todo, and asks nothing itself. A reply on a todo answers what was said there and opens no new question."
 
+// KeepShort is the format of what agents write for the human, said before they write it: what
+// does not fit is refused. format.go has the rules; the numbers here are its constants, which a
+// test holds together.
+const KeepShort = "Todos and questions have a format, and what does not fit is refused: a todo's title in words, at most 140 characters, its notes at most 1,200; " +
+	"a question at most 200, its background at most 2,000; short paragraphs or a list, none over 500. What is longer goes into a file of the project, which you name."
+
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
 	"and call todo_sync to mirror it on the board and to get what the human did there."
 
 // asksFirst are the first words of a title that asks the human to choose or to answer.
@@ -246,16 +253,79 @@ func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room
 	if err != nil {
 		return "", err
 	}
+	todos, err := s.todosWhere(ctx, db, `t.project_id = ?`, proj.ID)
+	if err != nil {
+		return "", err
+	}
 	end += vault + Protocol
-	// A few at a time: a project with many old plans would otherwise fill the start of every session.
-	text := ""
-	for _, most := range []struct{ plans, questions int }{{reviewsAtStart, questionsAtStart}, {1, questionsAtStart}, {1, 3}, {1, 1}, {0, 1}, {0, 0}} {
-		text = b.String() + s.plansToDecide(due, most.plans) + questionsOpen(open, most.questions) + end
+	// A few at a time: a project with many old plans would otherwise fill the start of every
+	// session. What is older than the format is the first to go: the status says it too, and what
+	// waits on the human matters more.
+	// The format goes next: who does not keep it is told when it is refused.
+	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(end, " "+KeepShort, "", 1)
+	for _, most := range []struct {
+		plans, questions int
+		older, end       string
+	}{{reviewsAtStart, questionsAtStart, older, end}, {reviewsAtStart, questionsAtStart, "", end}, {reviewsAtStart, questionsAtStart, "", brief},
+		{1, questionsAtStart, "", brief}, {1, 3, "", brief}, {1, 1, "", brief}, {0, 1, "", brief}, {0, 0, "", brief}} {
+		text = b.String() + s.plansToDecide(due, most.plans) + questionsOpen(open, most.questions) + most.older + most.end
 		if utf8.RuneCountInString(text) <= room {
 			break
 		}
 	}
 	return text, nil
+}
+
+// notInFormatYet names the open todos and questions of a project that are older than the format
+// and do not fit it: they are the agents' to shorten. "" when everything fits.
+func notInFormatYet(todos []gen.Todo, open []gen.Decision) string {
+	var tds, qs []string
+	for _, t := range todos {
+		if t.NotInFormat != nil {
+			tds = append(tds, t.Code)
+		}
+	}
+	for _, d := range open {
+		if d.NotInFormat != nil {
+			qs = append(qs, d.Code)
+		}
+	}
+	if len(tds)+len(qs) == 0 {
+		return ""
+	}
+	byNumber := func(codes []string) {
+		sort.SliceStable(codes, func(i, j int) bool {
+			_, a := codeOf(codes[i])
+			_, b := codeOf(codes[j])
+			return a < b
+		})
+	}
+	byNumber(tds)
+	byNumber(qs)
+	some := func(n int, one, many string, codes []string) string {
+		const named = 3
+		list := strings.Join(codes, ", ")
+		if len(codes) > named {
+			list = fmt.Sprintf("%s and %d more", strings.Join(codes[:named], ", "), len(codes)-named)
+		}
+		if n == 1 {
+			return fmt.Sprintf("1 %s (%s)", one, list)
+		}
+		return fmt.Sprintf("%d %s (%s)", n, many, list)
+	}
+	var parts []string
+	if len(tds) > 0 {
+		parts = append(parts, some(len(tds), "open todo", "open todos", tds))
+	}
+	if len(qs) > 0 {
+		parts = append(parts, some(len(qs), "open question", "open questions", qs))
+	}
+	verb := "are"
+	if len(tds)+len(qs) == 1 {
+		verb = "is"
+	}
+	return fmt.Sprintf("Left to you: %s of this project %s from before the format and not in it. Shorten them: a todo in TODO.md, a question by revising it (decision_ask with revise and what_changed). "+
+		"The aipm status tool says what each one does not meet.\n", strings.Join(parts, " and "), verb)
 }
 
 // plansToDecide asks about the finished plans that are due, at most this many of them.

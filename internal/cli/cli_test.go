@@ -29,6 +29,8 @@ type fixture struct {
 	dir string // a project directory with a .git marker
 	// home is where the agents of the tests keep their files, never those of this machine.
 	home string
+	// data is where the server of the test keeps its data.
+	data string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -39,7 +41,8 @@ func newFixture(t *testing.T) *fixture {
 // newFixtureWith runs the server on the given clock (nil: the real one).
 func newFixtureWith(t *testing.T, now func() time.Time) *fixture {
 	t.Helper()
-	svc, err := core.Open(core.Options{DataDir: t.TempDir(), Version: "test", Now: now})
+	data := t.TempDir()
+	svc, err := core.Open(core.Options{DataDir: data, Version: "test", Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +60,7 @@ func newFixtureWith(t *testing.T, now func() time.Time) *fixture {
 	if err := os.MkdirAll(filepath.Join(dir, "api", "v2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{t: t, svc: svc, url: srv.URL, dir: dir, home: t.TempDir()}
+	return &fixture{t: t, svc: svc, url: srv.URL, dir: dir, home: t.TempDir(), data: data}
 }
 
 // run executes the CLI in the fixture's project directory (or cwd when given).

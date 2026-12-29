@@ -5,6 +5,7 @@ import { errorMessage, type Todo } from "../api/client";
 import { useTodoActions } from "../api/queries";
 import { Chevron, Fold, Picker, type PickerOption } from "../components/kit";
 import { Markdown } from "../components/Markdown";
+import { OffFormat } from "../components/OffFormat";
 import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
 import { Button, buttonClass, Code, Empty, ErrorNote, Ref, Rows, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
@@ -320,6 +321,7 @@ function TodoRow({ todo, actions, showOwner, onMeta }: { todo: Todo; actions: Ac
               <Titled title={todo.title} code={todo.code} className={todo.state === "done" ? "line-through" : undefined} />
             </div>
             <TodoFacts todo={todo} now={now} showOwner={showOwner} onMeta={onMeta} />
+            <OffFormat kind="todo" problems={todo.not_in_format} testId="todo-off-format" />
             {todo.notes && (
               <Fold summary="Details" testId="todo-notes">
                 <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{todo.notes}</Markdown>

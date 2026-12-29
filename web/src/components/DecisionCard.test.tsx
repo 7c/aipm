@@ -29,6 +29,19 @@ describe("an open decision", () => {
     expect(within(card).getByText("agent recommends")).toBeTruthy();
   });
 
+  it("says quietly when the question is not in the format yet, and that its agent is asked to revise it", () => {
+    setup(makeDecision({ not_in_format: ["the background has 2,039 characters (at most 2,000): keep what is needed to decide", "the description of option 2 has 322 characters (at most 200)"] }));
+    const mark = within(screen.getByTestId("decision-D4")).getByTestId("dc-off-format");
+    expect(mark.textContent).toBe("Not in the format for questions yet. Its agent is asked to revise it.");
+    expect(mark.getAttribute("title")).toBe("the background has 2,039 characters (at most 2,000)\nthe description of option 2 has 322 characters (at most 200)");
+    expect(amberIn(mark)).toEqual([]);
+  });
+
+  it("says nothing about a format when the question fits", () => {
+    setup();
+    expect(screen.queryByTestId("dc-off-format")).toBeNull();
+  });
+
   it("keeps amber for the waiting itself: what is chosen and what sends it have the colour of the theme", async () => {
     const { user } = setup();
     await user.click(screen.getByTestId("option-keep"));

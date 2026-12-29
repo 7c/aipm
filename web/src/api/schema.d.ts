@@ -2155,6 +2155,8 @@ export interface components {
             undo_until?: string | null;
             /** @description Whether a mirrored list (the project's TODO.md) ever had it */
             listed: boolean;
+            /** @description For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it */
+            not_in_format?: string[];
             /** @description Free key and value pairs, for example a file, a link or a priority */
             metadata: {
                 [key: string]: string;
@@ -2171,8 +2173,11 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description What an agent writes is held to the format for todos, and is refused (400, with every point at once) when it does not fit: a title of at most 140 characters that says in words what is to be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no paragraph or list item over 500. What is longer belongs in a file of the project, and the notes name that file. What the human writes is not held to it. */
         TodoCreate: {
+            /** @description What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12 */
             title: string;
+            /** @description Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500 */
             notes?: string;
             /** @description Defaults to `human` when the human adds it and to `ai` when an agent does */
             owner?: string;
@@ -2937,7 +2942,9 @@ export interface components {
         };
         DecisionOption: {
             key: string;
+            /** @description What stands on the button: at most 60 characters */
             label: string;
+            /** @description What choosing it means: at most 200 characters */
             description?: string;
             recommended?: boolean;
         };
@@ -2964,6 +2971,8 @@ export interface components {
             version: number;
             /** @description For a revised question: what the agent said is different from the version before. Shown sanitized */
             what_changed?: string | null;
+            /** @description For a question that waits on the human: what of the format for questions it does not meet, one sentence each. Absent when it fits. Such a question is older than the format; the agents of its project are told to revise it */
+            not_in_format?: string[];
             /**
              * Format: date-time
              * @description When this version replaced the one before
@@ -3015,9 +3024,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description A question is held to the format for questions, and is refused (400, with every point at once) when it does not fit: one question of at most 200 characters with at most three codes in it; a background in markdown of at most 2000 characters, with no paragraph or list item over 500; at most six options, each with a label of at most 60 characters and a description of at most 200. What is longer belongs in a file of the project, and the background names that file. */
         DecisionCreate: {
+            /** @description One question, complete on its own: at most 200 characters and at most three codes such as M4 or D12 */
             question: string;
+            /** @description What the human needs to decide, as markdown: at most 2000 characters, and no paragraph or list item over 500 */
             context?: string;
+            /** @description At most six */
             options?: components["schemas"]["DecisionOption"][];
             /** @default true */
             allow_text: boolean;
@@ -3082,7 +3095,7 @@ export interface components {
         };
         /** @description Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once */
         PictureIds: string[];
-        /** @description The question as it is to read from now on. What is left out stays as it is. */
+        /** @description The question as it is to read from now on, held to the format for questions as a new one is. What is left out stays as it is. */
         DecisionRevise: {
             question?: string;
             context?: string;

@@ -138,6 +138,23 @@ func (a *app) syncTodoFile(ctx context.Context, p *gen.Project, path string) err
 			fmt.Fprintln(a.Stdout, l)
 		}
 	}
+	if older := olderInList(st, now); older != "" {
+		st.section(a.Stdout, older, &started)
+		n := 0
+		for _, t := range now {
+			if t.NotInFormat == nil {
+				continue
+			}
+			if n++; n > olderNamed {
+				continue
+			}
+			fmt.Fprintf(a.Stdout, "  %s: %s\n", st.named(t.Title, t.Code), st.dim(measured(*t.NotInFormat)))
+		}
+		if n > olderNamed {
+			fmt.Fprintln(a.Stdout, st.dim(fmt.Sprintf("  and %d more", n-olderNamed)))
+		}
+		fmt.Fprintln(a.Stdout, "  "+st.dim("shorten them in "+name+" and sync again; what is long belongs in a file of the project: name the file"))
+	}
 	// Said once, when the todo is new: the list is the agent's, and an old one may be meant as it is.
 	before := make(map[string]bool, len(board))
 	for _, t := range board {
@@ -428,4 +445,22 @@ func by(who *string) string {
 		return " by the human"
 	}
 	return " by an agent"
+}
+
+// olderInList is the heading for the open todos that are from before the format and not in it,
+// "" when there are none.
+func olderInList(st style, todos []gen.Todo) string {
+	n := 0
+	for _, t := range todos {
+		if t.NotInFormat != nil {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "LEFT TO YOU: 1 open todo is from before the format and not in it"
+	}
+	return fmt.Sprintf("LEFT TO YOU: %d open todos are from before the format and not in it", n)
 }

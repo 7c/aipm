@@ -30,18 +30,25 @@ const Instructions = `AIPM is the human's live board for agent work: the human f
 	`call item_update whenever you start or finish a module or phase, and ask the human with decision_ask instead of stopping silently.
 
 Rules:
-- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for titles, plans, notes, questions, options, todos and metadata. Say what kind of thing it is and where it is kept instead ("the staging key in .env", "the referral letter in docs/"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
-- Call status first when you join or resume a project: it has the plan, and what waits on whom.
-- When you register a project with project_open, give its stacks: the one to three dominant things it is built with (for example go, react). Only the major ones.
-- Registering writes AIPM.conf at the project root, without secrets: commit it, so the project is still found after the folder moves or is renamed. If status says a directory is not registered but it is a project that moved, call project_open with project set to its handle; to make a copy a project of its own, call project_open with new set to true. A registered project keeps its name; project_rename changes it.
-- Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks". Bare codes are rejected.
-- When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
+- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for every title, plan, note, question, option and todo. Say what kind of thing it is and where it is kept instead ("the staging key in .env"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
+- Call status first when you join or resume a project: it has the plan and what waits on whom.
+- Give project_open the project's stacks: the one to three dominant things it is built with (for example go, react).
+- Registering writes AIPM.conf at the project root, without secrets: commit it, so the project is found after its folder moves or is renamed. If status says a project that moved is not registered, call project_open with project set to its handle; for a copy that is to be its own project, with new set to true. project_rename changes a project's name.
+- Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks": bare codes are rejected. To the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
 - When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more. To change an open question, revise it (decision_ask with revise and what_changed): never close it and ask anew.
-- Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
-- One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file, look at something); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
-- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
-- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. If there is no TODO.md yet, todo_sync writes it from the board. What the human ticked off, only they reopen.`
+- Report honestly: mark an item blocked or waiting_decision when that is true, and done only when it is finished.
+- One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
+- Todos and questions have a format; what does not fit is refused: a todo's title at most 140 characters, its notes 1,200; a question 200, its background 2,000; short paragraphs or a list. What is longer goes into a file of the project, which you name.
+- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: the board mirrors it. Write what is to be done later there first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often it comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it brings the file to the board, writes each new todo's code behind it ("(T5)": leave it there), adds what was added or ticked off on the board, and says what is left for you to change.
+- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. Without a TODO.md, todo_sync writes one from the board. What the human ticked off, only they reopen.`
+
+// todoShape and questionShape say the format on every tool that writes a todo or a question:
+// what does not fit is refused, so an agent is to know it before it writes.
+var (
+	todoShape     = " The format for todos, and what does not fit is refused: " + core.TodoFormat() + "."
+	questionShape = " The format for questions, and what does not fit is refused: " + core.QuestionFormat() + "."
+)
 
 // noPrivate closes the description of every tool that takes words of the agent's own: a
 // subagent may see the tools and not the instructions.
@@ -72,6 +79,9 @@ var mcpWording = strings.NewReplacer(
 	"then take the todo back with `aipm todo done ", "then take the todo back: todo_update with action not_needed, todo ",
 	" --not-needed -m \"asked as a decision\"`.", ".",
 	"revise it under its code: aipm ask --revise ", "revise it under its code: decision_ask with what_changed and revise set to ",
+	"shorten a todo in TODO.md, then aipm todo sync", "shorten a todo in TODO.md, then call todo_sync",
+	"revise a question under its code: aipm ask --revise ", "revise a question under its code: decision_ask with what_changed, the new context and revise set to ",
+	" --changed \"shorter\" with the new --context", "",
 	" --changed \"what is different\" with the new question, --context or --option", ", with the new question, context or options",
 	"In full: `aipm rules`", "In full: the house_rules tool",
 	"`aipm rules sync` in a project", "house_rules (action sync) in a project",
@@ -581,7 +591,7 @@ func NewMCPServer(env Env) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "decision_ask",
 		Description: "Ask the human to decide something. It appears in their AIPM inbox with your options; the item you name is shown as waiting on them. Use this instead of stopping with an open question. " +
 			"To change a question that is still open, or when the human asks for a revision of it, pass revise with its code and what_changed: it keeps its code and becomes the next version. Never close it and ask a new one for that. " +
-			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + noPrivate},
+			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + questionShape + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				d := gen.DecisionCreate{Question: in.Question, Context: strOrNil(in.Context), Item: strOrNil(in.Item), Plan: strOrNil(in.Plan)}
@@ -713,7 +723,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
-		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority. A todo for the human is for what only they can do; what they have to choose or answer is asked with decision_ask." + noPrivate},
+		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority. A todo for the human is for what only they can do; what they have to choose or answer is asked with decision_ask." + todoShape + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				args := append([]string{"add", in.Title}, optArgs("--for", in.Owner, "--every", in.Every, "--due", in.Due, "--note", in.Note, "--item", in.Item, "--ref", in.Ref)...)
@@ -722,7 +732,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_update",
-		Description: "Tick a todo off (action done), close it as not needed any more (not_needed), answer the human on it (reply, with text), open it again (reopen), change it (edit) or remove it (remove). When the human replied about a todo with a question, answer with reply: your words are shown to them on the todo. A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. A todo for the human may be ticked off too, when it is done (they said so, or you can see it is); what the human ticked off, only they reopen, and what they wrote for themselves cannot be changed or removed." + noPrivate},
+		Description: "Tick a todo off (action done), close it as not needed any more (not_needed), answer the human on it (reply, with text), open it again (reopen), change it (edit) or remove it (remove). When the human replied about a todo with a question, answer with reply: your words are shown to them on the todo. A recurring todo that is done rests and comes back by itself: ticking off such a round is what this is for. Everything else is better changed in the project's TODO.md, the main copy, followed by todo_sync. A todo for the human may be ticked off too, when it is done (they said so, or you can see it is); what the human ticked off, only they reopen, and what they wrote for themselves cannot be changed or removed. A changed title or notes, and a reply, are held to the format as a new todo is." + todoShape + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoUpdateIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				switch in.Action {
@@ -750,7 +760,7 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_sync",
 		Description: "Bring the project's TODO.md, the main copy of its todo list, and the board together. Call it without todos: it reads the file, changes the board to match, writes new codes and what was added or ticked off on the board into the file, and says what is left for you to change there. Without a TODO.md it writes one from the board. Every line with a box is sent as it is. " +
-			"Only where AIPM cannot read the file (it runs on another machine), give the whole list in todos: entries are matched by ref or code; what you changed since the last time counts, what was changed on the board stays; with prune, mirrored todos that are gone from the list are removed." + noPrivate},
+			"Only where AIPM cannot read the file (it runs on another machine), give the whole list in todos: entries are matched by ref or code; what you changed since the last time counts, what was changed on the board stays; with prune, mirrored todos that are gone from the list are removed. Every new or changed line that is not ticked off is held to the format, and the list is refused as a whole until they all fit." + todoShape + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoSyncIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				if in.Todos == nil {

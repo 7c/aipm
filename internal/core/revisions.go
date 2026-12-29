@@ -131,6 +131,11 @@ func (s *Service) ReviseDecision(ctx context.Context, ref string, in gen.Decisio
 			allowText = *in.AllowText
 		}
 		allowText = allowText || len(options) == 0
+		// The new version is read as a whole, so it is held to the format as a whole: this is
+		// also how a question from before the format comes into it.
+		if err := notInFormat("question", question, questionFormat(question, context, options), QuestionFormat()); err != nil {
+			return err
+		}
 		before, _ := json.Marshal(d.Options)
 		since := d.CreatedAt
 		if d.RevisedAt != nil {

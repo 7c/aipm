@@ -20,6 +20,7 @@ import { withSaidBefore } from "./SaidBeforeMenu";
 import { DismissMenu } from "./DismissMenu";
 import { Fold, toast } from "./kit";
 import { Markdown } from "./Markdown";
+import { OffFormat } from "./OffFormat";
 import { PictureTray, SentPictures } from "./Pictures";
 import { Button, ErrorNote, Pill, Ref, TAP, Titled } from "./ui";
 
@@ -490,6 +491,8 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                 <Markdown>{decision.context}</Markdown>
               </div>
             ))}
+
+          <OffFormat kind="question" problems={decision.not_in_format} testId="dc-off-format" />
 
           {decision.version > 1 && <Revised decision={decision} />}
 

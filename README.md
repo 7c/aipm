@@ -685,6 +685,25 @@ Agents need three kinds of things of you, and each has one place. Every agent is
 
 A reply on a todo is for what was said about that todo, not for a new question. An agent that adds a todo for you that reads like a question ("Decide: ...", "Approve ...", anything that ends in a question mark) is told at once to ask it as a decision and to take the todo back. Nothing is refused for it, and it is said once, when the todo is new.
 
+## A format for what agents write
+
+You follow many projects on one board, so what agents write for you has to be short enough to read. A todo or a question of an agent that is not in the format is refused by the server, and the agent is told every point at once:
+
+| | A todo | A question |
+|---|---|---|
+| The line you read first | Title: what is to be done, in words, at most 140 characters | One question, at most 200 characters |
+| Codes such as M4, T12 or D9 in it | At most three | At most three |
+| Below it, as markdown | Details: at most 1,200 characters | Background: at most 2,000 characters |
+| One paragraph or list item | At most 500 characters | At most 500 characters |
+| Options | | At most six: a label of at most 60 characters, a description of at most 200 |
+
+What is longer belongs in a file of the project, and the todo or question names that file. An agent's reply on a todo is held to the same as details.
+
+- **`aipm todo sync`** refuses the whole list until every new or changed line fits, and names each line that does not. Lines that are ticked off are left alone.
+- **What you write is never refused.** The format is for agents.
+- **What stood on the board before** stays as it is. An open todo or question of an agent that does not fit says so quietly on the board ("Not in the format for todos yet. Its agent is asked to shorten it."), and the agents of its project are told at the start of every session and in `aipm status` which ones are left to them.
+- Agents know the format beforehand: it is in the tools, in the skill and at the start of a session.
+
 ## Work that waits on you
 
 An agent often stops a module or phase on you without a question, for something only you can do: look at the site, sign in somewhere, put a key in a file. It writes that as a todo for you, sets the item to "waiting on you" and names the todo in its note: "Waiting for your look through the site (T5)". You answer it where you see it, instead of in the chat:
@@ -1121,10 +1140,13 @@ A line with a box is a todo; all other text in the file is left alone and stays 
 | A line was taken out of the file | The todo stays on the board until it is removed there, and the agent is told so |
 | AIPM lost its data, or you start with a new server | The board is filled from the file again, with the same codes |
 | There is no `TODO.md` yet | It is written from the board |
+| A new or changed line of an agent is not in [the format for todos](#a-format-for-what-agents-write) | The list is refused as a whole and every such line is named. Nothing changes on the board or in the file until they fit. Lines that are ticked off are not looked at |
 
 The instructions that AIPM installs tell agents to change the file first, to sync when they join a project, after every change and before they stop, and to commit the file. Agents with instructions from before version 0.2.0 keep their todos in AIPM only, and agents with instructions from before 0.6.0 think your todos are not theirs to tick off: run `aipm install claude` or `aipm install codex` once more on each machine after the update.
 
 Every line with a box is sent to the AIPM server as it is. Personal data and credentials do not belong in one.
+
+Notes may be several short paragraphs and a list: indent them all below the todo, with empty lines between them. They reach the board as they are written and are drawn there as paragraphs and a list.
 
 The board's list is also there on the command line:
 

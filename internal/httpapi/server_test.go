@@ -1080,6 +1080,58 @@ func TestATickIsTakenBackOverREST(t *testing.T) {
 	}
 }
 
+// An agent's todo or question that is not in the format is a bad request with its own code and
+// every point in the message; the human's is taken.
+func TestTheFormatIsEnforcedOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	wall := strings.Repeat("the release waits for the numbers ", 60)
+	refused := func(out obj, parts ...string) bool {
+		problem, _ := out["error"].(obj)
+		message, _ := problem["message"].(string)
+		for _, part := range parts {
+			if !strings.Contains(message, part) {
+				return false
+			}
+		}
+		return problem["code"] == "not_in_format"
+	}
+
+	var out obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "A1 A2 A3 A4 moved", "notes": wall}, &out, agent); code != 400 ||
+		!refused(out, "the title names 4 codes", "the notes have 2,039 characters (at most 1,200)", "a paragraph of the notes has") {
+		t.Fatalf("an agent's wall of text: %d %v", code, out)
+	}
+	var mine, td obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "A1 A2 A3 A4 moved", "notes": wall}, &mine, asHuman); code != 201 || mine["not_in_format"] != nil {
+		t.Fatalf("the human writes as they like, and is not told about a format: %d %v", code, mine)
+	}
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Shorten the report", "notes": "Why: nobody reads 40 pages."}, &td, agent); code != 201 || td["not_in_format"] != nil {
+		t.Fatalf("a todo that fits: %d %v", code, td)
+	}
+	out = obj{}
+	if code := e.do("PATCH", "/api/v1/todos/"+td["id"].(string), obj{"notes": wall}, &out, agent); code != 400 || !refused(out, "a paragraph of the notes has") {
+		t.Fatalf("changed into a wall: %d %v", code, out)
+	}
+	out = obj{}
+	if code := e.do("PUT", "/api/v1/projects/"+handle+"/todos", obj{"todos": []obj{{"ref": "a", "title": "Make CI faster"}, {"ref": "b", "title": "Shorten it", "notes": wall}}}, &out, agent); code != 400 ||
+		!refused(out, "1 todo of the list is not in the format for todos", `"Shorten it"`) {
+		t.Fatalf("a list with a line that does not fit: %d %v", code, out)
+	}
+	out = obj{}
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Keep it?", "context": wall}, &out, agent); code != 400 ||
+		!refused(out, "not in the format for questions", "the background has 2,040 characters (at most 2,000)") {
+		t.Fatalf("a question with a wall behind it: %d %v", code, out)
+	}
+	var d obj
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Keep it?", "context": "Two partners still use it."}, &d, agent); code != 201 || d["not_in_format"] != nil {
+		t.Fatalf("a question that fits: %d %v", code, d)
+	}
+}
+
 // A finished plan is archived and restored over REST; who did it is what was authenticated, not
 // a name the caller gives.
 func TestPlansAreArchivedOverREST(t *testing.T) {

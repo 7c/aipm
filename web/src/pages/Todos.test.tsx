@@ -191,6 +191,21 @@ describe("the todos tab", () => {
     expect(row("T2").textContent).toContain("priority");
   });
 
+  it("says quietly which todos of agents are not in the format yet, and that their agent is asked to shorten them", async () => {
+    const off = ["the notes have 2,039 characters (at most 1,200): keep what is needed to act on it", "a paragraph of the notes has 2,039 characters (at most 500): break it into a list"];
+    const list = todos.map((t) => (t.code === "T2" ? { ...t, not_in_format: off } : t));
+    open({}, makeDetail({ project, todos: list }));
+    await screen.findByTestId("todos-page");
+    const mark = within(row("T2")).getByTestId("todo-off-format");
+    expect(mark.textContent).toBe("Not in the format for todos yet. Its agent is asked to shorten it.");
+    // What it does not meet is there for who wants to know, without the advice meant for the agent.
+    expect(mark.getAttribute("title")).toBe("the notes have 2,039 characters (at most 1,200)\na paragraph of the notes has 2,039 characters (at most 500)");
+    // Amber means that the human is needed: this is the agent's to do.
+    expect(amberIn(mark)).toEqual([]);
+    expect(within(row("T1")).queryByTestId("todo-off-format")).toBeNull();
+    expect(within(row("T3")).queryByTestId("todo-off-format")).toBeNull();
+  });
+
   it("lists recurring todos that rest, and hides finished ones until asked", async () => {
     const { user } = open();
     await screen.findByTestId("todos-page");

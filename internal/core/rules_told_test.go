@@ -201,7 +201,12 @@ func TestTheStartOfASessionStaysReadable(t *testing.T) {
 	}
 	saveRules(t, s, "", rules...)
 	for i := 0; i < 12; i++ {
-		if _, err := s.AskDecision(ctx, p.Handle, gen.DecisionCreate{Item: ptr("M1"), Question: fmt.Sprintf("Question %d: %s?", i, strings.Repeat("what about it ", 40))}, agentA); err != nil {
+		d, err := s.AskDecision(ctx, p.Handle, gen.DecisionCreate{Item: ptr("M1"), Question: fmt.Sprintf("Question %d?", i)}, agentA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Questions from before the format for questions are as long as they were.
+		if _, err := s.db.Exec(`UPDATE decisions SET question = ? WHERE id = ?`, fmt.Sprintf("Question %d: %s?", i, strings.Repeat("what about it ", 40)), d.Id); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -211,6 +211,11 @@ func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 		}
 	}
 	t.Replies = []gen.TodoReply{}
+	if heldToFormat(t) {
+		if problems := todoFormat(t.Title, t.Notes); len(problems) > 0 {
+			t.NotInFormat = &problems
+		}
+	}
 	return t, nil
 }
 
@@ -432,6 +437,11 @@ func (s *Service) CreateTodo(ctx context.Context, projectRef string, in gen.Todo
 		if err != nil {
 			return err
 		}
+		if !who.Human {
+			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes), TodoFormat()); err != nil {
+				return err
+			}
+		}
 		id, err := s.insertTodo(ctx, t, proj, checked, who)
 		if err != nil {
 			return err
@@ -533,6 +543,28 @@ func (s *Service) setTodoDone(ctx context.Context, t *txn, td gen.Todo, done, no
 	}
 	_, err := t.ExecContext(ctx, `UPDATE todos SET done_at = NULL, done_by = NULL, not_needed = 0, later_until = NULL, before_tick = NULL, updated_at = ? WHERE id = ?`, ts(now), td.Id)
 	return true, err
+}
+
+// offPatch refuses a change of an agent that takes a todo's words out of the format. Only what
+// the change makes different is looked at: a todo from before the format keeps what it says,
+// and can still be given a day or another title. What is finished, or is finished with this
+// change, is history and is not held to it.
+func offPatch(td gen.Todo, in gen.TodoPatch, finishes bool) error {
+	if finishes || td.State == gen.TodoStateDone {
+		return nil
+	}
+	title, problems := td.Title, []string(nil)
+	if in.Title != nil {
+		if to, err := todoTitle(*in.Title); err == nil && to != td.Title {
+			title, problems = to, todoFormat(to, "")
+		}
+	}
+	if in.Notes != nil {
+		if to := strings.TrimSpace(*in.Notes); to != td.Notes {
+			problems = append(problems, todoFormat("", to)...)
+		}
+	}
+	return notInFormat("todo", title, problems, TodoFormat())
 }
 
 // applyTodoPatch changes the fields of a todo that the patch names.
@@ -685,6 +717,14 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 		proj, err := s.projectByRef(ctx, t, td.ProjectId)
 		if err != nil {
 			return err
+		}
+		if !who.Human {
+			if err := notInFormat("reply", td.Title, replyFormat(words), TodoFormat()); err != nil {
+				return err
+			}
+			if err := offPatch(td, in, deref(in.Done, false) || closing); err != nil {
+				return err
+			}
 		}
 		var was *todoBefore // what it was before this request ticked it off or closed it
 		changed, err := s.applyTodoPatch(ctx, t, td, in, who)
@@ -853,10 +893,19 @@ func (s *Service) SyncTodos(ctx context.Context, projectRef string, in gen.TodoS
 			return err
 		}
 		seen := map[string]bool{}
+		var off []*offFormat // the lines that are not in the format: the list is refused with all of them
 		for _, e := range in.Todos {
-			if err := s.syncTodo(ctx, t, proj, e, who, seen); err != nil {
+			err := s.syncTodo(ctx, t, proj, e, who, seen)
+			if line, is := asOffFormat(err); is {
+				off = append(off, line)
+				continue
+			}
+			if err != nil {
 				return err
 			}
+		}
+		if err := refusedList(off); err != nil {
+			return err
 		}
 		if !deref(in.Prune, false) {
 			return nil
@@ -890,6 +939,7 @@ const leftTheList = "no longer in the mirrored list"
 
 // syncTodo brings one entry of a mirrored list into AIPM and notes in seen which todo it is.
 func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.TodoSyncEntry, who Caller, seen map[string]bool) error {
+	finished := deref(e.Done, false) || deref(e.NotNeeded, false) // ticked off in the list: history, not held to the format
 	ref, code := e.Ref, ""
 	if e.Code != nil { // then the ref says nothing
 		code, _ = codeOf(strings.TrimSpace(*e.Code))
@@ -909,6 +959,13 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 			DueAt: e.DueAt, Metadata: e.Metadata, Item: e.Item, Ref: &ref}, who)
 		if err != nil {
 			return err
+		}
+		// A line that brings its code along was on a board before: the list outlived the
+		// server's data, and comes back whole. It says that it does not fit, as all from before do.
+		if !who.Human && !finished && code == "" {
+			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes), TodoFormat()); err != nil {
+				return err
+			}
 		}
 		checked.code = code
 		id, err := s.insertTodo(ctx, t, proj, checked, who)
@@ -948,6 +1005,11 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		patch, err := newInList(td, e, before, who)
 		if err != nil {
 			return err
+		}
+		if !who.Human {
+			if err := offPatch(td, patch, finished); err != nil {
+				return err
+			}
 		}
 		changed, err := s.applyTodoPatch(ctx, t, td, patch, who)
 		var refused *Error

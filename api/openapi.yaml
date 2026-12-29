@@ -2522,6 +2522,10 @@ components:
         done_count: { type: integer, description: How many times it was ticked off }
         undo_until: { type: string, format: date-time, nullable: true, description: "Until when who last ticked it off or closed it (`done_by`) can take that back; absent when there is nothing to take back" }
         listed: { type: boolean, description: Whether a mirrored list (the project's TODO.md) ever had it }
+        not_in_format:
+          type: array
+          description: "For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it"
+          items: { type: string }
         metadata:
           type: object
           description: Free key and value pairs, for example a file, a link or a priority
@@ -2539,10 +2543,16 @@ components:
 
     TodoCreate:
       type: object
+      description: >-
+        What an agent writes is held to the format for todos, and is refused (400, with every point
+        at once) when it does not fit: a title of at most 140 characters that says in words what is to
+        be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no
+        paragraph or list item over 500. What is longer belongs in a file of the project, and the notes
+        name that file. What the human writes is not held to it.
       required: [title]
       properties:
-        title: { type: string }
-        notes: { type: string }
+        title: { type: string, description: "What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12" }
+        notes: { type: string, description: "Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500" }
         owner: { type: string, description: "Defaults to `human` when the human adds it and to `ai` when an agent does" }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
         due_at: { type: string, format: date-time }
@@ -3428,8 +3438,8 @@ components:
       required: [key, label]
       properties:
         key: { type: string }
-        label: { type: string }
-        description: { type: string }
+        label: { type: string, description: "What stands on the button: at most 60 characters" }
+        description: { type: string, description: "What choosing it means: at most 200 characters" }
         recommended: { type: boolean }
 
     DeliveryStatus:
@@ -3459,6 +3469,10 @@ components:
         code: { type: string, example: D4 }
         version: { type: integer, description: "1 for a question as it was first asked, one more with every revision. A question keeps its code when it is revised" }
         what_changed: { type: string, nullable: true, description: "For a revised question: what the agent said is different from the version before. Shown sanitized" }
+        not_in_format:
+          type: array
+          description: "For a question that waits on the human: what of the format for questions it does not meet, one sentence each. Absent when it fits. Such a question is older than the format; the agents of its project are told to revise it"
+          items: { type: string }
         revised_at: { type: string, format: date-time, nullable: true, description: When this version replaced the one before }
         revision: { $ref: "#/components/schemas/DecisionRevisionAsked" }
         earlier:
@@ -3505,12 +3519,19 @@ components:
 
     DecisionCreate:
       type: object
+      description: >-
+        A question is held to the format for questions, and is refused (400, with every point at once)
+        when it does not fit: one question of at most 200 characters with at most three codes in it;
+        a background in markdown of at most 2000 characters, with no paragraph or list item over 500;
+        at most six options, each with a label of at most 60 characters and a description of at most
+        200. What is longer belongs in a file of the project, and the background names that file.
       required: [question]
       properties:
-        question: { type: string }
-        context: { type: string }
+        question: { type: string, description: "One question, complete on its own: at most 200 characters and at most three codes such as M4 or D12" }
+        context: { type: string, description: "What the human needs to decide, as markdown: at most 2000 characters, and no paragraph or list item over 500" }
         options:
           type: array
+          description: At most six
           items: { $ref: "#/components/schemas/DecisionOption" }
         allow_text: { type: boolean, default: true }
         blocking: { type: boolean, default: true }
@@ -3584,7 +3605,7 @@ components:
 
     DecisionRevise:
       type: object
-      description: The question as it is to read from now on. What is left out stays as it is.
+      description: The question as it is to read from now on, held to the format for questions as a new one is. What is left out stays as it is.
       required: [what_changed]
       properties:
         question: { type: string }

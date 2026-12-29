@@ -963,6 +963,66 @@ pictures_flow() {
 run pictures_flow desktop 1280 900 1
 run pictures_flow phone 390 844 2
 
+# What agents write for the human has a format: a wall of text is refused, and one from before
+# says quietly on the board that its agent is asked to shorten it.
+format_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A format for todos and questions, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/format$n" name="Format $n"
+  mkdir -p "$dir/.git"
+  writer() { (cd "$dir" && AIPM_SESSION="claude:e2e-format$n" "$BIN" "$@"); }
+  frow() { echo "$(q "todo-$1")"; }
+  writer project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  local wall; wall=$(printf 'the release waits for the numbers of the last days %.0s' $(seq 1 45))
+
+  local out
+  out=$(writer todo add "M4 P2 S1 S2 S3 moved ($n)" --note "$wall" 2>&1) && ko "an agent's wall of text is refused" "it was taken: $out"
+  contains "an agent's wall of text is refused, and says so" "$out" "not in the format for todos"
+  contains "the row of codes in its title is named" "$out" "the title names 5 codes"
+  contains "the length of its notes is named" "$out" "(at most 1,200)"
+  contains "and the paragraph, with what to do about it" "$out" "break it into short paragraphs or a list"
+  out=$(writer ask "Keep the old address for partners? ($n)" --context "$wall" 2>&1) && ko "a question with a wall behind it is refused" "it was asked: $out"
+  contains "a question with a wall behind it is refused" "$out" "not in the format for questions"
+  printf '# TODO\n\n## For agents\n\n- [ ] Make CI faster (%s)\n- [ ] Shorten the report (%s)\n  %s\n' "$n" "$n" "$wall" > "$dir/TODO.md"
+  out=$(writer todo sync 2>&1) && ko "a list with a wall in it is refused" "it was mirrored: $out"
+  contains "a list with a wall in it is refused as a whole, with the line named" "$out" "1 todo of the list is not in the format for todos"
+  contains "the board has nothing of it" "$(writer todo --all)" "Nothing"
+
+  # In the format: short paragraphs and a list, which the board draws as a list.
+  printf '# TODO\n\n## For agents\n\n- [ ] Make CI faster (%s)\n- [ ] Shorten the report (%s)\n  Why: nobody reads 40 pages.\n\n  - keep the numbers\n  - drop the history\n\n  More in docs/report.md.\n' "$n" "$n" > "$dir/TODO.md"
+  contains "the same in short paragraphs and a list is taken" "$(writer todo sync 2>&1)" "is mirrored on the board"
+  go "/p/$handle/todos"
+  eventually "the todo is on the board, with nothing said about a format" "$(frow T2) != null && $(frow T2).querySelector('[data-testid=todo-off-format]') === null"
+  js "$(frow T2).querySelector('[data-testid=todo-notes]').click(); true" >/dev/null
+  eventually "its details are drawn as paragraphs and a list" "$(frow T2).querySelectorAll('ul li').length === 2 && $(frow T2).querySelectorAll('p').length >= 2"
+
+  # One from before the format: the human may write a wall, and what an agent wrote stays the agent's to shorten.
+  local id; id=$(seen "projects/$handle/todos" | tr -d ' \n' | grep -o '"code":"T2"[^{]*"id":"tod_[a-z0-9]*"' | grep -o 'tod_[a-z0-9]*')
+  js "fetch('/api/v1/todos/$id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notes: '$wall' }) }); true" >/dev/null
+  local mark="$(frow T2)?.querySelector('[data-testid=todo-off-format]')"
+  eventually "a todo that is not in the format says so, and that its agent is asked to shorten it" "$mark?.textContent === 'Not in the format for todos yet. Its agent is asked to shorten it.'"
+  eventually "what it does not meet is there for who wants to know" "$mark.getAttribute('title').includes('(at most 1,200)') && !$mark.getAttribute('title').includes('keep what is needed')"
+  eventually "it is not amber: nothing here is the human's to do" "![...$mark.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)) && getComputedStyle($mark).color === getComputedStyle($(frow T2).querySelector('[data-testid=todo-notes]')).color"
+  eventually "the todo that fits says nothing" "$(frow T1) != null && $(frow T1).querySelector('[data-testid=todo-off-format]') === null"
+  no_sideways_scroll "a todo that is not in the format"
+  ab screenshot "$ART/todo-off-format-$label.png" >/dev/null 2>&1
+  local status; status=$(writer status)
+  contains "the agent's status has it as left to the agent" "$status" "LEFT TO YOU: 1 todo is from before the format and not in it"
+  contains "with what it does not meet" "$status" "(at most 1,200)"
+  contains "and how it is shortened" "$status" "shorten a todo in TODO.md, then aipm todo sync"
+  contains "a new session is told at its start" "$(cd "$dir" && printf '{"session_id":"e2e-format-start%s","hook_event_name":"SessionStart","cwd":"%s","source":"startup"}' "$n" "$dir" | "$BIN" hook claude 2>/dev/null)" "from before the format and not in it"
+
+  # Shortened by the agent, the mark is gone.
+  writer todo edit T2 --note "Why: nobody reads 40 pages. More in docs/report.md." >/dev/null
+  eventually "shortened by the agent, it says nothing any more" "$(frow T2) != null && $(frow T2).querySelector('[data-testid=todo-off-format]') === null" 10
+  case "$(writer status)" in *"not in it"*) ko "the status still names it" ;; *) ok "and the status names nothing" ;; esac
+}
+
+run format_flow desktop 1280 900 1
+run format_flow phone 390 844 2
+
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {
   local label=$1 width=$2 height=$3 n=$4

@@ -192,6 +192,19 @@ func TestTheSkillSaysWhereToAskTheHumanWhat(t *testing.T) {
 	}
 }
 
+// The skill says the format that the server holds todos and questions to, with its numbers, a
+// good and a bad example, and where long things go instead.
+func TestTheSkillSaysTheFormat(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"## The format for todos and questions", "refuses", "at most 140 characters", "at most 1,200 characters", "over 500 characters",
+		"at most 200 characters", "at most 2,000 characters", "at most six options", "at most 60 characters", "at most three codes",
+		"a file of the project", "from before the format", "What the human writes is never refused"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+}
+
 // The skill says how a question is changed: under its code, never by a new one.
 func TestTheSkillSaysHowAQuestionIsRevised(t *testing.T) {
 	skill := string(Skill())

@@ -98,6 +98,11 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 		d.Delivery = &gen.Delivery{MessageId: msgID.String, Status: gen.DeliveryStatus(msgStatus.String),
 			Via: strPtr(msgVia), Session: strPtr(msgTo), At: at, Reply: strPtr(msgReply)}
 	}
+	if d.Status == gen.Open { // what waits on the human is read; what was answered is history
+		if problems := questionFormat(d.Question, d.Context, d.Options); len(problems) > 0 {
+			d.NotInFormat = &problems
+		}
+	}
 	return d, nil
 }
 
@@ -216,6 +221,9 @@ func (s *Service) AskDecision(ctx context.Context, projectRef string, in gen.Dec
 		}
 		options, err := decisionOptions(in.Options)
 		if err != nil {
+			return err
+		}
+		if err := notInFormat("question", question, questionFormat(question, deref(in.Context, ""), options), QuestionFormat()); err != nil {
 			return err
 		}
 		allowText := deref(in.AllowText, true) || len(options) == 0

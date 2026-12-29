@@ -194,6 +194,12 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 		fmt.Fprintf(w, "      %s\n", st.dim("revise it under its code: aipm ask --revise "+dec.Code+" --changed \"what is different\" with the new question, --context or --option"))
 	}
 
+	if d.Todos != nil {
+		olderThanFormat(w, st, *d.Todos, d.Decisions, &started)
+	} else {
+		olderThanFormat(w, st, nil, d.Decisions, &started)
+	}
+
 	st.section(w, "WAITING ON YOU", &started)
 	open := 0
 	for i := len(d.Decisions) - 1; i >= 0; i-- { // oldest first

@@ -1006,17 +1006,20 @@ type Decision struct {
 	DismissedAt *time.Time `json:"dismissed_at,omitempty"`
 
 	// Earlier The versions before this one, oldest first
-	Earlier       []DecisionVersion `json:"earlier"`
-	Id            string            `json:"id"`
-	ItemId        *string           `json:"item_id,omitempty"`
-	ItemPath      *string           `json:"item_path,omitempty"`
-	ItemTitle     *string           `json:"item_title,omitempty"`
-	Options       []DecisionOption  `json:"options"`
-	PlanId        *string           `json:"plan_id,omitempty"`
-	ProjectHandle string            `json:"project_handle"`
-	ProjectId     string            `json:"project_id"`
-	ProjectName   string            `json:"project_name"`
-	Question      string            `json:"question"`
+	Earlier   []DecisionVersion `json:"earlier"`
+	Id        string            `json:"id"`
+	ItemId    *string           `json:"item_id,omitempty"`
+	ItemPath  *string           `json:"item_path,omitempty"`
+	ItemTitle *string           `json:"item_title,omitempty"`
+
+	// NotInFormat For a question that waits on the human: what of the format for questions it does not meet, one sentence each. Absent when it fits. Such a question is older than the format; the agents of its project are told to revise it
+	NotInFormat   *[]string        `json:"not_in_format,omitempty"`
+	Options       []DecisionOption `json:"options"`
+	PlanId        *string          `json:"plan_id,omitempty"`
+	ProjectHandle string           `json:"project_handle"`
+	ProjectId     string           `json:"project_id"`
+	ProjectName   string           `json:"project_name"`
+	Question      string           `json:"question"`
 
 	// RevisedAt When this version replaced the one before
 	RevisedAt *time.Time `json:"revised_at,omitempty"`
@@ -1052,19 +1055,25 @@ type DecisionAnswer struct {
 	Version *int `json:"version,omitempty"`
 }
 
-// DecisionCreate defines model for DecisionCreate.
+// DecisionCreate A question is held to the format for questions, and is refused (400, with every point at once) when it does not fit: one question of at most 200 characters with at most three codes in it; a background in markdown of at most 2000 characters, with no paragraph or list item over 500; at most six options, each with a label of at most 60 characters and a description of at most 200. What is longer belongs in a file of the project, and the background names that file.
 type DecisionCreate struct {
-	AllowText *bool   `json:"allow_text,omitempty"`
-	Blocking  *bool   `json:"blocking,omitempty"`
-	Context   *string `json:"context,omitempty"`
+	AllowText *bool `json:"allow_text,omitempty"`
+	Blocking  *bool `json:"blocking,omitempty"`
+
+	// Context What the human needs to decide, as markdown: at most 2000 characters, and no paragraph or list item over 500
+	Context *string `json:"context,omitempty"`
 
 	// Item Path of the item this decision blocks; the item is set to waiting_decision
-	Item    *string           `json:"item,omitempty"`
+	Item *string `json:"item,omitempty"`
+
+	// Options At most six
 	Options *[]DecisionOption `json:"options,omitempty"`
 
 	// Plan Plan code or id; defaults to the active plan
-	Plan     *string `json:"plan,omitempty"`
-	Question string  `json:"question"`
+	Plan *string `json:"plan,omitempty"`
+
+	// Question One question, complete on its own: at most 200 characters and at most three codes such as M4 or D12
+	Question string `json:"question"`
 }
 
 // DecisionDismiss defines model for DecisionDismiss.
@@ -1081,13 +1090,16 @@ type DecisionDismiss struct {
 
 // DecisionOption defines model for DecisionOption.
 type DecisionOption struct {
+	// Description What choosing it means: at most 200 characters
 	Description *string `json:"description,omitempty"`
 	Key         string  `json:"key"`
-	Label       string  `json:"label"`
-	Recommended *bool   `json:"recommended,omitempty"`
+
+	// Label What stands on the button: at most 60 characters
+	Label       string `json:"label"`
+	Recommended *bool  `json:"recommended,omitempty"`
 }
 
-// DecisionRevise The question as it is to read from now on. What is left out stays as it is.
+// DecisionRevise The question as it is to read from now on, held to the format for questions as a new one is. What is left out stays as it is.
 type DecisionRevise struct {
 	AllowText *bool             `json:"allow_text,omitempty"`
 	Context   *string           `json:"context,omitempty"`
@@ -2650,6 +2662,9 @@ type Todo struct {
 	// Metadata Free key and value pairs, for example a file, a link or a priority
 	Metadata map[string]string `json:"metadata"`
 
+	// NotInFormat For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it
+	NotInFormat *[]string `json:"not_in_format,omitempty"`
+
 	// Notes Markdown
 	Notes string `json:"notes"`
 
@@ -2679,14 +2694,16 @@ type Todo struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 }
 
-// TodoCreate defines model for TodoCreate.
+// TodoCreate What an agent writes is held to the format for todos, and is refused (400, with every point at once) when it does not fit: a title of at most 140 characters that says in words what is to be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no paragraph or list item over 500. What is longer belongs in a file of the project, and the notes name that file. What the human writes is not held to it.
 type TodoCreate struct {
 	DueAt *time.Time `json:"due_at,omitempty"`
 
 	// Item Path of the plan item it belongs to
 	Item     *string            `json:"item,omitempty"`
 	Metadata *map[string]string `json:"metadata,omitempty"`
-	Notes    *string            `json:"notes,omitempty"`
+
+	// Notes Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500
+	Notes *string `json:"notes,omitempty"`
 
 	// Owner Defaults to `human` when the human adds it and to `ai` when an agent does
 	Owner *string `json:"owner,omitempty"`
@@ -2695,8 +2712,10 @@ type TodoCreate struct {
 	Recurrence *TodoRecurrence `json:"recurrence,omitempty"`
 
 	// Ref The agent's own key for this todo, used to find it again when mirroring. Unique in the project: a ref that is taken is a conflict (409)
-	Ref   *string `json:"ref,omitempty"`
-	Title string  `json:"title"`
+	Ref *string `json:"ref,omitempty"`
+
+	// Title What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12
+	Title string `json:"title"`
 }
 
 // TodoPatch defines model for TodoPatch.

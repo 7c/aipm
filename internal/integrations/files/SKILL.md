@@ -52,6 +52,44 @@ One question is one decision: do not put three into one, and do not ask in the c
 
 When you add a todo for the human that reads like a question, AIPM says so with the result. Ask it as a decision then, and take the todo back as not needed.
 
+## The format for todos and questions
+
+The human reads a board of dozens of projects. A title that is a row of codes above one block of three thousand characters is not read. So AIPM refuses a todo or question of yours that is not in this format, and names every point at once:
+
+| | A todo | A question |
+|---|---|---|
+| **The line that is read first** | Title: what is to be done, in words, at most 140 characters | Question: one question, at most 200 characters |
+| **Codes** such as `M4`, `T12`, `D9` in it | at most three codes | at most three codes |
+| **Below it,** as markdown | Notes: at most 1,200 characters | Background: at most 2,000 characters |
+| **One paragraph or list item** | never over 500 characters | never over 500 characters |
+| **Options** | | at most six options, each with a label of at most 60 characters and a description of at most 200 |
+
+A reply of yours on a todo is held to the same as notes.
+
+Write short paragraphs with a blank line between them, or a list. What is longer belongs in a file of the project (a design note, a log, a table of results): write it there, and name the file in the notes or the background.
+
+```markdown
+- [ ] Move the shop to the larger database machine (T12, due 2026-12-27)
+  Why: the old one is full in about three weeks.
+
+  - Before: copy the data once and compare the counts
+  - Not during the sale, and not on a Friday
+  - Going back is possible for two days
+
+  Steps and numbers: docs/database-move.md
+```
+
+Not: `M4 P2 DB = S1 copy + S2 compare on 3 hosts + S3; S4 / S5 later`, with every step and every number in one paragraph below it.
+
+How it is enforced:
+
+- `todo_add`, `todo_update` and `decision_ask` refuse what does not fit, and say what to change.
+- `todo_sync` refuses the whole list until every new or changed line fits. Lines that are ticked off are left alone.
+- A revised question is held to it as a whole.
+- What the human writes is never refused, and is not yours to shorten.
+
+Todos and questions from before the format stay on the board. `status` names the open ones under "LEFT TO YOU", with what each does not meet: shorten a todo in `TODO.md`, and revise a question under its code.
+
 ## Waiting on the human
 
 A module or phase that waits on the human (`waiting_decision`) must say what they are to do, so they can do it on the board:
