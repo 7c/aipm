@@ -123,7 +123,7 @@ func TestAStatementThatNobodyCanStopInItsOwnDatabaseOnARealPostgreSQL(t *testing
 		stuck := pgStuck(t, root, 20)
 		go func() { _, _ = in.ask("SELECT " + stuck) }()
 		time.Sleep(300 * time.Millisecond)
-		if err := d.End(bg, target, account, rights); err == nil || !strings.Contains(err.Error(), "it can no longer sign in, but its database is still there, with connections of "+account) {
+		if err := d.End(bg, target, account, rights); err == nil || !strings.HasPrefix(err.Error(), "it can no longer sign in, but ") || !strings.Contains(err.Error(), "its database is still there, with connections of "+account) {
 			t.Errorf("it does not say what is left: %v", err)
 		}
 		if _, err := pgLogin(target.Address, account, login["password"], account); err == nil {
@@ -159,6 +159,10 @@ func TestRightsGoAlthoughOthersAreInTheWayOnARealPostgreSQL(t *testing.T) {
 		// them, and is gone.
 		if got, err := shop.ask("SELECT has_table_privilege('" + account + "', 'orders', 'SELECT, INSERT, UPDATE, DELETE')"); err != nil || got != "f" {
 			t.Errorf("it may still read or write what it was given: %s %v", got, err)
+		}
+		// So does what whoever is in the way owns and does not hold: it stands among the hundreds that they hold.
+		if got, err := shop.ask("SELECT has_schema_privilege('" + account + "', 'app', 'USAGE')"); err != nil || got != "f" {
+			t.Errorf("it may still use a schema that nobody holds: %s %v", got, err)
 		}
 		holds.must("ROLLBACK")
 		if err := d.End(bg, target, account, rights); err != nil {
@@ -212,7 +216,7 @@ func usedAmongVeryMany(t *testing.T, account string, tablesFirst bool) {
 		}
 		app.mayNot("SELECT public.put('after the end')")
 		if got := shop.must("SELECT count(*) FROM pg_largeobject_metadata"); got != "3" {
-			t.Errorf("%s large objects are left, and only three are used", got)
+			t.Errorf("%s large objects are left, and only three are used: %s, of %s to %s", got, shop.must("SELECT string_agg(oid::text, ' ' ORDER BY oid) FROM pg_largeobject_metadata"), some[0], shop.must("SELECT max(oid) FROM pg_largeobject_metadata"))
 		}
 		uses.must("ROLLBACK")
 		if err := d.End(bg, target, account, rights); err != nil {

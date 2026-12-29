@@ -30,11 +30,16 @@ func TestWhatOthersBuiltOnRunsWithoutRightsOnARealPostgreSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.must("GRANT USAGE, CREATE ON SCHEMA app TO " + account)
+		// It may let others into a role, and does: from version 16 on the server keeps in mind who did.
+		root.must("CREATE ROLE manager", "GRANT "+appOfShop+" TO "+account+" WITH ADMIN OPTION")
 		pgConnect(t, target.Address, account, login["password"], "shop").must("CREATE FUNCTION app.peek() RETURNS SETOF public.orders LANGUAGE sql SECURITY DEFINER AS 'SELECT * FROM public.orders'",
-			"CREATE FUNCTION app.put(what text) RETURNS void LANGUAGE sql SECURITY DEFINER AS 'INSERT INTO public.orders (what) VALUES (what)'", "CREATE VIEW app.seen AS SELECT * FROM public.orders", "GRANT SELECT ON app.seen TO "+appOfShop)
+			"CREATE FUNCTION app.put(what text) RETURNS void LANGUAGE sql SECURITY DEFINER AS 'INSERT INTO public.orders (what) VALUES (what)'", "CREATE VIEW app.seen AS SELECT * FROM public.orders", "GRANT SELECT ON app.seen TO "+appOfShop,
+			"GRANT "+appOfShop+" TO manager")
 		shop.must("GRANT SELECT (what) ON orders TO "+account, "CREATE MATERIALIZED VIEW app.sums AS SELECT count(*) FROM orders", "GRANT SELECT ON app.sums TO "+account, "CREATE TYPE app.colour AS ENUM ('red')", "GRANT USAGE ON TYPE app.colour TO "+account,
 			"GRANT USAGE ON LANGUAGE plpgsql TO "+account, "CREATE FOREIGN DATA WRAPPER post", "GRANT USAGE ON FOREIGN DATA WRAPPER post TO "+account, "CREATE SERVER far FOREIGN DATA WRAPPER post", "GRANT USAGE ON FOREIGN SERVER far TO "+account,
-			"GRANT CREATE ON DATABASE shop TO "+account, "GRANT CREATE ON TABLESPACE pg_default TO "+account, "CREATE PROCEDURE app.tidy() LANGUAGE sql AS ''", "GRANT EXECUTE ON PROCEDURE app.tidy TO "+account, "GRANT EXECUTE ON FUNCTION count(\"any\") TO "+account)
+			"GRANT CREATE ON DATABASE shop TO "+account, "GRANT CREATE ON TABLESPACE pg_default TO "+account, "CREATE PROCEDURE app.tidy() LANGUAGE sql AS ''", "GRANT EXECUTE ON PROCEDURE app.tidy TO "+account, "GRANT EXECUTE ON FUNCTION count(\"any\") TO "+account,
+			// and what is made there later is given to it by itself
+			"ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO "+account)
 		if root.must("SHOW server_version_num") >= "150000" {
 			shop.must("GRANT SET ON PARAMETER log_min_messages TO " + account)
 		}
@@ -46,6 +51,10 @@ func TestWhatOthersBuiltOnRunsWithoutRightsOnARealPostgreSQL(t *testing.T) {
 		app.mayNot("SELECT * FROM app.kept", "SELECT app.put('written after the end')", "SELECT * FROM app.more")
 		if got := shop.must("SELECT count(*) FROM orders"); got != "3" {
 			t.Errorf("%s orders", got)
+		}
+		shop.must("CREATE TABLE app.later (id int)")
+		if got := shop.must("SELECT has_table_privilege('" + account + "', 'app.later', 'SELECT')"); got != "f" {
+			t.Errorf("what is made later is still given to it: %s", got)
 		}
 		app.must("DROP VIEW app.kept, app.more")
 		if err := d.End(bg, target, account, rights); err != nil {

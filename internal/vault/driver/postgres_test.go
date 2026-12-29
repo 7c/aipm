@@ -334,7 +334,7 @@ func pgSweep(t *testing.T, target Target, root pgClient) {
 	for _, name := range lines(`SELECT datname FROM pg_database WHERE datname LIKE 'aipm%' OR datname LIKE 'place_' OR datname IN ('shop', 'hr')`) {
 		root.must("DROP DATABASE " + name + " WITH (FORCE)")
 	}
-	accounts := lines(`SELECT rolname FROM pg_roles WHERE rolname LIKE 'aipm%' OR rolname IN ('` + appOfShop + `', 'manager')`)
+	accounts := lines(`SELECT rolname FROM pg_roles WHERE rolname LIKE 'aipm%' OR rolname LIKE 'crowd%' OR rolname IN ('` + appOfShop + `', 'manager')`)
 	for _, name := range accounts {
 		root.must("ALTER ROLE "+name+" NOLOGIN", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '"+name+"'")
 	}

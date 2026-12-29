@@ -1681,7 +1681,8 @@ rules_flow() {
   eventually "what was typed stays" "$(q rule-text)?.value === 'Small commits, one thing each.' && $(q rule-save).textContent.includes('Replace it with mine')" 5
   no_sideways_scroll "a rule that was changed meanwhile"
   ab screenshot "$ART/$label-rule-changed.png" >/dev/null 2>&1
-  tap "rule-take-theirs"
+  # Once more if the tap went beside it: the form has just grown by the note above the button.
+  tap_until "rule-take-theirs" "$(q rule-changed) === null"
   eventually "one can go on from their words" "$(q rule-changed) === null && $(q rule-text)?.value === 'Small commits. Run the tests first.'" 5
   tap "rule-cancel"
   eventually "and leave them as they are" "$(q rule-form) === null && $(q confirm-ok) === null" 5

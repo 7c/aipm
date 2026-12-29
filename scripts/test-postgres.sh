@@ -28,4 +28,5 @@ export AIPM_TEST_POSTGRES_PASSWORD=$password
 AIPM_TEST_POSTGRES=$(IFS=,; echo "${addresses[*]}")
 export AIPM_TEST_POSTGRES
 echo "Test servers: $AIPM_TEST_POSTGRES"
-"${GO:-go}" test -count=1 ./internal/vault/driver "$@"
+# All of them take more than the ten minutes that go test gives a run by itself.
+"${GO:-go}" test -count=1 -timeout 30m ./internal/vault/driver "$@"

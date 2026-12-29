@@ -299,7 +299,7 @@ func (v *Vault) create(ctx context.Context, a access) (sealed string, others []s
 	return sealed, others, err
 }
 
-func problemText(err error) string { return clipped(err.Error(), 300) }
+func problemText(err error) string { return clipped(err.Error(), driver.Shown) }
 
 func clipped(text string, most int) string {
 	text = driver.OneLine(text)

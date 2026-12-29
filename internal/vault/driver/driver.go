@@ -26,6 +26,10 @@ const ByHand = "by_hand"
 // Values are the values of a driver's fields.
 type Values map[string]string
 
+// Shown is how much the vault shows of what a driver says went wrong, counted after OneLine. What somebody
+// has to do belongs into that, so a driver says it before anything that can be long.
+const Shown = 300
+
 // OneLine makes a text fit for one line of a page, a log or a terminal, whoever wrote it: without
 // control characters, also those that begin a command of a terminal, without what turns the direction
 // of writing, and without what nobody can see. A sentence has to read as it is, and two names that
