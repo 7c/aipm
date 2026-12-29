@@ -191,3 +191,13 @@ func TestTheSkillSaysWhereToAskTheHumanWhat(t *testing.T) {
 		t.Error("the skill still gives a choice as an example of a todo")
 	}
 }
+
+// The skill says how a question is changed: under its code, never by a new one.
+func TestTheSkillSaysHowAQuestionIsRevised(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"### Revising a question", "`revise` set to `D4`", "`what_changed`", "Never close a question and ask a new one to change it", "aipm ask --revise D4"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+}

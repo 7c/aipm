@@ -123,6 +123,7 @@ For agents (run inside the project directory)
   aipm wait [--timeout SECONDS]                                  block until the human answers or sends a note
   aipm inbox                                                     show messages from the human not yet acknowledged
   aipm ack <message id>... [-m "what you did"]                   acknowledge messages you acted on; the human reads your line beside theirs
+  aipm picture <id> [-o FILE]                                    save a picture that the human sent with a message, and say where it is
   aipm say "text"                                                one line on what you are doing now
   aipm todo sync                                                 mirror the project's TODO.md, the main copy of its todo list, on the board
   aipm todo [add "title" | done T3 | reopen T3 | rm T3]          the todo list on the board
@@ -208,7 +209,7 @@ func Run(e Env) int {
 		"open": a.cmdOpen, "token": a.cmdToken, "serve": a.cmdServe, "mcp": a.cmdMCP, "install": a.cmdInstall,
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
-		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine, "vault": a.cmdVault,
+		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine, "vault": a.cmdVault, "picture": a.cmdPicture,
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -880,12 +881,19 @@ func statusWord(s string) string {
 	return s
 }
 
+const askUsage = `aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT] [--no-text] [--non-blocking]
+aipm ask ["question"] --revise D4 --changed "what is different" [--option key=Label]... [--recommend key] [--context TEXT]   an open question in its next version; give only what changes`
+
 func (a *app) cmdAsk(args []string) error {
-	flags, pos := parse(args, "item", "option", "recommend", "context", "plan", "project")
-	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
-		return usageError(`aipm ask "question" [--item PATH] [--option key=Label]... [--recommend key] [--context TEXT] [--no-text] [--non-blocking]`)
+	flags, pos := parse(args, "item", "option", "recommend", "context", "plan", "project", "revise", "changed")
+	revise := strings.TrimSpace(first(flags, "revise"))
+	if len(pos) > 1 || (revise == "" && (len(pos) != 1 || strings.TrimSpace(pos[0]) == "")) {
+		return usageError(askUsage)
 	}
-	in := gen.DecisionCreate{Question: pos[0]}
+	in := gen.DecisionCreate{}
+	if len(pos) == 1 {
+		in.Question = pos[0]
+	}
 	var options []gen.DecisionOption
 	for _, o := range flags["option"] {
 		key, label, ok := strings.Cut(o, "=")
@@ -912,7 +920,48 @@ func (a *app) cmdAsk(args []string) error {
 	if first(flags, "non-blocking") != "" {
 		in.Blocking = ptr(false)
 	}
+	if revise != "" {
+		return a.reviseDecision(flags, revise, first(flags, "changed"), in)
+	}
 	return a.askDecision(flags, in)
+}
+
+// reviseDecision replaces an open question by its next version: what is given replaces what was
+// there. The question keeps its code.
+func (a *app) reviseDecision(flags map[string][]string, code, changed string, to gen.DecisionCreate) error {
+	ctx := context.Background()
+	p, err := a.lookup(ctx, flags)
+	if err != nil {
+		return err
+	}
+	var asked []gen.Decision
+	if err := a.c.Do(ctx, "GET", "/api/v1/projects/"+p.Handle+"/decisions", nil, &asked); err != nil {
+		return err
+	}
+	st, id := a.look(), ""
+	for _, d := range asked {
+		if strings.EqualFold(d.Code, code) {
+			id = d.Id
+		}
+	}
+	if id == "" {
+		return fmt.Errorf("project %s has no question %s; aipm status lists the open ones", st.named(p.Name, p.Handle), code)
+	}
+	in := gen.DecisionRevise{WhatChanged: changed, Context: to.Context, Options: to.Options, AllowText: to.AllowText}
+	if strings.TrimSpace(to.Question) != "" {
+		in.Question = &to.Question
+	}
+	var d gen.Decision
+	if err := a.c.Do(ctx, "POST", "/api/v1/decisions/"+id+"/revise", in, &d); err != nil {
+		return err
+	}
+	a.done("%s is version %d now.\n", st.named(d.Question, d.Code), d.Version)
+	if r := d.Revision; r != nil && r.AnsweredIn != nil && *r.AnsweredIn == d.Version {
+		fmt.Fprintf(a.Stdout, "It answers what the human asked: %s\n", st.prose(r.Text))
+	}
+	fmt.Fprintf(a.Stdout, "The human answers at %s\n", st.ref(a.uiURL("/p/"+p.Handle+"/decisions?d="+d.Code)))
+	fmt.Fprintln(a.Stdout, st.prose("Run `aipm wait` (in the background if you can) to be told when the answer arrives."))
+	return nil
 }
 
 // askDecision raises a decision for the human.

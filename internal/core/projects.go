@@ -435,7 +435,7 @@ func (s *Service) buildProject(ctx context.Context, db q, p *projectRow) (gen.Pr
 
 	var openCount int
 	var oldest sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM decisions WHERE project_id = ? AND status = 'open'`,
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM decisions d WHERE project_id = ? AND status = 'open' AND NOT `+revisionWaits,
 		p.ID).Scan(&openCount, &oldest); err != nil {
 		return out, err
 	}
@@ -808,6 +808,9 @@ func (s *Service) DeleteProject(ctx context.Context, ref string) error {
 		if err := keepEnds(ctx, t, p.ID); err != nil {
 			return err
 		}
+		if err := s.forgetPictures(ctx, t, p.ID); err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, p.ID); err != nil {
 			return err
 		}
@@ -828,7 +831,7 @@ func (s *Service) Overview(ctx context.Context) (gen.Overview, error) {
 		return out, err
 	}
 	if out.Decisions, err = s.decisionsWhere(ctx, s.db,
-		`d.status = 'open' AND p.archived = 0 ORDER BY d.created_at ASC`); err != nil {
+		`d.status = 'open' AND p.archived = 0 AND NOT `+revisionWaits+` ORDER BY d.created_at ASC`); err != nil {
 		return out, err
 	}
 	byID := map[string]*gen.Project{}

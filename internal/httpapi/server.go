@@ -69,7 +69,7 @@ func New(svc *core.Service, log *audit.Logger, opts Options) *Server {
 
 // humanOnly lists the operations only the human may perform.
 var humanOnly = map[string]bool{
-	"AnswerDecision": true, "CreateNote": true, "PatchProject": true, "DeleteProject": true, "WakeSession": true,
+	"AnswerDecision": true, "AskRevision": true, "AddPicture": true, "CreateNote": true, "PatchProject": true, "DeleteProject": true, "WakeSession": true,
 	"PatchSettings": true, "ListTokens": true, "CreateToken": true, "RevokeToken": true,
 	"ReviewItem": true, "SettleUnheeded": true, "MarkCaughtUp": true, "SnoozeDecision": true, "DismissDecisions": true,
 	"AddToQueue": true, "PatchQueue": true, "PatchQueueEntry": true, "RemoveQueueEntry": true,
@@ -507,7 +507,10 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			s.audit.Write("http", closed)
 			return
 		}
-		if r.Body != nil && r.Method != http.MethodGet {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pictures") {
+			// A picture is megabytes of what nobody reads in a log, and may show what is nobody else's business.
+			fields["request"] = "a picture"
+		} else if r.Body != nil && r.Method != http.MethodGet {
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
 			if secretRequest && len(body) > 0 {

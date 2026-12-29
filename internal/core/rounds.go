@@ -481,6 +481,9 @@ func (s *Service) GetRounds(ctx context.Context) (gen.Rounds, error) {
 				out.Snoozed++
 				continue
 			}
+			if waitsForRevision(d) {
+				continue // the agent has it, and the human nothing to answer until it is back
+			}
 			stop := gen.RoundStop{Id: "decision:" + d.Id, Kind: gen.Question, ProjectHandle: p.Handle, ProjectName: p.Name, Theme: p.Theme,
 				Title: d.Question, WaitingSeconds: secondsSince(now, d.CreatedAt), Url: "/p/" + p.Handle + "/decisions?d=" + d.Code,
 				Decision: &d, ItemPath: d.ItemPath}

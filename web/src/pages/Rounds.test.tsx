@@ -183,7 +183,7 @@ describe("rounds", () => {
     expect(screen.getByTestId("round-undo").textContent).toContain("Keep both");
     expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(0);
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1), { timeout: 3000 });
-    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep" });
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", version: 1 });
   });
 
   it("gives the answer of the last time again with one press", async () => {
@@ -191,7 +191,7 @@ describe("rounds", () => {
     const { user, calls } = start([question(again)]);
     expect((await screen.findByTestId("asked-before")).textContent).toContain("Keep both — until May");
     await user.click(screen.getByTestId("same-answer"));
-    await waitFor(() => expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ option: "keep", text: "until May" }]));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ option: "keep", text: "until May", version: 1 }]));
   });
 
   it("takes the agent's recommendation with Enter", async () => {
@@ -199,7 +199,7 @@ describe("rounds", () => {
     await waitFor(() => expect(stop().textContent).toContain("Keep Stripe v1 webhooks?"));
     await w.user.keyboard("{Enter}");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "drop" });
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "drop", version: 1 });
   });
 
   it("takes an answer back with Z before it is sent", async () => {
@@ -299,7 +299,7 @@ describe("rounds", () => {
     await waitFor(() => expect(screen.getByTestId("round-attached").textContent).toContain("until 1 March"));
     await w.user.keyboard("2");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", text: "until 1 March" });
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", text: "until 1 March", version: 1 });
   });
 
   it("answers a question without options by typing", async () => {
@@ -308,7 +308,7 @@ describe("rounds", () => {
     await w.user.keyboard("n");
     await w.user.type(await screen.findByTestId("round-note"), "Back at nine{Enter}");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d6/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d6/answer")[0]!.body).toEqual({ text: "Back at nine" });
+    expect(sent(w, "/api/v1/decisions/d6/answer")[0]!.body).toEqual({ text: "Back at nine", version: 1 });
   });
 
   it("sends a note to an agent that stopped", async () => {
@@ -384,7 +384,7 @@ describe("rounds", () => {
     await w.user.type(await screen.findByTestId("round-note"), "but tell the partners");
     await w.user.click(screen.getByTestId("same-answer"));
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", text: "but tell the partners" });
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", text: "but tell the partners", version: 1 });
   });
 
   it("accepts with a word to go along", async () => {
@@ -575,7 +575,7 @@ describe("rounds", () => {
     };
     swipe(60, 260);
     await waitFor(() => expect(stop().textContent).toContain("Which database"));
-    await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")[0]?.body).toEqual({ option: "drop" }));
+    await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")[0]?.body).toEqual({ option: "drop", version: 1 }));
     swipe(260, 60);
     await screen.findByTestId("round-summary");
     expect(sent(w, "/api/v1/decisions/d5/answer")).toHaveLength(0);
@@ -588,7 +588,7 @@ describe("rounds", () => {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
     await w.user.click(screen.getAllByTestId("round-option")[1]!);
-    await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")[0]?.body).toEqual({ option: "keep" }));
+    await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")[0]?.body).toEqual({ option: "keep", version: 1 }));
     await w.user.click(await screen.findByTestId("round-skip"));
     await screen.findByTestId("round-summary");
   });
@@ -621,7 +621,7 @@ describe("rounds", () => {
     expect(screen.queryByTestId("round-attached")).toBeNull();
     await w.user.keyboard("1{ArrowRight}");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d8/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d8/answer")[0]!.body).toEqual({ option: "yes" });
+    expect(sent(w, "/api/v1/decisions/d8/answer")[0]!.body).toEqual({ option: "yes", version: 1 });
   });
 
   it("takes the recommendation with Enter after an option was clicked", async () => {
@@ -631,8 +631,8 @@ describe("rounds", () => {
     await waitFor(() => expect(stop().textContent).toContain("Tag the release?"));
     await w.user.keyboard("{Enter}");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d8/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d8/answer")[0]!.body).toEqual({ option: "yes" });
-    expect(sent(w, "/api/v1/decisions/d7/answer")[0]!.body).toEqual({ option: "no" });
+    expect(sent(w, "/api/v1/decisions/d8/answer")[0]!.body).toEqual({ option: "yes", version: 1 });
+    expect(sent(w, "/api/v1/decisions/d7/answer")[0]!.body).toEqual({ option: "no", version: 1 });
   });
 
   it("answers one question per key press, however long the key is held", async () => {
@@ -696,7 +696,7 @@ describe("rounds", () => {
     // Choose again, then skip the rest: moving on sends at once.
     await w.user.keyboard("2{ArrowRight}");
     await waitFor(() => expect(sent(w, "/api/v1/decisions/d4/answer")).toHaveLength(1));
-    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep" });
+    expect(sent(w, "/api/v1/decisions/d4/answer")[0]!.body).toEqual({ option: "keep", version: 1 });
   });
 
   it("finishing sends the last answer, so the summary has nothing to take back", async () => {

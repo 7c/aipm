@@ -350,7 +350,7 @@ describe("home", () => {
     const card = within(await screen.findByTestId("needs-you")).getByTestId("decision-D2");
     await user.type(within(card).getByTestId("answer-text"), "17");
     await user.click(within(card).getByTestId("answer-submit"));
-    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ text: "17" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ text: "17", version: 1 }));
     expect(calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/decisions/d2/answer");
   });
 

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Decision } from "../api/client";
-import { DecisionCard } from "../components/DecisionCard";
+import { DecisionCard, sentBackForRevision } from "../components/DecisionCard";
 import { Code, Empty, SectionTitle } from "../components/ui";
 import { useProjectContext } from "./ProjectLayout";
 
@@ -18,8 +18,13 @@ export function Decisions() {
   const messages = useMemo(() => new Map(detail.messages.map((m) => [m.id, m])), [detail.messages]);
   const planCode = (d: Decision) => detail.plans.find((p) => p.id === d.plan_id)?.code;
 
+  // What was sent back for a revision is open, and the agent has it: it stands apart from what waits on the human.
   const open = useMemo(
-    () => detail.decisions.filter((d) => d.status === "open").sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    () => detail.decisions.filter((d) => d.status === "open" && !sentBackForRevision(d)).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    [detail.decisions],
+  );
+  const revising = useMemo(
+    () => detail.decisions.filter(sentBackForRevision).sort((a, b) => a.created_at.localeCompare(b.created_at)),
     [detail.decisions],
   );
   const past = useMemo(
@@ -30,7 +35,7 @@ export function Decisions() {
     [detail.decisions],
   );
 
-  const openIds = open.map((d) => d.id);
+  const openIds = [...open, ...revising].map((d) => d.id);
 
   if (detail.decisions.length === 0) {
     return (
@@ -64,6 +69,12 @@ export function Decisions() {
           <div className="space-y-4">{open.map(card)}</div>
         )}
       </section>
+      {revising.length > 0 && (
+        <section aria-label="Decisions sent back for a revision" data-testid="decisions-revising">
+          <SectionTitle count={revising.length}>With the agent for a revision</SectionTitle>
+          <div className="space-y-4">{revising.map(card)}</div>
+        </section>
+      )}
       {past.length > 0 && (
         <section aria-label="Past decisions" data-testid="decisions-past">
           <SectionTitle count={past.length}>Answered and closed</SectionTitle>

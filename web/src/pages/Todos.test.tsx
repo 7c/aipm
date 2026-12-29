@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -478,6 +478,49 @@ describe("the todos tab", () => {
     expect(became[3]!.textContent).toContain("Waiting for an agent");
     // None of it needs the human: no amber.
     expect(became.flatMap((e) => (e ? amberIn(e) : []))).toEqual([]);
+  });
+
+  it("sends a pasted screenshot with a reply, also without a word, and shows those that were sent", async () => {
+    const pictured = makeTodo({
+      id: "t7", code: "T7", title: "Order a larger machine", owner: "human",
+      replies: [{ id: "r1", by: "human", human: true, kind: "reply", text: "It looks like this", created_at: "2026-11-19T09:05:00Z", message_id: "msg_1",
+        pictures: [{ id: "pic_old", type: "image/png", bytes: 2048, width: 640, height: 480, created_at: "2026-11-19T09:05:00Z" }] }],
+    });
+    const { user, calls } = open(
+      { "POST /api/v1/projects/0x995/pictures": { status: 201, json: { id: "pic_new", type: "image/png", bytes: 7, created_at: "2026-11-19T09:00:00Z" } }, "PATCH /api/v1/todos/t7": { json: pictured } },
+      makeDetail({ project, todos: [...todos, pictured] }),
+    );
+    await screen.findByTestId("todos-page");
+    expect((within(row("T7")).getByTestId("sent-picture") as HTMLImageElement).getAttribute("src")).toBe("/api/v1/pictures/pic_old");
+    await user.click(within(row("T7")).getByTestId("todo-reply"));
+    const send = within(row("T7")).getByTestId("todo-answer-send") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.paste(within(row("T7")).getByTestId("todo-answer-text"), { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [] } });
+    await waitFor(() => expect(within(row("T7")).getByTestId("pasted-picture").getAttribute("data-state")).toBe("kept"));
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await user.click(send);
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t7", body: { reply: "See the picture.", pictures: ["pic_new"] } }));
+  });
+
+  it("says when an agent reworded a todo, and what it said before", async () => {
+    const reworded = makeTodo({
+      id: "t7", code: "T7", title: "Order the 64 GB machine from the usual supplier", owner: "human",
+      replies: [
+        { id: "r1", by: "human", human: true, kind: "reply", text: "Which size, and from whom?", created_at: "2026-11-19T09:05:00Z" },
+        { id: "r2", by: "claude:3f9a1c2e-0000", human: false, kind: "revised", text: "", before: "Order a <b>larger</b> machine", created_at: "2026-11-19T09:10:00Z" },
+      ],
+    });
+    open({}, makeDetail({ project, todos: [...todos, reworded] }));
+    await screen.findByTestId("todos-page");
+    const bubble = within(row("T7")).getAllByTestId("todo-reply-bubble")[1]!;
+    expect(bubble.getAttribute("data-kind")).toBe("revised");
+    expect(bubble.textContent).toContain("Claude");
+    expect(bubble.textContent).toContain("reworded the todo");
+    // What it said before is an agent's words too: text, never markup.
+    expect(bubble.textContent).toContain("Before: Order a <b>larger</b> machine");
+    expect(bubble.querySelector("b")).toBeNull();
+    // The code is the same, and the row says that the human may want to look again.
+    expect(within(row("T7")).getByTestId("todo-answered").textContent).toContain("Claude reworded it");
   });
 
   it("goes through the human's todos one at a time, and says which were put off", async () => {

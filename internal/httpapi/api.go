@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -269,6 +270,22 @@ func (a *api) RecordChatAnswer(ctx context.Context, r gen.RecordChatAnswerReques
 		return nil, err
 	}
 	return gen.RecordChatAnswer200JSONResponse(out), nil
+}
+
+func (a *api) AskRevision(ctx context.Context, r gen.AskRevisionRequestObject) (gen.AskRevisionResponseObject, error) {
+	out, err := a.s.svc.AskRevision(ctx, r.Decision, val(r.Body))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AskRevision200JSONResponse(out), nil
+}
+
+func (a *api) ReviseDecision(ctx context.Context, r gen.ReviseDecisionRequestObject) (gen.ReviseDecisionResponseObject, error) {
+	out, err := a.s.svc.ReviseDecision(ctx, r.Decision, val(r.Body), val(r.Params.XAIPMSession))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ReviseDecision200JSONResponse(out), nil
 }
 
 func (a *api) WithdrawDecision(ctx context.Context, r gen.WithdrawDecisionRequestObject) (gen.WithdrawDecisionResponseObject, error) {
@@ -648,6 +665,43 @@ func (a *api) UpdateTodo(ctx context.Context, r gen.UpdateTodoRequestObject) (ge
 		return nil, err
 	}
 	return gen.UpdateTodo200JSONResponse(out), nil
+}
+
+func (a *api) AddPicture(ctx context.Context, r gen.AddPictureRequestObject) (gen.AddPictureResponseObject, error) {
+	out, err := a.s.svc.AddPicture(ctx, r.Project, r.Body)
+	if err != nil {
+		return nil, err
+	}
+	return gen.AddPicture201JSONResponse(out), nil
+}
+
+func (a *api) GetPicture(ctx context.Context, r gen.GetPictureRequestObject) (gen.GetPictureResponseObject, error) {
+	p, data, err := a.s.svc.GetPicture(ctx, r.Picture)
+	if err != nil {
+		return nil, err
+	}
+	return pictureResponse{p, data}, nil
+}
+
+// pictureResponse hands a picture out under its own type, and so that a browser shows it and does
+// nothing else with it: it does not guess another type, runs nothing in it, and loads nothing for it.
+type pictureResponse struct {
+	picture gen.Picture
+	data    []byte
+}
+
+func (r pictureResponse) VisitGetPictureResponse(w http.ResponseWriter) error {
+	h := w.Header()
+	h.Set("Content-Type", r.picture.Type)
+	h.Set("Content-Length", strconv.Itoa(len(r.data)))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Content-Disposition", `inline; filename="`+r.picture.Id+"."+strings.TrimPrefix(r.picture.Type, "image/")+`"`)
+	// It never changes, and it is the human's: a browser may keep it, nothing between it and the server may.
+	h.Set("Cache-Control", "private, max-age=86400, immutable")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(r.data)
+	return err
 }
 
 func (a *api) UndoTodo(ctx context.Context, r gen.UndoTodoRequestObject) (gen.UndoTodoResponseObject, error) {

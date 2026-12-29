@@ -32,15 +32,17 @@ const (
 	PartPlan     Part = "plan"
 	PartItem     Part = "item"
 	PartDecision Part = "decision"
+	PartPicture  Part = "picture"
 	PartTodo     Part = "todo"
 )
 
 // projectOfPart finds the project of a part by its id. Decisions also answer to their code when only
 // one project has it, which decisionByRef knows.
 var projectOfPart = map[Part]string{
-	PartPlan: `SELECT project_id FROM plans WHERE id = ?`,
-	PartItem: `SELECT p.project_id FROM items i JOIN plans p ON p.id = i.plan_id WHERE i.id = ?`,
-	PartTodo: `SELECT project_id FROM todos WHERE id = ?`,
+	PartPlan:    `SELECT project_id FROM plans WHERE id = ?`,
+	PartItem:    `SELECT p.project_id FROM items i JOIN plans p ON p.id = i.plan_id WHERE i.id = ?`,
+	PartTodo:    `SELECT project_id FROM todos WHERE id = ?`,
+	PartPicture: `SELECT project_id FROM pictures WHERE id = ?`,
 }
 
 // reach is how far a caller may reach.

@@ -50,6 +50,19 @@ func (s *Service) messagesWhere(ctx context.Context, db q, proj *projectRow, whe
 	if err := rows.Err(); err != nil || len(out) == 0 {
 		return out, err
 	}
+	sentWith := make([]string, len(out))
+	for i := range out {
+		sentWith[i] = out[i].Id
+	}
+	pictures, err := s.picturesOf(ctx, db, sentWith)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if with := pictures[out[i].Id]; len(with) > 0 {
+			out[i].Pictures = &with
+		}
+	}
 	ids := make([]any, 0, len(out))
 	for _, m := range out {
 		ids = append(ids, m.Id)
@@ -103,6 +116,8 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 		summary = "The agent will be told what you said to work in review: " + clip(body, 120)
 	case kindTodo:
 		summary = "The agent will be told what you did with a todo: " + clip(body, 120)
+	case kindRevision:
+		summary = "The agent will be asked to revise its question: " + clip(body, 120)
 	case kindVault:
 		summary = "The agent will be told: " + clip(body, 120)
 	}
@@ -425,6 +440,9 @@ func (s *Service) CreateNote(ctx context.Context, projectRef string, in gen.Note
 		}
 		id, err := s.createMessage(ctx, t, proj, kindNote, "", itemID, body, renderNote(proj, item, body), deref(in.TargetSession, ""))
 		if err != nil {
+			return err
+		}
+		if err := s.sendPictures(ctx, t, proj, id, in.Pictures); err != nil {
 			return err
 		}
 		msgs, err := s.messagesWhere(ctx, t, proj, `m.id = ?`, id)

@@ -149,6 +149,31 @@ var migrations = []string{
 	// What a todo was before it was last ticked off or closed, by whom and when, as JSON: for as long
 	// as that can be taken back.
 	`ALTER TABLE todos ADD COLUMN before_tick TEXT;`,
+	// A question is revised under its code: which version it is, what changed, what the human asked
+	// for and which version answered that, and the versions before.
+	`ALTER TABLE decisions ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+	 ALTER TABLE decisions ADD COLUMN what_changed TEXT;
+	 ALTER TABLE decisions ADD COLUMN revised_at TEXT;
+	 ALTER TABLE decisions ADD COLUMN revision_text TEXT;
+	 ALTER TABLE decisions ADD COLUMN revision_at TEXT;
+	 ALTER TABLE decisions ADD COLUMN revision_answered INTEGER;
+	 ALTER TABLE decisions ADD COLUMN revision_message TEXT;
+	 CREATE TABLE IF NOT EXISTS decision_versions (
+	   decision_id TEXT NOT NULL REFERENCES decisions(id) ON DELETE CASCADE,
+	   version INTEGER NOT NULL,
+	   question TEXT NOT NULL, context TEXT NOT NULL, options TEXT NOT NULL,
+	   what_changed TEXT, at TEXT NOT NULL,
+	   PRIMARY KEY (decision_id, version));`,
+	// What the title of a todo was before an agent reworded it, on the entry of its exchange that says so.
+	`ALTER TABLE todo_replies ADD COLUMN before TEXT;`,
+	// Pictures that the human sends with an answer, a reply or a note. The bytes are files in the
+	// data folder; message_id is empty until one is sent with something.
+	`CREATE TABLE IF NOT EXISTS pictures (
+	   id TEXT PRIMARY KEY,
+	   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	   type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER,
+	   message_id TEXT, created_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_pictures_message ON pictures (message_id);`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

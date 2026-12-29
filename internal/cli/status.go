@@ -182,11 +182,23 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 
 	a.renderRulesOf(st, p.Handle, &started)
 
+	// What the human sent back is the agent's to do, and comes before what waits on the human.
+	for i := len(d.Decisions) - 1; i >= 0; i-- {
+		dec := d.Decisions[i]
+		if dec.Status != gen.Open || dec.Revision == nil || dec.Revision.AnsweredIn != nil {
+			continue
+		}
+		st.section(w, "LEFT TO YOU: the human asks for a revision", &started)
+		fmt.Fprintf(w, "  %s  %s\n", st.warn(dec.Code), st.bold(dec.Question))
+		fmt.Fprintf(w, "      the human asks for a revision before they answer: %s\n", st.prose(dec.Revision.Text))
+		fmt.Fprintf(w, "      %s\n", st.dim("revise it under its code: aipm ask --revise "+dec.Code+" --changed \"what is different\" with the new question, --context or --option"))
+	}
+
 	st.section(w, "WAITING ON YOU", &started)
 	open := 0
 	for i := len(d.Decisions) - 1; i >= 0; i-- { // oldest first
 		dec := d.Decisions[i]
-		if dec.Status != gen.Open {
+		if dec.Status != gen.Open || (dec.Revision != nil && dec.Revision.AnsweredIn == nil) {
 			continue
 		}
 		open++

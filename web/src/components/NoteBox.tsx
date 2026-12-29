@@ -5,6 +5,8 @@ import { useCreateNote, useQueueActions } from "../api/queries";
 import { flatten } from "../lib/items";
 import { Picker, toast, type PickerOption } from "./kit";
 import { SaidBeforeMenu, withSaidBefore } from "./SaidBeforeMenu";
+import { usePictures, wordsFor } from "../lib/pictures";
+import { PictureTray } from "./Pictures";
 import { Button, ErrorNote, formatTitled } from "./ui";
 
 const WHOLE_PROJECT = "@project";
@@ -42,7 +44,9 @@ export function NoteBox({
   const [picked, setItem] = useState(defaultItem ?? WHOLE_PROJECT);
   const item = fixedItem ?? picked;
   const [sent, setSent] = useState(false);
-  const trimmed = body.trim();
+  // Screenshots that go with the note. A note that is lined up for later has words only.
+  const pictures = usePictures(handle);
+  const trimmed = body.trim() || (pictures.ids.length > 0 ? wordsFor(pictures.ids.length) : "");
 
   const options = useMemo<PickerOption[]>(() => {
     const items = plan ? flatten(plan.items) : [];
@@ -61,12 +65,13 @@ export function NoteBox({
     item === WHOLE_PROJECT || !known ? {} : { item, plan: planCode ?? plan?.code };
 
   const send = () => {
-    if (!trimmed || create.isPending) return;
+    if (!trimmed || create.isPending || pictures.busy) return;
     create.mutate(
-      { body: trimmed, ...about() },
+      { body: trimmed, ...about(), ...(pictures.ids.length > 0 ? { pictures: pictures.ids } : {}) },
       {
         onSuccess: () => {
           setBody("");
+          pictures.clear();
           setSent(true);
           toast.success("Note sent", { description: "Delivered at the agent's next checkpoint." });
           onSent?.();
@@ -77,9 +82,9 @@ export function NoteBox({
 
   // The same words, but for later: handed over when the agent finishes what it is doing.
   const lineUp = () => {
-    if (!trimmed || queue.isPending) return;
+    if (!body.trim() || queue.isPending) return;
     queue.mutate(
-      { body: trimmed, ...about() },
+      { body: body.trim(), ...about() },
       {
         onSuccess: () => {
           setBody("");
@@ -91,7 +96,7 @@ export function NoteBox({
   };
 
   return (
-    <div className="space-y-2" data-testid="note-box">
+    <div className="space-y-2" data-testid="note-box" onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
       <Textarea
         ref={field}
         value={body}
@@ -109,6 +114,7 @@ export function NoteBox({
         data-testid="note-text"
         className="max-h-64 w-full resize-y rounded-xl border border-ink bg-panel px-2.5 py-2 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
       />
+      <PictureTray pictures={pictures} hint />
       {fixedItem === undefined && (
         <SaidBeforeMenu
           handle={handle}
@@ -137,17 +143,17 @@ export function NoteBox({
         <span className="text-xs text-muted">Delivered to the agent at its next checkpoint.</span>
         <Button
           className="max-sm:w-full sm:ml-auto"
-          disabled={!trimmed || queue.isPending}
+          disabled={!body.trim() || queue.isPending || pictures.items.length > 0}
           onClick={lineUp}
           data-testid="note-queue"
-          title="Hand it over when the agent finishes what it is doing (Up next)"
+          title={pictures.items.length > 0 ? "A note that waits for later takes words only: send this one now, or take the pictures out" : "Hand it over when the agent finishes what it is doing (Up next)"}
         >
           {queue.isPending ? "Adding…" : "Queue it for later"}
         </Button>
         <Button
           kind="primary"
           className="max-sm:w-full"
-          disabled={!trimmed || create.isPending}
+          disabled={!trimmed || create.isPending || pictures.busy}
           onClick={send}
           data-testid="note-send"
         >

@@ -234,6 +234,7 @@ const (
 	MessageKindClosed   MessageKind = "closed"
 	MessageKindNote     MessageKind = "note"
 	MessageKindReviewed MessageKind = "reviewed"
+	MessageKindRevision MessageKind = "revision"
 	MessageKindTodo     MessageKind = "todo"
 	MessageKindVault    MessageKind = "vault"
 )
@@ -248,6 +249,8 @@ func (e MessageKind) Valid() bool {
 	case MessageKindNote:
 		return true
 	case MessageKindReviewed:
+		return true
+	case MessageKindRevision:
 		return true
 	case MessageKindTodo:
 		return true
@@ -680,6 +683,7 @@ const (
 	TodoReplyKindDone      TodoReplyKind = "done"
 	TodoReplyKindNotNeeded TodoReplyKind = "not_needed"
 	TodoReplyKindReply     TodoReplyKind = "reply"
+	TodoReplyKindRevised   TodoReplyKind = "revised"
 )
 
 // Valid indicates whether the value is a known member of the TodoReplyKind enum.
@@ -690,6 +694,8 @@ func (e TodoReplyKind) Valid() bool {
 	case TodoReplyKindNotNeeded:
 		return true
 	case TodoReplyKindReply:
+		return true
+	case TodoReplyKindRevised:
 		return true
 	default:
 		return false
@@ -968,10 +974,13 @@ type CatchupProject struct {
 
 // Decision defines model for Decision.
 type Decision struct {
-	AllowText    bool       `json:"allow_text"`
-	AnswerOption *string    `json:"answer_option,omitempty"`
-	AnswerText   *string    `json:"answer_text,omitempty"`
-	AnsweredAt   *time.Time `json:"answered_at,omitempty"`
+	AllowText    bool    `json:"allow_text"`
+	AnswerOption *string `json:"answer_option,omitempty"`
+
+	// AnswerPictures Pictures that the human sent with the answer
+	AnswerPictures *[]Picture `json:"answer_pictures,omitempty"`
+	AnswerText     *string    `json:"answer_text,omitempty"`
+	AnsweredAt     *time.Time `json:"answered_at,omitempty"`
 
 	// AnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
 	AnsweredBy *DecisionAnsweredBy `json:"answered_by,omitempty"`
@@ -993,24 +1002,39 @@ type Decision struct {
 	Delivery  *Delivery `json:"delivery,omitempty"`
 
 	// DismissedAs Why the human dismissed the question: `in_chat` or `not_needed`
-	DismissedAs   *string          `json:"dismissed_as,omitempty"`
-	DismissedAt   *time.Time       `json:"dismissed_at,omitempty"`
-	Id            string           `json:"id"`
-	ItemId        *string          `json:"item_id,omitempty"`
-	ItemPath      *string          `json:"item_path,omitempty"`
-	ItemTitle     *string          `json:"item_title,omitempty"`
-	Options       []DecisionOption `json:"options"`
-	PlanId        *string          `json:"plan_id,omitempty"`
-	ProjectHandle string           `json:"project_handle"`
-	ProjectId     string           `json:"project_id"`
-	ProjectName   string           `json:"project_name"`
-	Question      string           `json:"question"`
+	DismissedAs *string    `json:"dismissed_as,omitempty"`
+	DismissedAt *time.Time `json:"dismissed_at,omitempty"`
+
+	// Earlier The versions before this one, oldest first
+	Earlier       []DecisionVersion `json:"earlier"`
+	Id            string            `json:"id"`
+	ItemId        *string           `json:"item_id,omitempty"`
+	ItemPath      *string           `json:"item_path,omitempty"`
+	ItemTitle     *string           `json:"item_title,omitempty"`
+	Options       []DecisionOption  `json:"options"`
+	PlanId        *string           `json:"plan_id,omitempty"`
+	ProjectHandle string            `json:"project_handle"`
+	ProjectId     string            `json:"project_id"`
+	ProjectName   string            `json:"project_name"`
+	Question      string            `json:"question"`
+
+	// RevisedAt When this version replaced the one before
+	RevisedAt *time.Time `json:"revised_at,omitempty"`
+
+	// Revision The human asked for a revised version of the question instead of answering it. While `answered_in` is absent the question waits on the agent, not on the human: it is left out of the rounds and of what counts as waiting on them, and no standing answer is given to it.
+	Revision *DecisionRevisionAsked `json:"revision,omitempty"`
 
 	// SnoozedUntil Left out of rounds until this time
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 
 	// Status `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
 	Status DecisionStatus `json:"status"`
+
+	// Version 1 for a question as it was first asked, one more with every revision. A question keeps its code when it is revised
+	Version int `json:"version"`
+
+	// WhatChanged For a revised question: what the agent said is different from the version before. Shown sanitized
+	WhatChanged *string `json:"what_changed,omitempty"`
 }
 
 // DecisionAnsweredBy Who answered; `standing_answer` when the human's standing answer for the project chose the recommended option, `chat` when an agent recorded what the human said in the conversation
@@ -1019,7 +1043,13 @@ type DecisionAnsweredBy string
 // DecisionAnswer Give an option key, free text, or both.
 type DecisionAnswer struct {
 	Option *string `json:"option,omitempty"`
-	Text   *string `json:"text,omitempty"`
+
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
+	Text     *string     `json:"text,omitempty"`
+
+	// Version The version of the question that the answer is to. If the question was revised meanwhile, the answer is refused (409), so that no answer is given to words that were not read
+	Version *int `json:"version,omitempty"`
 }
 
 // DecisionCreate defines model for DecisionCreate.
@@ -1057,6 +1087,40 @@ type DecisionOption struct {
 	Recommended *bool   `json:"recommended,omitempty"`
 }
 
+// DecisionRevise The question as it is to read from now on. What is left out stays as it is.
+type DecisionRevise struct {
+	AllowText *bool             `json:"allow_text,omitempty"`
+	Context   *string           `json:"context,omitempty"`
+	Options   *[]DecisionOption `json:"options,omitempty"`
+	Question  *string           `json:"question,omitempty"`
+
+	// WhatChanged One or two sentences for the human: what is different from the version before, and how it answers what they asked
+	WhatChanged string `json:"what_changed"`
+}
+
+// DecisionRevisionAsk defines model for DecisionRevisionAsk.
+type DecisionRevisionAsk struct {
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
+
+	// Text What the human wants to know first, or what should be different
+	Text string `json:"text"`
+}
+
+// DecisionRevisionAsked The human asked for a revised version of the question instead of answering it. While `answered_in` is absent the question waits on the agent, not on the human: it is left out of the rounds and of what counts as waiting on them, and no standing answer is given to it.
+type DecisionRevisionAsked struct {
+	// AnsweredIn The version that the agent came back with
+	AnsweredIn *int      `json:"answered_in,omitempty"`
+	AskedAt    time.Time `json:"asked_at"`
+	Delivery   *Delivery `json:"delivery,omitempty"`
+
+	// Pictures Pictures that came with it
+	Pictures *[]Picture `json:"pictures,omitempty"`
+
+	// Text What the human wants to know first, or what should be different
+	Text string `json:"text"`
+}
+
 // DecisionSnooze defines model for DecisionSnooze.
 type DecisionSnooze struct {
 	Minutes *int `json:"minutes,omitempty"`
@@ -1064,6 +1128,19 @@ type DecisionSnooze struct {
 
 // DecisionStatus `dismissed`: closed by the human without an answer in AIPM; `withdrawn`: taken back by an agent
 type DecisionStatus string
+
+// DecisionVersion An earlier version of a question, as the human saw it then
+type DecisionVersion struct {
+	// At When it was asked like this
+	At       time.Time        `json:"at"`
+	Context  string           `json:"context"`
+	Options  []DecisionOption `json:"options"`
+	Question string           `json:"question"`
+	Version  int              `json:"version"`
+
+	// WhatChanged What was different in it from the version before
+	WhatChanged *string `json:"what_changed,omitempty"`
+}
 
 // Delivery defines model for Delivery.
 type Delivery struct {
@@ -1447,10 +1524,13 @@ type Message struct {
 	ItemPath         *string    `json:"item_path,omitempty"`
 	ItemTitle        *string    `json:"item_title,omitempty"`
 
-	// Kind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
-	Kind          MessageKind `json:"kind"`
-	ProjectHandle string      `json:"project_handle"`
-	ProjectId     string      `json:"project_id"`
+	// Kind `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+	Kind MessageKind `json:"kind"`
+
+	// Pictures Pictures that the human sent with it. The text names them; an agent reads each at `/api/v1/pictures/{id}`, with the `picture` tool or `aipm picture`
+	Pictures      *[]Picture `json:"pictures,omitempty"`
+	ProjectHandle string     `json:"project_handle"`
+	ProjectId     string     `json:"project_id"`
 
 	// Reply What the agent said it did with it
 	Reply         *string        `json:"reply,omitempty"`
@@ -1464,7 +1544,7 @@ type Message struct {
 	Unheeded *Unheeded `json:"unheeded,omitempty"`
 }
 
-// MessageKind `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+// MessageKind `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 type MessageKind string
 
 // Needs defines model for Needs.
@@ -1515,6 +1595,9 @@ type NoteCreate struct {
 
 	// Item Item path the note is about
 	Item *string `json:"item,omitempty"`
+
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
 
 	// Plan The plan the item is in, by code or id; without it the current plan
 	Plan          *string `json:"plan,omitempty"`
@@ -1616,6 +1699,23 @@ type PairingOutcome struct {
 
 // PairingState defines model for PairingState.
 type PairingState string
+
+// Picture A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}`
+type Picture struct {
+	Bytes     int       `json:"bytes"`
+	CreatedAt time.Time `json:"created_at"`
+	Height    *int      `json:"height,omitempty"`
+	Id        string    `json:"id"`
+
+	// Type What it is, as the server found from its bytes: image/png, image/jpeg, image/webp or image/gif
+	Type string `json:"type"`
+
+	// Width In pixels, where the server can tell
+	Width *int `json:"width,omitempty"`
+}
+
+// PictureIds Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+type PictureIds = []string
 
 // Plan defines model for Plan.
 type Plan struct {
@@ -2621,6 +2721,9 @@ type TodoPatch struct {
 	Notes     *string `json:"notes,omitempty"`
 	Owner     *string `json:"owner,omitempty"`
 
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
+
 	// Recurrence How often a recurring todo comes back, counted from when it was last done
 	Recurrence *TodoRecurrence `json:"recurrence,omitempty"`
 
@@ -2640,6 +2743,9 @@ type TodoRecurrenceUnit string
 
 // TodoReply defines model for TodoReply.
 type TodoReply struct {
+	// Before For `revised`: the title of the todo before an agent reworded it. Shown sanitized
+	Before *string `json:"before,omitempty"`
+
 	// By `human` or the agent session that wrote it
 	By        string    `json:"by"`
 	CreatedAt time.Time `json:"created_at"`
@@ -2649,17 +2755,20 @@ type TodoReply struct {
 	Human bool   `json:"human"`
 	Id    string `json:"id"`
 
-	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
 	Kind TodoReplyKind `json:"kind"`
 
 	// MessageId The message that took the human's words to the agents
 	MessageId *string `json:"message_id,omitempty"`
 
+	// Pictures Pictures that the human sent with their words
+	Pictures *[]Picture `json:"pictures,omitempty"`
+
 	// Text The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized
 	Text string `json:"text"`
 }
 
-// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
 type TodoReplyKind string
 
 // TodoResolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
@@ -2895,6 +3004,15 @@ type RecordChatAnswerParams struct {
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
 }
 
+// ReviseDecisionParams defines parameters for ReviseDecision.
+type ReviseDecisionParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // WithdrawDecisionParams defines parameters for WithdrawDecision.
 type WithdrawDecisionParams struct {
 	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
@@ -2926,6 +3044,15 @@ type GetHeatmapParamsStepMinutes int
 
 // PatchItemParams defines parameters for PatchItem.
 type PatchItemParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// GetPictureParams defines parameters for GetPicture.
+type GetPictureParams struct {
 	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
 	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
 	// underscores and starts with a letter or a digit. Anything else is refused with 400
@@ -3195,6 +3322,12 @@ type AnswerDecisionJSONRequestBody = DecisionAnswer
 // RecordChatAnswerJSONRequestBody defines body for RecordChatAnswer for application/json ContentType.
 type RecordChatAnswerJSONRequestBody = DecisionAnswer
 
+// ReviseDecisionJSONRequestBody defines body for ReviseDecision for application/json ContentType.
+type ReviseDecisionJSONRequestBody = DecisionRevise
+
+// AskRevisionJSONRequestBody defines body for AskRevision for application/json ContentType.
+type AskRevisionJSONRequestBody = DecisionRevisionAsk
+
 // SnoozeDecisionJSONRequestBody defines body for SnoozeDecision for application/json ContentType.
 type SnoozeDecisionJSONRequestBody = DecisionSnooze
 
@@ -3414,6 +3547,16 @@ type ClientInterface interface {
 
 	RecordChatAnswer(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ReviseDecisionWithBody request with any body
+	ReviseDecisionWithBody(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReviseDecision(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, body ReviseDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AskRevisionWithBody request with any body
+	AskRevisionWithBody(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AskRevision(ctx context.Context, decision DecisionId, body AskRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SnoozeDecisionWithBody request with any body
 	SnoozeDecisionWithBody(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3495,6 +3638,9 @@ type ClientInterface interface {
 	// RefusePairing request
 	RefusePairing(ctx context.Context, pairing string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetPicture request
+	GetPicture(ctx context.Context, picture string, params *GetPictureParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetPlan request
 	GetPlan(ctx context.Context, plan PlanId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3569,6 +3715,9 @@ type ClientInterface interface {
 	CreateNoteWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	CreateNote(ctx context.Context, project ProjectRef, body CreateNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddPictureWithBody request with any body
+	AddPictureWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlans request
 	ListPlans(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3909,6 +4058,54 @@ func (c *Client) RecordChatAnswerWithBody(ctx context.Context, decision Decision
 
 func (c *Client) RecordChatAnswer(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRecordChatAnswerRequest(c.Server, decision, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReviseDecisionWithBody(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReviseDecisionRequestWithBody(c.Server, decision, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReviseDecision(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, body ReviseDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReviseDecisionRequest(c.Server, decision, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskRevisionWithBody(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskRevisionRequestWithBody(c.Server, decision, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskRevision(ctx context.Context, decision DecisionId, body AskRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskRevisionRequest(c.Server, decision, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4279,6 +4476,18 @@ func (c *Client) RefusePairing(ctx context.Context, pairing string, reqEditors .
 	return c.Client.Do(req)
 }
 
+func (c *Client) GetPicture(ctx context.Context, picture string, params *GetPictureParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPictureRequest(c.Server, picture, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) GetPlan(ctx context.Context, plan PlanId, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetPlanRequest(c.Server, plan)
 	if err != nil {
@@ -4605,6 +4814,18 @@ func (c *Client) CreateNoteWithBody(ctx context.Context, project ProjectRef, con
 
 func (c *Client) CreateNote(ctx context.Context, project ProjectRef, body CreateNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateNoteRequest(c.Server, project, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddPictureWithBody(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddPictureRequestWithBody(c.Server, project, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5794,6 +6015,115 @@ func NewRecordChatAnswerRequestWithBody(server string, decision DecisionId, para
 	return req, nil
 }
 
+// NewReviseDecisionRequest calls the generic ReviseDecision builder with application/json body
+func NewReviseDecisionRequest(server string, decision DecisionId, params *ReviseDecisionParams, body ReviseDecisionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReviseDecisionRequestWithBody(server, decision, params, "application/json", bodyReader)
+}
+
+// NewReviseDecisionRequestWithBody generates requests for ReviseDecision with any type of body
+func NewReviseDecisionRequestWithBody(server string, decision DecisionId, params *ReviseDecisionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "decision", decision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/decisions/%s/revise", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewAskRevisionRequest calls the generic AskRevision builder with application/json body
+func NewAskRevisionRequest(server string, decision DecisionId, body AskRevisionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAskRevisionRequestWithBody(server, decision, "application/json", bodyReader)
+}
+
+// NewAskRevisionRequestWithBody generates requests for AskRevision with any type of body
+func NewAskRevisionRequestWithBody(server string, decision DecisionId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "decision", decision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/decisions/%s/revision", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewSnoozeDecisionRequest calls the generic SnoozeDecision builder with application/json body
 func NewSnoozeDecisionRequest(server string, decision DecisionId, body SnoozeDecisionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -6667,6 +6997,55 @@ func NewRefusePairingRequest(server string, pairing string) (*http.Request, erro
 	req, err := http.NewRequest("POST", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetPictureRequest generates requests for GetPicture
+func NewGetPictureRequest(server string, picture string, params *GetPictureParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "picture", picture, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/pictures/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -7626,6 +8005,42 @@ func NewCreateNoteRequestWithBody(server string, project ProjectRef, contentType
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/projects/%s/notes", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAddPictureRequestWithBody generates requests for AddPicture with any type of body
+func NewAddPictureRequestWithBody(server string, project ProjectRef, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/pictures", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -9815,6 +10230,16 @@ type ClientWithResponsesInterface interface {
 
 	RecordChatAnswerWithResponse(ctx context.Context, decision DecisionId, params *RecordChatAnswerParams, body RecordChatAnswerJSONRequestBody, reqEditors ...RequestEditorFn) (*RecordChatAnswerResponse, error)
 
+	// ReviseDecisionWithBodyWithResponse request with any body
+	ReviseDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReviseDecisionResponse, error)
+
+	ReviseDecisionWithResponse(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, body ReviseDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*ReviseDecisionResponse, error)
+
+	// AskRevisionWithBodyWithResponse request with any body
+	AskRevisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskRevisionResponse, error)
+
+	AskRevisionWithResponse(ctx context.Context, decision DecisionId, body AskRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*AskRevisionResponse, error)
+
 	// SnoozeDecisionWithBodyWithResponse request with any body
 	SnoozeDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SnoozeDecisionResponse, error)
 
@@ -9896,6 +10321,9 @@ type ClientWithResponsesInterface interface {
 	// RefusePairingWithResponse request
 	RefusePairingWithResponse(ctx context.Context, pairing string, reqEditors ...RequestEditorFn) (*RefusePairingResponse, error)
 
+	// GetPictureWithResponse request
+	GetPictureWithResponse(ctx context.Context, picture string, params *GetPictureParams, reqEditors ...RequestEditorFn) (*GetPictureResponse, error)
+
 	// GetPlanWithResponse request
 	GetPlanWithResponse(ctx context.Context, plan PlanId, reqEditors ...RequestEditorFn) (*GetPlanResponse, error)
 
@@ -9970,6 +10398,9 @@ type ClientWithResponsesInterface interface {
 	CreateNoteWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNoteResponse, error)
 
 	CreateNoteWithResponse(ctx context.Context, project ProjectRef, body CreateNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNoteResponse, error)
+
+	// AddPictureWithBodyWithResponse request with any body
+	AddPictureWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddPictureResponse, error)
 
 	// ListPlansWithResponse request
 	ListPlansWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*ListPlansResponse, error)
@@ -10382,6 +10813,57 @@ func (r RecordChatAnswerResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r RecordChatAnswerResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ReviseDecisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Decision
+	JSON400      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ReviseDecisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReviseDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AskRevisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Decision
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AskRevisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AskRevisionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -10881,6 +11363,29 @@ func (r RefusePairingResponse) StatusCode() int {
 	return 0
 }
 
+type GetPictureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPictureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPictureResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetPlanResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -11321,6 +11826,32 @@ func (r CreateNoteResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CreateNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AddPictureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Picture
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON413      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AddPictureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddPictureResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -12586,6 +13117,40 @@ func (c *ClientWithResponses) RecordChatAnswerWithResponse(ctx context.Context, 
 	return ParseRecordChatAnswerResponse(rsp)
 }
 
+// ReviseDecisionWithBodyWithResponse request with arbitrary body returning *ReviseDecisionResponse
+func (c *ClientWithResponses) ReviseDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReviseDecisionResponse, error) {
+	rsp, err := c.ReviseDecisionWithBody(ctx, decision, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReviseDecisionResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReviseDecisionWithResponse(ctx context.Context, decision DecisionId, params *ReviseDecisionParams, body ReviseDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*ReviseDecisionResponse, error) {
+	rsp, err := c.ReviseDecision(ctx, decision, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReviseDecisionResponse(rsp)
+}
+
+// AskRevisionWithBodyWithResponse request with arbitrary body returning *AskRevisionResponse
+func (c *ClientWithResponses) AskRevisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskRevisionResponse, error) {
+	rsp, err := c.AskRevisionWithBody(ctx, decision, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskRevisionResponse(rsp)
+}
+
+func (c *ClientWithResponses) AskRevisionWithResponse(ctx context.Context, decision DecisionId, body AskRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*AskRevisionResponse, error) {
+	rsp, err := c.AskRevision(ctx, decision, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskRevisionResponse(rsp)
+}
+
 // SnoozeDecisionWithBodyWithResponse request with arbitrary body returning *SnoozeDecisionResponse
 func (c *ClientWithResponses) SnoozeDecisionWithBodyWithResponse(ctx context.Context, decision DecisionId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SnoozeDecisionResponse, error) {
 	rsp, err := c.SnoozeDecisionWithBody(ctx, decision, contentType, body, reqEditors...)
@@ -12847,6 +13412,15 @@ func (c *ClientWithResponses) RefusePairingWithResponse(ctx context.Context, pai
 	return ParseRefusePairingResponse(rsp)
 }
 
+// GetPictureWithResponse request returning *GetPictureResponse
+func (c *ClientWithResponses) GetPictureWithResponse(ctx context.Context, picture string, params *GetPictureParams, reqEditors ...RequestEditorFn) (*GetPictureResponse, error) {
+	rsp, err := c.GetPicture(ctx, picture, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPictureResponse(rsp)
+}
+
 // GetPlanWithResponse request returning *GetPlanResponse
 func (c *ClientWithResponses) GetPlanWithResponse(ctx context.Context, plan PlanId, reqEditors ...RequestEditorFn) (*GetPlanResponse, error) {
 	rsp, err := c.GetPlan(ctx, plan, reqEditors...)
@@ -13088,6 +13662,15 @@ func (c *ClientWithResponses) CreateNoteWithResponse(ctx context.Context, projec
 		return nil, err
 	}
 	return ParseCreateNoteResponse(rsp)
+}
+
+// AddPictureWithBodyWithResponse request with arbitrary body returning *AddPictureResponse
+func (c *ClientWithResponses) AddPictureWithBodyWithResponse(ctx context.Context, project ProjectRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddPictureResponse, error) {
+	rsp, err := c.AddPictureWithBody(ctx, project, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddPictureResponse(rsp)
 }
 
 // ListPlansWithResponse request returning *ListPlansResponse
@@ -14038,6 +14621,107 @@ func ParseRecordChatAnswerResponse(rsp *http.Response) (*RecordChatAnswerRespons
 	return response, nil
 }
 
+// ParseReviseDecisionResponse parses an HTTP response from a ReviseDecisionWithResponse call
+func ParseReviseDecisionResponse(rsp *http.Response) (*ReviseDecisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReviseDecisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAskRevisionResponse parses an HTTP response from a AskRevisionWithResponse call
+func ParseAskRevisionResponse(rsp *http.Response) (*AskRevisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AskRevisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseSnoozeDecisionResponse parses an HTTP response from a SnoozeDecisionWithResponse call
 func ParseSnoozeDecisionResponse(rsp *http.Response) (*SnoozeDecisionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -14798,6 +15482,39 @@ func ParseRefusePairingResponse(rsp *http.Response) (*RefusePairingResponse, err
 	return response, nil
 }
 
+// ParseGetPictureResponse parses an HTTP response from a GetPictureWithResponse call
+func ParseGetPictureResponse(rsp *http.Response) (*GetPictureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPictureResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPlanResponse parses an HTTP response from a GetPlanWithResponse call
 func ParseGetPlanResponse(rsp *http.Response) (*GetPlanResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -15482,6 +16199,60 @@ func ParseCreateNoteResponse(rsp *http.Response) (*CreateNoteResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddPictureResponse parses an HTTP response from a AddPictureWithResponse call
+func ParseAddPictureResponse(rsp *http.Response) (*AddPictureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddPictureResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Picture
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
 
 	}
 
@@ -17317,6 +18088,12 @@ type ServerInterface interface {
 	// Record the answer the human gave in the conversation with an agent
 	// (POST /api/v1/decisions/{decision}/chat-answer)
 	RecordChatAnswer(w http.ResponseWriter, r *http.Request, decision DecisionId, params RecordChatAnswerParams)
+	// Replace an open question by a revised version, under the same code
+	// (POST /api/v1/decisions/{decision}/revise)
+	ReviseDecision(w http.ResponseWriter, r *http.Request, decision DecisionId, params ReviseDecisionParams)
+	// Ask for a revised version of an open question instead of answering it (human only)
+	// (POST /api/v1/decisions/{decision}/revision)
+	AskRevision(w http.ResponseWriter, r *http.Request, decision DecisionId)
 	// Leave an open decision out of rounds for a while (human only); 0 minutes brings it back
 	// (POST /api/v1/decisions/{decision}/snooze)
 	SnoozeDecision(w http.ResponseWriter, r *http.Request, decision DecisionId)
@@ -17380,6 +18157,9 @@ type ServerInterface interface {
 	// Turn a request down, also one that was approved but not collected yet
 	// (POST /api/v1/pairings/{pairing}/refuse)
 	RefusePairing(w http.ResponseWriter, r *http.Request, pairing string)
+	// A picture itself, for the human and the agents of its project
+	// (GET /api/v1/pictures/{picture})
+	GetPicture(w http.ResponseWriter, r *http.Request, picture string, params GetPictureParams)
 	// One plan with its tree of modules and phases
 	// (GET /api/v1/plans/{plan})
 	GetPlan(w http.ResponseWriter, r *http.Request, plan PlanId)
@@ -17437,6 +18217,9 @@ type ServerInterface interface {
 	// Send a note from the human to the project's agents
 	// (POST /api/v1/projects/{project}/notes)
 	CreateNote(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Keep a picture that the human is about to send with an answer, a reply or a note (human only)
+	// (POST /api/v1/projects/{project}/pictures)
+	AddPicture(w http.ResponseWriter, r *http.Request, project ProjectRef)
 	// The plans of a project, each with its tree of modules and phases
 	// (GET /api/v1/projects/{project}/plans)
 	ListPlans(w http.ResponseWriter, r *http.Request, project ProjectRef)
@@ -17804,6 +18587,80 @@ func (siw *ServerInterfaceWrapper) RecordChatAnswer(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RecordChatAnswer(w, r, decision, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReviseDecision operation middleware
+func (siw *ServerInterfaceWrapper) ReviseDecision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "decision" -------------
+	var decision DecisionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "decision", r.PathValue("decision"), &decision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decision", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReviseDecisionParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviseDecision(w, r, decision, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AskRevision operation middleware
+func (siw *ServerInterfaceWrapper) AskRevision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "decision" -------------
+	var decision DecisionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "decision", r.PathValue("decision"), &decision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decision", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AskRevision(w, r, decision)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18292,6 +19149,55 @@ func (siw *ServerInterfaceWrapper) RefusePairing(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RefusePairing(w, r, pairing)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPicture operation middleware
+func (siw *ServerInterfaceWrapper) GetPicture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "picture" -------------
+	var picture string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "picture", r.PathValue("picture"), &picture, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "picture", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPictureParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPicture(w, r, picture, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18990,6 +19896,31 @@ func (siw *ServerInterfaceWrapper) CreateNote(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateNote(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddPicture operation middleware
+func (siw *ServerInterfaceWrapper) AddPicture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddPicture(w, r, project)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20489,6 +21420,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/decisions/{decision}", wrapper.GetDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/answer", wrapper.AnswerDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/chat-answer", wrapper.RecordChatAnswer)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/revise", wrapper.ReviseDecision)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/revision", wrapper.AskRevision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/snooze", wrapper.SnoozeDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/withdraw", wrapper.WithdrawDecision)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/events", wrapper.ListEvents)
@@ -20510,6 +21443,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/pairings/collect", wrapper.CollectPairing)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/pairings/{pairing}/approve", wrapper.ApprovePairing)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/pairings/{pairing}/refuse", wrapper.RefusePairing)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/pictures/{picture}", wrapper.GetPicture)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/plans/{plan}", wrapper.GetPlan)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/plans/{plan}", wrapper.PatchPlan)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/plans/{plan}/document", wrapper.GetPlanDocument)
@@ -20529,6 +21463,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/messages", wrapper.ListMessages)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/news", wrapper.GetProjectNews)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/notes", wrapper.CreateNote)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/pictures", wrapper.AddPicture)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/plans", wrapper.ListPlans)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/plans", wrapper.CreatePlan)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/progress", wrapper.ReportProgress)
@@ -20899,6 +21834,106 @@ func (response RecordChatAnswer404JSONResponse) VisitRecordChatAnswerResponse(w 
 type RecordChatAnswer409JSONResponse Error
 
 func (response RecordChatAnswer409JSONResponse) VisitRecordChatAnswerResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviseDecisionRequestObject struct {
+	Decision DecisionId `json:"decision"`
+	Params   ReviseDecisionParams
+	Body     *ReviseDecisionJSONRequestBody
+}
+
+type ReviseDecisionResponseObject interface {
+	VisitReviseDecisionResponse(w http.ResponseWriter) error
+}
+
+type ReviseDecision200JSONResponse Decision
+
+func (response ReviseDecision200JSONResponse) VisitReviseDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviseDecision400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ReviseDecision400JSONResponse) VisitReviseDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviseDecision404JSONResponse Error
+
+func (response ReviseDecision404JSONResponse) VisitReviseDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReviseDecision409JSONResponse Error
+
+func (response ReviseDecision409JSONResponse) VisitReviseDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskRevisionRequestObject struct {
+	Decision DecisionId `json:"decision"`
+	Body     *AskRevisionJSONRequestBody
+}
+
+type AskRevisionResponseObject interface {
+	VisitAskRevisionResponse(w http.ResponseWriter) error
+}
+
+type AskRevision200JSONResponse Decision
+
+func (response AskRevision200JSONResponse) VisitAskRevisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskRevision400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AskRevision400JSONResponse) VisitAskRevisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskRevision403JSONResponse Error
+
+func (response AskRevision403JSONResponse) VisitAskRevisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskRevision404JSONResponse Error
+
+func (response AskRevision404JSONResponse) VisitAskRevisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskRevision409JSONResponse Error
+
+func (response AskRevision409JSONResponse) VisitAskRevisionResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
 
@@ -21595,6 +22630,52 @@ func (response RefusePairing409JSONResponse) VisitRefusePairingResponse(w http.R
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetPictureRequestObject struct {
+	Picture string `json:"picture"`
+	Params  GetPictureParams
+}
+
+type GetPictureResponseObject interface {
+	VisitGetPictureResponse(w http.ResponseWriter) error
+}
+
+type GetPicture200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response GetPicture200ApplicationoctetStreamResponse) VisitGetPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetPicture403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetPicture403JSONResponse) VisitGetPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetPicture404JSONResponse Error
+
+func (response GetPicture404JSONResponse) VisitGetPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetPlanRequestObject struct {
 	Plan PlanId `json:"plan"`
 }
@@ -22200,6 +23281,60 @@ type CreateNote404JSONResponse Error
 func (response CreateNote404JSONResponse) VisitCreateNoteResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPictureRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Body    io.Reader
+}
+
+type AddPictureResponseObject interface {
+	VisitAddPictureResponse(w http.ResponseWriter) error
+}
+
+type AddPicture201JSONResponse Picture
+
+func (response AddPicture201JSONResponse) VisitAddPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPicture400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddPicture400JSONResponse) VisitAddPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPicture403JSONResponse Error
+
+func (response AddPicture403JSONResponse) VisitAddPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPicture404JSONResponse Error
+
+func (response AddPicture404JSONResponse) VisitAddPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddPicture413JSONResponse Error
+
+func (response AddPicture413JSONResponse) VisitAddPictureResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -23800,6 +24935,12 @@ type StrictServerInterface interface {
 	// Record the answer the human gave in the conversation with an agent
 	// (POST /api/v1/decisions/{decision}/chat-answer)
 	RecordChatAnswer(ctx context.Context, request RecordChatAnswerRequestObject) (RecordChatAnswerResponseObject, error)
+	// Replace an open question by a revised version, under the same code
+	// (POST /api/v1/decisions/{decision}/revise)
+	ReviseDecision(ctx context.Context, request ReviseDecisionRequestObject) (ReviseDecisionResponseObject, error)
+	// Ask for a revised version of an open question instead of answering it (human only)
+	// (POST /api/v1/decisions/{decision}/revision)
+	AskRevision(ctx context.Context, request AskRevisionRequestObject) (AskRevisionResponseObject, error)
 	// Leave an open decision out of rounds for a while (human only); 0 minutes brings it back
 	// (POST /api/v1/decisions/{decision}/snooze)
 	SnoozeDecision(ctx context.Context, request SnoozeDecisionRequestObject) (SnoozeDecisionResponseObject, error)
@@ -23863,6 +25004,9 @@ type StrictServerInterface interface {
 	// Turn a request down, also one that was approved but not collected yet
 	// (POST /api/v1/pairings/{pairing}/refuse)
 	RefusePairing(ctx context.Context, request RefusePairingRequestObject) (RefusePairingResponseObject, error)
+	// A picture itself, for the human and the agents of its project
+	// (GET /api/v1/pictures/{picture})
+	GetPicture(ctx context.Context, request GetPictureRequestObject) (GetPictureResponseObject, error)
 	// One plan with its tree of modules and phases
 	// (GET /api/v1/plans/{plan})
 	GetPlan(ctx context.Context, request GetPlanRequestObject) (GetPlanResponseObject, error)
@@ -23920,6 +25064,9 @@ type StrictServerInterface interface {
 	// Send a note from the human to the project's agents
 	// (POST /api/v1/projects/{project}/notes)
 	CreateNote(ctx context.Context, request CreateNoteRequestObject) (CreateNoteResponseObject, error)
+	// Keep a picture that the human is about to send with an answer, a reply or a note (human only)
+	// (POST /api/v1/projects/{project}/pictures)
+	AddPicture(ctx context.Context, request AddPictureRequestObject) (AddPictureResponseObject, error)
 	// The plans of a project, each with its tree of modules and phases
 	// (GET /api/v1/projects/{project}/plans)
 	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
@@ -24370,6 +25517,73 @@ func (sh *strictHandler) RecordChatAnswer(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RecordChatAnswerResponseObject); ok {
 		if err := validResponse.VisitRecordChatAnswerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReviseDecision operation middleware
+func (sh *strictHandler) ReviseDecision(w http.ResponseWriter, r *http.Request, decision DecisionId, params ReviseDecisionParams) {
+	var request ReviseDecisionRequestObject
+
+	request.Decision = decision
+	request.Params = params
+
+	var body ReviseDecisionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReviseDecision(ctx, request.(ReviseDecisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReviseDecision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReviseDecisionResponseObject); ok {
+		if err := validResponse.VisitReviseDecisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AskRevision operation middleware
+func (sh *strictHandler) AskRevision(w http.ResponseWriter, r *http.Request, decision DecisionId) {
+	var request AskRevisionRequestObject
+
+	request.Decision = decision
+
+	var body AskRevisionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AskRevision(ctx, request.(AskRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AskRevision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AskRevisionResponseObject); ok {
+		if err := validResponse.VisitAskRevisionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -24969,6 +26183,33 @@ func (sh *strictHandler) RefusePairing(w http.ResponseWriter, r *http.Request, p
 	}
 }
 
+// GetPicture operation middleware
+func (sh *strictHandler) GetPicture(w http.ResponseWriter, r *http.Request, picture string, params GetPictureParams) {
+	var request GetPictureRequestObject
+
+	request.Picture = picture
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPicture(ctx, request.(GetPictureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPicture")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPictureResponseObject); ok {
+		if err := validResponse.VisitGetPictureResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetPlan operation middleware
 func (sh *strictHandler) GetPlan(w http.ResponseWriter, r *http.Request, plan PlanId) {
 	var request GetPlanRequestObject
@@ -25528,6 +26769,34 @@ func (sh *strictHandler) CreateNote(w http.ResponseWriter, r *http.Request, proj
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateNoteResponseObject); ok {
 		if err := validResponse.VisitCreateNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddPicture operation middleware
+func (sh *strictHandler) AddPicture(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request AddPictureRequestObject
+
+	request.Project = project
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddPicture(ctx, request.(AddPictureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddPicture")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddPictureResponseObject); ok {
+		if err := validResponse.VisitAddPictureResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

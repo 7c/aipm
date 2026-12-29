@@ -38,10 +38,10 @@ var reaches = map[string]scope{
 	"GetProject": inProject, "GetProjectBrief": inProject, "GetProjectNews": inProject, "RenameProject": inProject,
 	"ListPlans": inProject, "CreatePlan": inProject, "GetPlan": inProject, "PatchPlan": inProject, "SyncItems": inProject,
 	"GetPlanDocument": inProject, "PutPlanDocument": inProject, "PatchItem": inProject, "ReportProgress": inProject, "ReportActivity": inProject,
-	"ListProjectDecisions": inProject, "AskDecision": inProject, "GetDecision": inProject, "WithdrawDecision": inProject, "RecordChatAnswer": inProject,
+	"ListProjectDecisions": inProject, "AskDecision": inProject, "GetDecision": inProject, "WithdrawDecision": inProject, "ReviseDecision": inProject, "RecordChatAnswer": inProject,
 	"GetInbox": inProject, "AckInbox": inProject, "ListMessages": inProject, "GetQueue": inProject,
 	"GetProjectRules": inProject, "ReportRulesFiles": inProject,
-	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "UndoTodo": inProject, "DeleteTodo": inProject,
+	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "UndoTodo": inProject, "DeleteTodo": inProject, "GetPicture": inProject,
 	"GetProjectVault": inProject, "AskVault": inProject, "CollectVaultLogin": inProject, "EndVaultAsk": inProject,
 
 	"ListProjects": narrowed, "EnsureProject": narrowed, "ListSessions": narrowed, "ListDecisions": narrowed,
@@ -67,7 +67,7 @@ var reaches = map[string]scope{
 var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true}
 
 // partInPath are the things in a project that a path can name.
-var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo}
+var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo, "Picture": core.PartPicture}
 
 // named is what the path of a request names, as the handler gets it. It is read from the request that
 // goes to the handler and not from the address: that is decoded once more on the way, so an id that

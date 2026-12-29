@@ -1116,6 +1116,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decisions/{decision}/revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a revised version of an open question instead of answering it (human only)
+         * @description The agent is told the human's words and to revise the question in place. Until it has, the question waits on the agent. Asking again before that replaces the words.
+         */
+        post: operations["askRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decisions/{decision}/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace an open question by a revised version, under the same code
+         * @description For agents: the question keeps its code and gets the next version, with what changed. The version before stays readable. This is how a question is changed, whether the human asked for it or the agent found something: not by withdrawing it and asking a new one, which leaves two questions about one thing and everything that names the old code pointing at the wrong one.
+         */
+        post: operations["reviseDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decisions/{decision}/chat-answer": {
         parameters: {
             query?: never;
@@ -1372,6 +1416,52 @@ export interface paths {
          *     `reply` adds words to the todo's exchange. The human's words, and the tick or close of the same request, go to the project's agents as one message; an agent's words are shown to the human, never sent into another session.
          */
         patch: operations["updateTodo"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep a picture that the human is about to send with an answer, a reply or a note (human only)
+         * @description The body is the picture itself: PNG, JPEG, WebP or GIF, at most 8 MB. What it is, the server finds out from the bytes and not from what the request says. The answer has its id, which goes into `pictures` of the answer, reply or note. A picture that is sent with nothing within a day is removed.
+         */
+        post: operations["addPicture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pictures/{picture}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Picture id */
+                picture: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A picture itself, for the human and the agents of its project
+         * @description Served with the picture's own type in Content-Type (image/png, image/jpeg, image/webp or image/gif), and so that a browser shows it and runs nothing of it.
+         */
+        get: operations["getPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/todos/{todo}/undo": {
@@ -2119,6 +2209,7 @@ export interface components {
             later_days?: number;
             /** @description Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human */
             reply?: string;
+            pictures?: components["schemas"]["PictureIds"];
         };
         /**
          * @description How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
@@ -2132,10 +2223,14 @@ export interface components {
             /** @description Whether the human wrote it */
             human: boolean;
             /**
-             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close
+             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
              * @enum {string}
              */
-            kind: "reply" | "done" | "not_needed";
+            kind: "reply" | "done" | "not_needed" | "revised";
+            /** @description For `revised`: the title of the todo before an agent reworded it. Shown sanitized */
+            before?: string | null;
+            /** @description Pictures that the human sent with their words */
+            pictures?: components["schemas"]["Picture"][];
             /** @description The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized */
             text: string;
             /** @description The message that took the human's words to the agents */
@@ -2865,6 +2960,18 @@ export interface components {
             project_name: string;
             /** @example D4 */
             code: string;
+            /** @description 1 for a question as it was first asked, one more with every revision. A question keeps its code when it is revised */
+            version: number;
+            /** @description For a revised question: what the agent said is different from the version before. Shown sanitized */
+            what_changed?: string | null;
+            /**
+             * Format: date-time
+             * @description When this version replaced the one before
+             */
+            revised_at?: string | null;
+            revision?: components["schemas"]["DecisionRevisionAsked"];
+            /** @description The versions before this one, oldest first */
+            earlier: components["schemas"]["DecisionVersion"][];
             question: string;
             /** @description Markdown background for the human */
             context: string;
@@ -2881,6 +2988,8 @@ export interface components {
             asked_before?: components["schemas"]["AskedBefore"];
             answer_option?: string | null;
             answer_text?: string | null;
+            /** @description Pictures that the human sent with the answer */
+            answer_pictures?: components["schemas"]["Picture"][];
             /** Format: date-time */
             answered_at?: string | null;
             /**
@@ -2923,6 +3032,64 @@ export interface components {
         DecisionAnswer: {
             option?: string;
             text?: string;
+            /** @description The version of the question that the answer is to. If the question was revised meanwhile, the answer is refused (409), so that no answer is given to words that were not read */
+            version?: number;
+            pictures?: components["schemas"]["PictureIds"];
+        };
+        /** @description A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}` */
+        Picture: {
+            /** @example pic_4k2m9x7q1w3e */
+            id: string;
+            /** @description What it is, as the server found from its bytes: image/png, image/jpeg, image/webp or image/gif */
+            type: string;
+            bytes: number;
+            /** @description In pixels, where the server can tell */
+            width?: number | null;
+            height?: number | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description The human asked for a revised version of the question instead of answering it. While `answered_in` is absent the question waits on the agent, not on the human: it is left out of the rounds and of what counts as waiting on them, and no standing answer is given to it. */
+        DecisionRevisionAsked: {
+            /** @description What the human wants to know first, or what should be different */
+            text: string;
+            /** @description Pictures that came with it */
+            pictures?: components["schemas"]["Picture"][];
+            /** Format: date-time */
+            asked_at: string;
+            /** @description The version that the agent came back with */
+            answered_in?: number | null;
+            delivery?: components["schemas"]["Delivery"];
+        } | null;
+        /** @description An earlier version of a question, as the human saw it then */
+        DecisionVersion: {
+            version: number;
+            question: string;
+            context: string;
+            options: components["schemas"]["DecisionOption"][];
+            /** @description What was different in it from the version before */
+            what_changed?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was asked like this
+             */
+            at: string;
+        };
+        DecisionRevisionAsk: {
+            /** @description What the human wants to know first, or what should be different */
+            text: string;
+            pictures?: components["schemas"]["PictureIds"];
+        };
+        /** @description Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once */
+        PictureIds: string[];
+        /** @description The question as it is to read from now on. What is left out stays as it is. */
+        DecisionRevise: {
+            question?: string;
+            context?: string;
+            options?: components["schemas"]["DecisionOption"][];
+            allow_text?: boolean;
+            /** @description One or two sentences for the human: what is different from the version before, and how it answers what they asked */
+            what_changed: string;
         };
         ItemReview: {
             /** @description true: it is done; false: it goes back to the agent */
@@ -2931,10 +3098,10 @@ export interface components {
             note?: string;
         };
         /**
-         * @description `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+         * @description `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault";
+        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault" | "revision";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -2967,6 +3134,8 @@ export interface components {
             acked_at?: string | null;
             /** @description What the agent said it did with it */
             reply?: string | null;
+            /** @description Pictures that the human sent with it. The text names them; an agent reads each at `/api/v1/pictures/{id}`, with the `picture` tool or `aipm picture` */
+            pictures?: components["schemas"]["Picture"][];
             unheeded?: components["schemas"]["Unheeded"];
             attempts: components["schemas"]["DeliveryAttempt"][];
             /** Format: date-time */
@@ -3015,6 +3184,7 @@ export interface components {
             /** @description The plan the item is in, by code or id; without it the current plan */
             plan?: string;
             target_session?: string;
+            pictures?: components["schemas"]["PictureIds"];
         };
         /** @enum {string} */
         SessionState: "working" | "idle" | "attention" | "ended";
@@ -5107,6 +5277,73 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    askRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRevisionAsk"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Decision"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    reviseDecision: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                decision: components["parameters"]["DecisionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRevise"];
+            };
+        };
+        responses: {
+            /** @description The question in its new version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Decision"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     recordChatAnswer: {
         parameters: {
             query?: never;
@@ -5667,6 +5904,70 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    addPicture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Kept */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Picture"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+        };
+    };
+    getPicture: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Picture id */
+                picture: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };

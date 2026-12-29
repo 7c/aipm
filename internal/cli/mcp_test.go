@@ -81,7 +81,7 @@ func TestAgentsAreToldToKeepPrivateDataOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These only read, or carry nothing but ids and statuses.
-	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "todo_list": true, "resolve": true, "plan_archive": true, "ground": true, "house_rules": true, "vault": true, "vault_end": true}
+	silent := map[string]bool{"status": true, "inbox_check": true, "inbox_wait": true, "todo_list": true, "resolve": true, "plan_archive": true, "ground": true, "house_rules": true, "vault": true, "vault_end": true, "picture": true}
 	for _, tool := range tools.Tools {
 		if said := rule.MatchString(tool.Description); said == silent[tool.Name] {
 			t.Errorf("tool %s: says it: %v, should: %v", tool.Name, said, !silent[tool.Name])
@@ -373,7 +373,7 @@ func TestMCPProjectOpenTagsTheDominantStacks(t *testing.T) {
 func TestMCPSaysWhereToAskTheHumanWhat(t *testing.T) {
 	f := newFixture(t)
 	cs := connectMCP(t, f, f.dir)
-	for _, want := range []string{"decision_ask for what they choose or answer", "only they can do", "asks nothing itself"} {
+	for _, want := range []string{"decision_ask for what they choose or answer", "only they can do", "asks nothing itself", "revise it (decision_ask with revise and what_changed)"} {
 		if text := cs.InitializeResult().Instructions; !strings.Contains(text, want) {
 			t.Errorf("the instructions do not say %q:\n%s", want, text)
 		}

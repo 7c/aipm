@@ -18,6 +18,7 @@ import { ATTENTION } from "../lib/status";
 import { THEMES as COLOUR_THEMES } from "../lib/themes";
 import { Ago, Since, useNow } from "../lib/time";
 import { STANDING_CHOICES, STANDING_EXPLAINED, standingLabel, type StandingChoice } from "../lib/standing";
+import { sentBackForRevision } from "../components/DecisionCard";
 
 export interface ProjectContext {
   detail: ProjectDetail;
@@ -442,7 +443,8 @@ export function ProjectLayout() {
 
   const { project } = detail;
   const meta = ATTENTION[project.attention];
-  const openDecisions = detail.decisions.filter((d) => d.status === "open").length;
+  // Those that wait on the human: one that was sent back for a revision is the agent's for now.
+  const openDecisions = detail.decisions.filter((d) => d.status === "open" && !sentBackForRevision(d)).length;
   const liveSessions = detail.sessions.filter((s) => s.state !== "ended");
   const plan = pickPlan(detail, params.get("plan"), params.get("item"));
   const planQuery = params.get("plan") ? `?plan=${encodeURIComponent(params.get("plan")!)}` : "";

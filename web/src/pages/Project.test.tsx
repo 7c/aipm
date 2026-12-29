@@ -7,7 +7,7 @@ import type { Overview, ProjectDetail } from "../api/client";
 import { keys } from "../api/queries";
 import { routes } from "../router";
 import { makeDecision, makeDetail, makeItem, makeMessage, makeNews, makePlan, makeProject, makeSession } from "../test/fixtures";
-import { mockApi, newQueryClient } from "../test/harness";
+import { amberIn, mockApi, newQueryClient } from "../test/harness";
 import { makeTodo } from "../test/fixtures";
 import { themeVars } from "../lib/themes";
 
@@ -175,7 +175,7 @@ describe("project roadmap", () => {
     await user.click(within(card).getByTestId("option-keep"));
     await user.click(within(card).getByTestId("answer-submit"));
     await waitFor(() =>
-      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ option: "keep" }),
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ option: "keep", version: 1 }),
     );
   });
 
@@ -351,6 +351,21 @@ describe("project tabs", () => {
     expect(focused.getAttribute("data-focused")).toBe("true");
     expect(within(focused).getByTestId("trail-delivered").textContent).toContain("Delivered via turn-end gate to Claude 3f9a1c2e");
     expect(within(screen.getByTestId("decisions-open")).getByTestId("decision-D4")).toBeTruthy();
+  });
+
+  it("keeps a question that was sent back for a revision apart from what waits on the human", async () => {
+    const sentBack = makeDecision({ id: "d9", code: "D9", question: "Which region?", revision: { text: "Which ones are in the EU?", asked_at: "2026-11-19T09:05:00Z" } });
+    open("/p/0x995/decisions", { "GET /api/v1/projects/0x995": { json: { ...detail, decisions: [...detail.decisions, sentBack] } } });
+    await screen.findByTestId("decisions-page");
+    const waiting = screen.getByTestId("decisions-open");
+    expect(within(waiting).getByTestId("decision-D4")).toBeTruthy();
+    expect(within(waiting).queryByTestId("decision-D9")).toBeNull();
+    const revising = screen.getByTestId("decisions-revising");
+    expect(revising.textContent).toContain("With the agent for a revision");
+    expect(within(revising).getByTestId("decision-D9").getAttribute("data-waits")).toBe("agent");
+    // Neither its section nor the tab says that it needs the human.
+    expect(amberIn(revising)).toEqual([]);
+    expect(screen.getByTestId("tab-decisions").textContent).toBe("Decisions1");
   });
 
   it("brings the tab of the address into view where the tabs do not fit, without moving the page", async () => {

@@ -215,7 +215,7 @@ var changing = []struct {
 	{regexp.MustCompile(`0x[0-9a-f]+`), "HANDLE"},
 	{regexp.MustCompile(`\b(req|srv|acc|pkg)_[0-9a-f]+`), "${1}_ID"},
 	{regexp.MustCompile(`/[^\s']*/(TestEveryCommand[^/\s']*)/\d+`), "DIR"},
-	{regexp.MustCompile(`\b(msg|tok|agt|prj|plan)_[0-9a-zA-Z]+`), "ID"},
+	{regexp.MustCompile(`\b(msg|tok|agt|prj|plan|pic)_[0-9a-zA-Z]+`), "ID"},
 	{regexp.MustCompile(`aipm_[a-z_]*[0-9a-f]{16,}`), "SECRET"},
 	{regexp.MustCompile(`\d\d:\d\d(:\d\d)?`), "TIME"},
 	{regexp.MustCompile(`\b[0-9a-f]{6,}\b`), "ID"},
@@ -321,6 +321,12 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "status")
 	id := regexp.MustCompile(`msg_\w+`).FindString(stripANSI(inbox))
 	run(0, "ack", id)
+	pic, err := f.svc.AddPicture(ctx, projects[0].Handle, bytes.NewReader(onePixel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(0, "picture", pic.Id)
+	run(1, "picture", "pic_nothere")
 	run(0, "ask", "Which limit?", "--option", "day=Per day")
 	run(0, "ask", "Which colour?")
 	run(0, "close", "D2", "--option", "day", "--answer", "but stop at 300")

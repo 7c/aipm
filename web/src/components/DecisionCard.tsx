@@ -3,14 +3,15 @@ import { Link } from "react-router-dom";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { errorMessage, type Decision, type Message } from "../api/client";
-import { useAnswerDecision, useDismissDecisions } from "../api/queries";
+import { useAnswerDecision, useAskRevision, useDismissDecisions } from "../api/queries";
 import { cx } from "../lib/cx";
 import { DISMISS, type DismissReason } from "../lib/dismiss";
 import { itemUrl } from "../lib/items";
+import { usePictures, wordsFor } from "../lib/pictures";
 import { autoAnswerLine, STANDING_EXPLAINED } from "../lib/standing";
 import { agentLabel } from "../lib/status";
 import { themeScope } from "../lib/themes";
-import { fmtDateTime, Since } from "../lib/time";
+import { Ago, fmtDateTime, Since } from "../lib/time";
 import { AgentFace, type Mood } from "./Bot";
 import { AskedBefore } from "./AskedBefore";
 import { DeliveryTrail } from "./DeliveryTrail";
@@ -19,6 +20,7 @@ import { withSaidBefore } from "./SaidBeforeMenu";
 import { DismissMenu } from "./DismissMenu";
 import { Fold, toast } from "./kit";
 import { Markdown } from "./Markdown";
+import { PictureTray, SentPictures } from "./Pictures";
 import { Button, ErrorNote, Pill, Ref, TAP, Titled } from "./ui";
 
 /** Options to pick from, an optional note, one explicit send: nothing is sent by a stray tap. */
@@ -27,15 +29,44 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
   const dismiss = useDismissDecisions();
   const [option, setOption] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const revise = useAskRevision();
+  const [asking, setAsking] = useState(false);
+  const [wish, setWish] = useState("");
+  // Screenshots that go with the answer, and those that go with a request for a revision.
+  const shown = usePictures(decision.project_handle);
+  const proof = usePictures(decision.project_handle);
   const hasOptions = decision.options.length > 0;
   const trimmed = text.trim();
-  const canSend = !answer.isPending && !dismiss.isPending && (option !== null || trimmed.length > 0);
+  // A picture can be the whole answer where the agent takes words: then it goes with a word that says so.
+  const pictureOnly = option === null && trimmed.length === 0 && decision.allow_text && shown.ids.length > 0;
+  const canSend = !answer.isPending && !dismiss.isPending && !shown.busy && (option !== null || trimmed.length > 0 || pictureOnly);
 
   const send = () => {
     if (!canSend) return;
     answer.mutate(
-      { id: decision.id, option: option ?? undefined, text: trimmed || undefined },
-      { onSuccess: () => toast.success("Answer sent", { description: "It is on its way to the agent." }) },
+      { id: decision.id, option: option ?? undefined, text: pictureOnly ? wordsFor(shown.ids.length) : trimmed || undefined, version: decision.version, pictures: shown.ids },
+      {
+        onSuccess: () => {
+          shown.clear();
+          toast.success("Answer sent", { description: "It is on its way to the agent." });
+        },
+      },
+    );
+  };
+
+  const sendBack = () => {
+    const words = wish.trim() || (proof.ids.length > 0 ? wordsFor(proof.ids.length) : "");
+    if (!words || revise.isPending || proof.busy) return;
+    revise.mutate(
+      { id: decision.id, text: words, pictures: proof.ids },
+      {
+        onSuccess: () => {
+          setAsking(false);
+          setWish("");
+          proof.clear();
+          toast.success("Revision asked for", { description: "The agent comes back with the question in a new version, under the same code." });
+        },
+      },
     );
   };
 
@@ -52,7 +83,7 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
   };
 
   return (
-    <div className="space-y-2" data-testid="answer-form">
+    <div className="space-y-2" data-testid="answer-form" onPaste={asking ? undefined : shown.onPaste} onDrop={asking ? undefined : shown.onDrop}>
       <AskedBefore
         decision={decision}
         label="Use it again"
@@ -114,6 +145,22 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
           {answer.isPending ? "Sending…" : "Send answer"}
         </Button>
         {decision.status === "open" && (
+          <Button
+            data-testid="dc-revise"
+            aria-expanded={asking}
+            title="Not to be answered as it stands: ask the agent for a revised version"
+            disabled={answer.isPending || dismiss.isPending}
+            onClick={() => {
+              // What is written as a note is most likely what is missing: it goes along, once.
+              if (!asking && !wish && trimmed) setWish(trimmed);
+              setAsking((on) => !on);
+            }}
+            className="max-sm:w-full"
+          >
+            Ask for a revision
+          </Button>
+        )}
+        {decision.status === "open" && (
           <DismissMenu
             decision={decision}
             openInProject={openInProject ?? [decision.id]}
@@ -122,8 +169,126 @@ function AnswerForm({ decision, openInProject }: { decision: Decision; openInPro
           />
         )}
       </div>
+      <PictureTray pictures={shown} hint />
+      {asking && (
+        <div className="space-y-2 border-t border-line pt-2" data-testid="revision-form" onPaste={proof.onPaste} onDrop={proof.onDrop}>
+          <p className="text-xs text-muted">
+            The agent gets your words and comes back with this question in a new version. It keeps its code, <Ref strong>{decision.code}</Ref>, and waits on the agent until then.
+          </p>
+          <Textarea
+            value={wish}
+            onValueChange={(next) => setWish(next)}
+            submitShortcut="mod+enter"
+            onSubmit={sendBack}
+            autoFocus
+            autoResize
+            rows={2}
+            maxLength={4000}
+            placeholder="What do you want to know first, or what should be different?"
+            aria-label={`What to revise in ${decision.code}`}
+            data-testid="revision-text"
+            className="max-h-48 w-full min-w-0 resize-y rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]"
+          />
+          <PictureTray pictures={proof} hint />
+          <div className="flex flex-wrap gap-2">
+            <Button small kind="primary" data-testid="revision-send" className="max-md:min-h-11 max-md:px-3.5" disabled={(!wish.trim() && proof.ids.length === 0) || revise.isPending || proof.busy} onClick={sendBack}>
+              {revise.isPending ? "Sending…" : "Send it back"}
+            </Button>
+            <Button small kind="ghost" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       {answer.isError && <ErrorNote>{errorMessage(answer.error)}</ErrorNote>}
       {dismiss.isError && <ErrorNote>{errorMessage(dismiss.error)}</ErrorNote>}
+      {revise.isError && <ErrorNote>{errorMessage(revise.error)}</ErrorNote>}
+    </div>
+  );
+}
+
+/** What a revised question says of itself: what the human asked for, what changed, and the versions before. */
+function Revised({ decision }: { decision: Decision }) {
+  const answers = decision.revision && decision.revision.answered_in === decision.version ? decision.revision : null;
+  return (
+    <div className="space-y-1.5 text-sm" data-testid="dc-changed">
+      {answers && (
+        <>
+          <p className="break-words">
+            <span className="font-semibold">You asked:</span> {answers.text}
+          </p>
+          <SentPictures pictures={answers.pictures} />
+        </>
+      )}
+      {decision.what_changed && (
+        // An agent's words: shown as text, never as markup.
+        <p className="break-words">
+          <span className="font-semibold">What changed:</span> {decision.what_changed}
+        </p>
+      )}
+      {decision.earlier.length > 0 && (
+        <Fold testId="dc-earlier-toggle" summary={decision.earlier.length === 1 ? "The version before" : `The ${decision.earlier.length} versions before`}>
+          <ol className="mt-1.5 space-y-3" data-testid="dc-earlier">
+            {[...decision.earlier].reverse().map((v) => (
+              <li key={v.version} className="space-y-1 text-muted">
+                <p className="text-xs">
+                  <span className="font-semibold text-fg">Version {v.version}</span> · asked <Ago iso={v.at} />
+                  {v.what_changed ? ` · ${v.what_changed}` : ""}
+                </p>
+                <p className="font-medium break-words text-fg">{v.question}</p>
+                {v.context && (
+                  <div className="text-sm">
+                    <Markdown>{v.context}</Markdown>
+                  </div>
+                )}
+                {v.options.length > 0 && (
+                  <ul className="list-disc pl-5 text-sm">
+                    {v.options.map((o) => (
+                      <li key={o.key}>
+                        {o.label}
+                        {o.recommended ? " (recommended then)" : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        </Fold>
+      )}
+    </div>
+  );
+}
+
+/** The human sent the question back and the agent has it: what they asked, what became of it, and the way to answer all the same. */
+function SentBack({ decision, openInProject }: { decision: Decision; openInProject?: string[] }) {
+  const [anyway, setAnyway] = useState(false);
+  const asked = decision.revision!;
+  return (
+    <div className="space-y-2 border-t border-line pt-2" data-testid="dc-revision">
+      <p className="text-sm break-words">
+        <span className="font-semibold">You asked for a revision</span> <Ago iso={asked.asked_at} />: {asked.text}
+      </p>
+      <SentPictures pictures={asked.pictures} />
+      {asked.delivery && (
+        <DeliveryTrail
+          startLabel="Sent back"
+          startAt={asked.asked_at}
+          status={asked.delivery.status}
+          via={asked.delivery.via}
+          session={asked.delivery.session}
+          deliveredAt={asked.delivery.status === "queued" ? null : asked.delivery.at}
+          ackedAt={asked.delivery.status === "acked" ? asked.delivery.at : null}
+          reply={asked.delivery.reply}
+        />
+      )}
+      {anyway ? (
+        <AnswerForm decision={decision} openInProject={openInProject} />
+      ) : (
+        <Button small kind="ghost" data-testid="dc-answer-anyway" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnyway(true)}>
+          Answer it as it is
+        </Button>
+      )}
     </div>
   );
 }
@@ -197,14 +362,21 @@ interface Props {
   theme?: string | null;
 }
 
+/** Whether an open question was sent back for a revision and the agent has it: then it does not wait on the human. */
+export function sentBackForRevision(d: Pick<Decision, "status" | "revision">): boolean {
+  return d.status === "open" && !!d.revision && d.revision.answered_in == null;
+}
+
 /** An agent's question as a speech bubble, with the answer form or the answer and its delivery trail. */
 export function DecisionCard({ decision, message, showProject, planCode, gate, focused, openInProject, theme }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const open = decision.status === "open";
+  // Sent back for a revision: it is open, and the agent has it. Amber and "waiting" are for what the human has.
+  const sentBack = sentBackForRevision(decision);
   const dismissed = decision.status === "dismissed";
   const inChat = decision.status === "answered" && decision.answered_by === "chat";
   const longContext = decision.context.length > 320;
-  const mood: Mood = open ? "asking" : decision.status === "answered" ? "happy" : dismissed ? "idle" : "offline";
+  const mood: Mood = sentBack ? "working" : open ? "asking" : decision.status === "answered" ? "happy" : dismissed ? "idle" : "offline";
   const who = asker(decision);
 
   useEffect(() => {
@@ -218,13 +390,14 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
       data-testid={`decision-${decision.code}`}
       data-project={decision.project_handle}
       data-status={decision.status}
+      data-waits={!open ? undefined : sentBack ? "agent" : "human"}
       data-focused={focused ? "true" : undefined}
       data-theme-name={theme ?? undefined}
       style={themeScope(theme) as CSSProperties}
       className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:gap-3"
     >
       <div className="flex shrink-0 items-center gap-2 sm:w-12 sm:flex-col sm:gap-0.5 sm:pt-1.5">
-        <AgentFace mood={mood} size={gate ? 30 : 38} title={`${who}, ${open ? "waiting on you" : decision.status}`} />
+        <AgentFace mood={mood} size={gate ? 30 : 38} title={`${who}, ${sentBack ? "revising its question" : open ? "waiting on you" : decision.status}`} />
         <span className="text-2xs leading-tight font-medium text-muted sm:text-center">
           {who} {open ? "asks" : "asked"}
         </span>
@@ -233,7 +406,7 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
       <div
         className={cx(
           "bubble min-w-0 flex-1",
-          open ? "card-warn" : "control",
+          open && !sentBack ? "card-warn" : "control",
           focused && "outline-3 outline-offset-2 outline-accent",
         )}
       >
@@ -262,15 +435,24 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
               </span>
             )}
             {gate && (
-              <span className={cx("font-semibold", decision.blocking ? "text-warn" : "text-fg")}>
+              <span className={cx("font-semibold", decision.blocking && !sentBack ? "text-warn" : "text-fg")}>
                 {decision.blocking ? "Gate: this item waits for your decision" : "A question about this item"}
               </span>
             )}
             {!decision.blocking && <span>not blocking</span>}
             <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-              {open ? (
+              {decision.version > 1 && (
+                <Pill tone="faint" data-testid="dc-version" title={decision.revised_at ? `Revised ${fmtDateTime(decision.revised_at)}; it kept its code` : undefined}>
+                  Version {decision.version}
+                </Pill>
+              )}
+              {sentBack ? (
+                <Pill tone="info" title="You sent it back; the agent comes back with a new version under the same code" data-testid="dc-revision-asked">
+                  revision asked, with the agent
+                </Pill>
+              ) : open ? (
                 <Pill tone="warn" title={`Asked ${fmtDateTime(decision.created_at)}`} data-testid="dc-waiting">
-                  waiting <Since iso={decision.created_at} />
+                  waiting <Since iso={decision.revised_at ?? decision.created_at} />
                 </Pill>
               ) : decision.status === "answered" && decision.answered_by === "standing_answer" ? (
                 <Pill tone="info" title={STANDING_EXPLAINED} data-testid="dc-auto-answered">
@@ -309,12 +491,15 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
               </div>
             ))}
 
+          {decision.version > 1 && <Revised decision={decision} />}
+
           {open && autoAnswerLine(decision) && (
             <p className="text-xs font-medium text-info" data-testid="dc-auto-at" title={STANDING_EXPLAINED}>
               {autoAnswerLine(decision)}
             </p>
           )}
-          {open && <AnswerForm decision={decision} openInProject={openInProject} />}
+          {open && !sentBack && <AnswerForm decision={decision} openInProject={openInProject} />}
+          {sentBack && <SentBack decision={decision} openInProject={openInProject} />}
 
           {(decision.status === "answered" || dismissed) && (
             <div className="space-y-2 border-t border-line pt-2">
@@ -323,7 +508,10 @@ export function DecisionCard({ decision, message, showProject, planCode, gate, f
                   {DISMISS[decision.dismissed_as === "in_chat" ? "in_chat" : "not_needed"].done}
                 </p>
               ) : (
-                <AnswerSummary decision={decision} />
+                <>
+                  <AnswerSummary decision={decision} />
+                  <SentPictures pictures={decision.answer_pictures} />
+                </>
               )}
               {decision.delivery && !inChat && (
                 <DeliveryTrail

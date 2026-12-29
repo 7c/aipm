@@ -121,6 +121,49 @@ func TestAReplyOnATodoSaysWhatBecameOfIt(t *testing.T) {
 	}
 }
 
+// The human asks back on a todo, and the agent rewords it. The todo keeps its code, says that it
+// was revised and what it said before, and is the human's to look at again.
+func TestATodoThatAnAgentRewordsSaysSo(t *testing.T) {
+	s, clock, _, _, todos := waitingShop(t)
+	clock.advance(time.Minute)
+	id := todos["T2"].Id
+	answerTodo(t, s, id, gen.TodoPatch{Reply: ptr("Which size, and from whom?")}, asHuman)
+	clock.advance(time.Minute)
+	td := answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the 64 GB database machine from the usual supplier"), Reply: ptr("It names the size and the supplier now")}, asAgentA)
+	if td.Code != "T2" || td.Title != "Order the 64 GB database machine from the usual supplier" || len(td.Replies) != 3 {
+		t.Fatalf("reworded under its code: %+v", td)
+	}
+	revised, said := td.Replies[1], td.Replies[2]
+	if revised.Kind != gen.TodoReplyKindRevised || revised.Human || deref(revised.Before, "") != "Order a larger database machine" || revised.Text != "" || revised.By != agentA {
+		t.Errorf("the exchange says that it was reworded, and what it said before: %+v", revised)
+	}
+	if said.Kind != gen.TodoReplyKindReply || said.Text != "It names the size and the supplier now" {
+		t.Errorf("and the agent's words about it: %+v", said)
+	}
+	if last, ok := agentAnswered(td); !ok || last.Id != said.Id {
+		t.Errorf("it is the human's to look at again: %v %+v", ok, last)
+	}
+	// Reworded without a word about it: that alone brings it back to the human who had asked.
+	clock.advance(time.Minute)
+	answerTodo(t, s, id, gen.TodoPatch{Reply: ptr("From the cheaper one, please")}, asHuman)
+	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the 64 GB database machine from the cheaper supplier")}, asAgentA)
+	if last, ok := agentAnswered(td); !ok || last.Kind != gen.TodoReplyKindRevised || deref(last.Before, "") != "Order the 64 GB database machine from the usual supplier" {
+		t.Errorf("reworded without words: %v %+v", ok, last)
+	}
+
+	// The same title again, the details, a todo for agents, and the human's own rewording say nothing of the kind.
+	before := len(td.Replies)
+	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the 64 GB database machine from the cheaper supplier"), Notes: ptr("By Friday.")}, asAgentA)
+	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the machine")}, asHuman)
+	if len(td.Replies) != before {
+		t.Errorf("entries that no rewording by an agent made: %+v", td.Replies[before:])
+	}
+	mine := answerTodo(t, s, todos["T3"].Id, gen.TodoPatch{Title: ptr("Write the release notes for 2.0")}, asAgentA)
+	if len(mine.Replies) != 0 {
+		t.Errorf("a todo for agents: %+v", mine.Replies)
+	}
+}
+
 func TestTheHumanClosesATodoAsNotNeeded(t *testing.T) {
 	s, clock, p, plan, todos := waitingShop(t)
 	clock.advance(time.Minute)

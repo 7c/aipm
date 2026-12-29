@@ -124,7 +124,7 @@ func (s *Service) ApplyStandingAnswers(ctx context.Context) (int, error) {
 				return err
 			}
 			rule := int(proj.StandingAfter.Int64)
-			if err := s.answer(ctx, t, proj, d, recommendedOption(d.Options), "", &rule); err != nil {
+			if err := s.answer(ctx, t, proj, d, recommendedOption(d.Options), "", &rule, nil); err != nil {
 				return err
 			}
 			answered++
@@ -137,7 +137,7 @@ func (s *Service) ApplyStandingAnswers(ctx context.Context) (int, error) {
 // dueStandingAnswers lists the open questions a standing answer is to take now.
 func (s *Service) dueStandingAnswers(ctx context.Context, db q) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT d.id FROM decisions d JOIN projects p ON p.id = d.project_id
-		WHERE d.status = 'open' AND d.blocking = 0 AND d.snoozed_until IS NULL AND p.archived = 0 AND p.standing_after IS NOT NULL`)
+		WHERE d.status = 'open' AND d.blocking = 0 AND d.snoozed_until IS NULL AND p.archived = 0 AND p.standing_after IS NOT NULL AND NOT `+revisionWaits)
 	if err != nil {
 		return nil, err
 	}

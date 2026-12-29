@@ -169,3 +169,54 @@ func TestClosingOnAnOldServerSaysSo(t *testing.T) {
 		t.Fatalf("old server: %d %q", code, errOut)
 	}
 }
+
+// An agent revises a question under its code, with the command and with the tool, and is told
+// when the human asks for that.
+func TestAnAgentRevisesItsQuestion(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if code, _, errOut := f.run("", "ask", "Keep v1 webhooks?", "--option", "keep=Keep v1", "--option", "drop=Drop v1", "--recommend", "drop"); code != 0 {
+		t.Fatal(errOut)
+	}
+	id := f.decisionOf("D1").Id
+	if _, err := f.svc.AskRevision(t.Context(), id, gen.DecisionRevisionAsk{Text: "How many partners still use v1?"}); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := f.run("", "status")
+	want(t, "the status", out, "LEFT TO YOU", "Keep v1 webhooks?", "the human asks for a revision", "How many partners still use v1?", "aipm ask --revise D1")
+	if strings.Contains(out, "WAITING ON YOU\n  D1") {
+		t.Errorf("it is listed as waiting on the human:\n%s", out)
+	}
+
+	code, _, errOut := f.run("", "ask", "--revise", "D1", "--context", "Two partners still use it.")
+	if code == 0 || !strings.Contains(errOut, "what changed") {
+		t.Errorf("a revision without what changed: %d %s", code, errOut)
+	}
+	code, out, errOut = f.run("", "ask", "--revise", "D1", "--changed", "Two partners still use it; the options say what happens to them.",
+		"--context", "Two partners still use v1.", "--option", "keep=Keep v1 for the two", "--option", "drop=Drop v1 in March", "--recommend", "drop")
+	if code != 0 {
+		t.Fatal(errOut)
+	}
+	want(t, "the revision", out, "Keep v1 webhooks? (D1) is version 2 now", "It answers what the human asked", "How many partners still use v1?")
+	if d := f.decisionOf("D1"); d.Version != 2 || d.Context != "Two partners still use v1." || d.Options[1].Label != "Drop v1 in March" || d.Question != "Keep v1 webhooks?" {
+		t.Errorf("the second version: %+v", d)
+	}
+	if code, _, errOut = f.run("", "ask", "--revise", "D9", "--changed", "x"); code == 0 || !strings.Contains(errOut, "no question D9") {
+		t.Errorf("a question that is not there: %d %s", code, errOut)
+	}
+
+	// With the tool: the question itself this time, and nothing else.
+	cs := connectMCP(t, f, f.dir)
+	text, isErr := call(t, cs, "decision_ask", map[string]any{"revise": "D1", "question": "Keep v1 webhooks after March?", "what_changed": "It names the month."})
+	if isErr || !strings.Contains(text, "is version 3 now") || strings.Contains(text, "aipm ") {
+		t.Errorf("revised with the tool: %v %q", isErr, text)
+	}
+	if d := f.decisionOf("D1"); d.Version != 3 || d.Question != "Keep v1 webhooks after March?" || d.Options[1].Label != "Drop v1 in March" || len(d.Earlier) != 2 {
+		t.Errorf("the third version: %+v", d)
+	}
+	if text, isErr = call(t, cs, "decision_ask", map[string]any{"context": "no question"}); !isErr || !strings.Contains(text, "question") {
+		t.Errorf("neither a question nor a revision: %v %q", isErr, text)
+	}
+}

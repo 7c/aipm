@@ -15,11 +15,14 @@ import (
 const decisionSelect = `SELECT d.id, d.project_id, p.handle, p.name, d.code, d.question, d.context, d.options, d.allow_text,
 	d.blocking, d.status, d.plan_id, d.item_id, i.path, i.title, d.asked_by, d.answer_option, d.answer_text, d.answered_at, d.created_at,
 	d.snoozed_until, m.id, m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at, m.reply,
-	d.answered_by, d.dismissed_as, d.dismissed_at, p.archived, p.standing_after, COALESCE(p.standing_since, '')
+	d.answered_by, d.dismissed_as, d.dismissed_at, p.archived, p.standing_after, COALESCE(p.standing_since, ''),
+	d.version, d.what_changed, d.revised_at, d.revision_text, d.revision_at, d.revision_answered,
+	r.id, r.status, r.delivered_via, r.delivered_to, r.delivered_at, r.acked_at, r.reply
 	FROM decisions d
 	JOIN projects p ON p.id = d.project_id
 	LEFT JOIN items i ON i.id = d.item_id
-	LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE decision_id = d.id ORDER BY created_at DESC, rowid DESC LIMIT 1)`
+	LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE decision_id = d.id AND kind != 'revision' ORDER BY created_at DESC, rowid DESC LIMIT 1)
+	LEFT JOIN messages r ON r.id = d.revision_message`
 
 func scanDecision(sc scanner) (gen.Decision, error) {
 	var (
@@ -33,14 +36,33 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 		archived                                         bool
 		standingAfter                                    sql.NullInt64
 		standingSince                                    string
+		changed, revisedAt, askedText, askedAt           sql.NullString
+		answeredIn                                       sql.NullInt64
+		reqID, reqStatus, reqVia, reqTo, reqAt, reqAcked sql.NullString
+		reqReply                                         sql.NullString
 	)
 	if err := sc.Scan(&d.Id, &d.ProjectId, &d.ProjectHandle, &d.ProjectName, &d.Code, &d.Question, &d.Context, &options,
 		&d.AllowText, &d.Blocking, &d.Status, &plan, &item, &itemPath, &itemTitle, &askedBy, &ansOpt, &ansText, &answeredAt, &created,
-		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &msgReply, &answeredBy, &dismissedAs, &dismissedAt, &archived, &standingAfter, &standingSince); err != nil {
+		&snoozed, &msgID, &msgStatus, &msgVia, &msgTo, &msgAt, &msgAcked, &msgReply, &answeredBy, &dismissedAs, &dismissedAt, &archived, &standingAfter, &standingSince,
+		&d.Version, &changed, &revisedAt, &askedText, &askedAt, &answeredIn, &reqID, &reqStatus, &reqVia, &reqTo, &reqAt, &reqAcked, &reqReply); err != nil {
 		return d, err
 	}
-	d.Options = []gen.DecisionOption{}
+	d.Options, d.Earlier = []gen.DecisionOption{}, []gen.DecisionVersion{}
 	_ = json.Unmarshal([]byte(options), &d.Options)
+	d.WhatChanged, d.RevisedAt = strPtr(changed), parseTSPtr(revisedAt)
+	if askedText.Valid && askedAt.Valid {
+		d.Revision = &gen.DecisionRevisionAsked{Text: askedText.String, AskedAt: parseTS(askedAt.String)}
+		if answeredIn.Valid {
+			d.Revision.AnsweredIn = ptr(int(answeredIn.Int64))
+		}
+		if reqID.Valid {
+			at := parseTSPtr(reqAt)
+			if reqStatus.String == msgAcked0 {
+				at = parseTSPtr(reqAcked)
+			}
+			d.Revision.Delivery = &gen.Delivery{MessageId: reqID.String, Status: gen.DeliveryStatus(reqStatus.String), Via: strPtr(reqVia), Session: strPtr(reqTo), At: at, Reply: strPtr(reqReply)}
+		}
+	}
 	d.PlanId, d.ItemId, d.ItemPath, d.ItemTitle, d.AskedBy = strPtr(plan), strPtr(item), strPtr(itemPath), strPtr(itemTitle), strPtr(askedBy)
 	d.AnswerOption, d.AnswerText, d.AnsweredAt = strPtr(ansOpt), strPtr(ansText), parseTSPtr(answeredAt)
 	d.CreatedAt = parseTS(created)
@@ -62,7 +84,12 @@ func scanDecision(sc scanner) (gen.Decision, error) {
 	if standingSince != "" {
 		since = parseTS(standingSince)
 	}
-	d.AutoAnswerAt = autoAnswerAt(d, snoozed.Valid, archived, standingAfter, since)
+	// A question in a new version is a new question for the time that a standing answer waits, and
+	// one that waits for its revision gets none.
+	if d.RevisedAt != nil && d.RevisedAt.After(since) {
+		since = *d.RevisedAt
+	}
+	d.AutoAnswerAt = autoAnswerAt(d, snoozed.Valid || waitsForRevision(d), archived, standingAfter, since)
 	if msgID.Valid {
 		at := parseTSPtr(msgAt)
 		if msgStatus.String == msgAcked0 {
@@ -94,6 +121,12 @@ func (s *Service) decisionsWhere(ctx context.Context, db q, where string, args .
 		return nil, err
 	}
 	rows.Close()
+	if err := s.withEarlier(ctx, db, out); err != nil {
+		return nil, err
+	}
+	if err := s.withDecisionPictures(ctx, db, out); err != nil {
+		return nil, err
+	}
 	return out, s.markAskedBefore(ctx, db, out)
 }
 
@@ -111,8 +144,38 @@ func (s *Service) decisionByRef(ctx context.Context, db q, ref string) (gen.Deci
 		return d, err
 	}
 	one := []gen.Decision{d}
+	if err := s.withEarlier(ctx, db, one); err != nil {
+		return d, err
+	}
+	if err := s.withDecisionPictures(ctx, db, one); err != nil {
+		return d, err
+	}
 	err = s.markAskedBefore(ctx, db, one)
 	return one[0], err
+}
+
+// decisionOptions are the options of a question as they are kept: each with a label and a key of its own.
+func decisionOptions(in *[]gen.DecisionOption) ([]gen.DecisionOption, error) {
+	options := []gen.DecisionOption{}
+	if in == nil {
+		return options, nil
+	}
+	seen := map[string]bool{}
+	for i, o := range *in {
+		o.Key, o.Label = strings.TrimSpace(o.Key), strings.TrimSpace(o.Label)
+		if o.Label == "" {
+			return nil, errBad("option %d needs a label", i+1)
+		}
+		if o.Key == "" {
+			o.Key = string(rune('a' + i))
+		}
+		if seen[strings.ToLower(o.Key)] {
+			return nil, errBad("option key %q is used twice", o.Key)
+		}
+		seen[strings.ToLower(o.Key)] = true
+		options = append(options, o)
+	}
+	return options, nil
 }
 
 // GetDecision returns one decision.
@@ -151,23 +214,9 @@ func (s *Service) AskDecision(ctx context.Context, projectRef string, in gen.Dec
 		if question == "" {
 			return errBad("question is required")
 		}
-		options := []gen.DecisionOption{}
-		if in.Options != nil {
-			seen := map[string]bool{}
-			for i, o := range *in.Options {
-				o.Key, o.Label = strings.TrimSpace(o.Key), strings.TrimSpace(o.Label)
-				if o.Label == "" {
-					return errBad("option %d needs a label", i+1)
-				}
-				if o.Key == "" {
-					o.Key = string(rune('a' + i))
-				}
-				if seen[strings.ToLower(o.Key)] {
-					return errBad("option key %q is used twice", o.Key)
-				}
-				seen[strings.ToLower(o.Key)] = true
-				options = append(options, o)
-			}
+		options, err := decisionOptions(in.Options)
+		if err != nil {
+			return err
 		}
 		allowText := deref(in.AllowText, true) || len(options) == 0
 		var plan *planRow
@@ -318,6 +367,9 @@ func (s *Service) AnswerDecision(ctx context.Context, ref string, in gen.Decisio
 		if d.Status != gen.Open && d.Status != gen.Dismissed && !recorded {
 			return errConflict("decision %s is already %s", d.Code, d.Status)
 		}
+		if in.Version != nil && *in.Version != d.Version {
+			return errConflict("decision %s was revised meanwhile: it is version %d now, and the answer was to version %d. Look at it again", d.Code, d.Version, *in.Version)
+		}
 		chosen, text, err := answerGiven(d, in)
 		if err != nil {
 			return err
@@ -331,11 +383,16 @@ func (s *Service) AnswerDecision(ctx context.Context, ref string, in gen.Decisio
 		if err := s.overtake(ctx, t, d.Id); err != nil {
 			return err
 		}
+		if d.Revision != nil { // an answer ends a request for a revision: nobody is to act on it any more
+			if err := s.revisionOver(ctx, t, d.Id); err != nil {
+				return err
+			}
+		}
 		proj, err := s.projectByRef(ctx, t, d.ProjectId)
 		if err != nil {
 			return err
 		}
-		if err := s.answer(ctx, t, proj, d, chosen, text, nil); err != nil {
+		if err := s.answer(ctx, t, proj, d, chosen, text, nil, in.Pictures); err != nil {
 			return err
 		}
 		out, err = s.decisionByRef(ctx, t, d.Id)
@@ -346,7 +403,7 @@ func (s *Service) AnswerDecision(ctx context.Context, ref string, in gen.Decisio
 
 // answer closes an open decision and hands the answer to the agent that asked. rule is nil
 // for the human's own answer, or the minutes of the standing answer that gave it.
-func (s *Service) answer(ctx context.Context, t *txn, proj *projectRow, d gen.Decision, chosen *gen.DecisionOption, text string, rule *int) error {
+func (s *Service) answer(ctx context.Context, t *txn, proj *projectRow, d gen.Decision, chosen *gen.DecisionOption, text string, rule *int, pictures *[]string) error {
 	option := ""
 	if chosen != nil {
 		option = chosen.Key
@@ -377,8 +434,11 @@ func (s *Service) answer(ctx context.Context, t *txn, proj *projectRow, d gen.De
 			return err
 		}
 	}
-	_, err := s.createMessage(ctx, t, proj, kindAnswer, d.Id, deref(d.ItemId, ""), body, msgText, deref(d.AskedBy, ""))
-	return err
+	id, err := s.createMessage(ctx, t, proj, kindAnswer, d.Id, deref(d.ItemId, ""), body, msgText, deref(d.AskedBy, ""))
+	if err != nil {
+		return err
+	}
+	return s.sendPictures(ctx, t, proj, id, pictures)
 }
 
 func (s *Service) storeAnswer(ctx context.Context, t *txn, id, option, text string, by gen.DecisionAnsweredBy) error {
@@ -437,4 +497,39 @@ func (s *Service) WithdrawDecision(ctx context.Context, ref, session string) (ge
 		return err
 	})
 	return out, err
+}
+
+// withDecisionPictures gives decisions the pictures that the human sent with their answer and
+// with their request for a revision.
+func (s *Service) withDecisionPictures(ctx context.Context, db q, decisions []gen.Decision) error {
+	var messages []string
+	for _, d := range decisions {
+		if d.Status == gen.Answered && d.Delivery != nil {
+			messages = append(messages, d.Delivery.MessageId)
+		}
+		if d.Revision != nil && d.Revision.Delivery != nil {
+			messages = append(messages, d.Revision.Delivery.MessageId)
+		}
+	}
+	if len(messages) == 0 {
+		return nil
+	}
+	pictures, err := s.picturesOf(ctx, db, messages)
+	if err != nil {
+		return err
+	}
+	for i := range decisions {
+		d := &decisions[i]
+		if d.Status == gen.Answered && d.Delivery != nil {
+			if with := pictures[d.Delivery.MessageId]; len(with) > 0 {
+				d.AnswerPictures = &with
+			}
+		}
+		if d.Revision != nil && d.Revision.Delivery != nil {
+			if with := pictures[d.Revision.Delivery.MessageId]; len(with) > 0 {
+				d.Revision.Pictures = &with
+			}
+		}
+	}
+	return nil
 }

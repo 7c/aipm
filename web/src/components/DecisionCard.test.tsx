@@ -51,7 +51,7 @@ describe("an open decision", () => {
     expect(posts()).toHaveLength(0);
     await user.click(screen.getByTestId("answer-submit"));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ option: "drop", text: "after May" });
+    expect(posts()[0]!.body).toEqual({ option: "drop", text: "after May", version: 1 });
   });
 
   it("keeps what is written when the answer of then is used again", async () => {
@@ -86,7 +86,7 @@ describe("an open decision", () => {
 
     await user.click(screen.getByTestId("answer-submit"));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ option: "drop" });
+    expect(posts()[0]!.body).toEqual({ option: "drop", version: 1 });
   });
 
   it("lets a later choice replace an earlier one", async () => {
@@ -96,7 +96,7 @@ describe("an open decision", () => {
     expect(screen.getByTestId("option-drop").getAttribute("aria-checked")).toBe("false");
     await user.click(screen.getByTestId("answer-submit"));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ option: "keep" });
+    expect(posts()[0]!.body).toEqual({ option: "keep", version: 1 });
   });
 
   it("moves between options with the arrow keys", async () => {
@@ -113,7 +113,7 @@ describe("an open decision", () => {
     await user.type(screen.getByTestId("answer-text"), "  until January  ");
     await user.click(screen.getByTestId("answer-submit"));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ option: "keep", text: "until January" });
+    expect(posts()[0]!.body).toEqual({ option: "keep", text: "until January", version: 1 });
   });
 
   it("accepts free text alone when the agent gave no options", async () => {
@@ -125,14 +125,14 @@ describe("an open decision", () => {
     expect(submit.disabled).toBe(false);
     await user.click(submit);
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ text: "Use Postgres 17" });
+    expect(posts()[0]!.body).toEqual({ text: "Use Postgres 17", version: 1 });
   });
 
   it("sends with Ctrl+Enter from the note field", async () => {
     const { user, posts } = setup(makeDecision({ options: [] }));
     await user.type(screen.getByTestId("answer-text"), "Go ahead{Control>}{Enter}{/Control}");
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({ text: "Go ahead" });
+    expect(posts()[0]!.body).toEqual({ text: "Go ahead", version: 1 });
   });
 
   it("has no text field when the agent only allows its options", () => {
@@ -246,7 +246,7 @@ describe("dismissing a question", () => {
     await user.click(screen.getByTestId("option-keep"));
     await user.click(screen.getByTestId("answer-submit"));
     await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
-    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ option: "keep" });
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ option: "keep", version: 1 });
   });
 
   it("marks an answer that the agent wrote down, and lets the human correct it", async () => {
@@ -357,5 +357,87 @@ describe("a decision and the project's standing answer", () => {
     renderApp(<DecisionCard decision={makeDecision({ status: "answered", answer_option: "drop", answered_by: "human" })} />);
     expect(screen.queryByTestId("dc-auto-answered")).toBeNull();
     expect(screen.getByTestId("dc-answer").textContent).toBe("You answered: Drop v1");
+  });
+});
+
+describe("a question that is sent back and revised", () => {
+  const first = { version: 1, question: "Keep Stripe v1 webhooks?", context: "We still receive a few v1 events.", options: [{ key: "drop", label: "Drop v1" }, { key: "keep", label: "Keep both" }], at: "2026-11-19T09:00:00Z" };
+
+  it("is sent back with a question instead of an answer", async () => {
+    const calls = mockApi({ "POST /api/v1/decisions/d4/revision": { json: makeDecision({ revision: { text: "How many partners use v1?", asked_at: "2026-11-19T09:05:00Z" } }) } });
+    renderApp(<DecisionCard decision={makeDecision()} showProject />);
+    const user = userEvent.setup();
+    expect(screen.queryByTestId("revision-text")).toBeNull();
+    await user.click(screen.getByTestId("dc-revise"));
+    const send = screen.getByTestId("revision-send") as HTMLButtonElement;
+    expect(send.disabled).toBe(true); // it needs words
+    await user.type(screen.getByTestId("revision-text"), "How many partners use v1?");
+    await user.click(send);
+    await waitFor(() => expect(calls.find((c) => c.path === "/api/v1/decisions/d4/revision")?.body).toEqual({ text: "How many partners use v1?" }));
+    // No answer went with it.
+    expect(calls.some((c) => c.path === "/api/v1/decisions/d4/answer")).toBe(false);
+  });
+
+  it("does not look as if it waited on the human while the agent has it", () => {
+    renderApp(
+      <DecisionCard
+        showProject
+        decision={makeDecision({ revision: { text: "How many partners use v1?", asked_at: "2026-11-19T09:05:00Z", delivery: { message_id: "msg_9", status: "delivered", session: "claude:3f9a1c2e-0000", via: "stop", at: "2026-11-19T09:06:00Z" } } })}
+      />,
+    );
+    const card = screen.getByTestId("decision-D4");
+    expect(card.getAttribute("data-waits")).toBe("agent");
+    expect(screen.queryByTestId("dc-waiting")).toBeNull();
+    expect(screen.getByTestId("dc-revision-asked").textContent).toContain("revision asked");
+    const asked = screen.getByTestId("dc-revision");
+    expect(asked.textContent).toContain("You asked for a revision");
+    expect(asked.textContent).toContain("How many partners use v1?");
+    expect(within(asked).getByTestId("delivery-trail").getAttribute("data-status")).toBe("delivered");
+    // Amber says that the human is needed, and here they are not.
+    expect(amberIn(card)).toEqual([]);
+    // They may answer it as it is all the same: one press away, not in the way.
+    expect(screen.queryByTestId("answer-submit")).toBeNull();
+    expect(screen.getByTestId("dc-answer-anyway")).toBeTruthy();
+  });
+
+  it("says which version it is, what changed and what that answers, and keeps the version before", async () => {
+    const { user, posts } = setup(
+      makeDecision({
+        version: 2, what_changed: "Two partners still use it; <b>the options</b> say what happens to them.", revised_at: "2026-11-19T09:20:00Z",
+        revision: { text: "How many partners use v1?", asked_at: "2026-11-19T09:05:00Z", answered_in: 2 },
+        options: [{ key: "drop", label: "Drop v1 in March", recommended: true }, { key: "keep", label: "Keep it for the two" }],
+        earlier: [first],
+      }),
+    );
+    const card = screen.getByTestId("decision-D4");
+    expect(card.getAttribute("data-waits")).toBe("human");
+    expect(within(card).getByTestId("dc-version").textContent).toBe("Version 2");
+    // The code stays the code: nothing but the question and it in the heading.
+    expect(within(card).getByTestId("dc-question").textContent).toBe("Keep Stripe v1 webhooks? D4");
+    const changed = within(card).getByTestId("dc-changed");
+    expect(changed.textContent).toContain("You asked: How many partners use v1?");
+    expect(changed.textContent).toContain("What changed: Two partners still use it; <b>the options</b> say what happens to them.");
+    expect(changed.querySelector("b")).toBeNull(); // an agent's words, as text
+    expect(amberIn(changed)).toEqual([]);
+    expect(within(card).getByTestId("dc-waiting")).toBeTruthy(); // it waits on the human again
+    await user.click(within(card).getByTestId("dc-earlier-toggle"));
+    const before = await within(card).findByTestId("dc-earlier");
+    expect(before.textContent).toContain("Version 1");
+    expect(before.textContent).toContain("Drop v1");
+    expect(before.textContent).toContain("Keep both");
+    expect(within(before).queryByRole("radio")).toBeNull(); // to read, not to answer
+    // An answer says which version it is to.
+    await user.click(screen.getByTestId("option-drop"));
+    await user.click(screen.getByTestId("answer-submit"));
+    await waitFor(() => expect(posts().at(-1)?.body).toEqual({ option: "drop", version: 2 }));
+  });
+
+  it("names its version in an answer also when it was never revised", async () => {
+    const { user, posts } = setup();
+    expect(screen.queryByTestId("dc-version")).toBeNull();
+    expect(screen.queryByTestId("dc-changed")).toBeNull();
+    await user.click(screen.getByTestId("option-keep"));
+    await user.click(screen.getByTestId("answer-submit"));
+    await waitFor(() => expect(posts().at(-1)?.body).toEqual({ option: "keep", version: 1 }));
   });
 });

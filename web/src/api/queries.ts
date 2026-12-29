@@ -598,11 +598,29 @@ export function useDecisionsById(ids: string[]) {
 export function useAnswerDecision() {
   const refresh = useRefreshAll();
   return useMutation({
-    mutationFn: (v: { id: string; option?: string; text?: string }) =>
+    // With the version that was on the screen: an answer is to the words that were read.
+    mutationFn: (v: { id: string; option?: string; text?: string; version?: number; pictures?: string[] }) =>
       unwrap(
         api.POST("/api/v1/decisions/{decision}/answer", {
           params: { path: { decision: v.id } },
-          body: { option: v.option, text: v.text },
+          body: { option: v.option, text: v.text, version: v.version, ...(v.pictures?.length ? { pictures: v.pictures } : {}) },
+        }),
+      ),
+    onSuccess: refresh,
+    // Refused because the question was revised meanwhile: show the version that is there now.
+    onError: refresh,
+  });
+}
+
+/** Sends an open question back to the agent with what the human wants to know first, instead of an answer. */
+export function useAskRevision() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { id: string; text: string; pictures?: string[] }) =>
+      unwrap(
+        api.POST("/api/v1/decisions/{decision}/revision", {
+          params: { path: { decision: v.id } },
+          body: { text: v.text, ...(v.pictures?.length ? { pictures: v.pictures } : {}) },
         }),
       ),
     onSuccess: refresh,
@@ -622,7 +640,7 @@ export function useDismissDecisions() {
 export function useCreateNote(handle: string) {
   const refresh = useRefreshAll();
   return useMutation({
-    mutationFn: (v: { body: string; item?: string; plan?: string; target_session?: string }) =>
+    mutationFn: (v: { body: string; item?: string; plan?: string; target_session?: string; pictures?: string[] }) =>
       unwrap(
         api.POST("/api/v1/projects/{project}/notes", {
           params: { path: { project: handle } },

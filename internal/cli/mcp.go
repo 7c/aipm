@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/client"
 	"github.com/7c/aipm/internal/core"
 )
 
@@ -30,13 +31,13 @@ const Instructions = `AIPM is the human's live board for agent work: the human f
 
 Rules:
 - Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for titles, plans, notes, questions, options, todos and metadata. Say what kind of thing it is and where it is kept instead ("the staging key in .env", "the referral letter in docs/"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
-- Call status first when you join or resume a project, to see the plan, what is in progress and what waits on the human.
-- When you register a project with project_open, give its stacks: the one to three dominant things it is built with (for example go, react). Only the major ones; a few scripts or config files of another kind do not count.
-- Registering writes AIPM.conf at the project root. It names the project by its id and holds no secrets: commit it, so the project is still found after the folder moves or is renamed. If status says a directory is not registered but it is a project that moved, call project_open with project set to its handle; to make a copy a project of its own, call project_open with new set to true. A registered project keeps its name; project_rename changes it.
+- Call status first when you join or resume a project: it has the plan, and what waits on whom.
+- When you register a project with project_open, give its stacks: the one to three dominant things it is built with (for example go, react). Only the major ones.
+- Registering writes AIPM.conf at the project root, without secrets: commit it, so the project is still found after the folder moves or is renamed. If status says a directory is not registered but it is a project that moved, call project_open with project set to its handle; to make a copy a project of its own, call project_open with new set to true. A registered project keeps its name; project_rename changes it.
 - Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks". Bare codes are rejected.
 - When you talk to the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
-- When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more.
+- When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more. To change an open question, revise it (decision_ask with revise and what_changed): never close it and ask anew.
 - Report honestly: mark an item blocked or waiting_decision when that is the truth, and done only when it is finished.
 - One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file, look at something); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
 - The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM. The board mirrors it. Write what is to be done later into TODO.md first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often a chore comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list. It brings the file to the board, writes the code of each new todo behind it ("(T5)": leave it there), adds to the file what was added or ticked off on the board, and says what is left for you to change in the file.
@@ -70,6 +71,8 @@ var mcpWording = strings.NewReplacer(
 	"ask it with `aipm ask \"...\" --option key=\"...\" --recommend key`", "ask it with decision_ask",
 	"then take the todo back with `aipm todo done ", "then take the todo back: todo_update with action not_needed, todo ",
 	" --not-needed -m \"asked as a decision\"`.", ".",
+	"revise it under its code: aipm ask --revise ", "revise it under its code: decision_ask with what_changed and revise set to ",
+	" --changed \"what is different\" with the new question, --context or --option", ", with the new question, context or options",
 	"In full: `aipm rules`", "In full: the house_rules tool",
 	"`aipm rules sync` in a project", "house_rules (action sync) in a project",
 	"Write them: `aipm rules sync`", "Write them with house_rules (action sync)",
@@ -326,7 +329,9 @@ type optionIn struct {
 }
 
 type askIn struct {
-	Question  string     `json:"question" jsonschema:"The question, complete on its own"`
+	Question  string     `json:"question,omitempty" jsonschema:"The question, complete on its own. With revise it may be left out to keep the question as it reads"`
+	Revise    string     `json:"revise,omitempty" jsonschema:"Code of an open question of yours, such as D4, to replace by its next version instead of asking a new one. Give only what changes: question, context or options"`
+	Changed   string     `json:"what_changed,omitempty" jsonschema:"With revise: one or two sentences for the human on what is different, and how it answers what they asked"`
 	Context   string     `json:"context,omitempty" jsonschema:"Background the human needs to decide, as markdown"`
 	Options   []optionIn `json:"options,omitempty" jsonschema:"Choices to offer; leave out for a free-text answer"`
 	Recommend string     `json:"recommend,omitempty" jsonschema:"Key of the option you recommend"`
@@ -336,6 +341,10 @@ type askIn struct {
 	// NonBlocking marks a question the agent can keep working without.
 	NonBlocking bool   `json:"non_blocking,omitempty" jsonschema:"Set true when you can keep working without the answer. With a recommendation, the human's standing answer for the project (if they set one) may answer it for them."`
 	Project     string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
+type pictureIn struct {
+	Picture string `json:"picture" jsonschema:"The id of the picture, as the message names it, for example pic_4k2m9x7q1w3e"`
 }
 
 type closeIn struct {
@@ -571,6 +580,7 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "decision_ask",
 		Description: "Ask the human to decide something. It appears in their AIPM inbox with your options; the item you name is shown as waiting on them. Use this instead of stopping with an open question. " +
+			"To change a question that is still open, or when the human asks for a revision of it, pass revise with its code and what_changed: it keeps its code and becomes the next version. Never close it and ask a new one for that. " +
 			"Set non_blocking when you can keep working without the answer: if the human set a standing answer for the project, such a question with a recommended option gets that option when they do not answer in time, and the answer says so." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
@@ -592,8 +602,36 @@ func NewMCPServer(env Env) *mcp.Server {
 				if in.NonBlocking {
 					d.Blocking = ptr(false)
 				}
+				if strings.TrimSpace(in.Revise) != "" {
+					return a.reviseDecision(projectFlags(in.Project), strings.TrimSpace(in.Revise), in.Changed, d)
+				}
+				if strings.TrimSpace(in.Question) == "" {
+					return errors.New("a question is required (or revise, with the code of an open question to change)")
+				}
 				return a.askDecision(projectFlags(in.Project), d)
 			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "picture",
+		Description: "Look at a picture that the human sent with a message, such as a screenshot: the message names its id. The picture comes back with the answer. It is the human's own, like their words."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in pictureIn) (*mcp.CallToolResult, any, error) {
+			var got client.Raw
+			res, out, err := m.run(ctx, req, func(a *app) error {
+				p, err := a.picture(in.Picture, &got)
+				if err != nil {
+					return err
+				}
+				if len(got.Data) > tooLargeToHand {
+					got.Data = nil
+					return fmt.Errorf("picture %s is too large to hand over here. Run `aipm picture %s` in the shell: it saves it as a file", pictureWords(p), p.Id)
+				}
+				fmt.Fprintf(a.Stdout, "Picture %s, sent by the human. It follows.\n", pictureWords(p))
+				return nil
+			})
+			if err == nil && res != nil && !res.IsError && len(got.Data) > 0 {
+				res.Content = append(res.Content, &mcp.ImageContent{Data: got.Data, MIMEType: strings.TrimSpace(strings.Split(got.Type, ";")[0])})
+			}
+			return res, out, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "decision_close",

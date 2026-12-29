@@ -919,6 +919,134 @@ func TestTodoAnswersOverREST(t *testing.T) {
 	}
 }
 
+// The human sends a question back, an agent revises it under its code, and an answer names its version.
+func TestAQuestionIsRevisedOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent := session("claude:s1")
+	var ens, dec obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	handle := ens["project"].(obj)["handle"].(string)
+	if code := e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Ship on Friday?", "options": []obj{{"key": "yes", "label": "Yes"}, {"key": "no", "label": "No"}}}, &dec, agent); code != 201 ||
+		dec["version"] != float64(1) || dec["revision"] != nil || len(dec["earlier"].([]any)) != 0 {
+		t.Fatalf("asked: %d %v", code, dec)
+	}
+	url := "/api/v1/decisions/" + dec["id"].(string)
+	if code := e.do("POST", url+"/revision", obj{"text": "What is still open?"}, nil, agent); code != 403 {
+		t.Fatalf("an agent asks for a revision of its own question in the human's name: %d", code)
+	}
+	if code := e.do("POST", url+"/revision", obj{"text": " "}, nil, asHuman); code != 400 {
+		t.Fatalf("without words: %d", code)
+	}
+	var asked obj
+	if code := e.do("POST", url+"/revision", obj{"text": "What is still open?"}, &asked, asHuman); code != 200 || asked["status"] != "open" ||
+		asked["revision"].(obj)["text"] != "What is still open?" || asked["revision"].(obj)["answered_in"] != nil {
+		t.Fatalf("a revision asked for: %d %v", code, asked)
+	}
+	var r obj
+	if e.do("GET", "/api/v1/rounds", nil, &r); len(r["stops"].([]any)) != 0 {
+		t.Fatalf("it waits on the agent, and the rounds have it: %v", r["stops"])
+	}
+	if code := e.do("POST", url+"/revise", obj{"question": "Ship on Friday, without the export?"}, nil, agent); code != 400 {
+		t.Fatalf("a revision that does not say what changed: %d", code)
+	}
+	var revised obj
+	if code := e.do("POST", url+"/revise", obj{"question": "Ship on Friday, without the export?", "what_changed": "Only the export is open; the question says so."}, &revised, agent); code != 200 ||
+		revised["id"] != dec["id"] || revised["code"] != "D1" || revised["version"] != float64(2) || revised["what_changed"] != "Only the export is open; the question says so." ||
+		revised["revision"].(obj)["answered_in"] != float64(2) || len(revised["earlier"].([]any)) != 1 || revised["earlier"].([]any)[0].(obj)["question"] != "Ship on Friday?" {
+		t.Fatalf("revised: %d %v", code, revised)
+	}
+	if code := e.do("POST", url+"/answer", obj{"option": "yes", "version": 1}, nil, asHuman); code != 409 {
+		t.Fatalf("an answer to the version before: %d", code)
+	}
+	var answered obj
+	if code := e.do("POST", url+"/answer", obj{"option": "yes", "version": 2}, &answered, asHuman); code != 200 || answered["status"] != "answered" {
+		t.Fatalf("answered: %d %v", code, answered)
+	}
+	if code := e.do("POST", url+"/revise", obj{"question": "Ship?", "what_changed": "shorter"}, nil, agent); code != 409 {
+		t.Fatalf("an answered question revised: %d", code)
+	}
+}
+
+// The human keeps a picture and sends it with an answer; the agents of the project read it, and nobody else.
+func TestPicturesOverREST(t *testing.T) {
+	e := newEnv(t)
+	agent, stranger := session("claude:s1"), session("claude:s2")
+	var ens, other, dec, pic obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/blog"}, &other, stranger)
+	handle := ens["project"].(obj)["handle"].(string)
+	e.do("POST", "/api/v1/projects/"+handle+"/decisions", obj{"question": "Ship on Friday?", "options": []obj{{"key": "yes", "label": "Yes"}}}, &dec, agent)
+
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82")
+	raw := func(method, path string, body []byte, opts ...reqOpt) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, e.srv.URL+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-AIPM-Via", "cli")
+		for _, o := range opts {
+			o(req)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := raw("POST", "/api/v1/projects/"+handle+"/pictures", png, agent); res.StatusCode != 403 {
+		t.Fatalf("an agent keeps a picture as the human's: %d", res.StatusCode)
+	}
+	if res := raw("POST", "/api/v1/projects/"+handle+"/pictures", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), asHuman); res.StatusCode != 400 {
+		t.Fatalf("something that is no picture: %d", res.StatusCode)
+	}
+	res := raw("POST", "/api/v1/projects/"+handle+"/pictures", png, asHuman)
+	if res.StatusCode != 201 {
+		t.Fatalf("kept: %d", res.StatusCode)
+	}
+	if err := json.NewDecoder(res.Body).Decode(&pic); err != nil || pic["type"] != "image/png" || pic["width"] != float64(1) {
+		t.Fatalf("what it is: %v %v", err, pic)
+	}
+	id := pic["id"].(string)
+
+	var answered obj
+	if code := e.do("POST", "/api/v1/decisions/"+dec["id"].(string)+"/answer", obj{"option": "yes", "pictures": []string{id}}, &answered, asHuman); code != 200 ||
+		answered["answer_pictures"].([]any)[0].(obj)["id"] != id {
+		t.Fatalf("sent with an answer: %d %v", code, answered)
+	}
+	var inbox obj
+	if e.do("GET", "/api/v1/projects/"+handle+"/inbox", nil, &inbox, agent); !strings.Contains(inbox["text"].(string), id) {
+		t.Fatalf("the agent's message names it: %v", inbox["text"])
+	}
+
+	got := raw("GET", "/api/v1/pictures/"+id, nil, agent)
+	data, _ := io.ReadAll(got.Body)
+	if got.StatusCode != 200 || !bytes.Equal(data, png) || got.Header.Get("Content-Type") != "image/png" || got.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(got.Header.Get("Content-Security-Policy"), "default-src 'none'") || !strings.Contains(got.Header.Get("Cache-Control"), "private") {
+		t.Fatalf("an agent of the project reads it as it came, and a browser only shows it: %d %v", got.StatusCode, got.Header)
+	}
+	if res := raw("GET", "/api/v1/pictures/"+id, nil, stranger); res.StatusCode != 403 {
+		t.Fatalf("an agent of another project reads it: %d", res.StatusCode)
+	}
+	if res := raw("GET", "/api/v1/pictures/"+id, nil, asHuman); res.StatusCode != 200 {
+		t.Fatalf("the human reads it: %d", res.StatusCode)
+	}
+	if res := raw("GET", "/api/v1/pictures/pic_nothere", nil, asHuman); res.StatusCode != 404 {
+		t.Fatalf("one that is not there: %d", res.StatusCode)
+	}
+	// The log has that a picture came, and none of it.
+	var log strings.Builder
+	files, _ := filepath.Glob(filepath.Join(e.logs, "audit-*.jsonl"))
+	for _, f := range files {
+		text, _ := os.ReadFile(f)
+		log.Write(text)
+	}
+	if strings.Contains(log.String(), "IHDR") || !strings.Contains(log.String(), `"request":"a picture"`) {
+		t.Errorf("the audit log holds the picture, or does not say that one came")
+	}
+}
+
 // A tick is taken back over REST by who made it, once.
 func TestATickIsTakenBackOverREST(t *testing.T) {
 	e := newEnv(t)

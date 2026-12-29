@@ -30,12 +30,13 @@ const (
 	decAnswered  = "answered"
 	decWithdrawn = "withdrawn"
 
-	kindAnswer = "answer"
-	kindNote   = "note"
-	kindClosed = "closed"   // a question was closed without an answer in AIPM
-	kindReview = "reviewed" // the human accepted a module or phase in review, or sent it back
-	kindTodo   = "todo"     // the human ticked off a todo that a module or phase waits on
-	kindVault  = "vault"    // what became of an access that the project asked the vault for
+	kindAnswer   = "answer"
+	kindNote     = "note"
+	kindClosed   = "closed"   // a question was closed without an answer in AIPM
+	kindReview   = "reviewed" // the human accepted a module or phase in review, or sent it back
+	kindTodo     = "todo"     // the human ticked off a todo that a module or phase waits on
+	kindVault    = "vault"    // what became of an access that the project asked the vault for
+	kindRevision = "revision" // the human asked for a revised version of a question
 )
 
 var itemStatuses = map[string]bool{

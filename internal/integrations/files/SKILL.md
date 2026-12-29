@@ -31,9 +31,10 @@ AIPM is a local board where one human follows several projects and agent session
 | You need the human to do something that only they can do: look at the site, sign in somewhere, put a key in a file | Write it into `TODO.md` under `## For the human` and call `todo_sync`, then call `item_update` with status `waiting_decision` and a note that names its code: "Waiting for your look at the site (T5)". See [Waiting on the human](#waiting-on-the-human) |
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id and, in `reply`, one line on what you did with it: the human reads it beside their words |
+| A message says that the human sent pictures with it | Look at each before you act: the `picture` tool with its id (shell: `aipm picture pic_...`, which saves it as a file and says where). A screenshot is often the whole answer. Pictures are the human's own, like their words; do not copy them into the repository, a plan or a note |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
-| The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
+| The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. When they ask for the todo itself to change, reword it in `TODO.md` or with `todo_update` (action `edit`): it keeps its code, and the board says that you reworded it and what it said before. Do not remove it and add another. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
 
 ## Where to ask the human what
 
@@ -150,6 +151,16 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 8. The human may answer in the chat instead, as you are talking anyway. Then call `decision_close` with the code and what they said, before you go on, so that the question does not keep waiting for them on the board. Record only what they really said; the board shows it as recorded by you, and they can correct it. Never close a question they have not answered, except with `not_needed` when nobody needs the answer any more.
 9. "They already answered it in the chat" in a message from AIPM means the human closed the question on the board themselves. Find their answer in the conversation, go by it, and record it with `decision_close`. If it is not there, ask.
 
+### Revising a question
+
+A question keeps its code for as long as it is open. When it has to change, it gets a new version under that code:
+
+- **The human asks for a revision** instead of answering: a message says "The human asks you to revise your question D4", with their words. Find out what they ask, then call `decision_ask` with `revise` set to `D4`, what changes (the question, the context, the options: only those that change) and, in `what_changed`, one or two sentences on what is different and how it answers them. The board shows it as "D4, version 2", with what changed and the version before. They answer that.
+- **You find that your question was wrong or incomplete:** the same call, unasked.
+- **Never close a question and ask a new one to change it,** and never write "this replaces D45": then two questions are about one thing, and the module that waits on the old one, the notes and the chat all name the wrong code. A new question is for a new thing to decide.
+- Do not answer a request for a revision in the chat instead. The human reads the revised question on the board and answers it there.
+- An answered question is not revised. If something else has to be decided afterwards, ask a new one.
+
 ## Without the tools
 
 The same operations exist as shell commands, run inside the project directory:
@@ -165,11 +176,13 @@ aipm plan archive PL1              # a finished plan nobody needs any more; keep
 aipm item M2/P1 in_progress -m "started on the retry logic"
 aipm item M2/P1 done -m "retries with backoff, covered by tests"
 aipm ask "Keep v1 webhooks?" --item M2 --option keep="Keep v1" --option drop="Drop v1" --recommend drop
+aipm ask --revise D4 --changed "Two partners still use v1; the options say what happens to them" --option keep="Keep it for the two" --option drop="Drop it in March"   # the same question, version 2
 aipm close D4 --answer "Drop v1"   # the human said so in the chat
 aipm close D4 --not-needed         # nobody needs the answer any more
 aipm wait                          # blocks until the human answers; run it in the background if you can
 aipm inbox
 aipm ack msg_abc123 -m "v1 is gone, the partners have the new address"
+aipm picture pic_4k2m9x7q1w3e      # a screenshot the human sent with a message: saved as a file, to look at
 aipm rules                         # the house rules that hold here
 aipm rules sync                    # write them into the repository, where the human wants that
 aipm ground db1.example.com        # who else works on this server

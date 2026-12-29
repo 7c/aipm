@@ -323,7 +323,8 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
         unwrap(
           api.POST("/api/v1/decisions/{decision}/answer", {
             params: { path: { decision: d.id } },
-            body: { option, text: text || undefined },
+            // To the version that was on the screen: one revised meanwhile is looked at again.
+            body: { option, text: text || undefined, version: d.version },
             keepalive: true,
           }),
         ),

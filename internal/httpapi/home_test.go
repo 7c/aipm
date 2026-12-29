@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -62,11 +63,13 @@ func twoProjects(e *testEnv) (shop, blog string, ids map[string]string) {
 	e.do("POST", at+"/plans", obj{"title": "New look", "items": []obj{{"ref": "M1", "title": "Logo"}}}, &plan)
 	e.do("POST", at+"/decisions", obj{"question": "Which logo?"}, &d)
 	e.do("POST", at+"/todos", obj{"title": "Renew the domain"}, &todo)
-	if len(plan.Items) != 1 || d.Id == "" || todo.Id == "" {
-		e.t.Fatalf("setting up the blog: %+v %+v %+v", plan, d, todo)
+	// A picture of the blog's: the smallest PNG there is.
+	picture, err := e.svc.AddPicture(context.Background(), b.Project.Handle, strings.NewReader("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82"))
+	if len(plan.Items) != 1 || d.Id == "" || todo.Id == "" || err != nil {
+		e.t.Fatalf("setting up the blog: %+v %+v %+v %v", plan, d, todo, err)
 	}
 	return s.Project.Handle, b.Project.Handle, map[string]string{"project": b.Project.Handle, "plan": plan.Id, "item": plan.Items[0].Id,
-		"decision": d.Id, "todo": todo.Id, "ask": "V1"}
+		"decision": d.Id, "todo": todo.Id, "ask": "V1", "picture": picture.Id}
 }
 
 func TestEveryOperationSaysHowFarItReaches(t *testing.T) {
@@ -77,7 +80,7 @@ func TestEveryOperationSaysHowFarItReaches(t *testing.T) {
 		switch {
 		case humanOnly[o.id] == says:
 			t.Errorf("%s (%s %s) must be for the human alone or say how far an agent reaches with it, one of the two", o.id, o.method, o.path)
-		case reaches[o.id] == inProject && !regexp.MustCompile(`\{(project|plan|item|decision|todo)\}`).MatchString(o.path):
+		case reaches[o.id] == inProject && !regexp.MustCompile(`\{(project|plan|item|decision|todo|picture)\}`).MatchString(o.path):
 			t.Errorf("%s: %s names nothing in a project", o.id, o.path)
 		}
 	}

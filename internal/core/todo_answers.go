@@ -136,7 +136,8 @@ func agentAnswered(td gen.Todo) (gen.TodoReply, bool) {
 		return gen.TodoReply{}, false
 	}
 	last := td.Replies[len(td.Replies)-1]
-	if last.Human || last.Kind != gen.TodoReplyKindReply || td.DoneAt != nil && !last.CreatedAt.After(*td.DoneAt) {
+	// Words of an agent, or that it reworded the todo: either is for the human to look at.
+	if last.Human || (last.Kind != gen.TodoReplyKindReply && last.Kind != gen.TodoReplyKindRevised) || td.DoneAt != nil && !last.CreatedAt.After(*td.DoneAt) {
 		return gen.TodoReply{}, false
 	}
 	for _, r := range td.Replies {
@@ -196,7 +197,7 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 			args[i] = part[i].Id
 		}
 		// With what became of the message that took the human's words to the agents.
-		rows, err := db.QueryContext(ctx, `SELECT r.id, r.todo_id, r.author, r.human, r.kind, r.body, r.message_id, r.created_at,
+		rows, err := db.QueryContext(ctx, `SELECT r.id, r.todo_id, r.author, r.human, r.kind, r.body, r.message_id, r.created_at, r.before,
 			m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at, m.reply
 			FROM todo_replies r LEFT JOIN messages m ON m.id = r.message_id
 			WHERE r.todo_id IN (?`+strings.Repeat(",?", len(part)-1)+`) ORDER BY r.rowid`, args...)
@@ -210,7 +211,7 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 				message                          *string
 				status, via, to, at3, acked, did sql.NullString
 			)
-			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2, &status, &via, &to, &at3, &acked, &did); err != nil {
+			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2, &r.Before, &status, &via, &to, &at3, &acked, &did); err != nil {
 				rows.Close()
 				return err
 			}
@@ -231,5 +232,44 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 			return err
 		}
 	}
+	// And the pictures that the human sent with their words.
+	var messages []string
+	for i := range todos {
+		for _, r := range todos[i].Replies {
+			if r.MessageId != nil {
+				messages = append(messages, *r.MessageId)
+			}
+		}
+	}
+	if len(messages) == 0 {
+		return nil
+	}
+	pictures, err := s.picturesOf(ctx, db, messages)
+	if err != nil {
+		return err
+	}
+	for i := range todos {
+		for k := range todos[i].Replies {
+			r := &todos[i].Replies[k]
+			if r.MessageId != nil {
+				if with := pictures[*r.MessageId]; len(with) > 0 {
+					r.Pictures = &with
+				}
+			}
+		}
+	}
 	return nil
+}
+
+// reworded puts into the exchange of the human's todo that an agent changed its title, with what
+// it said before. A todo keeps its code when it is reworded, so nothing else says that it is not
+// the todo the human read, and they may have asked for exactly that.
+func (s *Service) reworded(ctx context.Context, t *txn, proj *projectRow, td gen.Todo, who Caller) error {
+	if _, err := t.ExecContext(ctx, `INSERT INTO todo_replies (id, todo_id, author, human, kind, body, before, created_at) VALUES (?,?,?,0,?,'',?,?)`,
+		newID("rpl"), td.Id, who.Name(), string(gen.TodoReplyKindRevised), td.Title, ts(s.now())); err != nil {
+		return err
+	}
+	// Something new on a todo the human put off: it is up again.
+	_, err := t.ExecContext(ctx, `UPDATE todos SET later_until = NULL WHERE id = ?`, td.Id)
+	return err
 }

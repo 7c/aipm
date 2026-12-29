@@ -52,6 +52,10 @@ tags:
       Access to databases and servers for a limited time. The vault is a program of its own
       (api/vault.yaml) on a machine without agents. AIPM passes on what projects ask for and shows
       how it stands; it cannot approve anything, and it cannot read the logins that come back.
+  - name: pictures
+    description: >
+      Pictures that the human sends with an answer, a reply or a note, such as a screenshot. They are
+      kept on the server and read by the human and by the agents of their project, nobody else.
   - name: human
     description: Human-only actions.
 paths:
@@ -1283,6 +1287,61 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /api/v1/decisions/{decision}/revision:
+    parameters:
+      - { $ref: "#/components/parameters/DecisionId" }
+    post:
+      tags: [decisions, human]
+      operationId: askRevision
+      summary: Ask for a revised version of an open question instead of answering it (human only)
+      description: >-
+        The agent is told the human's words and to revise the question in place. Until it has, the
+        question waits on the agent. Asking again before that replaces the words.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRevisionAsk" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decision" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/decisions/{decision}/revise:
+    parameters:
+      - { $ref: "#/components/parameters/DecisionId" }
+    post:
+      tags: [decisions]
+      operationId: reviseDecision
+      summary: Replace an open question by a revised version, under the same code
+      description: >-
+        For agents: the question keeps its code and gets the next version, with what changed. The version
+        before stays readable. This is how a question is changed, whether the human asked for it or the
+        agent found something: not by withdrawing it and asking a new one, which leaves two questions
+        about one thing and everything that names the old code pointing at the wrong one.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRevise" }
+      responses:
+        "200":
+          description: The question in its new version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decision" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /api/v1/decisions/{decision}/chat-answer:
     parameters:
       - { $ref: "#/components/parameters/DecisionId" }
@@ -1659,6 +1718,55 @@ paths:
         - { $ref: "#/components/parameters/SessionHeader" }
       responses:
         "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/pictures:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    post:
+      tags: [pictures, human]
+      operationId: addPicture
+      summary: Keep a picture that the human is about to send with an answer, a reply or a note (human only)
+      description: >
+        The body is the picture itself: PNG, JPEG, WebP or GIF, at most 8 MB. What it is, the server
+        finds out from the bytes and not from what the request says. The answer has its id, which
+        goes into `pictures` of the answer, reply or note. A picture that is sent with nothing
+        within a day is removed.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: Kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Picture" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /api/v1/pictures/{picture}:
+    parameters:
+      - { name: picture, in: path, required: true, schema: { type: string }, description: Picture id }
+    get:
+      tags: [pictures]
+      operationId: getPicture
+      summary: A picture itself, for the human and the agents of its project
+      description: >
+        Served with the picture's own type in Content-Type (image/png, image/jpeg, image/webp or
+        image/gif), and so that a browser shows it and runs nothing of it.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      responses:
+        "200":
+          description: The picture
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
@@ -2474,6 +2582,7 @@ components:
             Words about the todo, added to its exchange: a question back, why it is not needed,
             what was done. From the human they go to the project's agents, with the tick or close
             of the same request; from an agent they are shown to the human
+        pictures: { $ref: "#/components/schemas/PictureIds" }
 
     TodoResolution:
       type: string
@@ -2491,9 +2600,14 @@ components:
         human: { type: boolean, description: Whether the human wrote it }
         kind:
           type: string
-          description: "What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close"
-          enum: [reply, done, not_needed]
-          x-enum-varnames: [TodoReplyKindReply, TodoReplyKindDone, TodoReplyKindNotNeeded]
+          description: "What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then"
+          enum: [reply, done, not_needed, revised]
+          x-enum-varnames: [TodoReplyKindReply, TodoReplyKindDone, TodoReplyKindNotNeeded, TodoReplyKindRevised]
+        before: { type: string, nullable: true, description: "For `revised`: the title of the todo before an agent reworded it. Shown sanitized" }
+        pictures:
+          type: array
+          description: Pictures that the human sent with their words
+          items: { $ref: "#/components/schemas/Picture" }
         text: { type: string, description: "The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized" }
         message_id: { type: string, nullable: true, description: The message that took the human's words to the agents }
         # What became of that message: queued, delivered to which session, acknowledged, and what
@@ -3336,13 +3450,21 @@ components:
 
     Decision:
       type: object
-      required: [id, project_id, project_handle, project_name, code, question, context, options, allow_text, blocking, status, created_at]
+      required: [id, project_id, project_handle, project_name, code, version, earlier, question, context, options, allow_text, blocking, status, created_at]
       properties:
         id: { type: string }
         project_id: { type: string }
         project_handle: { type: string }
         project_name: { type: string }
         code: { type: string, example: D4 }
+        version: { type: integer, description: "1 for a question as it was first asked, one more with every revision. A question keeps its code when it is revised" }
+        what_changed: { type: string, nullable: true, description: "For a revised question: what the agent said is different from the version before. Shown sanitized" }
+        revised_at: { type: string, format: date-time, nullable: true, description: When this version replaced the one before }
+        revision: { $ref: "#/components/schemas/DecisionRevisionAsked" }
+        earlier:
+          type: array
+          description: The versions before this one, oldest first
+          items: { $ref: "#/components/schemas/DecisionVersion" }
         question: { type: string }
         context: { type: string, description: Markdown background for the human }
         options:
@@ -3359,6 +3481,10 @@ components:
         asked_before: { $ref: "#/components/schemas/AskedBefore" }
         answer_option: { type: string, nullable: true }
         answer_text: { type: string, nullable: true }
+        answer_pictures:
+          type: array
+          description: Pictures that the human sent with the answer
+          items: { $ref: "#/components/schemas/Picture" }
         answered_at: { type: string, format: date-time, nullable: true }
         answered_by:
           type: string
@@ -3397,6 +3523,77 @@ components:
       properties:
         option: { type: string }
         text: { type: string }
+        version: { type: integer, description: "The version of the question that the answer is to. If the question was revised meanwhile, the answer is refused (409), so that no answer is given to words that were not read" }
+        pictures: { $ref: "#/components/schemas/PictureIds" }
+
+    Picture:
+      type: object
+      description: A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}`
+      required: [id, type, bytes, created_at]
+      properties:
+        id: { type: string, example: pic_4k2m9x7q1w3e }
+        type: { type: string, description: "What it is, as the server found from its bytes: image/png, image/jpeg, image/webp or image/gif" }
+        bytes: { type: integer }
+        width: { type: integer, nullable: true, description: "In pixels, where the server can tell" }
+        height: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    DecisionRevisionAsked:
+      type: object
+      nullable: true
+      description: >-
+        The human asked for a revised version of the question instead of answering it. While `answered_in`
+        is absent the question waits on the agent, not on the human: it is left out of the rounds and of
+        what counts as waiting on them, and no standing answer is given to it.
+      required: [text, asked_at]
+      properties:
+        text: { type: string, description: "What the human wants to know first, or what should be different" }
+        pictures:
+          type: array
+          description: Pictures that came with it
+          items: { $ref: "#/components/schemas/Picture" }
+        asked_at: { type: string, format: date-time }
+        answered_in: { type: integer, nullable: true, description: The version that the agent came back with }
+        delivery: { $ref: "#/components/schemas/Delivery" }
+
+    DecisionVersion:
+      type: object
+      description: An earlier version of a question, as the human saw it then
+      required: [version, question, context, options, at]
+      properties:
+        version: { type: integer }
+        question: { type: string }
+        context: { type: string }
+        options:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionOption" }
+        what_changed: { type: string, nullable: true, description: What was different in it from the version before }
+        at: { type: string, format: date-time, description: When it was asked like this }
+
+    DecisionRevisionAsk:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, description: "What the human wants to know first, or what should be different" }
+        pictures: { $ref: "#/components/schemas/PictureIds" }
+
+    PictureIds:
+      type: array
+      description: Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+      items: { type: string }
+
+    DecisionRevise:
+      type: object
+      description: The question as it is to read from now on. What is left out stays as it is.
+      required: [what_changed]
+      properties:
+        question: { type: string }
+        context: { type: string }
+        options:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionOption" }
+        allow_text: { type: boolean }
+        what_changed: { type: string, description: "One or two sentences for the human: what is different from the version before, and how it answers what they asked" }
 
     ItemReview:
       type: object
@@ -3407,8 +3604,8 @@ components:
 
     MessageKind:
       type: string
-      description: "`closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended"
-      enum: [answer, note, closed, todo, reviewed, vault]
+      description: "`revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended"
+      enum: [answer, note, closed, todo, reviewed, vault, revision]
 
     DeliveryAttempt:
       type: object
@@ -3442,6 +3639,10 @@ components:
         delivered_to: { type: string, nullable: true }
         acked_at: { type: string, format: date-time, nullable: true }
         reply: { type: string, nullable: true, description: What the agent said it did with it }
+        pictures:
+          type: array
+          description: "Pictures that the human sent with it. The text names them; an agent reads each at `/api/v1/pictures/{id}`, with the `picture` tool or `aipm picture`"
+          items: { $ref: "#/components/schemas/Picture" }
         unheeded: { $ref: "#/components/schemas/Unheeded" }
         attempts:
           type: array
@@ -3507,6 +3708,7 @@ components:
         item: { type: string, description: Item path the note is about }
         plan: { type: string, description: "The plan the item is in, by code or id; without it the current plan" }
         target_session: { type: string }
+        pictures: { $ref: "#/components/schemas/PictureIds" }
 
     SessionState:
       type: string

@@ -4,6 +4,8 @@ import type { useTodoActions } from "../api/queries";
 import { cx } from "../lib/cx";
 import { agentLabel, sessionIdLabel } from "../lib/status";
 import { Ago } from "../lib/time";
+import { usePictures, wordsFor } from "../lib/pictures";
+import { PictureTray, SentPictures } from "./Pictures";
 import { Button } from "./ui";
 
 const FIELD = "w-full rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
@@ -18,15 +20,25 @@ export type AnswerMode = "reply" | "not_needed";
  */
 export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: AnswerMode; actions: Actions; onClose: () => void }) {
   const [words, setWords] = useState("");
-  const trimmed = words.trim();
-  const busy = actions.change.isPending;
+  // Screenshots that go with the words. A picture alone says enough: it goes with a word that says so.
+  const pictures = usePictures(todo.project_handle);
+  const trimmed = words.trim() || (pictures.ids.length > 0 ? wordsFor(pictures.ids.length) : "");
+  const busy = actions.change.isPending || pictures.busy;
   const send = (extra: { done?: true; not_needed?: true }) => {
     if (busy || (!trimmed && !extra.not_needed)) return;
-    actions.change.mutate({ id: todo.id, ...extra, ...(trimmed ? { reply: trimmed } : {}) }, { onSuccess: onClose });
+    actions.change.mutate(
+      { id: todo.id, ...extra, ...(trimmed ? { reply: trimmed, ...(pictures.ids.length > 0 ? { pictures: pictures.ids } : {}) } : {}) },
+      {
+        onSuccess: () => {
+          pictures.clear();
+          onClose();
+        },
+      },
+    );
   };
   const closing = mode === "not_needed";
   return (
-    <div className="space-y-2" data-testid="todo-answer" data-mode={mode}>
+    <div className="space-y-2" data-testid="todo-answer" data-mode={mode} onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
       <textarea
         value={words}
         autoFocus
@@ -46,6 +58,7 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
         data-testid="todo-answer-text"
         className={cx(FIELD, "resize-y")}
       />
+      <PictureTray pictures={pictures} hint />
       <div className="flex flex-wrap gap-2">
         {closing ? (
           <Button small kind="primary" data-testid="todo-answer-close" className="max-md:min-h-11 max-md:px-3.5" disabled={busy} onClick={() => send({ not_needed: true })}>
@@ -128,13 +141,14 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
     <ol className="space-y-1.5 pt-0.5" aria-label="Replies" data-testid="todo-exchange">
       {replies.map((r) => {
         // Shown as text, never as markup: an agent's words are only to be read.
-        const words = r.text || (r.kind === "not_needed" ? "closed it as not needed" : "ticked it off");
+        const words = r.text || (r.kind === "not_needed" ? "closed it as not needed" : r.kind === "revised" ? "reworded the todo" : "ticked it off");
         const lead = r.kind === "not_needed" && r.text ? "Not needed: " : r.kind === "done" && r.text ? "Done: " : "";
         return (
           <li
             key={r.id}
             data-testid="todo-reply-bubble"
             data-human={r.human ? "true" : "false"}
+            data-kind={r.kind}
             className={cx("flex flex-col gap-0.5", r.human ? "items-end" : "items-start")}
           >
             <div className={cx("bubble max-w-[85%] px-3 py-1.5 text-sm", r.human ? "bg-info-soft" : "control")}>
@@ -146,6 +160,9 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
                 {lead}
                 {words}
               </p>
+              {r.human && <SentPictures pictures={r.pictures} className="pt-1" />}
+              {/* A todo keeps its code when it is reworded: what it said before tells the two apart. */}
+              {r.kind === "revised" && r.before && <p className="text-xs break-words text-muted">Before: {r.before}</p>}
             </div>
             {r.human && r.delivery && <Became delivery={r.delivery} />}
           </li>
@@ -161,9 +178,10 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
  */
 export function lastWord(todo: Todo): string {
   const last = todo.replies.at(-1);
-  if (!last || last.human || last.kind !== "reply" || todo.state !== "open") return "";
+  if (!last || last.human || (last.kind !== "reply" && last.kind !== "revised") || todo.state !== "open") return "";
   if (todo.done_at && Date.parse(last.created_at) <= Date.parse(todo.done_at)) return "";
   const i = last.by.indexOf(":");
   const who = i < 0 ? "An agent" : agentLabel(last.by.slice(0, i));
+  if (last.kind === "revised") return `${who} reworded it`;
   return todo.replies.some((r) => r.human) ? `${who} answered` : `${who} wrote`;
 }

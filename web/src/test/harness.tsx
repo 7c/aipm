@@ -85,12 +85,14 @@ export function mockApi(table: Record<string, Reply>): Call[] {
   const answer = async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(request.url);
-    const text = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
+    // A picture is sent as it is: the call says how much of it there was.
+    const picture = request.headers.get("content-type")?.startsWith("application/octet-stream") ?? false;
+    const text = request.method === "GET" || request.method === "HEAD" || picture ? "" : await request.text();
     const call: Call = {
       method: request.method,
       path: decodeURIComponent(url.pathname),
       search: url.searchParams,
-      body: text ? JSON.parse(text) : undefined,
+      body: picture ? { bytes: (await request.arrayBuffer()).byteLength } : text ? JSON.parse(text) : undefined,
       keepalive: request.keepalive,
     };
     calls.push(call);

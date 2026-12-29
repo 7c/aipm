@@ -650,6 +650,29 @@ What you typed into the note goes along. The work a question held up goes on, an
 
 The agents on each machine need the new instructions for this: run `aipm install claude` or `aipm install codex` there again after the update.
 
+## A question that has to change
+
+Some questions cannot be answered as they stand: a fact is missing, or the option you want. Beside **Send answer** every open question has **Ask for a revision**: you write what you want to know first or what should be different, and the question goes back to the agent.
+
+- **It keeps its code.** The agent comes back with the same question in its next version: "Version 2" on the card, with what you asked, what changed, and the version before to read. Nothing is closed and asked again under a new code, so whatever names D46, a module that waits on it, a note or your chat with the agent, still points at the right question.
+- **Meanwhile it waits on the agent, not on you:** the card says "revision asked, with the agent" and is not amber, Home and the rounds leave it out, and no standing answer is given to it. You can answer it as it is all the same.
+- **An answer is to the version you read.** If the agent revises a question while it is on your screen, your answer is not taken for the new one: the card shows the new version and you answer that.
+- **Agents** revise with `aipm ask --revise D46 --changed "what is different"` and what changes of the question, context and options, or the `decision_ask` tool with `revise` and `what_changed`. They may do so unasked when they find their question wrong, and they are told not to withdraw a question and ask a new one "that replaces" it. Over the API: `POST /api/v1/decisions/{decision}/revision` for you, `POST /api/v1/decisions/{decision}/revise` for agents, and `version` in an answer.
+
+**A todo** is sent back with Reply. It keeps its code too when the agent rewords it, so its exchange says that it was reworded and what it said before, and the todo is under "Needs you" until you have looked.
+
+## Pictures with what you write
+
+A screenshot often says it faster. Paste one (Cmd+V or Ctrl+V) into the answer to a question, a request for a revision, a reply on a todo or a note to the agent, drop a file there, or use **Add a picture**, which is the way on a phone. It shows small under the field, with its size, and can be taken out again before you send. A picture alone is enough: it goes with "See the picture."
+
+- **The agent gets it with your words.** Its message says how many pictures came and names them. It looks at each with the `picture` tool, which hands the picture over, or with `aipm picture pic_...`, which saves it as a file that only its user can read. Agents are told to look before they act, and not to copy your pictures anywhere.
+- **On the board** they stand with the answer, the reply or the note they were sent with, small, and whole behind a click.
+- **What is taken:** PNG, JPEG, WebP and GIF, each up to 8 MB, eight with one message. What a file is, the server reads from its bytes, not from its name; a drawing in SVG is refused, since a browser would run it. A picture is served so that a browser shows it and does nothing else with it.
+- **Who reads them:** you, and the agents of the project they were sent in. Nobody else, and no agent of another project.
+- **Where they are:** files in `pictures/` in the server's data folder, beside its database. One that was pasted and sent with nothing goes after a day, and those of a project go with it. The audit log has that a picture came, never the picture.
+
+Over the API: `POST /api/v1/projects/{project}/pictures` with the picture as the body keeps one for you, its id goes into `pictures` of an answer, a request for a revision, a todo's reply or a note, and `GET /api/v1/pictures/{id}` reads it.
+
 ## Where agents ask you what
 
 Agents need three kinds of things of you, and each has one place. Every agent is told so by default, with the tools, in the skill and at the start of a session:

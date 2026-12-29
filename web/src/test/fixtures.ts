@@ -120,6 +120,8 @@ export function makeDecision(over: Partial<Decision> = {}): Decision {
     project_handle: "0x995",
     project_name: "payments-api",
     code: "D4",
+    version: 1,
+    earlier: [],
     question: "Keep Stripe v1 webhooks?",
     context: "We still receive a few v1 events.",
     options: [

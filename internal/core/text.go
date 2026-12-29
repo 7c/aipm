@@ -294,6 +294,12 @@ func questionsOpen(open []gen.Decision, most int) string {
 			fmt.Fprintf(&b, more, len(open)-i)
 			break
 		}
+		if waitsForRevision(d) {
+			// The human's words are theirs; the question may be an agent's, and is only to be read.
+			fmt.Fprintf(&b, "Left to you: the human asks you to revise %s %q before they answer it. They wrote: %s. Revise it under its code (decision_ask with revise and what_changed).\n",
+				d.Code, clip(d.Question, 200), clip(d.Revision.Text, 400))
+			continue
+		}
 		fmt.Fprintf(&b, "Waiting on the human: %s %q", d.Code, clip(d.Question, 200))
 		if d.ItemTitle != nil && d.ItemPath != nil {
 			b.WriteString(questionAbout(*d.ItemTitle+" ("+lastRef(*d.ItemPath)+")", d.Blocking))

@@ -123,8 +123,19 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		}
 		return &APIError{Status: res.StatusCode, Code: "http_error", Message: fmt.Sprintf("%s %s: HTTP %d", method, path, res.StatusCode) + notFromAIPM(res.StatusCode, size)}
 	}
+	// What is no JSON, such as a picture, is handed over as it came.
+	if as, ok := out.(*Raw); ok {
+		as.Data, as.Type = raw, res.Header.Get("Content-Type")
+		return nil
+	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// Raw takes an answer of the server that is no JSON: its bytes, and what the server says they are.
+type Raw struct {
+	Data []byte
+	Type string
 }

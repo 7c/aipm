@@ -650,8 +650,19 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	}
 	add("updated_at", ts(now))
 	args = append(args, td.Id)
-	_, err = t.ExecContext(ctx, `UPDATE todos SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...)
-	return true, err
+	if _, err = t.ExecContext(ctx, `UPDATE todos SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...); err != nil {
+		return false, err
+	}
+	if in.Title != nil && !who.Human && td.Owner == ownerHuman {
+		if title, _ := todoTitle(*in.Title); title != td.Title {
+			proj, err := s.projectByRef(ctx, t, td.ProjectId)
+			if err != nil {
+				return false, err
+			}
+			return true, s.reworded(ctx, t, proj, td, who)
+		}
+	}
+	return true, nil
 }
 
 // UpdateTodo changes a todo, ticks it off, closes it as not needed, reopens it, and adds the
@@ -742,10 +753,18 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 				return err
 			}
 		}
+		if in.Pictures != nil && len(*in.Pictures) > 0 && (!who.Human || words == "") {
+			return errBad("pictures go with the human's words about a todo: with a reply")
+		}
 		if words != "" || kind == gen.TodoReplyKindNotNeeded {
 			reply, message, err := s.answerTodo(ctx, t, proj, td, kind, words, who)
 			if err != nil {
 				return err
+			}
+			if message != "" {
+				if err := s.sendPictures(ctx, t, proj, message, in.Pictures); err != nil {
+					return err
+				}
 			}
 			if was != nil && kind != gen.TodoReplyKindReply {
 				was.Reply = reply

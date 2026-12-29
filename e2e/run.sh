@@ -781,6 +781,13 @@ todo_answers_flow() {
   no_sideways_scroll "a reply that was overtaken"
   js "[...$card.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel').click(); true" >/dev/null
   eventually "cancelled, it leaves Needs you" "$card === null"
+  # A todo keeps its code when the agent rewords it: its exchange says so, with what it said before.
+  asked todo add "Look at the invoice ($n)" --for human >/dev/null
+  go "/p/$handle/todos"
+  eventually "a new todo for the human is there" "$(trow T4)?.textContent.includes('Look at the invoice ($n)') === true"
+  asked todo edit T4 --title "Look at the invoice of March ($n)" >/dev/null
+  eventually "reworded by the agent, it says so and what it said before, without reload" "(b => b != null && b.textContent.includes('reworded the todo') && b.textContent.includes('Before: Look at the invoice ($n)'))($(trow T4)?.querySelector('[data-testid=todo-reply-bubble][data-kind=revised]')) && $(trow T4).textContent.includes('Look at the invoice of March ($n)')"
+  no_sideways_scroll "a reworded todo"
 }
 
 run todo_answers_flow desktop 1280 900 1
@@ -837,6 +844,124 @@ todo_filters_flow() {
 
 run todo_filters_flow desktop 1280 900 1
 run todo_filters_flow phone 390 844 2
+
+# A question that cannot be answered as it stands is sent back, and comes back as its next version
+# under the same code.
+revision_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A question is sent back and revised, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/revise$n" name="Revise $n"
+  mkdir -p "$dir/.git"
+  asker() { (cd "$dir" && AIPM_SESSION="claude:e2e-revise$n" "$BIN" "$@"); }
+  asker project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  asker ask "Keep the v1 webhooks? ($n)" --option keep="Keep v1" --option drop="Drop v1" --recommend drop >/dev/null
+  local card="document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]')"
+  go "/p/$handle/decisions"
+  eventually "an open question waits on the human, and can be sent back" "$card?.dataset.waits === 'human' && $card.querySelector('[data-testid=dc-revise]') != null && $card.querySelector('[data-testid=dc-version]') === null"
+  [ "$width" -lt 600 ] && eventually "Ask for a revision is a comfortable tap target" "$card.querySelector('[data-testid=dc-revise]').getBoundingClientRect().height >= 44" 3
+  js "$card.querySelector('[data-testid=dc-revise]').click(); true" >/dev/null
+  eventually "it opens a box for what should be different" "$card?.querySelector('[data-testid=revision-text]') != null && $card.querySelector('[data-testid=revision-send]').disabled === true"
+  ab fill "[data-testid=\"decision-D1\"] [data-testid=\"revision-text\"]" "How many partners still use v1? ($n)" >/dev/null 2>&1 || ko "type what to revise"
+  eventually "with words it can be sent back" "$card?.querySelector('[data-testid=revision-send]')?.disabled === false" 5
+  [ "$width" -lt 600 ] && eventually "which is a comfortable tap target" "$card.querySelector('[data-testid=revision-send]').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a question with the box for a revision"
+  js "$card.querySelector('[data-testid=revision-send]').click(); true" >/dev/null
+  eventually "sent back, it waits on the agent and says what was asked" "$card?.dataset.waits === 'agent' && $card.querySelector('[data-testid=dc-revision-asked]') != null && $card.querySelector('[data-testid=dc-revision]')?.textContent.includes('How many partners still use v1? ($n)') === true && $card.querySelector('[data-testid=dc-waiting]') === null"
+  eventually "and nothing on it is amber any more" "[...$card.querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border|card)-warn/.test(c)))"
+  eventually "it stands apart from what waits on the human, and the tab does not count it" "$(q decisions-revising)?.contains($card) === true && $(q decisions-open)?.contains($card) === false && $(q decisions-open).textContent.includes('Nothing is waiting on you') && $(q tab-decisions).textContent === 'Decisions'"
+  toasts_gone "the notice"
+  ab screenshot "$ART/decision-sent-back-$label.png" >/dev/null 2>&1
+  go "/"
+  eventually "Home does not have it among what needs the human" "$(q "project-$handle") != null && document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]') === null"
+  contains "the agent is told, with the human's words and how to come back" "$(asker inbox)" "asks you to revise your question D1"
+  local status; status=$(asker status)
+  contains "its status has it as left to the agent" "$status" "the human asks for a revision before they answer: How many partners still use v1? ($n)"
+  contains "the agent comes back with the next version, under the same code" "$(asker ask --revise D1 --changed "Two partners still use it; the options say what happens to them ($n)" --context "Two partners still use v1 ($n)." --option keep="Keep v1 for the two" --option drop="Drop v1 in March" --recommend drop)" "(D1) is version 2 now"
+  eventually "Home has it again, in its second version, without reload" "(c => c != null && c.dataset.waits === 'human' && c.querySelector('[data-testid=dc-version]')?.textContent === 'Version 2')(document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]'))"
+  go "/p/$handle/decisions"
+  eventually "the card says what was asked and what changed" "(c => c?.textContent.includes('You asked: How many partners still use v1? ($n)') === true && c.textContent.includes('What changed: Two partners still use it; the options say what happens to them ($n)'))($card?.querySelector('[data-testid=dc-changed]'))"
+  eventually "its code is the same, and the options are the new ones" "$card.querySelector('[data-testid=dc-question]').textContent.includes('D1') && $card.querySelector('[data-testid=option-drop]')?.textContent.includes('Drop v1 in March') === true"
+  js "$card.querySelector('[data-testid=dc-earlier-toggle]').click(); true" >/dev/null
+  eventually "the version before can be read" "(e => e?.textContent.includes('Version 1') === true && e.textContent.includes('Drop v1') && e.querySelector('[role=radio]') === null)($card.querySelector('[data-testid=dc-earlier]'))"
+  [ "$width" -lt 600 ] && eventually "what opens it is a comfortable tap target" "$card.querySelector('[data-testid=dc-earlier-toggle]').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a revised question"
+  ab screenshot "$ART/decision-revised-$label.png" >/dev/null 2>&1
+  js "$card.querySelector('[data-testid=option-drop]').click(); true" >/dev/null
+  eventually "it can be answered" "$card.querySelector('[data-testid=answer-submit]')?.disabled === false" 5
+  js "$card.querySelector('[data-testid=answer-submit]').click(); true" >/dev/null
+  eventually "and is answered" "$card?.dataset.status === 'answered'"
+  contains "the agent gets the answer to the second version" "$(asker inbox)" "Drop v1 in March"
+  contains "an answered question is not revised any more" "$(asker ask --revise D1 --changed "shorter" 2>&1)" "already answered"
+}
+
+run revision_flow desktop 1280 900 1
+run revision_flow phone 390 844 2
+
+# A screenshot is pasted into what the human writes, goes to the agent with the words, and the agent looks at it.
+pictures_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Pictures in answers and replies, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/pictures$n" name="Pictures $n"
+  mkdir -p "$dir/.git"
+  seer() { (cd "$dir" && AIPM_SESSION="claude:e2e-pictures$n" "$BIN" "$@"); }
+  trow() { echo "$(q "todo-$1")"; }
+  seer project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  seer ask "Which of the two layouts? ($n)" --option left="The left one" --option right="The right one" >/dev/null
+  seer todo add "Look at the invoice ($n)" --for human >/dev/null
+  local card="document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]')"
+  # What a browser does when a screenshot is pasted: an event with the picture among its files. A red square of 2 by 2.
+  local png="iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII="
+  paste_into() {
+    js "(el => { const bytes = Uint8Array.from(atob('$png'), c => c.charCodeAt(0)); const data = new DataTransfer(); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' })); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true; })($1)" >/dev/null
+  }
+  go "/p/$handle/decisions"
+  eventually "an open question can take a picture" "$card?.querySelector('[data-testid=answer-text]') != null && $card.querySelector('[data-testid=picture-add]') != null"
+  [ "$width" -lt 600 ] && eventually "Add a picture is a comfortable tap target" "$card.querySelector('[data-testid=picture-add]').getBoundingClientRect().height >= 44" 3
+  paste_into "$card.querySelector('[data-testid=answer-text]')"
+  eventually "a pasted screenshot is kept and shown small, with its size" "(p => p?.dataset.state === 'kept' && p.textContent.includes('2×2') && p.querySelector('img')?.naturalWidth === 2)($card.querySelector('[data-testid=pasted-picture]'))"
+  [ "$width" -lt 600 ] && eventually "what takes it out again is a comfortable tap target" "$card.querySelector('[data-testid=pasted-picture-remove]').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "an answer with a picture"
+  ab screenshot "$ART/picture-pasted-$label.png" >/dev/null 2>&1
+  js "$card.querySelector('[data-testid=pasted-picture-remove]').click(); true" >/dev/null
+  eventually "it can be taken out again" "$card.querySelector('[data-testid=pasted-picture]') === null"
+  paste_into "$card.querySelector('[data-testid=answer-text]')"
+  eventually "and pasted once more" "$card.querySelector('[data-testid=pasted-picture]')?.dataset.state === 'kept'"
+  js "$card.querySelector('[data-testid=option-left]').click(); true" >/dev/null
+  eventually "the answer can be sent" "$card.querySelector('[data-testid=answer-submit]')?.disabled === false" 5
+  js "$card.querySelector('[data-testid=answer-submit]').click(); true" >/dev/null
+  eventually "answered, the card shows the picture that went with it" "$card?.dataset.status === 'answered' && (i => i != null && i.complete && i.naturalWidth === 2)($card.querySelector('[data-testid=sent-picture]'))"
+  no_sideways_scroll "an answered question with its picture"
+  local inbox; inbox=$(seer inbox)
+  contains "the agent's message says that a picture came with the answer" "$inbox" "The human sent 1 picture with it"
+  local pic; pic=$(echo "$inbox" | grep -o 'pic_[a-z0-9]*' | head -1)
+  local saved; saved=$(seer picture "$pic" -o "$dir/shot.png")
+  contains "the agent saves it with one command" "$saved" "$pic (image/png, 2x2"
+  check "and has the very picture" bash -c "echo '$png' | base64 -d | cmp -s - '$dir/shot.png'"
+  toasts_gone "the notice"
+  # With a reply on a todo: the picture alone is enough.
+  go "/p/$handle/todos"
+  eventually "the todo is there" "$(trow T1) != null"
+  js "$(trow T1).querySelector('[data-testid=todo-reply]').click(); true" >/dev/null
+  eventually "a reply can take a picture too" "$(trow T1)?.querySelector('[data-testid=todo-answer-text]') != null && $(trow T1).querySelector('[data-testid=todo-answer-send]').disabled === true"
+  paste_into "$(trow T1).querySelector('[data-testid=todo-answer-text]')"
+  eventually "with a picture it can be sent without a word" "$(trow T1).querySelector('[data-testid=pasted-picture]')?.dataset.state === 'kept' && $(trow T1).querySelector('[data-testid=todo-answer-send]').disabled === false"
+  js "$(trow T1).querySelector('[data-testid=todo-answer-send]').click(); true" >/dev/null
+  eventually "the reply shows with its picture" "(b => b != null && b.textContent.includes('See the picture.') && b.querySelector('[data-testid=sent-picture]')?.naturalWidth === 2)($(trow T1)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]'))"
+  no_sideways_scroll "a reply with a picture"
+  ab screenshot "$ART/picture-sent-$label.png" >/dev/null 2>&1
+  contains "the agent hears of that one as well" "$(seer inbox)" "See the picture."
+  # Nobody but who may read the project gets it.
+  local other="$WORK/pictures-other$n"; mkdir -p "$other/.git"
+  (cd "$other" && AIPM_SESSION="claude:e2e-other$n" "$BIN" project --name "Not theirs $n" >/dev/null)
+  contains "an agent of another project is refused the picture" "$(cd "$other" && AIPM_SESSION="claude:e2e-other$n" "$BIN" picture "$pic" 2>&1)" "its own project"
+}
+
+run pictures_flow desktop 1280 900 1
+run pictures_flow phone 390 844 2
 
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {
