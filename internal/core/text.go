@@ -31,9 +31,16 @@ const KeepShort = "Todos and questions have a format, and what does not fit is r
 	"a question at most 200, its background at most 2,000; short paragraphs or a list, none over 500. What is longer goes into a file of the project, which you name."
 
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
+// ReportSecurity is the rule every agent has by default for the security problems it meets in
+// things that are not the project's own. Where they go is the human's list: agents write to it,
+// and none of them reads it.
+const ReportSecurity = "A security problem that you meet in something of a third party while you work or test (a package, a service, a docker image, a tool: " +
+	"what this project cannot fix itself) goes to the human's Security list: the aipm security_report tool, with how severe it is and the versions of it " +
+	"and of the stack you saw it with. Only the human reads that list."
+
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " " + ReportSecurity + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
 	"and call todo_sync to mirror it on the board and to get what the human did there."
 
 // asksFirst are the first words of a title that asks the human to choose or to answer.
@@ -261,8 +268,9 @@ func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room
 	// A few at a time: a project with many old plans would otherwise fill the start of every
 	// session. What is older than the format is the first to go: the status says it too, and what
 	// waits on the human matters more.
-	// The format goes next: who does not keep it is told when it is refused.
-	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(end, " "+KeepShort, "", 1)
+	// The format goes next: who does not keep it is told when it is refused. And with it where
+	// security problems of third parties go, which the tools say as well.
+	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(strings.Replace(end, " "+KeepShort, "", 1), " "+ReportSecurity, "", 1)
 	for _, most := range []struct {
 		plans, questions int
 		older, end       string

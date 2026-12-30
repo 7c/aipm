@@ -20,6 +20,7 @@ describe("what the palette offers", () => {
       "page:House rules for every agent",
       "page:Docs: how AIPM works (concepts)",
       "page:Agent tokens for other machines",
+      "page:Security: what agents found in things of third parties",
       "page:Vault: temporary accounts for projects",
       "page:Docs: API reference",
       "page:Rounds: what needs you, one at a time",

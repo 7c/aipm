@@ -30,18 +30,19 @@ const Instructions = `AIPM is the human's live board for agent work: the human f
 	`call item_update whenever you start or finish a module or phase, and ask the human with decision_ask instead of stopping silently.
 
 Rules:
-- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for every title, plan, note, question, option and todo. Say what kind of thing it is and where it is kept instead ("the staging key in .env"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
+- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for all you send. Say what kind of thing it is and where it is kept instead ("the staging key in .env"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
 - Call status first when you join or resume a project: it has the plan and what waits on whom.
 - Give project_open the project's stacks: the one to three dominant things it is built with (for example go, react).
-- Registering writes AIPM.conf at the project root, without secrets: commit it, so the project is found after its folder moves or is renamed. If status says a project that moved is not registered, call project_open with project set to its handle; for a copy that is to be its own project, with new set to true. project_rename changes a project's name.
+- Registering writes AIPM.conf at the project root, without secrets: commit it, so the project is found after its folder moves. If status says a project that moved is not registered, call project_open with project set to its handle; for a copy that is to be its own project, with new set to true. project_rename changes its name.
 - Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks": bare codes are rejected. To the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
 - Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you have acted on a message.
 - When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer any more. To change an open question, revise it (decision_ask with revise and what_changed): never close it and ask anew.
 - Report honestly: mark an item blocked or waiting_decision when that is true, and done only when it is finished.
 - One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
 - Todos and questions have a format; what does not fit is refused: a todo's title at most 140 characters, its notes 1,200; a question 200, its background 2,000; short paragraphs or a list. What is longer goes into a file of the project, which you name.
-- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: the board mirrors it. Write what is to be done later there first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often it comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it brings the file to the board, writes each new todo's code behind it ("(T5)": leave it there), adds what was added or ticked off on the board, and says what is left for you to change.
-- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. Without a TODO.md, todo_sync writes one from the board. What the human ticked off, only they reopen.`
+- A security problem in something of a third party (a package, service or image) goes to security_report; only the human reads that list.
+- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: the board mirrors it. Write what is to be done later there first, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and in brackets how often it comes back or when it is due ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it brings the file to the board, writes each new todo's code behind it ("(T5)": leave it there), adds what changed on the board, and says what is left for you to change.
+- Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit TODO.md with your work. What the human ticked off, only they reopen.`
 
 // todoShape and questionShape say the format on every tool that writes a todo or a question:
 // what does not fit is refused, so an agent is to know it before it writes.
@@ -399,6 +400,29 @@ type todoListIn struct {
 	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
+type stackPartIn struct {
+	Name    string `json:"name" jsonschema:"What it is, such as node, Debian, or the library it came in through"`
+	Version string `json:"version" jsonschema:"Its version, as exact as you know it"`
+}
+
+type securityReportIn struct {
+	Title     string        `json:"title" jsonschema:"The finding in words, at most 140 characters"`
+	Severity  string        `json:"severity" jsonschema:"critical (it can be used now and does great harm), high, medium, low, or info (worth knowing, no harm seen)"`
+	Kind      string        `json:"kind" jsonschema:"What kind of thing it is about: package, service, image, tool or other"`
+	Name      string        `json:"name" jsonschema:"The name of the package, service, image or tool"`
+	Version   string        `json:"version" jsonschema:"Its version, tag or digest, as exact as you know it; for a service without one, the day you saw it"`
+	Stack     []stackPartIn `json:"stack" jsonschema:"The versions of what you saw it with, 1 to 12 parts, such as the runtime, the system and the library it came in through"`
+	Details   string        `json:"details" jsonschema:"Markdown: what it is, how it shows, what it means. Short paragraphs or a list"`
+	Reference string        `json:"reference,omitempty" jsonschema:"An advisory, a CVE or an address where it is described"`
+	Project   string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
+type securityAnswerIn struct {
+	Finding string `json:"finding" jsonschema:"The code of the finding, for example S3"`
+	Text    string `json:"text" jsonschema:"Your answer to what the human asked, or what is new about the finding"`
+	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
 type todoAddIn struct {
 	Title    string            `json:"title" jsonschema:"What is to be done, in a few words a human understands"`
 	Owner    string            `json:"owner,omitempty" jsonschema:"Who it is for: human, ai (default), system, or another short name"`
@@ -722,6 +746,34 @@ func NewMCPServer(env Env) *mcp.Server {
 			return m.run(ctx, req, func(a *app) error { return a.vaultEnd(append([]string{in.Access}, flagArgs(in.Project)...)) })
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "security_report",
+		Description: "Report a security problem that you met in something of a third party while you worked or tested: a package, a service, a docker image, a tool, " +
+			"anything this project cannot fix itself, and not for a weakness in the project's own code (that is the project's work). It goes to the human's Security list and gets a code such as S3. " +
+			"Only the human reads that list: you cannot look a report up again. When they ask about it, the question reaches you with the report. The same finding from this project is counted, not added twice. " +
+			"The format, and what does not fit is refused: " + core.SecurityFormat() + "." + noPrivate},
+		func(ctx context.Context, req *mcp.CallToolRequest, in securityReportIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				report := gen.SecurityReport{Title: in.Title, Severity: gen.SecuritySeverity(in.Severity), Kind: gen.SecurityKind(in.Kind), Name: in.Name, Version: in.Version, Details: in.Details}
+				for _, part := range in.Stack {
+					report.Stack = append(report.Stack, gen.StackPart{Name: part.Name, Version: part.Version})
+				}
+				if ref := strings.TrimSpace(in.Reference); ref != "" {
+					report.Reference = &ref
+				}
+				flags, _ := parse(flagArgs(in.Project), "project")
+				return a.reportSecurity(flags, report)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "security_answer",
+		Description: "Answer what the human asked about a security finding that this project reported, or add something new to it (a newer version has it too, it is fixed upstream). " +
+			"Their question came with the report as it was written. Your words are shown to the human on the finding. The format: " + core.SecurityAnswerFormat() + "." + noPrivate},
+		func(ctx context.Context, req *mcp.CallToolRequest, in securityAnswerIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				return a.securityAnswer(append([]string{in.Finding, "--text", in.Text}, flagArgs(in.Project)...))
+			})
+		})
+
 	mcp.AddTool(s, &mcp.Tool{Name: "todo_add",
 		Description: "Add one todo on the board: something to do later, for yourself (ai), for the human, for the system or for anyone else. The main copy of the list is the project's TODO.md: better write it there and call todo_sync; what you add here todo_sync writes into the file the next time. Give \"every\" for a chore that comes back (weekly, 3d). Use metadata for a file, a link or a priority. A todo for the human is for what only they can do; what they have to choose or answer is asked with decision_ask." + todoShape + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todoAddIn) (*mcp.CallToolResult, any, error) {
@@ -795,6 +847,22 @@ func NewMCPServer(env Env) *mcp.Server {
 					return a.cmdRules(append([]string{"sync"}, flagArgs(in.Project)...))
 				}
 				return fmt.Errorf("the action is show or sync, not %q", in.Action)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "version",
+		Description: "Whether the AIPM you work with is as new as the server: the aipm command behind these tools and hooks on this machine, and the files it installed into your agent (the plugin, the skill). " +
+			"Call it when a tool or a rule that you expect is missing, or when you were told that this machine is behind. It says what to run to update; that changes the setup of every project on the machine, so the human decides."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				if a.Via == "mcp-http" {
+					// Nothing of AIPM is installed where this agent runs: the server answers itself.
+					st, started := a.look(), false
+					st.section(a.Stdout, "SERVER", &started)
+					fmt.Fprintf(a.Stdout, "  These tools are served by the AIPM server itself (%s). Nothing is installed on your side that could be behind.\n", a.Version)
+					return nil
+				}
+				return a.cmdVersion(nil)
 			})
 		})
 

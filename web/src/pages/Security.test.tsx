@@ -1,0 +1,257 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import type { Overview, Schemas } from "../api/client";
+import { reportText } from "../lib/security";
+import { routes } from "../router";
+import { makeProject } from "../test/fixtures";
+import { amberIn, mockApi, newQueryClient, type Call } from "../test/harness";
+
+type Finding = Schemas["SecurityFinding"];
+
+const finding = (over: Partial<Finding> = {}): Finding => ({
+  id: "sec_1",
+  code: "S1",
+  project_id: "p1",
+  project_handle: "0x995",
+  project_name: "payments-api",
+  title: "The parser runs code from a crafted archive",
+  severity: "high",
+  kind: "package",
+  name: "tarsplit",
+  version: "2.4.1",
+  stack: [
+    { name: "node", version: "22.3.0" },
+    { name: "Debian", version: "12.8" },
+  ],
+  details: "Unpacking an archive with a **long path** writes outside the folder.\n\n- seen while the import tests ran",
+  state: "open",
+  waits_on: "human",
+  times: 1,
+  reported_by: "claude:s1",
+  created_at: "2026-12-01T10:00:00Z",
+  updated_at: "2026-12-01T10:00:00Z",
+  words: [],
+  ...over,
+});
+
+const mail = finding({ id: "sec_2", code: "S2", title: "The admin page answers without a login", severity: "critical", kind: "service", name: "Acme Mail", version: "seen 2026-12-02",
+  project_id: "p2", project_handle: "0x222", project_name: "blog", details: "Anybody reaches the admin page.", created_at: "2026-12-02T10:00:00Z", waits_on: "agent", seen_at: "2026-12-02T11:00:00Z",
+  words: [{ id: "w1", by: "human", human: true, text: "Since when?", created_at: "2026-12-02T11:00:00Z", message_id: "msg_1", delivery: { message_id: "msg_1", status: "delivered", session: "claude:s9", at: "2026-12-02T11:01:00Z" } }] });
+const tls = finding({ id: "sec_3", code: "S3", title: "An old TLS version is still offered", severity: "low", kind: "service", name: "acme mail", version: "seen 2026-12-03", details: "TLS 1.0 is accepted.",
+  created_at: "2026-12-03T10:00:00Z", waits_on: null, seen_at: "2026-12-03T11:00:00Z", state: "addressed", closed_at: "2026-12-04T10:00:00Z", closed_note: "Told their support." });
+const all = [tls, mail, finding()];
+
+function open(route: string, list: Finding[] = all, more: Parameters<typeof mockApi>[0] = {}) {
+  const overview: Overview = { projects: [makeProject({ attention: "idle", now: null })], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3,
+    security_waiting: list.filter((f) => f.waits_on === "human").length };
+  const calls = mockApi({
+    "GET /api/v1/overview": { json: overview },
+    "GET /api/v1/security": { json: list },
+    "PATCH /api/v1/security/sec_1": (call) => {
+      const sent = (call.body ?? {}) as Schemas["SecurityPatch"];
+      return { json: finding({ waits_on: null, seen_at: "2026-12-05T10:00:00Z", ...(sent.state ? { state: sent.state, closed_note: sent.note } : {}) }) };
+    },
+    "PATCH /api/v1/security/sec_3": { json: { ...tls, state: "open", closed_at: null, closed_note: null } },
+    "POST /api/v1/security/sec_1/questions": { status: 201, json: finding({ waits_on: "agent" }) },
+    ...more,
+  });
+  const router = createMemoryRouter(routes, { initialEntries: [route] });
+  render(
+    <QueryClientProvider client={newQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { calls, router, user: userEvent.setup() };
+}
+const sent = (calls: Call[], method: string) => calls.filter((c) => c.method === method);
+const text = (e: Element) => e.textContent ?? "";
+const rows = () => screen.getAllByTestId(/^finding-S\d+$/).map((r) => r.getAttribute("data-testid")!.slice(8));
+
+describe("the Security list", () => {
+  it("lists what is not dealt with, the newest first, with what each is about and who waits", async () => {
+    open("/security");
+    const row = await screen.findByTestId("finding-S1");
+    expect(rows()).toEqual(["S2", "S1"]);
+    expect(text(within(row).getByTestId("finding-severity"))).toBe("High");
+    expect(text(row)).toContain("The parser runs code from a crafted archive");
+    expect(text(row)).toContain("S1");
+    expect(text(within(row).getByTestId("finding-about"))).toMatch(/package\s*tarsplit\s*2\.4\.1/);
+    expect(within(row).getByRole("link", { name: /payments-api/ }).getAttribute("href")).toBe("/p/0x995");
+    expect(text(within(row).getByTestId("finding-waits"))).toBe("New");
+    // Amber is for what needs the human, and for nothing else: not for how severe a finding is.
+    expect(amberIn(row).length).toBeGreaterThan(0);
+    const other = screen.getByTestId("finding-S2");
+    expect(text(within(other).getByTestId("finding-severity"))).toBe("Critical");
+    expect(text(within(other).getByTestId("finding-waits"))).toBe("Waiting for an agent");
+    expect(amberIn(other)).toEqual([]);
+    expect(text(screen.getByTestId("security-count"))).toBe("Showing 2 of 3");
+  });
+
+  it("is counted in the navigation while something waits", async () => {
+    open("/security");
+    const nav = await screen.findAllByTestId("nav-security");
+    await waitFor(() => expect(nav.some((n) => within(n).queryByTestId("security-waiting") !== null)).toBe(true));
+    const count = nav.map((n) => within(n).queryByTestId("security-waiting")).find(Boolean)!;
+    expect(text(count)).toBe("1wait for you");
+    expect(count.getAttribute("title")).toBe("1 security finding waits for you");
+  });
+
+  it("is narrowed down by words, severity, kind, project and how it stands, and the address keeps it", async () => {
+    const { user, router } = open("/security");
+    await screen.findByTestId("finding-S1");
+    await user.type(screen.getByTestId("security-search"), "acme");
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    expect(router.state.location.search).toBe("?q=acme");
+
+    await user.click(screen.getByTestId("security-filter-show"));
+    await user.click(await screen.findByTestId("security-filter-show-option-all"));
+    await waitFor(() => expect(rows()).toEqual(["S3", "S2"]));
+    expect(text(within(screen.getByTestId("finding-S3")).getByTestId("finding-waits"))).toBe("Addressed");
+
+    await user.click(screen.getByTestId("security-filter-severity"));
+    await user.click(await screen.findByTestId("security-filter-severity-option-high"));
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    expect(router.state.location.search).toBe("?q=acme&sev=high&show=all");
+
+    await user.click(screen.getByTestId("security-clear"));
+    await waitFor(() => expect(rows()).toEqual(["S2", "S1"]));
+    expect(router.state.location.search).toBe("");
+
+    await user.click(screen.getByTestId("security-filter-kind"));
+    await user.click(await screen.findByTestId("security-filter-kind-option-package"));
+    await waitFor(() => expect(rows()).toEqual(["S1"]));
+    await user.click(screen.getByTestId("security-filter-kind"));
+    await user.click(await screen.findByTestId("security-filter-kind-option-@any"));
+    await user.click(screen.getByTestId("security-filter-project"));
+    await user.click(await screen.findByTestId("security-filter-project-option-0x222"));
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    expect(router.state.location.search).toBe("?in=0x222");
+  });
+
+  it("says so when nothing matches, and when nothing was ever reported", async () => {
+    const { user } = open("/security?q=nothing-like-it");
+    expect(text(await screen.findByTestId("security-none"))).toContain("Nothing matches");
+    await user.click(within(screen.getByTestId("security-none")).getByRole("button", { name: "Show the whole list" }));
+    await waitFor(() => expect(rows()).toEqual(["S2", "S1"]));
+  });
+
+  it("explains itself while it is empty", async () => {
+    open("/security", []);
+    expect(text(await screen.findByTestId("security-empty"))).toContain("Nothing was reported yet");
+    expect(screen.queryByTestId("security-filters")).toBeNull();
+  });
+
+  it("is grouped by name, whatever the capitals, and by project", async () => {
+    const { user } = open("/security?show=all&by=name");
+    await screen.findByTestId("finding-S1");
+    const groups = screen.getAllByTestId("security-group");
+    expect(groups.map((g) => text(within(g).getByRole("heading")))).toEqual(["Acme Mail2", "tarsplit1"]);
+    expect(within(groups[0]).getAllByTestId(/^finding-S\d+$/).length).toBe(2);
+    await user.click(screen.getByTestId("security-filter-group"));
+    await user.click(await screen.findByTestId("security-filter-group-option-project"));
+    await waitFor(() => expect(screen.getAllByTestId("security-group").map((g) => text(within(g).getByRole("heading")))).toEqual(["blog1", "payments-api2"]));
+  });
+});
+
+describe("a finding of the Security list", () => {
+  it("opens with its details, its stack and its exchange, and counts as looked at", async () => {
+    const { user, calls } = open("/security");
+    const row = await screen.findByTestId("finding-S1");
+    expect(within(row).queryByTestId("finding-details")).toBeNull();
+    await user.click(within(row).getByTestId("finding-open"));
+    const details = await within(row).findByTestId("finding-details");
+    expect(within(details).getByText("long path").tagName).toBe("STRONG");
+    expect(text(within(row).getByTestId("finding-stack"))).toMatch(/node\s*22\.3\.0.*Debian\s*12\.8/);
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1", { seen: true }]]));
+
+    // One that the human has looked at is not marked again.
+    const other = screen.getByTestId("finding-S2");
+    await user.click(within(other).getByTestId("finding-open"));
+    const bubble = await within(other).findByTestId("todo-reply-bubble");
+    expect(text(bubble)).toContain("Since when?");
+    expect(text(within(other).getByTestId("todo-reply-delivery"))).toContain("Delivered to");
+    expect(sent(calls, "PATCH").length).toBe(1);
+  });
+
+  it("stays open when the list is put in another order or in groups", async () => {
+    const { user } = open("/security");
+    const row = await screen.findByTestId("finding-S2");
+    await user.click(within(row).getByTestId("finding-open"));
+    await within(row).findByTestId("finding-details");
+    await user.click(screen.getByTestId("security-filter-group"));
+    await user.click(await screen.findByTestId("security-filter-group-option-name"));
+    await waitFor(() => expect(screen.getAllByTestId("security-group").length).toBe(2));
+    expect(within(screen.getByTestId("finding-S2")).getByTestId("finding-details")).toBeTruthy();
+    await user.click(screen.getByTestId("security-filter-order"));
+    await user.click(await screen.findByTestId("security-filter-order-option-oldest"));
+    expect(within(screen.getByTestId("finding-S2")).getByTestId("finding-details")).toBeTruthy();
+  });
+
+  it("opens by itself when the address names it", async () => {
+    open("/security?open=S2");
+    const row = await screen.findByTestId("finding-S2");
+    expect(await within(row).findByTestId("finding-details")).toBeTruthy();
+    expect(within(screen.getByTestId("finding-S1")).queryByTestId("finding-details")).toBeNull();
+  });
+
+  it("takes a question for the agents of its project", async () => {
+    const { user, calls } = open("/security?open=S1");
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-ask"));
+    await user.type(within(row).getByTestId("finding-question"), "Does it need a login to reach?");
+    await user.click(within(row).getByTestId("finding-question-send"));
+    await waitFor(() => expect(sent(calls, "POST").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1/questions", { text: "Does it need a login to reach?" }]]));
+    await waitFor(() => expect(within(row).queryByTestId("finding-question")).toBeNull());
+  });
+
+  it("has nobody to ask when its project is gone", async () => {
+    open("/security?open=S1", [finding({ project_id: null, waits_on: null, seen_at: "2026-12-02T10:00:00Z" })]);
+    const row = await screen.findByTestId("finding-S1");
+    await within(row).findByTestId("finding-details");
+    expect(within(row).queryByTestId("finding-ask")).toBeNull();
+    expect(text(row)).toContain("Its project is gone, so there is nobody to ask.");
+    expect(within(row).queryByRole("link", { name: /payments-api/ })).toBeNull();
+  });
+
+  it("is copied as a reference and as a whole report", async () => {
+    const { user } = open("/security?open=S1");
+    const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(within(row).getByTestId("copy-ref"));
+    expect(written).toHaveBeenLastCalledWith('Security finding "The parser runs code from a crafted archive" (S1) about the package tarsplit 2.4.1');
+    await user.click(await within(row).findByTestId("finding-copy"));
+    expect(written).toHaveBeenLastCalledWith(reportText(finding()));
+    expect(reportText(finding())).not.toContain("payments-api");
+  });
+
+  it("is addressed with a note, dismissed, and opened again", async () => {
+    const { user, calls } = open("/security?open=S1&show=all");
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-address"));
+    await user.type(within(row).getByTestId("finding-note"), "Told the maintainers.");
+    await user.click(within(row).getByTestId("finding-close-confirm"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toContainEqual({ state: "addressed", note: "Told the maintainers." }));
+    // It leaves the list of what is not dealt with: a notice says what it was and offers the way back.
+    const notice = await screen.findByText("Marked as addressed");
+    const undo = within(notice.closest("[data-testid=toast], li, [role=status], [role=alert]") ?? document.body).getByRole("button", { name: "Open again" });
+    await user.click(undo);
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toContainEqual(["/api/v1/security/sec_1", { state: "open" }]));
+
+    const done = screen.getByTestId("finding-S3");
+    await user.click(within(done).getByTestId("finding-open"));
+    expect(text(await within(done).findByTestId("finding-closed"))).toContain("Told their support.");
+    await user.click(within(done).getByTestId("finding-reopen"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toContainEqual(["/api/v1/security/sec_3", { state: "open" }]));
+  });
+
+  it("is dismissed without a note", async () => {
+    const { user, calls } = open("/security?open=S1");
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-dismiss"));
+    await user.click(within(row).getByTestId("finding-close-confirm"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toContainEqual({ state: "dismissed" }));
+  });
+});

@@ -30,6 +30,17 @@ function Icon({ d, className = "size-5" }: { d: string; className?: string }) {
   );
 }
 
+/** How many findings of the Security list wait for the human, beside its entry in the navigation. */
+function SecurityWaiting({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span data-testid="security-waiting" title={`${count} security ${count === 1 ? "finding waits" : "findings wait"} for you`} className={className}>
+      <Needs count={count} />
+      <span className="sr-only">wait for you</span>
+    </span>
+  );
+}
+
 /** How many things wait on the human. Amber means this and nothing else, everywhere. */
 function Needs({ count, className }: { count: number; className?: string }) {
   return (
@@ -132,6 +143,7 @@ export function Rail(p: FrameProps) {
                 <span className="sr-only">need you</span>
               </span>
             )}
+            {n.to === "/security" && <SecurityWaiting count={p.security} />}
           </NavLink>
         ))}
       </nav>
@@ -223,7 +235,8 @@ export function Bar(p: FrameProps) {
   // Once the heading of a project's page is out of sight, the bar says on a phone whose page it is.
   const scrolled = useScrolled(120);
   const project = scrolled ? p.projects.find((x) => x.project.handle === here)?.project : undefined;
-  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs";
+  // Seven of them stand side by side on a phone of 360 px: the letters stand a little closer there.
+  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs max-sm:tracking-tight";
   const navClass = ({ isActive }: { isActive: boolean }) =>
     cx(
       cell,
@@ -248,12 +261,13 @@ export function Bar(p: FrameProps) {
         )}
         <nav
           aria-label="Main"
-          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-6 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
+          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-7 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
         >
           {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.to === "/"} className={navClass} data-testid={n.testId}>
+            <NavLink key={n.to} to={n.to} end={n.to === "/"} className={(state) => cx(navClass(state), "relative")} data-testid={n.testId}>
               <Icon d={n.icon} className="size-5 sm:hidden" />
               {n.label}
+              {n.to === "/security" && <SecurityWaiting count={p.security} className="max-sm:absolute max-sm:top-1 max-sm:left-1/2 max-sm:ml-1.5 sm:ml-1.5" />}
             </NavLink>
           ))}
           <DialogTrigger

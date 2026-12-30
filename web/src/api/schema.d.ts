@@ -1488,6 +1488,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Security list, newest first, with the exchange of each finding (human only)
+         * @description Only the human reads this list. An agent that reported a finding cannot read it back, and neither can any other agent.
+         */
+        get: operations["listSecurity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/{finding}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Say that a finding was looked at, addressed or dismissed, or open it again (human only) */
+        patch: operations["updateSecurity"];
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the agents of the project that reported a finding about it (human only)
+         * @description The question goes to the agents of that project as a message, with the report as it was written: the session that gets it may not be the one that wrote it. An agent answers with `answerSecurity`. A finding whose project is gone has nobody to ask.
+         */
+        post: operations["askSecurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a security problem in something of a third party to the human's Security list
+         * @description For what the project cannot fix itself: a package, a service, a docker image or a tool of somebody else. A weakness in the project's own code is the project's work and does not belong here. The answer is a receipt with the code of the finding and nothing of the list. The same finding from the same project (same kind, name, version and title) is not added again: the receipt names the first one and says so.
+         *     No credentials in it: where the finding is a secret that lies open, say what kind of secret it is and where it lies, never the secret itself.
+         */
+        post: operations["reportSecurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/security/{finding}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a finding that this project reported, such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer the human's question about a finding of the project, or add something new to it
+         * @description The words are shown to the human and sent into no session. A finding of another project is not found, whether there is one with that code or not.
+         */
+        post: operations["answerSecurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vault": {
         parameters: {
             query?: never;
@@ -2718,7 +2830,7 @@ export interface components {
             after_minutes?: number;
         };
         Needs: {
-            /** @description Also counts agents that wait in a terminal outside of any project */
+            /** @description Also counts agents that wait in a terminal outside of any project, and the findings of the Security list that wait for the human, which are in no project's count */
             total: number;
             /** @description Only those where something waits, the one with the most first */
             projects: components["schemas"]["ProjectNeeds"][];
@@ -3049,6 +3161,135 @@ export interface components {
             version?: number;
             pictures?: components["schemas"]["PictureIds"];
         };
+        /**
+         * @description How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
+         * @enum {string}
+         */
+        SecuritySeverity: "critical" | "high" | "medium" | "low" | "info";
+        /**
+         * @description What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
+         * @enum {string}
+         */
+        SecurityKind: "package" | "service" | "image" | "tool" | "other";
+        /**
+         * @description `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+         * @enum {string}
+         */
+        SecurityState: "open" | "addressed" | "dismissed";
+        /** @description One part of the stack a finding was seen with, such as node 22.3.0 or Debian 12.8 */
+        StackPart: {
+            /** @description At most 60 characters */
+            name: string;
+            /** @description As exact as it is known, at most 60 characters */
+            version: string;
+        };
+        SecurityReport: {
+            /** @description The finding in words, at most 140 characters */
+            title: string;
+            severity: components["schemas"]["SecuritySeverity"];
+            kind: components["schemas"]["SecurityKind"];
+            /** @description The name of the package, service, image or tool, at most 100 characters */
+            name: string;
+            /** @description Its version, tag or digest, as exact as it is known; for a service without one, the day it was seen. At most 80 characters */
+            version: string;
+            /** @description The versions of what it was seen with, at least one and at most 12, such as the runtime, the system and the library it came in through */
+            stack: components["schemas"]["StackPart"][];
+            /** @description Markdown: what it is, how it shows, what it means. At most 4,000 characters, in short paragraphs or a list, none over 500. No credentials */
+            details: string;
+            /** @description An advisory, a CVE or an address where it is described, at most 300 characters */
+            reference?: string | null;
+        };
+        /** @description What an agent gets for a report or an answer. It says nothing of the list */
+        SecurityReceipt: {
+            /** @example S12 */
+            code: string;
+            /** @description Whether this project reported the same finding before; it was counted there and not added again */
+            again: boolean;
+        };
+        SecurityAnswer: {
+            /** @description At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials */
+            text: string;
+        };
+        SecurityQuestion: {
+            /** @description At most 4,000 characters */
+            text: string;
+            pictures?: components["schemas"]["PictureIds"];
+        };
+        SecurityPatch: {
+            /** @description `true`: the human looked at it, with all that stands in it now */
+            seen?: boolean;
+            state?: components["schemas"]["SecurityState"];
+            /** @description With `addressed` or `dismissed`: what was done, or why nothing. At most 1,000 characters */
+            note?: string;
+        };
+        /** @description One turn of a finding's exchange, a question of the human or words of an agent */
+        SecurityWord: {
+            id: string;
+            /** @description `human` or the agent session that wrote it */
+            by: string;
+            human: boolean;
+            /** @description An agent's words are shown sanitized */
+            text: string;
+            /** @description Pictures that the human sent with their question */
+            pictures?: components["schemas"]["Picture"][];
+            /** @description The message that took the human's question to the agents */
+            message_id?: string | null;
+            delivery?: components["schemas"]["Delivery"];
+            /** Format: date-time */
+            created_at: string;
+        };
+        SecurityFinding: {
+            id: string;
+            /**
+             * @description Numbered for the whole board
+             * @example S12
+             */
+            code: string;
+            /** @description The project that reported it; null when that project is gone */
+            project_id?: string | null;
+            project_handle: string;
+            project_name: string;
+            theme?: string | null;
+            title: string;
+            severity: components["schemas"]["SecuritySeverity"];
+            kind: components["schemas"]["SecurityKind"];
+            name: string;
+            version: string;
+            stack: components["schemas"]["StackPart"][];
+            /** @description Markdown of an agent, shown sanitized */
+            details: string;
+            reference?: string | null;
+            state: components["schemas"]["SecurityState"];
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** @description What the human wrote when they addressed or dismissed it */
+            closed_note?: string | null;
+            /**
+             * @description `human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet
+             * @enum {string|null}
+             */
+            waits_on?: "human" | "agent" | null;
+            /**
+             * Format: date-time
+             * @description When the human last looked at it; null: never
+             */
+            seen_at?: string | null;
+            /** @description How often its project reported it */
+            times: number;
+            /**
+             * Format: date-time
+             * @description When it was last reported again
+             */
+            again_at?: string | null;
+            /** @description The agent session that reported it */
+            reported_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description The exchange, oldest first */
+            words: components["schemas"]["SecurityWord"][];
+        };
         /** @description A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}` */
         Picture: {
             /** @example pic_4k2m9x7q1w3e */
@@ -3111,10 +3352,10 @@ export interface components {
             note?: string;
         };
         /**
-         * @description `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+         * @description `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault" | "revision";
+        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault" | "revision" | "security";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -3226,6 +3467,12 @@ export interface components {
             model?: string | null;
             /** @description False for a headless session, true for an interactive one, absent when unknown */
             attended?: boolean | null;
+            /** @description The version of the aipm command behind the session's hooks, as it last said; absent when it never said one */
+            tools?: string | null;
+            /** @description The version of the files that AIPM installed into the agent, as the command last said */
+            plugin?: string | null;
+            /** @description In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day */
+            behind?: string | null;
             /** @description An idle waiter is connected, so a message wakes this session immediately */
             listening: boolean;
             /** @description The session has ended and can be resumed headlessly on this host */
@@ -3268,6 +3515,8 @@ export interface components {
             vault_shut?: components["schemas"]["VaultShut"][];
             /** @description Live sessions in directories that are not registered as projects */
             untracked_sessions: components["schemas"]["Session"][];
+            /** @description How many findings of the Security list wait for the human: new ones, and ones with words of an agent that they have not looked at. Only the human gets it; for agents it is left out */
+            security_waiting?: number | null;
             /** Format: int64 */
             last_seq: number;
         };
@@ -3461,6 +3710,10 @@ export interface components {
             project?: string;
             /** @description False when the session runs headless with nobody at the keyboard */
             attended?: boolean;
+            /** @description The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind */
+            tools?: string;
+            /** @description The version of the files that AIPM installed into the agent (the plugin of Claude Code, the hooks and tools of Codex), where the command can tell */
+            plugin?: string;
             /** @description At the start of a session, the files of instructions that have, or could have, a block of house rules */
             rules_files?: components["schemas"]["RulesFile"][];
             /** @description Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent */
@@ -6017,6 +6270,175 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    updateSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    askSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityQuestion"];
+            };
+        };
+        responses: {
+            /** @description Asked */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    reportSecurity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityReport"];
+            };
+        };
+        responses: {
+            /** @description Reported before; counted on the first one and not added again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            /** @description Reported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    answerSecurity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a finding that this project reported, such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityAnswer"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     getVault: {

@@ -205,6 +205,29 @@ func TestTheSkillSaysTheFormat(t *testing.T) {
 	}
 }
 
+// The skill says where a security problem of a third party goes, what a report holds, and that
+// the list is not for agents to read.
+func TestTheSkillSaysWhereSecurityFindingsGo(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"## Security problems in things of third parties", "`security_report`", "`security_answer`", "a package, a service, a docker image",
+		"critical", "info", "the versions of the stack", "Only the human reads", "you cannot read it back", "never the secret itself",
+		"A weakness in the project's own code does not belong there", "at most 4,000 characters", `aipm security report`, `aipm security answer S3`} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+}
+
+// The skill says what to do when AIPM tells a session that its machine is behind.
+func TestTheSkillSaysWhatToDoWhenTheMachineIsBehind(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"## When the AIPM on this machine is behind", "older than the server", "Tell the human", "Do not update it without their word", "`version` tool", "`aipm version`"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+}
+
 // The skill says how a question is changed: under its code, never by a new one.
 func TestTheSkillSaysHowAQuestionIsRevised(t *testing.T) {
 	skill := string(Skill())

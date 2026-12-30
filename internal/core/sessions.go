@@ -26,16 +26,19 @@ type sessionRow struct {
 	EndedAt, Activity, AttentionReason, Model, Transcript        sql.NullString
 	Attended                                                     sql.NullBool
 	TurnEndedAt                                                  sql.NullString
+	// What its hooks said of the AIPM it works with; Hooked: a hook spoke for it at all.
+	Hooked        bool
+	Tools, Plugin string
 }
 
 const sessionCols = `id, agent, native_id, COALESCE(project_id,''), cwd, root, host, user, state, state_since, last_seen, started_at,
-	ended_at, activity, attention_reason, model, transcript, attended, turn_ended_at`
+	ended_at, activity, attention_reason, model, transcript, attended, turn_ended_at, hooked, tools_version, plugin_version`
 
 func scanSession(sc scanner) (*sessionRow, error) {
 	var r sessionRow
 	var since, seen, started string
 	if err := sc.Scan(&r.ID, &r.Agent, &r.NativeID, &r.ProjectID, &r.Cwd, &r.Root, &r.Host, &r.User, &r.State, &since, &seen, &started,
-		&r.EndedAt, &r.Activity, &r.AttentionReason, &r.Model, &r.Transcript, &r.Attended, &r.TurnEndedAt); err != nil {
+		&r.EndedAt, &r.Activity, &r.AttentionReason, &r.Model, &r.Transcript, &r.Attended, &r.TurnEndedAt, &r.Hooked, &r.Tools, &r.Plugin); err != nil {
 		return nil, err
 	}
 	r.StateSince, r.LastSeen, r.StartedAt = parseTS(since), parseTS(seen), parseTS(started)
@@ -85,6 +88,11 @@ func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
 		if proj != nil {
 			out.ProjectHandle = &proj.Handle
 		}
+	}
+	out.Tools, out.Plugin = emptyPtr(r.Tools), emptyPtr(r.Plugin)
+	if r.State != sessEnded {
+		_, shown := behindWords(s.Version, r.Agent, r.Tools, r.Plugin, r.Hooked)
+		out.Behind = emptyPtr(shown)
 	}
 	return out
 }
@@ -372,6 +380,11 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 		if waitMode {
 			return nil
 		}
+		// Which AIPM it works with, and what it is to be told when that is behind the server.
+		behind, err := s.toolsSaid(ctx, t, sid, agent, req.Ctx, event)
+		if err != nil {
+			return err
+		}
 		inject := func(msgs []gen.Message, lead, trail string) {
 			text := strings.TrimSpace(strings.TrimSpace(lead+"\n\n"+inboxText(msgs)) + "\n\n" + trail)
 			if text == "" {
@@ -394,6 +407,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 				}
 			}
 			if proj == nil {
+				inject(nil, behind, "")
 				return nil
 			}
 			rules, ask, err := s.rulesAtStart(ctx, t, sess, proj, req.Ctx.RulesFiles)
@@ -404,7 +418,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err != nil {
 				return err
 			}
-			rules = strings.TrimSpace(rules + "\n" + unlessAsked(ask, msgs))
+			rules = strings.TrimSpace(strings.TrimSpace(rules+"\n"+unlessAsked(ask, msgs)) + "\n\n" + behind)
 			// The human's words come through whole; what the board says of the project gets the room
 			// that they leave.
 			room := maxAtStart - utf8.RuneCountInString(rules) - utf8.RuneCountInString(inboxText(msgs)) - 4
@@ -460,6 +474,7 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 			if err != nil {
 				return err
 			}
+			reminder = strings.TrimSpace(reminder + "\n\n" + behind)
 			if proj == nil {
 				inject(nil, "", reminder)
 				return nil

@@ -210,8 +210,13 @@ func notInFormat(what, title string, problems []string, format string) error {
 }
 
 func formatOf(what string) string {
-	if what == "question" {
+	switch what {
+	case "question":
 		return "questions"
+	case "report":
+		return "security reports"
+	case "answer":
+		return "answers on a security finding"
 	}
 	return "todos"
 }

@@ -83,7 +83,8 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
   const answeredTodos = waiting.filter((w) => w.kind === "todo_answered").length;
   const waitingItems = waiting.length - answeredTodos;
   const asks = atVault(overview.data).length;
-  const needsYou = questions + waiting.length + asks;
+  const security = overview.data?.security_waiting ?? 0;
+  const needsYou = questions + waiting.length + asks + security;
   // Who asks to be let in. A server in local mode lets nobody in and is not asked.
   const pairings = usePairings(remote && listRequests);
   const wantIn = pairings.data?.filter((p) => p.state === "waiting").length ?? 0;
@@ -119,10 +120,12 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
           waitingItems > 0 && `${waitingItems} ${waitingItems === 1 ? "module or phase" : "modules or phases"}`,
           asks > 0 && `${asks} ${asks === 1 ? "request" : "requests"} for access`,
           answeredTodos > 0 && `${answeredTodos} answered ${answeredTodos === 1 ? "todo" : "todos"}`,
+          security > 0 && `${security} security ${security === 1 ? "finding" : "findings"}`,
         ]
           .filter(Boolean)
           .join(" and ") + " waiting for you",
     },
+    security,
     projects: sorted,
     notify,
     account: remote ? { signOut: () => signOut.mutate(), leaving: signOut.isPending } : undefined,

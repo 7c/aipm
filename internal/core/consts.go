@@ -37,6 +37,7 @@ const (
 	kindTodo     = "todo"     // the human ticked off a todo that a module or phase waits on
 	kindVault    = "vault"    // what became of an access that the project asked the vault for
 	kindRevision = "revision" // the human asked for a revised version of a question
+	kindSecurity = "security" // the human asked about a finding of the Security list
 )
 
 var itemStatuses = map[string]bool{

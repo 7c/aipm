@@ -68,8 +68,13 @@ func twoProjects(e *testEnv) (shop, blog string, ids map[string]string) {
 	if len(plan.Items) != 1 || d.Id == "" || todo.Id == "" || err != nil {
 		e.t.Fatalf("setting up the blog: %+v %+v %+v %v", plan, d, todo, err)
 	}
+	// And something the blog found in a thing of a third party.
+	var finding struct{ Code string }
+	if code := e.do("POST", at+"/security", aReport(), &finding, home(b.Project.Handle)); code != 201 || finding.Code != "S1" {
+		e.t.Fatalf("setting up the blog's finding: %d %+v", code, finding)
+	}
 	return s.Project.Handle, b.Project.Handle, map[string]string{"project": b.Project.Handle, "plan": plan.Id, "item": plan.Items[0].Id,
-		"decision": d.Id, "todo": todo.Id, "ask": "V1", "picture": picture.Id}
+		"decision": d.Id, "todo": todo.Id, "ask": "V1", "picture": picture.Id, "finding": finding.Code}
 }
 
 func TestEveryOperationSaysHowFarItReaches(t *testing.T) {

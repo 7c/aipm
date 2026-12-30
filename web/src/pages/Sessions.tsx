@@ -80,6 +80,18 @@ function SessionRow({ session }: { session: Session }) {
     <p className="text-xs text-muted">
       started {fmtDateTime(session.started_at)} · last seen <Ago iso={session.last_seen} />
       {session.ended_at && <> · ended {fmtDateTime(session.ended_at)}</>}
+      {session.tools && !session.behind && (
+        <>
+          {" · "}
+          <span data-testid="session-tools">aipm {session.tools}</span>
+        </>
+      )}
+    </p>
+  );
+  // The agent is told so itself, at its start and once a day. Here it is to be known, not to be answered.
+  const behind = session.behind && (
+    <p data-testid="session-behind" className="text-sm text-muted">
+      <span className="font-medium text-fg">Its AIPM is behind:</span> {session.behind}. It may lack tools and rules until it is updated on that machine.
     </p>
   );
 
@@ -108,6 +120,7 @@ function SessionRow({ session }: { session: Session }) {
         {/* What it waits for and does comes first; where and since when is one quiet line. */}
         {waits}
         {doing}
+        {behind}
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {where}
           {times}

@@ -176,7 +176,7 @@ describe("the frame of the app", () => {
     const { user } = open("/p/0x7aa", {}, true);
     const bar = await screen.findByRole("banner");
     expect(screen.queryByTestId("rail")).toBeNull();
-    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardHeatmapRulesDocs");
+    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardHeatmapSecurityRulesDocs");
     // The name of the project is in sight however far the page is scrolled.
     await screen.findByTestId("frame-more");
     expect(bar.textContent).not.toContain("search");

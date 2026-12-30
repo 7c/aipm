@@ -174,6 +174,32 @@ var migrations = []string{
 	   type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER,
 	   message_id TEXT, created_at TEXT NOT NULL);
 	 CREATE INDEX IF NOT EXISTS idx_pictures_message ON pictures (message_id);`,
+	// The Security list: what agents found in things of third parties. A finding outlives its
+	// project, under the name it had. same is what makes a report the same one again.
+	`CREATE TABLE IF NOT EXISTS security_findings (
+	   id TEXT PRIMARY KEY,
+	   seq INTEGER NOT NULL UNIQUE,
+	   project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+	   project_handle TEXT NOT NULL, project_name TEXT NOT NULL,
+	   same TEXT NOT NULL,
+	   title TEXT NOT NULL, severity TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+	   stack TEXT NOT NULL DEFAULT '[]', details TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '',
+	   state TEXT NOT NULL DEFAULT 'open', closed_at TEXT, closed_note TEXT NOT NULL DEFAULT '',
+	   unseen INTEGER NOT NULL DEFAULT 1, asked INTEGER NOT NULL DEFAULT 0, seen_at TEXT,
+	   times INTEGER NOT NULL DEFAULT 1, again_at TEXT,
+	   reported_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_security_same ON security_findings (project_id, same);
+	 CREATE TABLE IF NOT EXISTS security_words (
+	   id TEXT PRIMARY KEY,
+	   finding_id TEXT NOT NULL REFERENCES security_findings(id) ON DELETE CASCADE,
+	   author TEXT NOT NULL, human INTEGER NOT NULL, body TEXT NOT NULL, message_id TEXT, created_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_security_words ON security_words (finding_id);`,
+	// Which AIPM a session works with, as its hooks say: the version of the command and of the
+	// files it installed into the agent, and when the session was last told that it is behind.
+	`ALTER TABLE sessions ADD COLUMN hooked INTEGER NOT NULL DEFAULT 0;
+	 ALTER TABLE sessions ADD COLUMN tools_version TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE sessions ADD COLUMN plugin_version TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE sessions ADD COLUMN behind_told_at TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

@@ -112,6 +112,22 @@ describe("the sessions tab", () => {
     expect(screen.getAllByTestId("copy-prompt-box")).toHaveLength(1);
   });
 
+  it("says when the AIPM of a session's machine is behind the server, quietly", async () => {
+    await open({
+      sessions: [
+        makeSession({ id: "claude:a", native_id: "aaaaaaaa-1", tools: "0.11.0", plugin: "0.11.0", behind: "aipm 0.11.0, older than the server (0.13.0)" }),
+        makeSession({ id: "claude:c", native_id: "cccccccc-1", tools: "0.13.0", plugin: "0.13.0" }),
+      ],
+    });
+    const [old, current] = screen.getAllByTestId("session-row");
+    const note = within(old).getByTestId("session-behind");
+    expect(note.textContent).toBe("Its AIPM is behind: aipm 0.11.0, older than the server (0.13.0). It may lack tools and rules until it is updated on that machine.");
+    // It is told to the agent and shown here; it is not one of the things that wait for the human.
+    expect(amberIn(note)).toEqual([]);
+    expect(within(current).queryByTestId("session-behind")).toBeNull();
+    expect(within(current).getByTestId("session-tools").textContent).toBe("aipm 0.13.0");
+  });
+
   it("keeps amber for what needs the human: neither an answer given nor an ended session does", async () => {
     await open();
     for (const row of screen.getAllByTestId("message-row")) expect(amberIn(row)).toEqual([]);

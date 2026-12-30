@@ -1023,6 +1023,171 @@ format_flow() {
 run format_flow desktop 1280 900 1
 run format_flow phone 390 844 2
 
+# What agents find in things of third parties goes to one list that only the human reads.
+security_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "The Security list, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/security$n" name="Security $n"
+  mkdir -p "$dir/.git"
+  reporter() { (cd "$dir" && AIPM_SESSION="claude:e2e-security$n" "$BIN" "$@"); }
+  srow() { echo "$(q "finding-$1")"; }
+  local rows="document.querySelectorAll('[data-testid=security-page] li[data-testid^=finding-S]').length"
+  reporter project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+
+  # An agent reports, and gets a code and nothing to read.
+  local out one two
+  local details; details=$(printf 'Unpacking an archive with a **long path** writes outside the folder.\n\n- seen while the import tests ran\n- 2.4.0 does the same')
+  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name tarsplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" 2>&1)
+  contains "an agent reports what it found in a package of somebody else" "$out" "Reported"
+  contains "and is told that only the human reads the list" "$out" "Only the human reads the Security list"
+  one=$(echo "$out" | grep -o '(S[0-9]*)' | head -1 | tr -d '()')
+  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name tarsplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" 2>&1)
+  contains "the same finding again is counted, not added" "$out" "was reported before"
+  out=$(reporter security report "The admin page answers without a login ($n)" --severity critical --kind service --name "Acme Mail" --version "seen 2026-12-0$n" --stack curl=8.5.0 --details "Anybody reaches the admin page." --reference "https://advisories.example.com/acme-mail-17" 2>&1)
+  two=$(echo "$out" | grep -o '(S[0-9]*)' | head -1 | tr -d '()')
+  case "$one$two" in S*S*) ok "each finding has a code for the whole board ($one, $two)" ;; *) ko "each finding has a code" "got: $one and $two" ;; esac
+  out=$(reporter security report "Something is off ($n)" --severity urgent --kind package --name tarsplit --version 2.4 --details "It is off." 2>&1) && ko "a report that says too little is refused" "it was taken: $out"
+  contains "a report that says too little is refused, with every point" "$out" "it names no part of the stack"
+  contains "and with what the severity can be" "$out" "is no severity: critical, high, medium, low or info"
+  out=$(reporter security list 2>&1) && ko "the command has nothing to list" "it listed: $out"
+  contains "the command has nothing to list, and says why" "$out" "Only the human reads the Security list"
+  case "$out" in *tarsplit*) ko "the command gives nothing of a finding back" ;; *) ok "and gives nothing of a finding back" ;; esac
+  check "the API refuses the list to an agent" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-security$n" "$URL/api/v1/security")" = 403
+  case "$(reporter status; cd "$dir" && AIPM_SESSION="claude:e2e-security$n" "$BIN" todo 2>&1)" in *"crafted archive"*) ko "nothing of a finding is in the agent's status" ;; *) ok "nothing of a finding is in the agent's status" ;; esac
+  no_secrets "the audit log has nothing of what a finding says" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches"
+
+  # The human sees that findings wait, on Home and in the navigation.
+  go "/"
+  eventually "Home says that findings wait for the human" "$(q security-waits)?.textContent.includes('wait for you') === true || $(q security-waits)?.textContent.includes('waits for you') === true"
+  eventually "the navigation counts them at its entry" "[...document.querySelectorAll('[data-testid=nav-security] [data-testid=security-waiting]')].some(e => e.getClientRects().length > 0)"
+  [ "$width" -lt 600 ] && eventually "the way to them is a comfortable tap target" "$(q security-waits).querySelector('a').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "Home with findings that wait"
+  js "$(q security-waits).querySelector('a').click(); true" >/dev/null
+  eventually "which leads to the findings that wait" "location.pathname === '/security' && location.search === '?show=needs' && $(srow "$one") != null"
+  go "/security"
+  eventually "the list has the finding with how severe it is and what it is about" "$(srow "$one")?.querySelector('[data-testid=finding-severity]').textContent === 'High' && $(srow "$one").querySelector('[data-testid=finding-about]').textContent.includes('tarsplit') === true"
+  eventually "and the project that reported it" "$(srow "$one").querySelector('a[href=\"/p/$handle\"]')?.textContent.includes('$name') === true"
+  eventually "what is new waits for the human, in amber" "(e => e?.textContent === 'New' && getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)')($(srow "$one").querySelector('[data-testid=finding-waits]'))"
+  eventually "how severe a finding is has no amber: that is for what needs the human" "[...document.querySelectorAll('[data-testid=finding-severity]')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)))"
+  [ "$width" -lt 600 ] && eventually "the field, the choices and what opens a finding are comfortable tap targets" "[...document.querySelectorAll('[data-testid=security-search], [data-testid^=security-filter-], [data-testid=finding-open]')].every(e => e.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "the Security list"
+  ab screenshot "$ART/security-$label.png" >/dev/null 2>&1
+  if [ "$width" -lt 600 ]; then
+    # Seven entries in the bar at the bottom: they still fit on the narrowest phone.
+    ab set viewport 360 780 >/dev/null 2>&1
+    eventually "on a phone of 360 px every entry of the navigation fits its place and can be hit" "(all => all.length === 7 && all.every(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().width >= 44 && e.getBoundingClientRect().height >= 44))([...document.querySelectorAll('nav[aria-label=Main] a, nav[aria-label=Main] button')].filter(e => e.getClientRects().length > 0))" 5
+    no_sideways_scroll "the Security list at 360 px"
+    ab screenshot "$ART/security-360.png" >/dev/null 2>&1
+    ab set viewport "$width" "$height" >/dev/null 2>&1
+  fi
+
+  # Narrowed down and grouped, and the address keeps it.
+  ab fill '[data-testid="security-search"]' "acme ($n)" >/dev/null 2>&1 || ko "type into the search"
+  eventually "words narrow the list down" "$rows === 1 && $(srow "$two") != null && $(q security-count)?.textContent.startsWith('Showing 1 of ') === true"
+  tap "security-clear"
+  eventually "Clear shows the list again" "$(srow "$one") != null && $(srow "$two") != null && location.search === ''"
+  tap "security-filter-severity"
+  tap "security-filter-severity-option-critical"
+  eventually "a severity can be chosen, and stands in the address" "$(srow "$one") === null && $(srow "$two") != null && location.search === '?sev=critical'"
+  tap "security-clear"
+  tap "security-filter-group"
+  tap "security-filter-group-option-name"
+  eventually "grouped by name, each service and package has its findings together" "[...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('Acme Mail')) && [...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('tarsplit')) && location.search === '?by=name'"
+  no_sideways_scroll "the Security list in groups"
+  ab screenshot "$ART/security-groups-$label.png" >/dev/null 2>&1
+  tap "security-filter-group"
+  tap "security-filter-group-option-@any"
+
+  # A finding opens in place; who opens it has looked at it.
+  js "$(srow "$one").querySelector('[data-testid=finding-open]').click(); true" >/dev/null
+  eventually "a finding opens with its details as the agent wrote them" "$(srow "$one").querySelector('[data-testid=finding-details] strong')?.textContent === 'long path' && $(srow "$one").querySelectorAll('[data-testid=finding-details] li').length === 2"
+  eventually "and the versions of the stack it was seen with" "$(srow "$one").querySelector('[data-testid=finding-stack]').textContent.includes('22.3.0') === true && $(srow "$one").querySelector('[data-testid=finding-stack]').textContent.includes('12.8') === true"
+  eventually "it was reported twice, which it says" "$(srow "$one").querySelector('[data-testid=finding-times]')?.textContent.includes('1 more time') === true"
+  eventually "opened, it waits for the human no longer" "$(srow "$one").querySelector('[data-testid=finding-waits]') === null" 10
+  [ "$width" -lt 600 ] && eventually "what can be done with it are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-ask], [data-testid=finding-copy], [data-testid=finding-address], [data-testid=finding-dismiss]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "an open finding"
+
+  # The human asks back, the project's agent gets the question and answers on the code.
+  js "$(srow "$one").querySelector('[data-testid=finding-ask]').click(); true" >/dev/null
+  ab fill "[data-testid=\"finding-$one\"] [data-testid=\"finding-question\"]" "Does it need a login to reach? ($n)" >/dev/null 2>&1 || ko "type the question"
+  js "$(srow "$one").querySelector('[data-testid=finding-question-send]').click(); true" >/dev/null
+  eventually "a question of the human stands in the exchange and waits for an agent" "$(srow "$one").querySelector('[data-testid=todo-reply-bubble]')?.textContent.includes('Does it need a login to reach? ($n)') === true && $(srow "$one").querySelector('[data-testid=finding-waits]')?.textContent === 'Waiting for an agent'"
+  # It reaches the project's agent at its next prompt, with the report as it was written.
+  out=$(cd "$dir" && printf '{"session_id":"e2e-security%s","hook_event_name":"UserPromptSubmit","cwd":"%s"}' "$n" "$dir" | "$BIN" hook claude 2>/dev/null)
+  contains "the project's agent gets the question at its next prompt" "$out" "Does it need a login to reach? ($n)"
+  contains "with the whole report, so that any session of the project can answer" "$out" "Unpacking an archive with a **long path** writes outside the folder."
+  out=$(reporter inbox 2>&1)
+  contains "the inbox has the question too, with the code of the finding" "$out" "Does it need a login to reach? ($n)"
+  contains "the report stands there as a quote, to read and not to do" "$out" "> Unpacking an archive with a **long path** writes outside the folder."
+  contains "with the versions of the stack" "$out" "> Seen with: node 22.3.0, Debian 12.8"
+  contains "and how to answer it" "$out" "aipm security answer $one"
+  no_secrets "what carried the report to its project is not in the audit log either" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches"
+  out=$(reporter security answer "$one" "No login: the upload form is open to everybody. ($n)" 2>&1)
+  contains "the agent answers on the code" "$out" "Your words are on the finding"
+  eventually "the answer is in the exchange, and the finding waits for the human again" "[...$(srow "$one").querySelectorAll('[data-testid=todo-reply-bubble]')].some(b => b.dataset.human === 'false' && b.textContent.includes('the upload form is open')) && $(srow "$one").dataset.waits !== 'agent'" 12
+  eventually "the question says that it was acknowledged" "$(srow "$one").querySelector('[data-testid=todo-reply-delivery]')?.dataset.status === 'acked'" 10
+  ab screenshot "$ART/security-finding-$label.png" >/dev/null 2>&1
+
+  # Dealt with, with a note; and opened again from what is dealt with.
+  js "$(srow "$one").querySelector('[data-testid=finding-address]').click(); true" >/dev/null
+  ab fill "[data-testid=\"finding-$one\"] [data-testid=\"finding-note\"]" "Told the maintainers. ($n)" >/dev/null 2>&1 || ko "type the note"
+  js "$(srow "$one").querySelector('[data-testid=finding-close-confirm]').click(); true" >/dev/null
+  eventually "addressed, it leaves the list of what is not dealt with" "$(srow "$one") === null && $(srow "$two") != null"
+  eventually "a notice says what it was, with the way back" "[...document.querySelectorAll('button')].some(b => b.textContent === 'Open again' && b.getClientRects().length > 0)"
+  go "/security?show=addressed&open=$one"
+  eventually "it is among what was addressed, with the note, and opens when the address names it" "$(srow "$one")?.querySelector('[data-testid=finding-details]') != null && $(srow "$one").querySelector('[data-testid=finding-closed]')?.textContent.includes('Told the maintainers. ($n)') === true"
+  js "$(srow "$one").querySelector('[data-testid=finding-reopen]').click(); true" >/dev/null
+  eventually "and can be opened again" "$(srow "$one")?.dataset.state === 'open'"
+  js "$(srow "$one").querySelector('[data-testid=finding-dismiss]').click(); true" >/dev/null
+  js "$(srow "$one").querySelector('[data-testid=finding-close-confirm]').click(); true" >/dev/null
+  eventually "or dismissed" "$(srow "$one")?.dataset.state === 'dismissed'"
+  case "$(seen "projects/$handle/activity?limit=100" 2>/dev/null; seen "events?project=$handle&limit=200" 2>/dev/null)" in
+    *"crafted archive"* | *"outside the folder"* | *"Told the maintainers"*) ko "the project's activity has nothing of a finding" ;;
+    *) ok "the project's activity has nothing of a finding" ;;
+  esac
+}
+
+run security_flow desktop 1280 900 1
+run security_flow phone 390 844 2
+
+# A machine whose aipm is older than the server: its session is told, and the human sees it.
+behind_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A session whose AIPM is behind, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/behind$n" name="Behind $n"
+  mkdir -p "$dir/.git"
+  (cd "$dir" && AIPM_SESSION="claude:e2e-behind-now$n" "$BIN" project --name "$name" >/dev/null)
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  # hooked <session> <event> <what the hook says of its versions>: a hook call as a command of that version sends it.
+  hooked() { curl -fsS -H 'Content-Type: application/json' -d "{\"native\":{\"hook_event_name\":\"$2\",\"session_id\":\"$1\",\"cwd\":\"$dir\"},\"ctx\":{\"cwd\":\"$dir\",\"project\":\"$handle\"$3}}" "$URL/api/v1/hooks/claude"; }
+  local out
+  out=$(hooked "e2e-old$n" SessionStart ',"tools":"0.1.0","plugin":"0.1.0"')
+  contains "a session whose command is older than the server is told so at its start" "$out" "The AIPM on this machine is behind the server"
+  contains "with the two versions" "$out" "the aipm command here is 0.1.0"
+  contains "and that the human decides about the update" "$out" "do not update it without their word"
+  out=$(hooked "e2e-old$n" UserPromptSubmit ',"tools":"0.1.0","plugin":"0.1.0"')
+  case "$out" in *"behind the server"*) ko "it is not told again at the next prompt" ;; *) ok "it is not told again at the next prompt" ;; esac
+  out=$(hooked "e2e-silent$n" SessionStart '')
+  contains "a command that says no version is older still, and is told" "$out" "does not say its version"
+  out=$(cd "$dir" && printf '{"session_id":"e2e-current%s","hook_event_name":"SessionStart","cwd":"%s","source":"startup"}' "$n" "$dir" | "$BIN" hook claude 2>/dev/null)
+  case "$out" in *"behind the server"*) ko "the command of this version is not called behind" ;; *) ok "the command of this version is not called behind" ;; esac
+  contains "and is told where security problems of third parties go" "$out" "security_report"
+
+  go "/p/$handle/sessions"
+  local old="document.querySelector('[data-testid=session-row][data-session=\"claude:e2e-old$n\"]')" current="document.querySelector('[data-testid=session-row][data-session=\"claude:e2e-current$n\"]')"
+  eventually "the session says to the human that its AIPM is behind" "$old?.querySelector('[data-testid=session-behind]')?.textContent.includes('aipm 0.1.0, older than the server') === true"
+  eventually "quietly: it is not one of the things that wait for the human" "(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)) && [...e.querySelectorAll('*')].every(x => ![...x.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c))))($old.querySelector('[data-testid=session-behind]'))"
+  eventually "a session of this version says which aipm it has, and nothing else" "$current?.querySelector('[data-testid=session-behind]') === null && $current.querySelector('[data-testid=session-tools]')?.textContent.startsWith('aipm ') === true"
+  no_sideways_scroll "sessions with one that is behind"
+  ab screenshot "$ART/session-behind-$label.png" >/dev/null 2>&1
+}
+
+run behind_flow desktop 1280 900 1
+run behind_flow phone 390 844 2
+
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {
   local label=$1 width=$2 height=$3 n=$4

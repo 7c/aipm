@@ -38,6 +38,7 @@ export const keys = {
   ruleSuggestions: ["rules", "suggestions"] as const,
   projectRules: (handle: string) => ["rules", "project", handle] as const,
   // All about the vault is below "vault", so that one event refreshes it.
+  security: ["security"] as const,
   vault: ["vault"] as const,
   vaultLink: ["vault", "link"] as const,
   projectVault: (handle: string) => ["vault", "project", handle] as const,
@@ -441,6 +442,37 @@ export function useTodoActions(handle: string) {
     remove: useMutation({
       mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/todos/{todo}", { params: { path: { todo: id } } })),
       onSuccess: refresh,
+    }),
+  };
+}
+
+/** The Security list: what agents found in things of third parties. Only the human reads it. */
+export function useSecurity() {
+  return useQuery({ queryKey: keys.security, queryFn: () => unwrap(api.GET("/api/v1/security")), refetchInterval: 60_000 });
+}
+
+/** What the human does with a finding: look at it, deal with it, ask its project about it. */
+export function useSecurityActions() {
+  const qc = useQueryClient();
+  const put = (finding: Schemas["SecurityFinding"]) => {
+    qc.setQueryData(keys.security, (old: Schemas["SecurityFinding"][] | undefined) => old?.map((x) => (x.id === finding.id ? finding : x)));
+    // How many wait is counted in the frame.
+    void qc.invalidateQueries({ queryKey: keys.overview });
+  };
+  return {
+    change: useMutation({
+      mutationFn: (v: { id: string } & Schemas["SecurityPatch"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.PATCH("/api/v1/security/{finding}", { params: { path: { finding: id } }, body }));
+      },
+      onSuccess: put,
+    }),
+    ask: useMutation({
+      mutationFn: (v: { id: string } & Schemas["SecurityQuestion"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.POST("/api/v1/security/{finding}/questions", { params: { path: { finding: id } }, body }));
+      },
+      onSuccess: put,
     }),
   };
 }

@@ -79,6 +79,7 @@ var humanOnly = map[string]bool{
 	"SaveRules": true, "RestoreRules": true, "TellRules": true, "PatchProjectRules": true,
 	"ListRuleSuggestions": true, "DismissRuleSuggestion": true,
 	"ConnectVault": true, "DisconnectVault": true,
+	"ListSecurity": true, "UpdateSecurity": true, "AskSecurity": true,
 }
 
 type ctxKey int
@@ -421,6 +422,23 @@ func holdsSecrets(method, path string) bool {
 	return method != http.MethodGet && (strings.HasPrefix(path, "/api/v1/login") || strings.HasPrefix(path, "/api/v1/pairings") || strings.HasPrefix(path, "/api/v1/vault"))
 }
 
+// forTheHumanOnly reports whether a path is of the Security list. What agents report there is for
+// the human and for no agent, and agents read the audit log when they debug: so the log says that
+// such a request came, from whom and how it ended, and nothing of what it carried.
+func forTheHumanOnly(path string) bool {
+	if rest, ok := strings.CutPrefix(path, "/api/v1/projects/"); ok {
+		_, rest, _ = strings.Cut(rest, "/")
+		return rest == "security" || strings.HasPrefix(rest, "security/")
+	}
+	return path == "/api/v1/security" || strings.HasPrefix(path, "/api/v1/security/")
+}
+
+const notLoggedForHuman = "(not logged: for the human only)"
+
+// A question of the human about a finding goes to the agents of its project with the report. What
+// carried one, the answer to a hook or the inbox, says so in the log and no more.
+const notLoggedCarried = "(not logged: carries a security finding to its project)"
+
 // note adds a field to the audit record of the request being handled. Handlers use it to say
 // in words what a body that is not logged was about.
 func note(ctx context.Context, key string, value any) {
@@ -515,6 +533,8 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
 			if secretRequest && len(body) > 0 {
 				fields["request"] = notLogged
+			} else if forTheHumanOnly(r.URL.Path) && len(body) > 0 {
+				fields["request"] = notLoggedForHuman
 			} else if strings.HasPrefix(r.URL.Path, "/api/v1/hooks/") && len(body) > 0 {
 				fields["request"] = hookForLog(body, room)
 			} else if req := audit.Body(body, room); req != nil {
@@ -527,6 +547,10 @@ func (s *Server) audited(next http.Handler) http.Handler {
 		if r.Method != http.MethodGet || rec.status >= 400 {
 			if secretResponse && rec.status < 400 && rec.buf.Len() > 0 {
 				fields["response"] = notLogged
+			} else if forTheHumanOnly(r.URL.Path) && rec.status < 400 && rec.buf.Len() > 0 {
+				fields["response"] = notLoggedForHuman
+			} else if bytes.Contains(rec.buf.Bytes(), []byte(core.SecurityAsks)) {
+				fields["response"] = notLoggedCarried
 			} else if res := audit.Body(rec.buf.Bytes(), maxAuditBody); res != nil {
 				fields["response"] = res
 			}

@@ -10,6 +10,8 @@ export interface FrameProps {
   /** How many things wait on the human, somebody who asks to be let in included. */
   calling: number;
   needsYou: { count: number; words: string };
+  /** How many findings of the Security list wait for the human. They are part of needsYou too. */
+  security: number;
   /** Every project, what needs the human first, and how much waits on them in each. */
   projects: { project: Project; needs: number }[];
   notify: { state: NotifyState; toggle: () => unknown };
@@ -49,6 +51,7 @@ export const NAV = [
   { to: "/", label: "Home", testId: "nav-home", icon: "M3 9.5 10 3l7 6.5V17h-4.5v-4.5h-5V17H3z" },
   { to: "/board", label: "Board", testId: "nav-board", icon: "M3 4h4v12H3zM8 4h4v8H8zM13 4h4v5h-4z" },
   { to: "/heatmap", label: "Heatmap", testId: "nav-heatmap", icon: "M3 3h4v4H3zM8 3h4v4H8zM13 3h4v4h-4zM3 8h4v4H3zM8 8h4v4H8zM13 8h4v4h-4zM3 13h4v4H3zM8 13h4v4H8zM13 13h4v4h-4z" },
+  { to: "/security", label: "Security", testId: "nav-security", icon: "M10 2.5 4 5v4.5c0 3.7 2.5 6.6 6 8 3.5-1.4 6-4.3 6-8V5zM7.5 10l2 2 3.5-4" },
   { to: "/rules", label: "Rules", testId: "nav-rules", icon: "M4 3h12v14H4zM7 7.5h6M7 10.5h6M7 13.5h3.5" },
   { to: "/docs", label: "Docs", testId: "nav-docs", icon: "M5 3h7l3 3v11H5zM12 3v3h3M8 10h4M8 13h4" },
 ];

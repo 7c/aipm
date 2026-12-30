@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/client"
 	"github.com/7c/aipm/internal/integrations"
+	"github.com/7c/aipm/internal/ver"
 )
 
 const versionUsage = "aipm version [--json]    (aipm --version prints one line, for scripts)"
@@ -23,218 +23,20 @@ const versionUsage = "aipm version [--json]    (aipm --version prints one line, 
 // sourcePackage is what `go install` gets a command from.
 const sourcePackage = "github.com/7c/aipm/cmd/aipm"
 
-// ---- what a version says ----
+// ---- what a version says, and which one is newer: package ver ----
 
-type versionKind int
-
-const (
-	unnumbered versionKind = iota // built by hand, or a word that is no version
-	released                      // 0.2.0
-	tried                         // 0.2.0-rc.1
-	onTheWay                      // 0.2.0-dev+1a2b3c4, what make builds between two versions
-	between                       // 0.1.1-0.20260102030405-0123456789ab, what `go install …@main` builds
-)
-
-// aVersion is a version taken apart.
-type aVersion struct {
-	raw    string
-	kind   versionKind
-	number [3]int
-	try    string // rc.1
-	commit string
-	at     string // when the commit was made, as 20060102150405
-	// changed says that files differed from the commit.
-	changed bool
-}
-
-var (
-	versionForm = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$`)
-	betweenForm = regexp.MustCompile(`^((?:(.+)\.)?0\.)?(\d{14})-([0-9a-f]{12})$`)
-)
-
-func readVersion(raw string) aVersion {
-	v := aVersion{raw: raw}
-	m := versionForm.FindStringSubmatch(raw)
-	if m == nil {
-		return v
-	}
-	for i := range v.number {
-		v.number[i], _ = strconv.Atoi(m[i+1])
-	}
-	before, after := m[4], m[5]
-	v.changed = after == "dirty" || strings.HasSuffix(after, ".changed")
-	if b := betweenForm.FindStringSubmatch(before); b != nil {
-		v.kind, v.try, v.at, v.commit = between, b[2], b[3], b[4]
-		return v
-	}
-	switch before {
-	case "":
-		v.kind = released
-	case "dev":
-		v.kind, v.commit = onTheWay, strings.TrimSuffix(after, ".changed")
-	default:
-		v.kind, v.try = tried, before
-	}
-	return v
-}
-
-func (v aVersion) num() string { return fmt.Sprintf("%d.%d.%d", v.number[0], v.number[1], v.number[2]) }
-
-// base is the version a commit between two versions comes after; ok is false when there was none.
-func (v aVersion) base() (number [3]int, ok bool) {
-	number = v.number
-	if v.try != "" || number[2] == 0 {
-		return number, false
-	}
-	number[2]--
-	return number, true
-}
-
-// words says what the number does not say by itself; nothing for a plain version.
-func (v aVersion) words() string {
-	out, commit := "", ""
-	if v.commit != "" {
-		commit = ": commit " + v.commit[:min(7, len(v.commit))]
-	}
-	switch v.kind {
-	case unnumbered:
-		return "built by hand, without a number"
-	case tried:
-		out = "a try of " + v.num()
-	case onTheWay:
-		out = "on the way to " + v.num() + commit
-	case between:
-		out = "before the first version"
-		if base, ok := v.base(); ok {
-			out = "after " + aVersion{number: base}.num()
-		} else if v.try != "" {
-			out = "after " + v.num() + "-" + v.try
-		}
-		if at, err := time.Parse("20060102150405", v.at); err == nil {
-			commit += " of " + at.Format("2006-01-02")
-		}
-		out += commit
-	}
-	if v.changed {
-		out = strings.TrimSpace(out + " with changes")
-	}
-	return out
-}
-
-// ---- which one is newer ----
-
-// comparison is how one version stands to another.
-type comparison int
+type comparison = ver.Comparison
 
 const (
-	unclear   comparison = iota // one of them has no number
-	different                   // not the same, and nobody can say which is newer
-	same
-	older
-	newer
+	unclear   = ver.Unclear
+	different = ver.Different
+	same      = ver.Same
+	older     = ver.Older
+	newer     = ver.Newer
 )
 
-func (c comparison) String() string {
-	return [...]string{"unclear", "different", "same", "older", "newer"}[c]
-}
-
-// toThis puts the comparison with this command in words.
-func (c comparison) toThis() string {
-	switch c {
-	case same:
-		return "the same as this command"
-	case older:
-		return "older than this command"
-	case newer:
-		return "newer than this command"
-	case different:
-		return "another build than this command"
-	}
-	return "without a number to compare"
-}
-
-// compareVersions says how a stands to b. Older and newer are only said when they are certain:
-// who is told to update and is not better off after it goes round in circles.
-func compareVersions(a, b string) comparison {
-	x, y := readVersion(a), readVersion(b)
-	if x.kind == unnumbered || y.kind == unnumbered {
-		return unclear
-	}
-	sameCommit := len(x.commit) >= 7 && len(y.commit) >= 7 && x.commit[:7] == y.commit[:7]
-	if x.raw == y.raw || sameCommit && !x.changed && !y.changed {
-		return same
-	}
-	order := 0
-	switch {
-	case x.kind == onTheWay && y.kind == onTheWay:
-		order = compareNumbers(x.number, y.number)
-	case x.kind == onTheWay:
-		order = orderOnTheWay(x, y)
-	case y.kind == onTheWay:
-		order = -orderOnTheWay(y, x)
-	default:
-		order = compareNumbers(x.number, y.number)
-		if order == 0 {
-			order = compareSameNumber(x, y)
-		}
-	}
-	switch {
-	case order < 0:
-		return older
-	case order > 0:
-		return newer
-	}
-	return different
-}
-
-func compareNumbers(a, b [3]int) int {
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] - b[i]
-		}
-	}
-	return 0
-}
-
-// orderOnTheWay places a build on the way to a version, which came after every version before
-// that one, beside any other kind. 0 is for when that is not enough to know.
-func orderOnTheWay(dev, other aVersion) int {
-	order := compareNumbers(dev.number, other.number)
-	if other.kind == released && order == 0 {
-		return -1
-	}
-	if base, ok := other.base(); other.kind == between && ok {
-		// The commit came after base; whether before or after this build only base can tell.
-		if compareNumbers(base, dev.number) >= 0 {
-			return -1
-		}
-		return 0
-	}
-	if other.kind == between && order > 0 {
-		return 0
-	}
-	return order
-}
-
-// compareSameNumber orders what leads to one number: commits, then tries, then the version.
-func compareSameNumber(a, b aVersion) int {
-	rank := func(v aVersion) int {
-		switch {
-		case v.kind == released:
-			return 2
-		case v.try != "":
-			return 1
-		}
-		return 0
-	}
-	if rank(a) != rank(b) {
-		return rank(a) - rank(b)
-	}
-	if a.kind == between && b.kind == between && a.try == b.try {
-		return strings.Compare(a.at, b.at)
-	}
-	return 0
-}
+func readVersion(raw string) ver.Version     { return ver.Read(raw) }
+func compareVersions(a, b string) comparison { return ver.Compare(a, b) }
 
 // ---- asking around ----
 
@@ -416,7 +218,7 @@ func (a *app) showVersions(rows []versionRow) {
 func (a *app) thisRow() versionRow {
 	st := a.look()
 	path, _ := a.executable()
-	return versionRow{name: "this aipm", version: a.Version, details: []string{st.dim(readVersion(a.Version).words()), st.dim(path)}}
+	return versionRow{name: "this aipm", version: a.Version, details: []string{st.dim(readVersion(a.Version).Words()), st.dim(path)}}
 }
 
 // compared says how something else stands to this command, in the colour of how good that is.
@@ -424,11 +226,11 @@ func (a *app) compared(version string) string {
 	st, c := a.look(), compareVersions(version, a.Version)
 	switch c {
 	case same:
-		return st.ok(c.toThis())
+		return st.ok(c.ToThis())
 	case older, newer:
-		return st.warn(c.toThis())
+		return st.warn(c.ToThis())
 	}
-	return c.toThis()
+	return c.ToThis()
 }
 
 func (a *app) serverRow(server theServer) versionRow {
@@ -437,7 +239,7 @@ func (a *app) serverRow(server theServer) versionRow {
 		return versionRow{name: "server", version: "not answering", details: []string{st.ref(server.URL)}}
 	}
 	return versionRow{name: "server", version: server.Version, remark: a.compared(server.Version),
-		details: []string{st.dim(readVersion(server.Version).words()), st.ref(server.URL)}}
+		details: []string{st.dim(readVersion(server.Version).Words()), st.ref(server.URL)}}
 }
 
 // serverAdvice says what to do about a server that is out of step, if anything can be done.
@@ -455,13 +257,13 @@ func (a *app) serverAdvice(server theServer) string {
 	switch c := compareVersions(server.Version, a.Version); {
 	case c == newer:
 		v, at := readVersion(server.Version), ""
-		switch v.kind {
-		case released, tried:
+		switch v.Kind {
+		case ver.Released, ver.Tried:
 			at = "v" + strings.TrimPrefix(server.Version, "v")
-		case between:
-			at = v.commit
+		case ver.Between:
+			at = v.Commit
 		}
-		if at == "" || v.changed {
+		if at == "" || v.Changed {
 			return "" // a build of its own, which nobody else can get
 		}
 		return "The server is newer than this command. Get its version with: go install " + sourcePackage + "@" + at + "\nand then set up your agents again."
@@ -602,7 +404,7 @@ func (a *app) cmdVersion(args []string) error {
 
 	st := a.look()
 	fmt.Fprintln(a.Stdout, st.heading("aipm"), a.Version)
-	for _, d := range []string{readVersion(a.Version).words(), exe} {
+	for _, d := range []string{readVersion(a.Version).Words(), exe} {
 		if d != "" {
 			fmt.Fprintln(a.Stdout, "  "+st.dim(d))
 		}
@@ -661,7 +463,7 @@ func (a *app) setUpLine(ag *anAgent) (line, advice string) {
 	case w.Version == "":
 		line = what + " of " + st.warn("an earlier version")
 	case w.Version == a.Version:
-		return what + " " + w.Version + ", " + st.ok(same.toThis()), ""
+		return what + " " + w.Version + ", " + st.ok(same.ToThis()), ""
 	default:
 		line = what + " " + w.Version + ", " + a.compared(w.Version)
 		if compareVersions(w.Version, a.Version) == newer {

@@ -206,6 +206,24 @@ function AnsweredTodo({ stop, movedOn, onWriting }: { stop: RoundStop; movedOn: 
 }
 
 /** An agent stuck at a terminal prompt (permission request and the like) also needs the human. */
+/** Findings of the Security list that wait for the human: new ones, and ones an agent wrote on. */
+function SecurityWaits({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <div data-testid="security-waits" className="card-warn flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-panel px-3.5 py-2.5 text-sm">
+      <span className="min-w-0 flex-1">
+        <span className="font-semibold">
+          {count} security {count === 1 ? "finding waits" : "findings wait"} for you
+        </span>
+        <span className="block text-muted">What agents found in things of third parties: new, or with words of an agent that you have not read.</span>
+      </span>
+      <Link to="/security?show=needs" className={buttonClass("primary", false, "min-h-11 max-sm:w-full")}>
+        Look at {count === 1 ? "it" : "them"}
+      </Link>
+    </div>
+  );
+}
+
 function TerminalWaits({ waits }: { waits: Array<{ session: Session; project?: Project }> }) {
   if (waits.length === 0) return null;
   return (
@@ -397,7 +415,8 @@ export function Home() {
 
   const decisions = data.decisions;
   const waiting = data.waiting ?? [];
-  const needs = decisions.length + waiting.length + atVault(data).length + terminalWaits.length;
+  const security = data.security_waiting ?? 0;
+  const needs = decisions.length + waiting.length + atVault(data).length + terminalWaits.length + security;
   const untracked = data.untracked_sessions.filter((s) => s.state !== "ended");
 
   const needsList = (
@@ -411,6 +430,7 @@ export function Home() {
           theme={projects.find((p) => p.handle === d.project_handle)?.theme}
         />
       ))}
+      <SecurityWaits count={security} />
       <VaultWaits shut={data.vault_shut ?? []} />
       <VaultAsks asks={data.vault_asks} />
       <WaitingItems stops={waiting.filter((w) => w.kind !== "todo_answered")} />

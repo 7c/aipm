@@ -235,6 +235,7 @@ const (
 	MessageKindNote     MessageKind = "note"
 	MessageKindReviewed MessageKind = "reviewed"
 	MessageKindRevision MessageKind = "revision"
+	MessageKindSecurity MessageKind = "security"
 	MessageKindTodo     MessageKind = "todo"
 	MessageKindVault    MessageKind = "vault"
 )
@@ -251,6 +252,8 @@ func (e MessageKind) Valid() bool {
 	case MessageKindReviewed:
 		return true
 	case MessageKindRevision:
+		return true
+	case MessageKindSecurity:
 		return true
 	case MessageKindTodo:
 		return true
@@ -513,6 +516,99 @@ func (e RulesStandingState) Valid() bool {
 	case RulesStandingStateMissing:
 		return true
 	case RulesStandingStateNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecurityFindingWaitsOn.
+const (
+	SecurityWaitsOnAgent SecurityFindingWaitsOn = "agent"
+	SecurityWaitsOnHuman SecurityFindingWaitsOn = "human"
+)
+
+// Valid indicates whether the value is a known member of the SecurityFindingWaitsOn enum.
+func (e SecurityFindingWaitsOn) Valid() bool {
+	switch e {
+	case SecurityWaitsOnAgent:
+		return true
+	case SecurityWaitsOnHuman:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecurityKind.
+const (
+	SecurityImage   SecurityKind = "image"
+	SecurityOther   SecurityKind = "other"
+	SecurityPackage SecurityKind = "package"
+	SecurityService SecurityKind = "service"
+	SecurityTool    SecurityKind = "tool"
+)
+
+// Valid indicates whether the value is a known member of the SecurityKind enum.
+func (e SecurityKind) Valid() bool {
+	switch e {
+	case SecurityImage:
+		return true
+	case SecurityOther:
+		return true
+	case SecurityPackage:
+		return true
+	case SecurityService:
+		return true
+	case SecurityTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecuritySeverity.
+const (
+	SecurityCritical SecuritySeverity = "critical"
+	SecurityHigh     SecuritySeverity = "high"
+	SecurityInfo     SecuritySeverity = "info"
+	SecurityLow      SecuritySeverity = "low"
+	SecurityMedium   SecuritySeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the SecuritySeverity enum.
+func (e SecuritySeverity) Valid() bool {
+	switch e {
+	case SecurityCritical:
+		return true
+	case SecurityHigh:
+		return true
+	case SecurityInfo:
+		return true
+	case SecurityLow:
+		return true
+	case SecurityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecurityState.
+const (
+	SecurityAddressed SecurityState = "addressed"
+	SecurityDismissed SecurityState = "dismissed"
+	SecurityOpen      SecurityState = "open"
+)
+
+// Valid indicates whether the value is a known member of the SecurityState enum.
+func (e SecurityState) Valid() bool {
+	switch e {
+	case SecurityAddressed:
+		return true
+	case SecurityDismissed:
+		return true
+	case SecurityOpen:
 		return true
 	default:
 		return false
@@ -1275,6 +1371,9 @@ type HookContext struct {
 	Host     *string          `json:"host,omitempty"`
 	Mode     *HookContextMode `json:"mode,omitempty"`
 
+	// Plugin The version of the files that AIPM installed into the agent (the plugin of Claude Code, the hooks and tools of Codex), where the command can tell
+	Plugin *string `json:"plugin,omitempty"`
+
 	// Project The project id named by the nearest AIPM.conf; the session joins that project wherever it runs
 	Project *string `json:"project,omitempty"`
 
@@ -1286,7 +1385,10 @@ type HookContext struct {
 
 	// Servers Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent
 	Servers *[]ServerReached `json:"servers,omitempty"`
-	User    *string          `json:"user,omitempty"`
+
+	// Tools The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind
+	Tools *string `json:"tools,omitempty"`
+	User  *string `json:"user,omitempty"`
 }
 
 // HookContextMode defines model for HookContext.Mode.
@@ -1536,7 +1638,7 @@ type Message struct {
 	ItemPath         *string    `json:"item_path,omitempty"`
 	ItemTitle        *string    `json:"item_title,omitempty"`
 
-	// Kind `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+	// Kind `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 	Kind MessageKind `json:"kind"`
 
 	// Pictures Pictures that the human sent with it. The text names them; an agent reads each at `/api/v1/pictures/{id}`, with the `picture` tool or `aipm picture`
@@ -1556,7 +1658,7 @@ type Message struct {
 	Unheeded *Unheeded `json:"unheeded,omitempty"`
 }
 
-// MessageKind `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+// MessageKind `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 type MessageKind string
 
 // Needs defines model for Needs.
@@ -1564,7 +1666,7 @@ type Needs struct {
 	// Projects Only those where something waits, the one with the most first
 	Projects []ProjectNeeds `json:"projects"`
 
-	// Total Also counts agents that wait in a terminal outside of any project
+	// Total Also counts agents that wait in a terminal outside of any project, and the findings of the Security list that wait for the human, which are in no project's count
 	Total int `json:"total"`
 }
 
@@ -1622,6 +1724,9 @@ type Overview struct {
 	Decisions []Decision `json:"decisions"`
 	LastSeq   int64      `json:"last_seq"`
 	Projects  []Project  `json:"projects"`
+
+	// SecurityWaiting How many findings of the Security list wait for the human: new ones, and ones with words of an agent that they have not looked at. Only the human gets it; for agents it is left out
+	SecurityWaiting *int `json:"security_waiting,omitempty"`
 
 	// UntrackedSessions Live sessions in directories that are not registered as projects
 	UntrackedSessions []Session `json:"untracked_sessions"`
@@ -2357,6 +2462,152 @@ type ScopeDay struct {
 	Planned int       `json:"planned"`
 }
 
+// SecurityAnswer defines model for SecurityAnswer.
+type SecurityAnswer struct {
+	// Text At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials
+	Text string `json:"text"`
+}
+
+// SecurityFinding defines model for SecurityFinding.
+type SecurityFinding struct {
+	// AgainAt When it was last reported again
+	AgainAt  *time.Time `json:"again_at,omitempty"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
+
+	// ClosedNote What the human wrote when they addressed or dismissed it
+	ClosedNote *string `json:"closed_note,omitempty"`
+
+	// Code Numbered for the whole board
+	Code      string    `json:"code"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Details Markdown of an agent, shown sanitized
+	Details string `json:"details"`
+	Id      string `json:"id"`
+
+	// Kind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
+	Kind          SecurityKind `json:"kind"`
+	Name          string       `json:"name"`
+	ProjectHandle string       `json:"project_handle"`
+
+	// ProjectId The project that reported it; null when that project is gone
+	ProjectId   *string `json:"project_id,omitempty"`
+	ProjectName string  `json:"project_name"`
+	Reference   *string `json:"reference,omitempty"`
+
+	// ReportedBy The agent session that reported it
+	ReportedBy string `json:"reported_by"`
+
+	// SeenAt When the human last looked at it; null: never
+	SeenAt *time.Time `json:"seen_at,omitempty"`
+
+	// Severity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
+	Severity SecuritySeverity `json:"severity"`
+	Stack    []StackPart      `json:"stack"`
+
+	// State `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+	State SecurityState `json:"state"`
+	Theme *string       `json:"theme,omitempty"`
+
+	// Times How often its project reported it
+	Times     int       `json:"times"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   string    `json:"version"`
+
+	// WaitsOn `human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet
+	WaitsOn *SecurityFindingWaitsOn `json:"waits_on,omitempty"`
+
+	// Words The exchange, oldest first
+	Words []SecurityWord `json:"words"`
+}
+
+// SecurityFindingWaitsOn `human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet
+type SecurityFindingWaitsOn string
+
+// SecurityKind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
+type SecurityKind string
+
+// SecurityPatch defines model for SecurityPatch.
+type SecurityPatch struct {
+	// Note With `addressed` or `dismissed`: what was done, or why nothing. At most 1,000 characters
+	Note *string `json:"note,omitempty"`
+
+	// Seen `true`: the human looked at it, with all that stands in it now
+	Seen *bool `json:"seen,omitempty"`
+
+	// State `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+	State *SecurityState `json:"state,omitempty"`
+}
+
+// SecurityQuestion defines model for SecurityQuestion.
+type SecurityQuestion struct {
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
+
+	// Text At most 4,000 characters
+	Text string `json:"text"`
+}
+
+// SecurityReceipt What an agent gets for a report or an answer. It says nothing of the list
+type SecurityReceipt struct {
+	// Again Whether this project reported the same finding before; it was counted there and not added again
+	Again bool   `json:"again"`
+	Code  string `json:"code"`
+}
+
+// SecurityReport defines model for SecurityReport.
+type SecurityReport struct {
+	// Details Markdown: what it is, how it shows, what it means. At most 4,000 characters, in short paragraphs or a list, none over 500. No credentials
+	Details string `json:"details"`
+
+	// Kind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
+	Kind SecurityKind `json:"kind"`
+
+	// Name The name of the package, service, image or tool, at most 100 characters
+	Name string `json:"name"`
+
+	// Reference An advisory, a CVE or an address where it is described, at most 300 characters
+	Reference *string `json:"reference,omitempty"`
+
+	// Severity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
+	Severity SecuritySeverity `json:"severity"`
+
+	// Stack The versions of what it was seen with, at least one and at most 12, such as the runtime, the system and the library it came in through
+	Stack []StackPart `json:"stack"`
+
+	// Title The finding in words, at most 140 characters
+	Title string `json:"title"`
+
+	// Version Its version, tag or digest, as exact as it is known; for a service without one, the day it was seen. At most 80 characters
+	Version string `json:"version"`
+}
+
+// SecuritySeverity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
+type SecuritySeverity string
+
+// SecurityState `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+type SecurityState string
+
+// SecurityWord One turn of a finding's exchange, a question of the human or words of an agent
+type SecurityWord struct {
+	// By `human` or the agent session that wrote it
+	By        string    `json:"by"`
+	CreatedAt time.Time `json:"created_at"`
+	Delivery  *Delivery `json:"delivery,omitempty"`
+	Human     bool      `json:"human"`
+	Id        string    `json:"id"`
+
+	// MessageId The message that took the human's question to the agents
+	MessageId *string `json:"message_id,omitempty"`
+
+	// Pictures Pictures that the human sent with their question
+	Pictures *[]Picture `json:"pictures,omitempty"`
+
+	// Text An agent's words are shown sanitized
+	Text string `json:"text"`
+}
+
 // Sendoff defines model for Sendoff.
 type Sendoff struct {
 	AsOf time.Time `json:"as_of"`
@@ -2529,20 +2780,26 @@ type Session struct {
 	Agent AgentKind `json:"agent"`
 
 	// Attended False for a headless session, true for an interactive one, absent when unknown
-	Attended        *bool      `json:"attended,omitempty"`
-	AttentionReason *string    `json:"attention_reason,omitempty"`
-	Cwd             string     `json:"cwd"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
-	Host            string     `json:"host"`
+	Attended        *bool   `json:"attended,omitempty"`
+	AttentionReason *string `json:"attention_reason,omitempty"`
+
+	// Behind In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day
+	Behind  *string    `json:"behind,omitempty"`
+	Cwd     string     `json:"cwd"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	Host    string     `json:"host"`
 
 	// Id `<agent>:<native id>`
 	Id       string    `json:"id"`
 	LastSeen time.Time `json:"last_seen"`
 
 	// Listening An idle waiter is connected, so a message wakes this session immediately
-	Listening     bool    `json:"listening"`
-	Model         *string `json:"model,omitempty"`
-	NativeId      string  `json:"native_id"`
+	Listening bool    `json:"listening"`
+	Model     *string `json:"model,omitempty"`
+	NativeId  string  `json:"native_id"`
+
+	// Plugin The version of the files that AIPM installed into the agent, as the command last said
+	Plugin        *string `json:"plugin,omitempty"`
 	ProjectHandle *string `json:"project_handle,omitempty"`
 	ProjectId     *string `json:"project_id,omitempty"`
 
@@ -2551,7 +2808,10 @@ type Session struct {
 	StartedAt  time.Time    `json:"started_at"`
 	State      SessionState `json:"state"`
 	StateSince time.Time    `json:"state_since"`
-	User       string       `json:"user"`
+
+	// Tools The version of the aipm command behind the session's hooks, as it last said; absent when it never said one
+	Tools *string `json:"tools,omitempty"`
+	User  string  `json:"user"`
 }
 
 // SessionState defines model for SessionState.
@@ -2609,6 +2869,15 @@ type SignedInBrowser struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Id        string    `json:"id"`
 	Name      string    `json:"name"`
+}
+
+// StackPart One part of the stack a finding was seen with, such as node 22.3.0 or Debian 12.8
+type StackPart struct {
+	// Name At most 60 characters
+	Name string `json:"name"`
+
+	// Version As exact as it is known, at most 60 characters
+	Version string `json:"version"`
 }
 
 // StandingAnswer A rule the human set for this project: a question that does not block work (`blocking`
@@ -3213,6 +3482,24 @@ type ReportRulesFilesParams struct {
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
 }
 
+// ReportSecurityParams defines parameters for ReportSecurity.
+type ReportSecurityParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// AnswerSecurityParams defines parameters for AnswerSecurity.
+type AnswerSecurityParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// Owner Only todos for this owner: human, ai, system or any other name
@@ -3422,6 +3709,12 @@ type PatchProjectRulesJSONRequestBody = ProjectRulesPatch
 // ReportRulesFilesJSONRequestBody defines body for ReportRulesFiles for application/json ContentType.
 type ReportRulesFilesJSONRequestBody ReportRulesFilesJSONBody
 
+// ReportSecurityJSONRequestBody defines body for ReportSecurity for application/json ContentType.
+type ReportSecurityJSONRequestBody = SecurityReport
+
+// AnswerSecurityJSONRequestBody defines body for AnswerSecurity for application/json ContentType.
+type AnswerSecurityJSONRequestBody = SecurityAnswer
+
 // CreateTodoJSONRequestBody defines body for CreateTodo for application/json ContentType.
 type CreateTodoJSONRequestBody = TodoCreate
 
@@ -3439,6 +3732,12 @@ type SaveRulesJSONRequestBody = HouseRulesSave
 
 // TellRulesJSONRequestBody defines body for TellRules for application/json ContentType.
 type TellRulesJSONRequestBody TellRulesJSONBody
+
+// UpdateSecurityJSONRequestBody defines body for UpdateSecurity for application/json ContentType.
+type UpdateSecurityJSONRequestBody = SecurityPatch
+
+// AskSecurityJSONRequestBody defines body for AskSecurity for application/json ContentType.
+type AskSecurityJSONRequestBody = SecurityQuestion
 
 // SendOffJSONRequestBody defines body for SendOff for application/json ContentType.
 type SendOffJSONRequestBody = SendoffCreate
@@ -3782,6 +4081,16 @@ type ClientInterface interface {
 
 	ReportRulesFiles(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ReportSecurityWithBody request with any body
+	ReportSecurityWithBody(ctx context.Context, project ProjectRef, params *ReportSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReportSecurity(ctx context.Context, project ProjectRef, params *ReportSecurityParams, body ReportSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerSecurityWithBody request with any body
+	AnswerSecurityWithBody(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AnswerSecurity(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, body AnswerSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTodos request
 	ListTodos(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3856,6 +4165,19 @@ type ClientInterface interface {
 
 	// GetSaidBefore request
 	GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSecurity request
+	ListSecurity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecurityWithBody request with any body
+	UpdateSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateSecurity(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AskSecurityWithBody request with any body
+	AskSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AskSecurity(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSendoff request
 	GetSendoff(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5059,6 +5381,54 @@ func (c *Client) ReportRulesFiles(ctx context.Context, project ProjectRef, param
 	return c.Client.Do(req)
 }
 
+func (c *Client) ReportSecurityWithBody(ctx context.Context, project ProjectRef, params *ReportSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportSecurityRequestWithBody(c.Server, project, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReportSecurity(ctx context.Context, project ProjectRef, params *ReportSecurityParams, body ReportSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReportSecurityRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AnswerSecurityWithBody(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerSecurityRequestWithBody(c.Server, project, finding, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AnswerSecurity(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, body AnswerSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerSecurityRequest(c.Server, project, finding, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) ListTodos(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListTodosRequest(c.Server, project, params)
 	if err != nil {
@@ -5373,6 +5743,66 @@ func (c *Client) RestoreRules(ctx context.Context, version int, reqEditors ...Re
 
 func (c *Client) GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSaidBeforeRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListSecurity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSecurityRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityRequestWithBody(c.Server, finding, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurity(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityRequest(c.Server, finding, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskSecurityRequestWithBody(c.Server, finding, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AskSecurity(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskSecurityRequest(c.Server, finding, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8570,6 +9000,137 @@ func NewReportRulesFilesRequestWithBody(server string, project ProjectRef, param
 	return req, nil
 }
 
+// NewReportSecurityRequest calls the generic ReportSecurity builder with application/json body
+func NewReportSecurityRequest(server string, project ProjectRef, params *ReportSecurityParams, body ReportSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReportSecurityRequestWithBody(server, project, params, "application/json", bodyReader)
+}
+
+// NewReportSecurityRequestWithBody generates requests for ReportSecurity with any type of body
+func NewReportSecurityRequestWithBody(server string, project ProjectRef, params *ReportSecurityParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/security", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewAnswerSecurityRequest calls the generic AnswerSecurity builder with application/json body
+func NewAnswerSecurityRequest(server string, project ProjectRef, finding string, params *AnswerSecurityParams, body AnswerSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAnswerSecurityRequestWithBody(server, project, finding, params, "application/json", bodyReader)
+}
+
+// NewAnswerSecurityRequestWithBody generates requests for AnswerSecurity with any type of body
+func NewAnswerSecurityRequestWithBody(server string, project ProjectRef, finding string, params *AnswerSecurityParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/security/%s/answers", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListTodosRequest generates requests for ListTodos
 func NewListTodosRequest(server string, project ProjectRef, params *ListTodosParams) (*http.Request, error) {
 	var err error
@@ -9500,6 +10061,127 @@ func NewGetSaidBeforeRequest(server string, params *GetSaidBeforeParams) (*http.
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListSecurityRequest generates requests for ListSecurity
+func NewListSecurityRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSecurityRequest calls the generic UpdateSecurity builder with application/json body
+func NewUpdateSecurityRequest(server string, finding string, body UpdateSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecurityRequestWithBody(server, finding, "application/json", bodyReader)
+}
+
+// NewUpdateSecurityRequestWithBody generates requests for UpdateSecurity with any type of body
+func NewUpdateSecurityRequestWithBody(server string, finding string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAskSecurityRequest calls the generic AskSecurity builder with application/json body
+func NewAskSecurityRequest(server string, finding string, body AskSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAskSecurityRequestWithBody(server, finding, "application/json", bodyReader)
+}
+
+// NewAskSecurityRequestWithBody generates requests for AskSecurity with any type of body
+func NewAskSecurityRequestWithBody(server string, finding string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/questions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -10465,6 +11147,16 @@ type ClientWithResponsesInterface interface {
 
 	ReportRulesFilesWithResponse(ctx context.Context, project ProjectRef, params *ReportRulesFilesParams, body ReportRulesFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportRulesFilesResponse, error)
 
+	// ReportSecurityWithBodyWithResponse request with any body
+	ReportSecurityWithBodyWithResponse(ctx context.Context, project ProjectRef, params *ReportSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportSecurityResponse, error)
+
+	ReportSecurityWithResponse(ctx context.Context, project ProjectRef, params *ReportSecurityParams, body ReportSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportSecurityResponse, error)
+
+	// AnswerSecurityWithBodyWithResponse request with any body
+	AnswerSecurityWithBodyWithResponse(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerSecurityResponse, error)
+
+	AnswerSecurityWithResponse(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, body AnswerSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerSecurityResponse, error)
+
 	// ListTodosWithResponse request
 	ListTodosWithResponse(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*ListTodosResponse, error)
 
@@ -10539,6 +11231,19 @@ type ClientWithResponsesInterface interface {
 
 	// GetSaidBeforeWithResponse request
 	GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error)
+
+	// ListSecurityWithResponse request
+	ListSecurityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityResponse, error)
+
+	// UpdateSecurityWithBodyWithResponse request with any body
+	UpdateSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error)
+
+	UpdateSecurityWithResponse(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error)
+
+	// AskSecurityWithBodyWithResponse request with any body
+	AskSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error)
+
+	AskSecurityWithResponse(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error)
 
 	// GetSendoffWithResponse request
 	GetSendoffWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSendoffResponse, error)
@@ -12116,6 +12821,57 @@ func (r ReportRulesFilesResponse) StatusCode() int {
 	return 0
 }
 
+type ReportSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityReceipt
+	JSON201      *SecurityReceipt
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ReportSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReportSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AnswerSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *SecurityReceipt
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AnswerSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AnswerSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListTodosResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -12610,6 +13366,80 @@ func (r GetSaidBeforeResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetSaidBeforeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SecurityFinding
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AskSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *SecurityFinding
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AskSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AskSecurityResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -13838,6 +14668,40 @@ func (c *ClientWithResponses) ReportRulesFilesWithResponse(ctx context.Context, 
 	return ParseReportRulesFilesResponse(rsp)
 }
 
+// ReportSecurityWithBodyWithResponse request with arbitrary body returning *ReportSecurityResponse
+func (c *ClientWithResponses) ReportSecurityWithBodyWithResponse(ctx context.Context, project ProjectRef, params *ReportSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportSecurityResponse, error) {
+	rsp, err := c.ReportSecurityWithBody(ctx, project, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReportSecurityWithResponse(ctx context.Context, project ProjectRef, params *ReportSecurityParams, body ReportSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportSecurityResponse, error) {
+	rsp, err := c.ReportSecurity(ctx, project, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReportSecurityResponse(rsp)
+}
+
+// AnswerSecurityWithBodyWithResponse request with arbitrary body returning *AnswerSecurityResponse
+func (c *ClientWithResponses) AnswerSecurityWithBodyWithResponse(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerSecurityResponse, error) {
+	rsp, err := c.AnswerSecurityWithBody(ctx, project, finding, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) AnswerSecurityWithResponse(ctx context.Context, project ProjectRef, finding string, params *AnswerSecurityParams, body AnswerSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerSecurityResponse, error) {
+	rsp, err := c.AnswerSecurity(ctx, project, finding, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerSecurityResponse(rsp)
+}
+
 // ListTodosWithResponse request returning *ListTodosResponse
 func (c *ClientWithResponses) ListTodosWithResponse(ctx context.Context, project ProjectRef, params *ListTodosParams, reqEditors ...RequestEditorFn) (*ListTodosResponse, error) {
 	rsp, err := c.ListTodos(ctx, project, params, reqEditors...)
@@ -14073,6 +14937,49 @@ func (c *ClientWithResponses) GetSaidBeforeWithResponse(ctx context.Context, par
 		return nil, err
 	}
 	return ParseGetSaidBeforeResponse(rsp)
+}
+
+// ListSecurityWithResponse request returning *ListSecurityResponse
+func (c *ClientWithResponses) ListSecurityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityResponse, error) {
+	rsp, err := c.ListSecurity(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecurityResponse(rsp)
+}
+
+// UpdateSecurityWithBodyWithResponse request with arbitrary body returning *UpdateSecurityResponse
+func (c *ClientWithResponses) UpdateSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error) {
+	rsp, err := c.UpdateSecurityWithBody(ctx, finding, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateSecurityWithResponse(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error) {
+	rsp, err := c.UpdateSecurity(ctx, finding, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityResponse(rsp)
+}
+
+// AskSecurityWithBodyWithResponse request with arbitrary body returning *AskSecurityResponse
+func (c *ClientWithResponses) AskSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error) {
+	rsp, err := c.AskSecurityWithBody(ctx, finding, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) AskSecurityWithResponse(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error) {
+	rsp, err := c.AskSecurity(ctx, finding, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskSecurityResponse(rsp)
 }
 
 // GetSendoffWithResponse request returning *GetSendoffResponse
@@ -16671,6 +17578,107 @@ func ParseReportRulesFilesResponse(rsp *http.Response) (*ReportRulesFilesRespons
 	return response, nil
 }
 
+// ParseReportSecurityResponse parses an HTTP response from a ReportSecurityWithResponse call
+func ParseReportSecurityResponse(rsp *http.Response) (*ReportSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReportSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAnswerSecurityResponse parses an HTTP response from a AnswerSecurityWithResponse call
+func ParseAnswerSecurityResponse(rsp *http.Response) (*AnswerSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AnswerSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListTodosResponse parses an HTTP response from a ListTodosWithResponse call
 func ParseListTodosResponse(rsp *http.Response) (*ListTodosResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -17459,6 +18467,140 @@ func ParseGetSaidBeforeResponse(rsp *http.Response) (*GetSaidBeforeResponse, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListSecurityResponse parses an HTTP response from a ListSecurityWithResponse call
+func ParseListSecurityResponse(rsp *http.Response) (*ListSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecurityResponse parses an HTTP response from a UpdateSecurityWithResponse call
+func ParseUpdateSecurityResponse(rsp *http.Response) (*UpdateSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAskSecurityResponse parses an HTTP response from a AskSecurityWithResponse call
+func ParseAskSecurityResponse(rsp *http.Response) (*AskSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AskSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -18269,6 +19411,12 @@ type ServerInterface interface {
 	// Say which house rules the files of the project's repository have now
 	// (PUT /api/v1/projects/{project}/rules/files)
 	ReportRulesFiles(w http.ResponseWriter, r *http.Request, project ProjectRef, params ReportRulesFilesParams)
+	// Report a security problem in something of a third party to the human's Security list
+	// (POST /api/v1/projects/{project}/security)
+	ReportSecurity(w http.ResponseWriter, r *http.Request, project ProjectRef, params ReportSecurityParams)
+	// Answer the human's question about a finding of the project, or add something new to it
+	// (POST /api/v1/projects/{project}/security/{finding}/answers)
+	AnswerSecurity(w http.ResponseWriter, r *http.Request, project ProjectRef, finding string, params AnswerSecurityParams)
 	// The project's todo list
 	// (GET /api/v1/projects/{project}/todos)
 	ListTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListTodosParams)
@@ -18332,6 +19480,15 @@ type ServerInterface interface {
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams)
+	// The Security list, newest first, with the exchange of each finding (human only)
+	// (GET /api/v1/security)
+	ListSecurity(w http.ResponseWriter, r *http.Request)
+	// Say that a finding was looked at, addressed or dismissed, or open it again (human only)
+	// (PATCH /api/v1/security/{finding})
+	UpdateSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// Ask the agents of the project that reported a finding about it (human only)
+	// (POST /api/v1/security/{finding}/questions)
+	AskSecurity(w http.ResponseWriter, r *http.Request, finding string)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(w http.ResponseWriter, r *http.Request)
@@ -20295,6 +21452,113 @@ func (siw *ServerInterfaceWrapper) ReportRulesFiles(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ReportSecurity operation middleware
+func (siw *ServerInterfaceWrapper) ReportSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReportSecurityParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportSecurity(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AnswerSecurity operation middleware
+func (siw *ServerInterfaceWrapper) AnswerSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AnswerSecurityParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AnswerSecurity(w, r, project, finding, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTodos operation middleware
 func (siw *ServerInterfaceWrapper) ListTodos(w http.ResponseWriter, r *http.Request) {
 
@@ -20910,6 +22174,70 @@ func (siw *ServerInterfaceWrapper) GetSaidBefore(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListSecurity operation middleware
+func (siw *ServerInterfaceWrapper) ListSecurity(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSecurity(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSecurity operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AskSecurity operation middleware
+func (siw *ServerInterfaceWrapper) AskSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AskSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSendoff operation middleware
 func (siw *ServerInterfaceWrapper) GetSendoff(w http.ResponseWriter, r *http.Request) {
 
@@ -21493,6 +22821,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/rules", wrapper.GetProjectRules)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/projects/{project}/rules", wrapper.PatchProjectRules)
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/projects/{project}/rules/files", wrapper.ReportRulesFiles)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/security", wrapper.ReportSecurity)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/security/{finding}/answers", wrapper.AnswerSecurity)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.ListTodos)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.CreateTodo)
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/projects/{project}/todos", wrapper.SyncTodos)
@@ -21514,6 +22844,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules/versions", wrapper.ListRuleVersions)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/rules/versions/{version}/restore", wrapper.RestoreRules)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security", wrapper.ListSecurity)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security/{finding}", wrapper.UpdateSecurity)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security/{finding}/questions", wrapper.AskSecurity)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sendoff", wrapper.GetSendoff)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sendoff", wrapper.SendOff)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/servers", wrapper.ListServers)
@@ -23710,6 +25043,108 @@ func (response ReportRulesFiles404JSONResponse) VisitReportRulesFilesResponse(w 
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ReportSecurityRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  ReportSecurityParams
+	Body    *ReportSecurityJSONRequestBody
+}
+
+type ReportSecurityResponseObject interface {
+	VisitReportSecurityResponse(w http.ResponseWriter) error
+}
+
+type ReportSecurity200JSONResponse SecurityReceipt
+
+func (response ReportSecurity200JSONResponse) VisitReportSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportSecurity201JSONResponse SecurityReceipt
+
+func (response ReportSecurity201JSONResponse) VisitReportSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ReportSecurity400JSONResponse) VisitReportSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportSecurity403JSONResponse Error
+
+func (response ReportSecurity403JSONResponse) VisitReportSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReportSecurity404JSONResponse Error
+
+func (response ReportSecurity404JSONResponse) VisitReportSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AnswerSecurityRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Finding string     `json:"finding"`
+	Params  AnswerSecurityParams
+	Body    *AnswerSecurityJSONRequestBody
+}
+
+type AnswerSecurityResponseObject interface {
+	VisitAnswerSecurityResponse(w http.ResponseWriter) error
+}
+
+type AnswerSecurity201JSONResponse SecurityReceipt
+
+func (response AnswerSecurity201JSONResponse) VisitAnswerSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AnswerSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AnswerSecurity400JSONResponse) VisitAnswerSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AnswerSecurity403JSONResponse Error
+
+func (response AnswerSecurity403JSONResponse) VisitAnswerSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AnswerSecurity404JSONResponse Error
+
+func (response AnswerSecurity404JSONResponse) VisitAnswerSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListTodosRequestObject struct {
 	Project ProjectRef `json:"project"`
 	Params  ListTodosParams
@@ -24399,6 +25834,130 @@ type GetSaidBefore404JSONResponse Error
 func (response GetSaidBefore404JSONResponse) VisitGetSaidBeforeResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurityRequestObject struct {
+}
+
+type ListSecurityResponseObject interface {
+	VisitListSecurityResponse(w http.ResponseWriter) error
+}
+
+type ListSecurity200JSONResponse []SecurityFinding
+
+func (response ListSecurity200JSONResponse) VisitListSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurity403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListSecurity403JSONResponse) VisitListSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityRequestObject struct {
+	Finding string `json:"finding"`
+	Body    *UpdateSecurityJSONRequestBody
+}
+
+type UpdateSecurityResponseObject interface {
+	VisitUpdateSecurityResponse(w http.ResponseWriter) error
+}
+
+type UpdateSecurity200JSONResponse SecurityFinding
+
+func (response UpdateSecurity200JSONResponse) VisitUpdateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateSecurity400JSONResponse) VisitUpdateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurity403JSONResponse Error
+
+func (response UpdateSecurity403JSONResponse) VisitUpdateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurity404JSONResponse Error
+
+func (response UpdateSecurity404JSONResponse) VisitUpdateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskSecurityRequestObject struct {
+	Finding string `json:"finding"`
+	Body    *AskSecurityJSONRequestBody
+}
+
+type AskSecurityResponseObject interface {
+	VisitAskSecurityResponse(w http.ResponseWriter) error
+}
+
+type AskSecurity201JSONResponse SecurityFinding
+
+func (response AskSecurity201JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AskSecurity400JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskSecurity403JSONResponse Error
+
+func (response AskSecurity403JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskSecurity404JSONResponse Error
+
+func (response AskSecurity404JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AskSecurity409JSONResponse Error
+
+func (response AskSecurity409JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -25116,6 +26675,12 @@ type StrictServerInterface interface {
 	// Say which house rules the files of the project's repository have now
 	// (PUT /api/v1/projects/{project}/rules/files)
 	ReportRulesFiles(ctx context.Context, request ReportRulesFilesRequestObject) (ReportRulesFilesResponseObject, error)
+	// Report a security problem in something of a third party to the human's Security list
+	// (POST /api/v1/projects/{project}/security)
+	ReportSecurity(ctx context.Context, request ReportSecurityRequestObject) (ReportSecurityResponseObject, error)
+	// Answer the human's question about a finding of the project, or add something new to it
+	// (POST /api/v1/projects/{project}/security/{finding}/answers)
+	AnswerSecurity(ctx context.Context, request AnswerSecurityRequestObject) (AnswerSecurityResponseObject, error)
 	// The project's todo list
 	// (GET /api/v1/projects/{project}/todos)
 	ListTodos(ctx context.Context, request ListTodosRequestObject) (ListTodosResponseObject, error)
@@ -25179,6 +26744,15 @@ type StrictServerInterface interface {
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(ctx context.Context, request GetSaidBeforeRequestObject) (GetSaidBeforeResponseObject, error)
+	// The Security list, newest first, with the exchange of each finding (human only)
+	// (GET /api/v1/security)
+	ListSecurity(ctx context.Context, request ListSecurityRequestObject) (ListSecurityResponseObject, error)
+	// Say that a finding was looked at, addressed or dismissed, or open it again (human only)
+	// (PATCH /api/v1/security/{finding})
+	UpdateSecurity(ctx context.Context, request UpdateSecurityRequestObject) (UpdateSecurityResponseObject, error)
+	// Ask the agents of the project that reported a finding about it (human only)
+	// (POST /api/v1/security/{finding}/questions)
+	AskSecurity(ctx context.Context, request AskSecurityRequestObject) (AskSecurityResponseObject, error)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(ctx context.Context, request GetSendoffRequestObject) (GetSendoffResponseObject, error)
@@ -27136,6 +28710,75 @@ func (sh *strictHandler) ReportRulesFiles(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ReportSecurity operation middleware
+func (sh *strictHandler) ReportSecurity(w http.ResponseWriter, r *http.Request, project ProjectRef, params ReportSecurityParams) {
+	var request ReportSecurityRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	var body ReportSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReportSecurity(ctx, request.(ReportSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReportSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReportSecurityResponseObject); ok {
+		if err := validResponse.VisitReportSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AnswerSecurity operation middleware
+func (sh *strictHandler) AnswerSecurity(w http.ResponseWriter, r *http.Request, project ProjectRef, finding string, params AnswerSecurityParams) {
+	var request AnswerSecurityRequestObject
+
+	request.Project = project
+	request.Finding = finding
+	request.Params = params
+
+	var body AnswerSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AnswerSecurity(ctx, request.(AnswerSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AnswerSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AnswerSecurityResponseObject); ok {
+		if err := validResponse.VisitAnswerSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTodos operation middleware
 func (sh *strictHandler) ListTodos(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListTodosParams) {
 	var request ListTodosRequestObject
@@ -27712,6 +29355,96 @@ func (sh *strictHandler) GetSaidBefore(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSaidBeforeResponseObject); ok {
 		if err := validResponse.VisitGetSaidBeforeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSecurity operation middleware
+func (sh *strictHandler) ListSecurity(w http.ResponseWriter, r *http.Request) {
+	var request ListSecurityRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSecurity(ctx, request.(ListSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSecurityResponseObject); ok {
+		if err := validResponse.VisitListSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSecurity operation middleware
+func (sh *strictHandler) UpdateSecurity(w http.ResponseWriter, r *http.Request, finding string) {
+	var request UpdateSecurityRequestObject
+
+	request.Finding = finding
+
+	var body UpdateSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateSecurity(ctx, request.(UpdateSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSecurityResponseObject); ok {
+		if err := validResponse.VisitUpdateSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AskSecurity operation middleware
+func (sh *strictHandler) AskSecurity(w http.ResponseWriter, r *http.Request, finding string) {
+	var request AskSecurityRequestObject
+
+	request.Finding = finding
+
+	var body AskSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AskSecurity(ctx, request.(AskSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AskSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AskSecurityResponseObject); ok {
+		if err := validResponse.VisitAskSecurityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

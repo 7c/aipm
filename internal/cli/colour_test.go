@@ -368,6 +368,12 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	run(0, "vault", "end", "V2")
 	run(0, "vault")
 	run(2, "vault", "run", "V1")
+	run(0, "security", "report", "The parser runs code from a crafted archive", "--severity", "high", "--kind", "package", "--name", "tarsplit", "--version", "2.4.1",
+		"--stack", "node=22.3.0", "--details", "Unpacking an archive with a long path writes outside the folder.")
+	run(0, "security", "report", "The parser runs code from a crafted archive", "--severity", "high", "--kind", "package", "--name", "tarsplit", "--version", "2.4.1",
+		"--stack", "node=22.3.0", "--details", "Unpacking an archive with a long path writes outside the folder.")
+	run(0, "security", "answer", "S1", "Version 2.4.2 has it too.")
+	run(2, "security")
 	f.dir = filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.MkdirAll(filepath.Join(f.dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)

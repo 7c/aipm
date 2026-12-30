@@ -43,6 +43,9 @@ var reaches = map[string]scope{
 	"GetProjectRules": inProject, "ReportRulesFiles": inProject,
 	"ListTodos": inProject, "CreateTodo": inProject, "SyncTodos": inProject, "UpdateTodo": inProject, "UndoTodo": inProject, "DeleteTodo": inProject, "GetPicture": inProject,
 	"GetProjectVault": inProject, "AskVault": inProject, "CollectVaultLogin": inProject, "EndVaultAsk": inProject,
+	// An agent reports what it found in a thing of a third party and answers the human about it,
+	// in its own project. The list itself is the human's (humanOnly): no agent reads it.
+	"ReportSecurity": inProject, "AnswerSecurity": inProject,
 
 	"ListProjects": narrowed, "EnsureProject": narrowed, "ListSessions": narrowed, "ListDecisions": narrowed,
 	"ListEvents": narrowed, "StreamEvents": narrowed, "Resolve": narrowed, "ListServers": narrowed,
@@ -64,7 +67,8 @@ var reaches = map[string]scope{
 
 // sinceHomes are operations from after commands began to say where they work. No older command knows
 // them, so whoever says nothing here is refused, and not taken for one.
-var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true}
+var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true,
+	"ReportSecurity": true, "AnswerSecurity": true}
 
 // partInPath are the things in a project that a path can name.
 var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo, "Picture": core.PartPicture}

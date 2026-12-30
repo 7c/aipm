@@ -2,6 +2,7 @@ import { useSearchParams, type RouteObject } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Activity } from "./pages/Activity";
 import { ProjectAccess } from "./pages/ProjectAccess";
+import { Security } from "./pages/Security";
 import { VaultPage } from "./pages/Vault";
 import { Decisions } from "./pages/Decisions";
 import { DocsApi, DocsConcepts, DocsLayout } from "./pages/Docs";
@@ -42,6 +43,7 @@ export const routes: RouteObject[] = [
       { path: "rules", element: <Rules /> },
       { path: "tokens", element: <Tokens /> },
       { path: "vault", element: <VaultPage /> },
+      { path: "security", element: <Security /> },
       {
         path: "docs",
         element: <DocsLayout />,

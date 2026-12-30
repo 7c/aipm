@@ -28,7 +28,7 @@ func TestWhatAVersionSays(t *testing.T) {
 		"":           "built by hand, without a number",
 		"test":       "built by hand, without a number",
 	} {
-		if got := readVersion(raw).words(); got != want {
+		if got := readVersion(raw).Words(); got != want {
 			t.Errorf("%q: %q, want %q", raw, got, want)
 		}
 	}

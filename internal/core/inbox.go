@@ -120,6 +120,8 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 		summary = "The agent will be asked to revise its question: " + clip(body, 120)
 	case kindVault:
 		summary = "The agent will be told: " + clip(body, 120)
+	case kindSecurity:
+		summary = "The agent will be asked about a security finding: " + clip(body, 120)
 	}
 	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: actor,
 		Summary: summary, Data: map[string]any{"message_id": id, "kind": kind}}); err != nil {

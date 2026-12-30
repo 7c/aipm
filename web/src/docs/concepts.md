@@ -132,6 +132,23 @@ The vault keeps the admin logins of your databases and services, and gives proje
 
 An account that you make by hand, where the vault has no driver, comes back to you when its time is up: remove it, then say so at the vault.
 
+## Security
+
+While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default each one is reported to the **Security** page, one list for all projects.
+
+- **A finding says** how severe it is, what it is about with its version, the versions of the stack it was seen with, and the details.
+- **Agents write, only you read.** An agent gets a code for its report and cannot read it back. Nothing of a finding is in a project's activity.
+- **Ask back** on a finding: the agents of its project get your question with the report as it was written, and one answers there. That is the only way a report goes back.
+- **Find, narrow down and group** the list; what you choose stands in the address.
+- **Copy** a reference with the button beside the code, or the whole finding as text with **Copy report**, to hand to whoever fixes it.
+- **Addressed** or **Dismiss** when it is dealt with. It leaves the list, and can be opened again.
+
+The number beside **Security** in the navigation is what waits for you: new findings, and ones an agent wrote on.
+
+## When a machine's AIPM is behind
+
+An agent works with the AIPM installed on its machine. Where that is older than this server, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, with what to run, and is to tell you. On the project's **Sessions** tab the session says it too. Updating is yours to decide: it changes the setup of every project on that machine.
+
 ## Finished plans
 
 Open the **Plan** menu above the roadmap: every plan is under one heading, In progress, Completed, Abandoned or Archived. A completed plan has a green check and says when it was completed and how much of it is done ("completed 3d ago · 2/2 modules").

@@ -56,6 +56,12 @@ tags:
     description: >
       Pictures that the human sends with an answer, a reply or a note, such as a screenshot. They are
       kept on the server and read by the human and by the agents of their project, nobody else.
+  - name: security
+    description: >
+      The Security list: what agents found in things of third parties while they worked, such as a
+      package, a service or a docker image. Agents write to it and only the human reads it: no
+      agent can list the findings or read one. A report goes back to the agents of its own project
+      only when the human asks about it. Nothing of a finding stands in the events.
   - name: human
     description: Human-only actions.
 paths:
@@ -1798,6 +1804,139 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /api/v1/security:
+    get:
+      tags: [security, human]
+      operationId: listSecurity
+      summary: The Security list, newest first, with the exchange of each finding (human only)
+      description: >
+        Only the human reads this list. An agent that reported a finding cannot read it back, and
+        neither can any other agent.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SecurityFinding" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/security/{finding}:
+    parameters:
+      - { name: finding, in: path, required: true, schema: { type: string }, description: "Id of the finding, or its code such as S12" }
+    patch:
+      tags: [security, human]
+      operationId: updateSecurity
+      summary: Say that a finding was looked at, addressed or dismissed, or open it again (human only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityPatch" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityFinding" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/security/{finding}/questions:
+    parameters:
+      - { name: finding, in: path, required: true, schema: { type: string }, description: "Id of the finding, or its code such as S12" }
+    post:
+      tags: [security, human]
+      operationId: askSecurity
+      summary: Ask the agents of the project that reported a finding about it (human only)
+      description: >
+        The question goes to the agents of that project as a message, with the report as it was
+        written: the session that gets it may not be the one that wrote it. An agent answers with
+        `answerSecurity`. A finding whose project is gone has nobody to ask.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityQuestion" }
+      responses:
+        "201":
+          description: Asked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityFinding" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/security:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+    post:
+      tags: [security]
+      operationId: reportSecurity
+      summary: Report a security problem in something of a third party to the human's Security list
+      description: >
+        For what the project cannot fix itself: a package, a service, a docker image or a tool of
+        somebody else. A weakness in the project's own code is the project's work and does not
+        belong here. The answer is a receipt with the code of the finding and nothing of the list.
+        The same finding from the same project (same kind, name, version and title) is not added
+        again: the receipt names the first one and says so.
+
+        No credentials in it: where the finding is a secret that lies open, say what kind of secret
+        it is and where it lies, never the secret itself.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityReport" }
+      responses:
+        "200":
+          description: Reported before; counted on the first one and not added again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityReceipt" }
+        "201":
+          description: Reported
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityReceipt" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{project}/security/{finding}/answers:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectRef" }
+      - { name: finding, in: path, required: true, schema: { type: string }, description: "Code of a finding that this project reported, such as S12" }
+    post:
+      tags: [security]
+      operationId: answerSecurity
+      summary: Answer the human's question about a finding of the project, or add something new to it
+      description: >
+        The words are shown to the human and sent into no session. A finding of another project
+        is not found, whether there is one with that code or not.
+      parameters:
+        - { $ref: "#/components/parameters/SessionHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityAnswer" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityReceipt" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/vault:
     get:
       tags: [vault]
@@ -3162,7 +3301,7 @@ components:
       type: object
       required: [total, projects]
       properties:
-        total: { type: integer, description: Also counts agents that wait in a terminal outside of any project }
+        total: { type: integer, description: "Also counts agents that wait in a terminal outside of any project, and the findings of the Security list that wait for the human, which are in no project's count" }
         projects:
           type: array
           description: Only those where something waits, the one with the most first
@@ -3547,6 +3686,133 @@ components:
         version: { type: integer, description: "The version of the question that the answer is to. If the question was revised meanwhile, the answer is refused (409), so that no answer is given to words that were not read" }
         pictures: { $ref: "#/components/schemas/PictureIds" }
 
+    SecuritySeverity:
+      type: string
+      description: "How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen"
+      enum: [critical, high, medium, low, info]
+      x-enum-varnames: [SecurityCritical, SecurityHigh, SecurityMedium, SecurityLow, SecurityInfo]
+
+    SecurityKind:
+      type: string
+      description: "What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`"
+      enum: [package, service, image, tool, other]
+      x-enum-varnames: [SecurityPackage, SecurityService, SecurityImage, SecurityTool, SecurityOther]
+
+    SecurityState:
+      type: string
+      description: "`open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do"
+      enum: [open, addressed, dismissed]
+      x-enum-varnames: [SecurityOpen, SecurityAddressed, SecurityDismissed]
+
+    StackPart:
+      type: object
+      description: One part of the stack a finding was seen with, such as node 22.3.0 or Debian 12.8
+      required: [name, version]
+      properties:
+        name: { type: string, description: "At most 60 characters" }
+        version: { type: string, description: "As exact as it is known, at most 60 characters" }
+
+    SecurityReport:
+      type: object
+      required: [title, severity, kind, name, version, stack, details]
+      properties:
+        title: { type: string, description: "The finding in words, at most 140 characters" }
+        severity: { $ref: "#/components/schemas/SecuritySeverity" }
+        kind: { $ref: "#/components/schemas/SecurityKind" }
+        name: { type: string, description: "The name of the package, service, image or tool, at most 100 characters" }
+        version: { type: string, description: "Its version, tag or digest, as exact as it is known; for a service without one, the day it was seen. At most 80 characters" }
+        stack:
+          type: array
+          description: The versions of what it was seen with, at least one and at most 12, such as the runtime, the system and the library it came in through
+          items: { $ref: "#/components/schemas/StackPart" }
+        details: { type: string, description: "Markdown: what it is, how it shows, what it means. At most 4,000 characters, in short paragraphs or a list, none over 500. No credentials" }
+        reference: { type: string, nullable: true, description: "An advisory, a CVE or an address where it is described, at most 300 characters" }
+
+    SecurityReceipt:
+      type: object
+      description: What an agent gets for a report or an answer. It says nothing of the list
+      required: [code, again]
+      properties:
+        code: { type: string, example: S12 }
+        again: { type: boolean, description: "Whether this project reported the same finding before; it was counted there and not added again" }
+
+    SecurityAnswer:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, description: "At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials" }
+
+    SecurityQuestion:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, description: "At most 4,000 characters" }
+        pictures: { $ref: "#/components/schemas/PictureIds" }
+
+    SecurityPatch:
+      type: object
+      properties:
+        seen: { type: boolean, description: "`true`: the human looked at it, with all that stands in it now" }
+        state: { $ref: "#/components/schemas/SecurityState" }
+        note: { type: string, description: "With `addressed` or `dismissed`: what was done, or why nothing. At most 1,000 characters" }
+
+    SecurityWord:
+      type: object
+      description: One turn of a finding's exchange, a question of the human or words of an agent
+      required: [id, by, human, text, created_at]
+      properties:
+        id: { type: string }
+        by: { type: string, description: "`human` or the agent session that wrote it" }
+        human: { type: boolean }
+        text: { type: string, description: "An agent's words are shown sanitized" }
+        pictures:
+          type: array
+          description: Pictures that the human sent with their question
+          items: { $ref: "#/components/schemas/Picture" }
+        message_id: { type: string, nullable: true, description: The message that took the human's question to the agents }
+        delivery: { $ref: "#/components/schemas/Delivery" }
+        created_at: { type: string, format: date-time }
+
+    SecurityFinding:
+      type: object
+      required: [id, code, project_handle, project_name, title, severity, kind, name, version, stack, details, state, times, reported_by, created_at, updated_at, words]
+      properties:
+        id: { type: string }
+        code: { type: string, description: "Numbered for the whole board", example: S12 }
+        project_id: { type: string, nullable: true, description: "The project that reported it; null when that project is gone" }
+        project_handle: { type: string }
+        project_name: { type: string }
+        theme: { type: string, nullable: true }
+        title: { type: string }
+        severity: { $ref: "#/components/schemas/SecuritySeverity" }
+        kind: { $ref: "#/components/schemas/SecurityKind" }
+        name: { type: string }
+        version: { type: string }
+        stack:
+          type: array
+          items: { $ref: "#/components/schemas/StackPart" }
+        details: { type: string, description: "Markdown of an agent, shown sanitized" }
+        reference: { type: string, nullable: true }
+        state: { $ref: "#/components/schemas/SecurityState" }
+        closed_at: { type: string, format: date-time, nullable: true }
+        closed_note: { type: string, nullable: true, description: "What the human wrote when they addressed or dismissed it" }
+        waits_on:
+          type: string
+          nullable: true
+          description: "`human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet"
+          enum: [human, agent]
+          x-enum-varnames: [SecurityWaitsOnHuman, SecurityWaitsOnAgent]
+        seen_at: { type: string, format: date-time, nullable: true, description: "When the human last looked at it; null: never" }
+        times: { type: integer, description: "How often its project reported it" }
+        again_at: { type: string, format: date-time, nullable: true, description: "When it was last reported again" }
+        reported_by: { type: string, description: "The agent session that reported it" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        words:
+          type: array
+          description: The exchange, oldest first
+          items: { $ref: "#/components/schemas/SecurityWord" }
+
     Picture:
       type: object
       description: A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}`
@@ -3625,8 +3891,8 @@ components:
 
     MessageKind:
       type: string
-      description: "`revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended"
-      enum: [answer, note, closed, todo, reviewed, vault, revision]
+      description: "`security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended"
+      enum: [answer, note, closed, todo, reviewed, vault, revision, security]
 
     DeliveryAttempt:
       type: object
@@ -3757,6 +4023,9 @@ components:
         attention_reason: { type: string, nullable: true }
         model: { type: string, nullable: true }
         attended: { type: boolean, nullable: true, description: "False for a headless session, true for an interactive one, absent when unknown" }
+        tools: { type: string, nullable: true, description: "The version of the aipm command behind the session's hooks, as it last said; absent when it never said one" }
+        plugin: { type: string, nullable: true, description: "The version of the files that AIPM installed into the agent, as the command last said" }
+        behind: { type: string, nullable: true, description: "In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day" }
         listening: { type: boolean, description: "An idle waiter is connected, so a message wakes this session immediately" }
         resumable: { type: boolean, description: The session has ended and can be resumed headlessly on this host }
 
@@ -3821,6 +4090,13 @@ components:
           type: array
           description: Live sessions in directories that are not registered as projects
           items: { $ref: "#/components/schemas/Session" }
+        security_waiting:
+          type: integer
+          nullable: true
+          description: >
+            How many findings of the Security list wait for the human: new ones, and ones with
+            words of an agent that they have not looked at. Only the human gets it; for agents it
+            is left out
         last_seq: { type: integer, format: int64 }
 
     VaultLink:
@@ -4042,6 +4318,8 @@ components:
         root: { type: string, description: "Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd)" }
         project: { type: string, description: The project id named by the nearest AIPM.conf; the session joins that project wherever it runs }
         attended: { type: boolean, description: False when the session runs headless with nobody at the keyboard }
+        tools: { type: string, description: "The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind" }
+        plugin: { type: string, description: "The version of the files that AIPM installed into the agent (the plugin of Claude Code, the hooks and tools of Codex), where the command can tell" }
         rules_files:
           type: array
           description: At the start of a session, the files of instructions that have, or could have, a block of house rules

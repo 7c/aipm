@@ -134,6 +134,9 @@ For agents (run inside the project directory)
   aipm vault run V3 [--env NAME=part]... -- <command>            run a command with the login in its environment (ACCESS_USER, ACCESS_PASSWORD, ...)
   aipm vault ssh V3 [-- <command>]                               a session on a server that you have access to, or one command there
   aipm vault end V3                                              end an access as soon as you are done, or take a request back
+  aipm security report "finding" --severity high --kind package --name N --version V --stack name=version... --details TEXT
+                                                                 a security problem in something of a third party, for the human's Security list
+  aipm security answer S3 "..."                                  answer what the human asks about a finding, or add what is new; nobody but the human reads the list
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
@@ -210,6 +213,7 @@ func Run(e Env) int {
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
 		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine, "vault": a.cmdVault, "picture": a.cmdPicture,
+		"security": a.cmdSecurity,
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -1171,6 +1175,29 @@ func (a *app) cmdOpen(args []string) error {
 // cmdHook is the pipe agent hooks call. It forwards the native payload to the server and
 // does what the server says. It must never disturb the agent: every failure exits 0 silently.
 // Antigravity reads what a hook prints as JSON, strictly: there it prints {} instead of nothing.
+// installedInto says which aipm wrote the files that an agent uses now: the plugin that Claude
+// Code runs the hook from, what stands in the files of Codex. Empty when nothing says so; a
+// hook never fails over it.
+func (a *app) installedInto(agent string) string {
+	switch agent {
+	case "claude":
+		root := a.Getenv("CLAUDE_PLUGIN_ROOT")
+		if root == "" {
+			return ""
+		}
+		// The folder the plugin runs from, whatever Claude Code calls it in its own store.
+		raw, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
+		var manifest struct{ Version string }
+		if err != nil || json.Unmarshal(raw, &manifest) != nil {
+			return ""
+		}
+		return manifest.Version
+	case "codex":
+		return a.codexSetUp().Version
+	}
+	return ""
+}
+
 func (a *app) cmdHook(args []string) (code int) {
 	flags, pos := parse(args, "url")
 	if len(pos) != 1 {
@@ -1237,6 +1264,14 @@ func (a *app) cmdHook(args []string) (code int) {
 		if near, err := FindConf(cwd); err == nil && near != nil && near.Dir == conf.Dir {
 			req.Ctx.Root = &conf.Dir
 		}
+	}
+	// Which AIPM the agent works with here: this command, and the files it once put into the
+	// agent. The server tells a session whose side is older than its own.
+	if a.Version != "" {
+		req.Ctx.Tools = &a.Version
+	}
+	if files := a.installedInto(pos[0]); files != "" {
+		req.Ctx.Plugin = &files
 	}
 	if native["hook_event_name"] == "SessionStart" || native["hookEventName"] == "SessionStart" {
 		// What this agent reads by itself need not be told to it again.

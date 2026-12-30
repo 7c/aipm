@@ -42,6 +42,10 @@ func (a *api) GetOverview(ctx context.Context, _ gen.GetOverviewRequestObject) (
 	if err != nil {
 		return nil, err
 	}
+	// How much of the Security list waits is for the human and for nobody else.
+	if out.SecurityWaiting, err = a.s.svc.SecurityWaiting(ctx, coreCaller(ctx)); err != nil {
+		return nil, err
+	}
 	return gen.GetOverview200JSONResponse(out), nil
 }
 
@@ -717,4 +721,51 @@ func (a *api) DeleteTodo(ctx context.Context, r gen.DeleteTodoRequestObject) (ge
 		return nil, err
 	}
 	return gen.DeleteTodo204Response{}, nil
+}
+
+// ---- the Security list: agents write, only the human reads ----
+
+func (a *api) ListSecurity(ctx context.Context, _ gen.ListSecurityRequestObject) (gen.ListSecurityResponseObject, error) {
+	out, err := a.s.svc.ListSecurity(ctx, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListSecurity200JSONResponse(out), nil
+}
+
+func (a *api) UpdateSecurity(ctx context.Context, r gen.UpdateSecurityRequestObject) (gen.UpdateSecurityResponseObject, error) {
+	out, err := a.s.svc.UpdateSecurity(ctx, r.Finding, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateSecurity200JSONResponse(out), nil
+}
+
+func (a *api) AskSecurity(ctx context.Context, r gen.AskSecurityRequestObject) (gen.AskSecurityResponseObject, error) {
+	out, err := a.s.svc.AskSecurity(ctx, r.Finding, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AskSecurity201JSONResponse(out), nil
+}
+
+func (a *api) ReportSecurity(ctx context.Context, r gen.ReportSecurityRequestObject) (gen.ReportSecurityResponseObject, error) {
+	out, created, err := a.s.svc.ReportSecurity(ctx, r.Project, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	// What a request that is not logged was about, as far as the log may say.
+	note(ctx, "finding", out.Code)
+	if !created {
+		return gen.ReportSecurity200JSONResponse(out), nil
+	}
+	return gen.ReportSecurity201JSONResponse(out), nil
+}
+
+func (a *api) AnswerSecurity(ctx context.Context, r gen.AnswerSecurityRequestObject) (gen.AnswerSecurityResponseObject, error) {
+	out, err := a.s.svc.AnswerSecurity(ctx, r.Project, r.Finding, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AnswerSecurity201JSONResponse(out), nil
 }

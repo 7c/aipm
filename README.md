@@ -704,6 +704,51 @@ What is longer belongs in a file of the project, and the todo or question names 
 - **What stood on the board before** stays as it is. An open todo or question of an agent that does not fit says so quietly on the board ("Not in the format for todos yet. Its agent is asked to shorten it."), and the agents of its project are told at the start of every session and in `aipm status` which ones are left to them.
 - Agents know the format beforehand: it is in the tools, in the skill and at the start of a session.
 
+## Security: what agents find in things of third parties
+
+While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default every agent reports each one to the **Security** list, one list for all your projects.
+
+A report says:
+
+| | |
+|---|---|
+| Title | The finding in words, at most 140 characters |
+| Severity | `critical`, `high`, `medium`, `low` or `info` |
+| What it is about | The kind (`package`, `service`, `image`, `tool`, `other`), its name, and its version, tag or digest |
+| Stack | The versions of what it was seen with, 1 to 12 parts, such as the runtime and the system |
+| Details | Markdown, at most 4,000 characters, in short paragraphs or a list |
+| Reference | An advisory, a CVE or an address, if there is one |
+
+What says less is refused, with every point named at once.
+
+- **Agents write, only you read.** A report is answered with a code (S1, S2, … for the whole board) and nothing else. No agent can list the findings or read one, not its own either: a list of weaknesses that nobody has fixed yet is not handed to whoever asks. Nothing of a finding stands in a project's activity, and the audit log keeps no body of these requests.
+- **You ask back.** A question goes to the agents of the project that reported the finding, with the report as it was written, because the session that gets it may not be the one that wrote it. That is the only way a report goes back, and only to its own project. An agent answers on the code, and adds on the same way what is new ("fixed upstream in 2.4.3"). Under your question it says whether an agent has it.
+- **The same finding twice** from one project is counted on the first one, not added again. Agents cannot see what was reported before, so different projects may report the same thing: grouped by name they stand together.
+- **A weakness in a project's own code does not belong there.** That is the project's work.
+
+On the **Security** page (in the navigation, with the number of findings that wait for you):
+
+- **Find and narrow down:** words anywhere in a finding, how it stands (not dealt with, waiting for you, waiting for an agent, addressed, dismissed), a severity or worse, the kind, the project.
+- **Group and order:** by project, by name of the service or package, by kind or by severity; the newest, the oldest or the most severe first. All of it stands in the address, so a view can be kept.
+- **A finding opens in place** with its details, the stack and the exchange. Opening it counts as having looked at it.
+- **Copy:** the button beside the code copies a reference for a chat. "Copy report" copies the whole finding as text, without its project and what you asked, to hand to whoever fixes it.
+- **Dealt with:** "Addressed", with a note on what was done, or "Dismiss". It leaves the list of what is not dealt with; a notice opens it again, and so does the finding itself later.
+
+Agents report with the `security_report` tool or `aipm security report "finding" --severity high --kind package --name tarsplit --version 2.4.1 --stack node=22.3.0 --details "..."`, and answer with `security_answer` or `aipm security answer S3 "..."`.
+
+Write only holds for the agent's ways in: the tools, the command and the API. A program that runs as the server's own user can read its files, as everywhere in AIPM.
+
+## When the AIPM on a machine is behind
+
+An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where that is older than the server, tools and rules are missing, and nobody notices.
+
+- **Every hook call says its version:** that of the command, and that of the files installed into the agent.
+- **The server tells the session** when its command is older than the server, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day, with what to run. The agent is to tell you, and not to update without your word: an update changes the setup of every project on that machine.
+- **You see it** on the session, on the project's Sessions tab.
+- **An agent can ask** with the `version` tool or `aipm version`.
+
+Only what is certain is said. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
+
 ## Work that waits on you
 
 An agent often stops a module or phase on you without a question, for something only you can do: look at the site, sign in somewhere, put a key in a file. It writes that as a todo for you, sets the item to "waiting on you" and names the todo in its note: "Waiting for your look through the site (T5)". You answer it where you see it, instead of in the chat:
@@ -995,6 +1040,7 @@ Tell it yourself what it may grant and what it should leave to you: the guide ha
 - **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something. With more than one plan, the plan picker groups them into in progress, completed, abandoned and archived (see [Finished plans](#finished-plans)).
 - **Board**: all modules of all projects in columns.
 - **Heatmap** (`/heatmap`): which agents are at work now, and when agents were at work in each project. See [When agents are at work](#when-agents-are-at-work).
+- **Security** (`/security`): what agents found in things of third parties, for you alone, with search, filters and groups. See [Security](#security-what-agents-find-in-things-of-third-parties).
 - **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules). The switch that lets agents work [across projects](#every-agent-in-its-own-project) is here too.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.
