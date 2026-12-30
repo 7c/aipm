@@ -76,6 +76,20 @@ describe("the filter of the Security list", () => {
     expect(shown({ q: "sha256:ab12" })).toEqual(["S12"]);
   });
 
+  it("takes a word like s3 as a code and as a word of its own", () => {
+    const more = [
+      ...list,
+      aFinding({ id: "sec_7", code: "S7", title: "The S3 bucket of the vendor lists its files", name: "Amazon S3", details: "Anybody can list it." }),
+      aFinding({ id: "sec_8", code: "S8", title: "An old protocol is offered", name: "mailer", details: "It still speaks tls1.0 and ss3." }),
+    ];
+    const found = (q: string) => more.filter((x) => matchesFilter(x, { ...NO_FILTER, show: "all", q })).map((x) => x.code);
+    // The finding with that code, and the one that is about S3. Not "ss3", which is another word.
+    expect(found("s3")).toEqual(["S3", "S7"]);
+    expect(found("S3 bucket")).toEqual(["S7"]);
+    expect(found("s1")).toEqual(["S1"]);
+    expect(found("tls1.0")).toEqual(["S8"]);
+  });
+
   it("stands in the address and comes back from it", () => {
     const f: SecurityFilter = { q: "acme mail", severity: "high", kind: "service", project: "0x222", show: "all", group: "name", order: "severe" };
     const params = filterParams(f, new URLSearchParams("open=S2"));

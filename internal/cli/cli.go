@@ -144,6 +144,7 @@ Integration
   aipm hook <claude|codex|antigravity> [--wait]                  hook pipe (reads the hook payload on stdin)
   aipm mcp                                                       MCP server on stdio
   aipm install <claude|codex|antigravity> [--print]              install hooks, MCP entry and skill for an agent
+  aipm install available [--print]                               the same for every agent that is on this machine
   aipm uninstall <claude|codex|antigravity>                      remove them again
   aipm line [--json]                                             what waits on you across projects, in one line
   aipm line install|uninstall                                    show that line as Claude Code's status line, or no more
@@ -162,6 +163,8 @@ type app struct {
 	transport http.RoundTripper
 	// warning is something wrong with the connection settings, said once on stderr.
 	warning string
+	// several says that one command sets up several agents: what is the same for all is said once.
+	several bool
 }
 
 // newApp fills in defaults and creates the API client for an environment.

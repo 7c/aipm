@@ -126,6 +126,7 @@ Connect Claude Code (hooks, MCP tools and a skill, packaged as a plugin), Codex 
 aipm install claude            # for every new Claude Code session
 aipm install codex             # same for Codex; trust the hooks once when Codex offers them at start (or /hooks, then t)
 aipm install antigravity       # same for Google's Antigravity, its IDE and its agy command
+aipm install available         # all of them at once: every agent that is on this machine
 aipm install claude --print    # only write the files and show the commands
 claude --plugin-dir ~/.aipm/integrations/claude/aipm    # or try it in one session
 ```
@@ -178,7 +179,7 @@ aipm service uninstall
 
 The audit logs of the service go to `logs/` in the directory you installed it from (change with `--logs`). The service takes the same `--addr`, `--tls-cert`, `--tls-key`, `--auth`, `--plain-http` and `--public-url` as `aipm serve`, and refuses what the server would refuse. On Linux this has not been tried on a real machine yet; a user's services end with the last login of that user; `loginctl enable-linger` keeps them running.
 
-**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again, which renews the instructions the agents get. [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
+**Update** with the same `go install … @latest`. Then restart the server (the background service with `systemctl --user restart aipm` on Linux, or `launchctl kickstart -k gui/$(id -u)/dev.aipm.server` on macOS) and run `aipm install available` again, which renews the instructions of every agent on the machine (or `aipm install claude`, `aipm install codex` or `aipm install antigravity` for one). [CHANGELOG.md](CHANGELOG.md) says what changed. Your data stays where it is, in `~/.aipm`.
 
 **Another version**, also to go back to an earlier one: every version has [a tag of its own](https://github.com/7c/aipm/tags) and is installed by it, for example 0.1.0:
 
@@ -186,7 +187,7 @@ The audit logs of the service go to `logs/` in the directory you installed it fr
 go install github.com/7c/aipm/cmd/aipm@v0.1.0
 ```
 
-Then go on as after an update: restart the server, and run `aipm install claude`, `aipm install codex` or `aipm install antigravity` again. Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.7.0 with data from 0.8.0 (it shows a todo closed as not needed like any finished one, but its `aipm todo sync` stops at the words "not needed" in a `TODO.md`: take them out of the brackets first), 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
+Then go on as after an update: restart the server, and run `aipm install available` again (or `aipm install claude`, `aipm install codex` or `aipm install antigravity` for one agent). Before you go back, stop the server and copy `~/.aipm`: a newer version may have stored what an older one does not know. Each version was tried with data from the next one and works: 0.7.0 with data from 0.8.0 (it shows a todo closed as not needed like any finished one, but its `aipm todo sync` stops at the words "not needed" in a `TODO.md`: take them out of the brackets first), 0.6.0 with data from 0.7.0 (it shows archived plans like any other, and a plan it opens again is no longer archived when you come back), 0.5.0 with data from 0.6.0, 0.4.0 with data from 0.5.0, 0.3.0 with data from 0.4.0, 0.2.0 with data from 0.3.0, and 0.1.0 with data from 0.2.0. `@latest` is the newest version, and `@main` what is being worked on since then.
 
 **Which version is where?** `aipm version` shows this command, the server it reports to, Claude Code, Codex and Antigravity on this machine, and what each of them got from AIPM. When something is out of step it says what to do:
 
@@ -736,7 +737,12 @@ On the **Security** page (in the navigation, with the number of findings that wa
 
 Agents report with the `security_report` tool or `aipm security report "finding" --severity high --kind package --name tarsplit --version 2.4.1 --stack node=22.3.0 --details "..."`, and answer with `security_answer` or `aipm security answer S3 "..."`.
 
-Write only holds for the agent's ways in: the tools, the command and the API. A program that runs as the server's own user can read its files, as everywhere in AIPM.
+Two limits, said openly:
+
+- **Write only holds for the agent's ways in:** the tools, the command and the API. A program that runs as the server's own user can read its files, as everywhere in AIPM.
+- **A report that went back with a question** is in a message to its project until an agent acknowledges that message; then the message keeps your question and not the report. Meanwhile it is protected like every message of yours to a project: by the rule that [every agent stays in its own project](#every-agent-in-its-own-project), which keeps agents apart by mistake and not against a program that lies about which project it works in.
+
+In the page, nothing in a finding's details is fetched or followed: a picture and a link stand there as their words and their address. The details may come from who they are about.
 
 ## When the AIPM on a machine is behind
 

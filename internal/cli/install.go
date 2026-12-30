@@ -12,7 +12,8 @@ import (
 	"github.com/7c/aipm/internal/integrations"
 )
 
-const installUsage = "aipm install <claude|codex|antigravity> [--print]    (--print shows what it would write; for Claude Code it writes the files and shows the commands without running them)"
+const installUsage = "aipm install <claude|codex|antigravity|available> [--print]    (available: every agent that is on this machine; " +
+	"--print shows what it would write; for Claude Code it writes the files and shows the commands without running them)"
 
 func (a *app) executable() (string, error) {
 	if a.Executable != "" {
@@ -106,8 +107,95 @@ func (a *app) cmdInstall(args []string) error {
 		return a.installCodex(flags)
 	case "antigravity":
 		return a.installAntigravity(flags)
+	case "available":
+		return a.installAvailable(flags)
 	}
 	return usageError(installUsage)
+}
+
+// installAvailable sets AIPM up in every agent that is on this machine: the one command for a
+// machine after aipm was installed or updated there. An agent that cannot be set up does not
+// stand in the way of the others; the command says which one it was and ends as failed.
+func (a *app) installAvailable(flags map[string][]string) error {
+	type agent struct {
+		program, name string
+		install       func(map[string][]string) error
+	}
+	all := []agent{{"claude", "Claude Code", a.installClaude}, {"codex", "Codex", a.installCodex}, {"antigravity", "Antigravity", a.installAntigravity}}
+	st, out, begun := a.look(), a.Stdout, false
+	st.section(out, "AGENTS ON THIS MACHINE", &begun)
+	var found, missing []agent
+	for _, ag := range all {
+		where, _, err := a.findAgent(ag.program)
+		if err != nil && ag.program == "antigravity" {
+			// Its app without the agy command is enough to set it up, as for aipm install antigravity.
+			if where = a.antigravityApp(); where != "" {
+				err = nil
+			}
+		}
+		if err != nil {
+			missing = append(missing, ag)
+			fmt.Fprintf(out, "  %-12s %s\n", ag.name, st.dim("not found"))
+			continue
+		}
+		found = append(found, ag)
+		fmt.Fprintf(out, "  %-12s %s\n", st.bold(ag.name), st.dim(where))
+	}
+	if len(found) == 0 {
+		fmt.Fprintf(out, "  None of Claude Code, Codex and Antigravity was found on this machine, so nothing was set up. Once one is there, run this again: %s\n",
+			st.command("aipm install available"))
+		return nil
+	}
+	names := func(some []agent) string {
+		words := make([]string, len(some))
+		for i, ag := range some {
+			words[i] = ag.name
+		}
+		if len(words) < 2 {
+			return strings.Join(words, "")
+		}
+		return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+	}
+	var done, failed []agent
+	a.several = true
+	for _, ag := range found {
+		st.section(out, strings.ToUpper(ag.name), &begun)
+		if err := ag.install(flags); err != nil {
+			failed = append(failed, ag)
+			errSt := a.errLook()
+			fmt.Fprintf(a.Stderr, "%s %s\n  %s is not set up. Try again with: %s\n", errSt.failed("aipm:"), errSt.prose(err.Error()),
+				ag.name, errSt.command("aipm install "+ag.program))
+			continue
+		}
+		done = append(done, ag)
+	}
+	a.several = false
+	if len(done) > 0 && first(flags, "print") == "" {
+		// What is the same for every agent: this command, the server, and what to do about them.
+		var server theServer
+		var advice string
+		inParallel(func() { server = a.askServer() }, func() { advice = a.pathAdvice() })
+		st.section(out, "VERSIONS", &begun)
+		a.showVersions([]versionRow{a.thisRow(), a.serverRow(server)})
+		a.showAdvice(a.serverAdvice(server), advice)
+	}
+	st.section(out, "RESULT", &begun)
+	switch {
+	case first(flags, "print") != "":
+		fmt.Fprintln(out, "  Nothing was set up: this only shows what would be done.")
+	case len(done) > 0:
+		fmt.Fprintf(out, "  %s AIPM is set up in %s.\n", st.ok("✔"), names(done))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(out, "  %s\n", st.bad("Not set up: "+names(failed)+"."))
+	}
+	for _, ag := range missing {
+		fmt.Fprintf(out, "  %s was not found on this machine. Once it is there: %s\n", ag.name, st.command("aipm install "+ag.program))
+	}
+	if len(failed) > 0 {
+		return exitError(1)
+	}
+	return nil
 }
 
 func (a *app) cmdUninstall(args []string) error {

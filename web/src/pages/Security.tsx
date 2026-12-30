@@ -203,9 +203,11 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
   };
   return (
     <div className="max-w-3xl space-y-3 pt-2">
-      {/* An agent's words: markdown that is shown sanitized. */}
+      {/* An agent's words, perhaps steered by who they are about: shown sanitized, and nothing in them is fetched or followed. */}
       <div data-testid="finding-details">
-        <Markdown className="max-w-[75ch] text-sm">{finding.details}</Markdown>
+        <Markdown inert className="max-w-[75ch] text-sm">
+          {finding.details}
+        </Markdown>
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted">Seen with</dt>
@@ -257,6 +259,12 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
         </div>
       )}
       {gone && <p className="text-sm text-muted">Its project is gone, so there is nobody to ask.</p>}
+      {/* Something arrived while it stood open. Whether the human read it, only they can say. */}
+      {finding.waits_on === "human" && !actions.change.isPending && (
+        <Button small data-testid="finding-seen" className={SMALL} onClick={() => actions.change.mutate({ id: finding.id, seen: true })}>
+          Mark as read
+        </Button>
+      )}
       {doing === "ask" && <AskBox finding={finding} actions={actions} onClose={() => setDoing("")} />}
       {(doing === "addressed" || doing === "dismissed") && <CloseBox finding={finding} as={doing} actions={actions} onClose={() => setDoing("")} />}
       {doing === "" && (
@@ -291,13 +299,6 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
 
 function FindingRow({ finding, actions, open, toggle, named }: { finding: Finding; actions: Actions; open: boolean; toggle: () => void; /** The address names it. */ named: boolean }) {
   const row = useRef<HTMLLIElement>(null);
-  const waits = finding.waits_on === "human";
-  // Whoever opens a finding has looked at it: it waits for them no longer.
-  const { mutate } = actions.change;
-  useEffect(() => {
-    if (open && waits) mutate({ id: finding.id, seen: true });
-    // Once for each time it is opened or something new arrives while it is open.
-  }, [open, waits, finding.id, mutate]);
   useEffect(() => {
     if (named) row.current?.scrollIntoView?.({ block: "center" });
   }, [named]);
@@ -399,7 +400,9 @@ function Filters({ f, change, projects }: { f: SecurityFilter; change: (next: Pa
 
 function Group({ label, findings, actions, opened, toggle, named }: { label: string; findings: Finding[]; actions: Actions; opened: Set<string>; toggle: (code: string) => void; named: string }) {
   const [all, setAll] = useState(false);
-  const shown = all ? findings : findings.slice(0, ROWS_AT_FIRST);
+  // What is open is shown wherever it stands in the list: the address may name the last one, and
+  // what is not on the page cannot have been looked at.
+  const shown = all ? findings : findings.filter((x, i) => i < ROWS_AT_FIRST || opened.has(x.code));
   return (
     <section data-testid={label ? "security-group" : "security-list"} aria-label={label || "Findings"}>
       {label && (
@@ -434,32 +437,60 @@ export function Security() {
   const actions = useSecurityActions();
   const [params, setParams] = useSearchParams();
   const f = useMemo(() => filterOf(params), [params]);
-  const change = (next: Partial<SecurityFilter>) => setParams(filterParams({ ...f, ...next }, params), { replace: true });
   // The finding that the address names is opened once, where it stands.
   const [openCode] = useState(() => (params.get("open") ?? "").toUpperCase());
   // Which findings are open. Kept here, so that another order or group does not close them.
   const [opened, setOpened] = useState(() => new Set(openCode ? [openCode] : []));
-  const toggle = (code: string) =>
+  // What was opened stays in the list until the list is narrowed down anew. Opening a finding counts
+  // as looking at it, and among those that wait for the human it would be gone at that moment. It
+  // stays as it stood when it was opened: dealt with, it leaves like any other. The one that the
+  // address names stays whatever becomes of it.
+  const [kept, setKept] = useState(() => new Map<string, string>(openCode ? [[openCode, ANY]] : []));
+  const change = (next: Partial<SecurityFilter>) => {
+    if (Object.keys(next).some((key) => key !== "group" && key !== "order")) setKept(new Map());
+    setParams(filterParams({ ...f, ...next }, params), { replace: true });
+  };
+  const { mutate } = actions.change;
+  const list = useMemo(() => data ?? [], [data]);
+  // Whoever opens a finding has looked at it: it waits for them no longer. Only that act says so,
+  // not that it stood open in a tab when an agent wrote.
+  const look = (code: string) => {
+    const finding = list.find((x) => x.code === code);
+    if (finding?.waits_on === "human") mutate({ id: finding.id, seen: true });
+  };
+  const toggle = (code: string) => {
+    if (!opened.has(code)) {
+      look(code);
+      const state = list.find((x) => x.code === code)?.state;
+      if (state && !kept.has(code)) setKept((before) => new Map(before).set(code, state));
+    }
     setOpened((before) => {
       const next = new Set(before);
       if (!next.delete(code)) next.add(code);
       return next;
     });
+  };
+  // The one that the address opened was opened by who followed the address.
+  const named = list.find((x) => x.code === openCode);
+  const lookedAtNamed = useRef(false);
+  useEffect(() => {
+    if (!named || lookedAtNamed.current) return;
+    lookedAtNamed.current = true;
+    if (named.waits_on === "human") mutate({ id: named.id, seen: true });
+  }, [named, mutate]);
 
-  const list = useMemo(() => data ?? [], [data]);
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
     for (const x of list) seen.set(x.project_handle, x.project_name);
     return [...seen].map(([handle, name]) => ({ handle, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [list]);
   const groups = useMemo(() => {
-    // What the address opens is shown whatever the filter says.
     const shown = sortFindings(
-      list.filter((x) => matchesFilter(x, f) || (openCode !== "" && x.code === openCode)),
+      list.filter((x) => matchesFilter(x, f) || kept.get(x.code) === ANY || kept.get(x.code) === x.state),
       f.order,
     );
     return { count: shown.length, groups: groupFindings(shown, f.group).filter((g) => g.findings.length > 0) };
-  }, [list, f, openCode]);
+  }, [list, f, kept]);
 
   if (isPending) return <Loading />;
   if (isError) return <ErrorNote>{errorMessage(error)}</ErrorNote>;

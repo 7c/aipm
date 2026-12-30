@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -121,7 +122,9 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 	case kindVault:
 		summary = "The agent will be told: " + clip(body, 120)
 	case kindSecurity:
-		summary = "The agent will be asked about a security finding: " + clip(body, 120)
+		// Not what: a question about a finding says what the finding is about, and events are
+		// copied into the audit log.
+		summary = "The agent will be asked about a security finding"
 	}
 	if err := t.emit(ctx, evt{Type: "message.queued", Project: proj, Decision: decisionID, ItemID: itemID, Actor: actor,
 		Summary: summary, Data: map[string]any{"message_id": id, "kind": kind}}); err != nil {
@@ -316,6 +319,28 @@ func (s *Service) ackTx(ctx context.Context, t *txn, proj *projectRow, id, sessi
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
+	}
+	// A question about a security finding brought the report with it. The message stays, with
+	// the human's question and the code of the finding; the report and its title do not.
+	var kind, body string
+	if err := t.QueryRowContext(ctx, `SELECT kind, body FROM messages WHERE id = ?`, id).Scan(&kind, &body); err != nil {
+		return err
+	}
+	if kind == kindSecurity {
+		var seq int64
+		switch err := t.QueryRowContext(ctx, `SELECT f.seq FROM security_words w JOIN security_findings f ON f.id = w.finding_id WHERE w.message_id = ?`, id).Scan(&seq); {
+		case errors.Is(err, sql.ErrNoRows):
+			seq = 0
+		case err != nil:
+			return err
+		}
+		about := "a security finding of this project"
+		if seq > 0 {
+			about = fmt.Sprintf("a security finding of this project (S%d)", seq)
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE messages SET text = ? WHERE id = ?`, "[AIPM] The human asked about "+about+":\n"+body+securityReportGone, id); err != nil {
+			return err
+		}
 	}
 	return t.emit(ctx, evt{Type: "message.acked", Project: proj, Session: sessionField(session), Actor: actorOf(session),
 		Summary: fmt.Sprintf("%s acknowledged a message from the human", actorOf(session)),

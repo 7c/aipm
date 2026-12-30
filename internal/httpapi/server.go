@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -435,6 +436,73 @@ func forTheHumanOnly(path string) bool {
 
 const notLoggedForHuman = "(not logged: for the human only)"
 
+// toolForTheHuman names the tool of a request to /mcp that carries a report or an answer for the
+// Security list: over HTTP a call of a tool is one such request, with all that the tool is given
+// in it. It is "" for every other request.
+func toolForTheHuman(path string, body []byte) string {
+	if !strings.HasPrefix(path, "/mcp") || len(body) == 0 {
+		return ""
+	}
+	type call struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	var calls []call
+	if one := (call{}); json.Unmarshal(body, &one) == nil {
+		calls = []call{one}
+	} else if json.Unmarshal(body, &calls) != nil {
+		// Not what this can read: rather kept out once too often than logged once.
+		for _, tool := range []string{"security_report", "security_answer"} {
+			if bytes.Contains(body, []byte(tool)) {
+				return tool
+			}
+		}
+		return ""
+	}
+	for _, c := range calls {
+		if c.Method == "tools/call" && (c.Params.Name == "security_report" || c.Params.Name == "security_answer") {
+			return c.Params.Name
+		}
+	}
+	return ""
+}
+
+// findingInPath is what may stand where a path names a finding: its code or its id.
+var findingInPath = regexp.MustCompile(`^(?:[Ss][0-9]{1,9}|sec_[a-z0-9]{1,40})$`)
+
+// pathForLog is the path of a request as the audit log keeps it. Where a finding of the Security
+// list is named, only a code or an id is kept: words that somebody put there, such as the title of
+// a finding, are part of the finding and not of the address.
+func pathForLog(path string) string {
+	if !forTheHumanOnly(path) {
+		return path
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part == "security" && i >= 3 && i+1 < len(parts) && parts[i+1] != "" && !findingInPath.MatchString(parts[i+1]) {
+			parts[i+1] = "(not a code)"
+			break
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// refusedForHuman is what the log keeps of a refusal on these paths. A refusal quotes what was
+// sent, for who sent it: the log has that it was one, and why in the server's own word.
+func refusedForHuman(response []byte) string {
+	var told struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(response, &told) != nil || told.Error.Code == "" {
+		return "(not logged: for the human only; refused)"
+	}
+	return "(not logged: for the human only; refused: " + string(audit.Clip([]byte(told.Error.Code), 60)) + ")"
+}
+
 // A question of the human about a finding goes to the agents of its project with the report. What
 // carried one, the answer to a hook or the inbox, says so in the log and no more.
 const notLoggedCarried = "(not logged: carries a security finding to its project)"
@@ -483,7 +551,7 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			}
 		}
 		fields := map[string]any{
-			"method": audit.Clip([]byte(r.Method), 80), "path": audit.Clip([]byte(r.URL.Path), room), "actor": s.actor(r), "remote": r.RemoteAddr,
+			"method": audit.Clip([]byte(r.Method), 80), "path": audit.Clip([]byte(pathForLog(r.URL.Path)), room), "actor": s.actor(r), "remote": r.RemoteAddr,
 			"client": clientAddress(r),
 		}
 		if r.URL.RawQuery != "" {
@@ -525,15 +593,21 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			s.audit.Write("http", closed)
 			return
 		}
+		// What agents report to the Security list is for the human and for no agent, and agents read
+		// this log: by the path, or by the tool that a request to /mcp calls.
+		forHuman := forTheHumanOnly(r.URL.Path)
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pictures") {
 			// A picture is megabytes of what nobody reads in a log, and may show what is nobody else's business.
 			fields["request"] = "a picture"
 		} else if r.Body != nil && r.Method != http.MethodGet {
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+			if tool := toolForTheHuman(r.URL.Path, body); tool != "" {
+				forHuman, fields["tool"] = true, tool
+			}
 			if secretRequest && len(body) > 0 {
 				fields["request"] = notLogged
-			} else if forTheHumanOnly(r.URL.Path) && len(body) > 0 {
+			} else if forHuman && len(body) > 0 {
 				fields["request"] = notLoggedForHuman
 			} else if strings.HasPrefix(r.URL.Path, "/api/v1/hooks/") && len(body) > 0 {
 				fields["request"] = hookForLog(body, room)
@@ -547,8 +621,11 @@ func (s *Server) audited(next http.Handler) http.Handler {
 		if r.Method != http.MethodGet || rec.status >= 400 {
 			if secretResponse && rec.status < 400 && rec.buf.Len() > 0 {
 				fields["response"] = notLogged
-			} else if forTheHumanOnly(r.URL.Path) && rec.status < 400 && rec.buf.Len() > 0 {
+			} else if forHuman && rec.buf.Len() > 0 {
 				fields["response"] = notLoggedForHuman
+				if rec.status >= 400 {
+					fields["response"] = refusedForHuman(rec.buf.Bytes())
+				}
 			} else if bytes.Contains(rec.buf.Bytes(), []byte(core.SecurityAsks)) {
 				fields["response"] = notLoggedCarried
 			} else if res := audit.Body(rec.buf.Bytes(), maxAuditBody); res != nil {

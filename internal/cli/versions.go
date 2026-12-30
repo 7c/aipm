@@ -322,7 +322,15 @@ func (a *app) writtenBefore(setUp bool, before string) string {
 func (a *app) showInstalled(agent, path, part, remark string) {
 	var server theServer
 	var version, advice string
-	inParallel(func() { server = a.askServer() }, func() { advice = a.pathAdvice() }, func() {
+	inParallel(func() {
+		if !a.several {
+			server = a.askServer()
+		}
+	}, func() {
+		if !a.several {
+			advice = a.pathAdvice()
+		}
+	}, func() {
 		if path != "" {
 			version = a.programVersion(path)
 		}
@@ -333,6 +341,12 @@ func (a *app) showInstalled(agent, path, part, remark string) {
 		if dir := a.antigravityApp(); agent == "Antigravity" && dir != "" {
 			program.version, program.details = onlyTheApp, []string{a.look().dim(dir)}
 		}
+	}
+	if a.several {
+		// One of several agents that are set up in one go: what is the same for all of them, this
+		// command, the server and what to do about them, is said once at the end.
+		a.showVersions([]versionRow{{name: part, version: a.Version, remark: remark}, program})
+		return
 	}
 	fmt.Fprintln(a.Stdout)
 	a.look().section(a.Stdout, "VERSIONS", new(bool))

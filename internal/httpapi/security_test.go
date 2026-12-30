@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -43,6 +46,27 @@ func TestTheSecurityListIsWriteOnlyForAgents(t *testing.T) {
 	if code := e.do("POST", "/api/v1/projects/"+shop+"/security", short, &out, shopAgent); code != 400 || out["error"].(obj)["code"] != "not_in_format" ||
 		!strings.Contains(out["error"].(obj)["message"].(string), `"urgent" is no severity`) || !strings.Contains(out["error"].(obj)["message"].(string), "it names no part of the stack") {
 		t.Fatalf("a report that says too little: %d %v", code, out)
+	}
+	// A refusal quotes what was sent, for the agent that sent it. The audit log has the request,
+	// that it was refused and why in a word, and none of the quote.
+	noVersion := aReport()
+	noVersion["version"], noVersion["details"] = "", "The admin token of tarsplit lies open in the image, and so on and so on. "+strings.Repeat("It goes on. ", 50)
+	noVersion["stack"] = []obj{{"name": "libsecretthing"}}
+	out = obj{}
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/security", noVersion, &out, shopAgent); code != 400 ||
+		!strings.Contains(out["error"].(obj)["message"].(string), "it does not say which version of tarsplit") {
+		t.Fatalf("a report without a version: %d %v", code, out)
+	}
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/security/S1/answers", obj{"text": "The admin token lies open. " + strings.Repeat("It goes on. ", 50)}, nil, shopAgent); code != 400 {
+		t.Fatalf("an answer in one block: %d", code)
+	}
+	// Words where the code of a finding belongs, as an agent that pastes a title there sends them:
+	// the address of a request is in the audit log, and these words are not.
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/security/The%20upload%20form%20is%20open/answers", obj{"text": "No login."}, nil, shopAgent); code != 404 {
+		t.Fatalf("an answer on words instead of a code: %d", code)
+	}
+	if code := e.do("PATCH", "/api/v1/security/The%20parser%20runs%20code", obj{"seen": true}, nil, asHuman); code != 404 {
+		t.Fatalf("a change of words instead of a code: %d", code)
 	}
 	if code := e.do("POST", "/api/v1/projects/"+shop+"/security", aReport(), nil, blogAgent); code != 403 {
 		t.Fatalf("a report in the name of another project: %d", code)
@@ -134,7 +158,7 @@ func TestTheSecurityListIsWriteOnlyForAgents(t *testing.T) {
 		if path, _ := rec["path"].(string); strings.Contains(path, "/security") {
 			seen++
 		}
-		for _, kept := range []string{"parser", "tarsplit", "2.4.1", "debian", "long path", "upload form", "maintainers"} {
+		for _, kept := range []string{"parser", "tarsplit", "2.4.1", "debian", "long path", "upload form", "maintainers", "libsecretthing", "admin token"} {
 			if strings.Contains(line, kept) {
 				t.Errorf("the audit log says %q of a finding: %s", kept, line)
 			}
@@ -142,6 +166,21 @@ func TestTheSecurityListIsWriteOnlyForAgents(t *testing.T) {
 	}
 	if seen < 8 {
 		t.Fatalf("the requests themselves are in the audit log: %d of them", seen)
+	}
+	refused, masked := 0, 0
+	for _, rec := range recs {
+		if rec["response"] == "(not logged: for the human only; refused: not_in_format)" {
+			refused++
+		}
+		if path, _ := rec["path"].(string); strings.Contains(path, "/security/(not a code)") {
+			masked++
+		}
+	}
+	if masked != 2 {
+		t.Fatalf("words where a code belongs are not in the address that the audit log keeps: %d of 2", masked)
+	}
+	if refused != 3 {
+		t.Fatalf("the audit log says of each refusal that it was one, and why in a word: %d of them", refused)
 	}
 	carried := 0
 	for _, rec := range recs {
@@ -151,5 +190,69 @@ func TestTheSecurityListIsWriteOnlyForAgents(t *testing.T) {
 	}
 	if carried < 2 {
 		t.Fatalf("the hook and the inbox that carried the report say so in the audit log: %d of them", carried)
+	}
+}
+
+// The tools reach the server over HTTP too, where a call is one request to /mcp. A report or an
+// answer that comes that way stays out of the audit log like one that comes through the API.
+func TestAReportThroughTheToolsOverHTTPStaysOutOfTheAuditLog(t *testing.T) {
+	e := newEnvWith(t, func(o *Options) {
+		o.Extra = func(mux *http.ServeMux) {
+			mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+				sent, _ := io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				if !bytes.Contains(sent, []byte("security_")) {
+					w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Todo added."}]}}`))
+					return
+				}
+				// What the tool says of a report names the finding, as the command does.
+				w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Reported \"The parser runs code\" (S1): high, about the package tarsplit 2.4.1."}]}}`))
+			})
+		}
+	})
+	call := func(tool string, arguments obj) int {
+		return e.do("POST", "/mcp", obj{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": obj{"name": tool, "arguments": arguments}}, nil, session("claude:over-http"))
+	}
+	if code := call("security_report", aReport()); code != 200 {
+		t.Fatalf("a report through the tools: %d", code)
+	}
+	if code := call("security_answer", obj{"finding": "S1", "text": "No login: the upload form is open."}); code != 200 {
+		t.Fatalf("an answer through the tools: %d", code)
+	}
+	if code := call("todo_add", obj{"title": "Renew the certificate"}); code != 200 {
+		t.Fatalf("another tool: %d", code)
+	}
+	// Several calls in one request, as the protocol allows.
+	if code := e.do("POST", "/mcp", []obj{{"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+		{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": obj{"name": "security_answer", "arguments": obj{"finding": "S1", "text": "The upload form again."}}}}, nil); code != 200 {
+		t.Fatalf("several calls in one request: %d", code)
+	}
+	recs := e.auditRecords(func(rec obj) bool {
+		return rec["path"] == "/mcp" && strings.Contains(fmt.Sprint(rec["request"]), "Renew the certificate")
+	})
+	hidden, shown := 0, 0
+	for _, rec := range recs {
+		if rec["path"] != "/mcp" {
+			continue
+		}
+		raw, _ := json.Marshal(rec)
+		line := strings.ToLower(string(raw))
+		for _, kept := range []string{"parser", "tarsplit", "debian", "long path", "upload form"} {
+			if strings.Contains(line, kept) {
+				t.Errorf("the audit log says %q of a finding that came through the tools: %s", kept, line)
+			}
+		}
+		switch {
+		case rec["request"] == "(not logged: for the human only)" && rec["response"] == "(not logged: for the human only)":
+			hidden++
+			if tool, _ := rec["tool"].(string); tool != "security_report" && tool != "security_answer" {
+				t.Errorf("the record does not say which tool it was: %v", rec["tool"])
+			}
+		case strings.Contains(line, "renew the certificate"):
+			shown++
+		}
+	}
+	if hidden != 3 || shown != 1 {
+		t.Fatalf("three calls about a finding are kept out and the other one is logged as ever: %d and %d", hidden, shown)
 	}
 }

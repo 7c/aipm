@@ -40,7 +40,8 @@ func behindWords(server, agent, tools, plugin string, hooked bool) (told, shown 
 	if !hooked || ver.Read(server).Kind == ver.Unnumbered {
 		return "", ""
 	}
-	install := "aipm install " + agent
+	// One command for every agent on that machine: who updates for one wants the others too.
+	const install = "aipm install available"
 	const tell = "Tell the human in your next reply, and do not update it without their word."
 	const look = "To look again: the version tool, or aipm version."
 	command := ""
@@ -85,7 +86,7 @@ func howToGet(server string) string {
 }
 
 // toolsSaid writes down the versions that a hook call says, and gives what the session is to be
-// told now: at its start whenever it is behind, at a prompt when it was last told a day ago.
+// told now, at its start or at a prompt: the first time, and then when it was last told a day ago.
 func (s *Service) toolsSaid(ctx context.Context, t *txn, sid, agent string, hc gen.HookContext, event string) (string, error) {
 	tools, plugin := clip(strings.TrimSpace(deref(hc.Tools, "")), 80), clip(strings.TrimSpace(deref(hc.Plugin, "")), 80)
 	if _, err := t.ExecContext(ctx, `UPDATE sessions SET hooked = 1, tools_version = ?, plugin_version = ? WHERE id = ?`, tools, plugin, sid); err != nil {
@@ -99,8 +100,10 @@ func (s *Service) toolsSaid(ctx context.Context, t *txn, sid, agent string, hc g
 	if err := t.QueryRowContext(ctx, `SELECT behind_told_at FROM sessions WHERE id = ?`, sid).Scan(&last); err != nil {
 		return "", err
 	}
+	// A session starts again when it is compacted, resumed or cleared, many times a day: a new one
+	// was never told, and that is how the start of a session is known here.
 	now := s.now()
-	if event != "SessionStart" && last.Valid && now.Sub(parseTS(last.String)) < behindAgain {
+	if last.Valid && now.Sub(parseTS(last.String)) < behindAgain {
 		return "", nil
 	}
 	_, err := t.ExecContext(ctx, `UPDATE sessions SET behind_told_at = ? WHERE id = ?`, ts(now), sid)

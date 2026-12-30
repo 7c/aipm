@@ -1056,7 +1056,7 @@ security_flow() {
   case "$out" in *tarsplit*) ko "the command gives nothing of a finding back" ;; *) ok "and gives nothing of a finding back" ;; esac
   check "the API refuses the list to an agent" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-security$n" "$URL/api/v1/security")" = 403
   case "$(reporter status; cd "$dir" && AIPM_SESSION="claude:e2e-security$n" "$BIN" todo 2>&1)" in *"crafted archive"*) ko "nothing of a finding is in the agent's status" ;; *) ok "nothing of a finding is in the agent's status" ;; esac
-  no_secrets "the audit log has nothing of what a finding says" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches"
+  no_secrets "the audit log has nothing of what a finding says, nor of what a refusal quoted" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches" "It is off"
 
   # The human sees that findings wait, on Home and in the navigation.
   go "/"
@@ -1066,6 +1066,9 @@ security_flow() {
   no_sideways_scroll "Home with findings that wait"
   js "$(q security-waits).querySelector('a').click(); true" >/dev/null
   eventually "which leads to the findings that wait" "location.pathname === '/security' && location.search === '?show=needs' && $(srow "$one") != null"
+  # Opening one counts as looking at it: it waits no longer, and must not be gone from this list at that moment.
+  js "$(srow "$two").querySelector('[data-testid=finding-open]').click(); true" >/dev/null
+  eventually "opened there, a finding stays in the list though it waits no longer" "$(srow "$two")?.dataset.waits === '' && $(srow "$two").querySelector('[data-testid=finding-details]') != null && $(q security-none) === null" 10
   go "/security"
   eventually "the list has the finding with how severe it is and what it is about" "$(srow "$one")?.querySelector('[data-testid=finding-severity]').textContent === 'High' && $(srow "$one").querySelector('[data-testid=finding-about]').textContent.includes('tarsplit') === true"
   eventually "and the project that reported it" "$(srow "$one").querySelector('a[href=\"/p/$handle\"]')?.textContent.includes('$name') === true"
@@ -1106,6 +1109,7 @@ security_flow() {
   eventually "and the versions of the stack it was seen with" "$(srow "$one").querySelector('[data-testid=finding-stack]').textContent.includes('22.3.0') === true && $(srow "$one").querySelector('[data-testid=finding-stack]').textContent.includes('12.8') === true"
   eventually "it was reported twice, which it says" "$(srow "$one").querySelector('[data-testid=finding-times]')?.textContent.includes('1 more time') === true"
   eventually "opened, it waits for the human no longer" "$(srow "$one").querySelector('[data-testid=finding-waits]') === null" 10
+  eventually "nothing in the details is fetched or followed" "$(srow "$one").querySelector('[data-testid=finding-details] img') === null && $(srow "$one").querySelector('[data-testid=finding-details] a') === null"
   [ "$width" -lt 600 ] && eventually "what can be done with it are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-ask], [data-testid=finding-copy], [data-testid=finding-address], [data-testid=finding-dismiss]')].every(b => b.getBoundingClientRect().height >= 44)" 3
   no_sideways_scroll "an open finding"
 

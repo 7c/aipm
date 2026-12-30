@@ -143,8 +143,10 @@ export function matchesFilter(x: Finding, f: SecurityFilter): boolean {
   const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const text = textOf(x);
-  // A code such as S1 is a whole word: it finds S1 and not S12.
-  return words.every((w) => (/^s\d+$/.test(w) ? x.code.toLowerCase() === w : text.includes(w)));
+  // A word such as s3 is a code, which finds S3 and not S31. It is also a word that findings are
+  // about, as Amazon S3 is: then it has to stand there as a word of its own.
+  const asWord = (w: string) => new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(text);
+  return words.every((w) => (/^s\d+$/.test(w) ? x.code.toLowerCase() === w || asWord(w) : text.includes(w)));
 }
 
 /** The findings in an order, as a new list. */

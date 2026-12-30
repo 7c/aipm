@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/7c/aipm/internal/api/gen"
@@ -21,6 +22,9 @@ const (
 	securityWriteOnly   = "Only the human reads the Security list: there is nothing of it to list or show here. Report with\n  " +
 		securityReportUsage + "\nand answer what the human asks about a finding, or add to one, with\n  " + securityAnswerUsage
 )
+
+// findingCode is what the code of a finding looks like.
+var findingCode = regexp.MustCompile(`^S[0-9]{1,9}$`)
 
 func (a *app) cmdSecurity(args []string) error {
 	if len(args) == 0 {
@@ -129,13 +133,23 @@ func (a *app) securityAnswer(args []string) error {
 	if len(pos) != 2 || strings.TrimSpace(pos[1]) == "" {
 		return usageError(securityAnswerUsage)
 	}
+	// What is given as the code becomes part of the address of the request, which the server's
+	// log keeps: words pasted there by mistake, such as the title, are not sent anywhere.
+	code := strings.ToUpper(strings.TrimSpace(pos[0]))
+	if !findingCode.MatchString(code) {
+		given := []rune(strings.Join(strings.Fields(pos[0]), " "))
+		if len(given) > 40 {
+			given = append(given[:40], '…')
+		}
+		return fmt.Errorf("%q is not the code of a finding. A code looks like S3: you got it when the finding was reported, and the human's question names it", string(given))
+	}
 	ctx := context.Background()
 	p, err := a.lookup(ctx, flags)
 	if err != nil {
 		return err
 	}
 	var receipt gen.SecurityReceipt
-	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/security/"+url.PathEscape(pos[0])+"/answers", gen.SecurityAnswer{Text: pos[1]}, &receipt); err != nil {
+	if err := a.c.Do(ctx, "POST", "/api/v1/projects/"+p.Handle+"/security/"+url.PathEscape(code)+"/answers", gen.SecurityAnswer{Text: pos[1]}, &receipt); err != nil {
 		return err
 	}
 	if first(flags, "json") != "" {

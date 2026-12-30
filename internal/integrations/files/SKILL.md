@@ -225,7 +225,7 @@ A question keeps its code for as long as it is open. When it has to change, it g
 You work with the AIPM that is installed on your machine: the `aipm` command behind the hooks and tools, and the files it put into your agent, this skill among them. When that is older than the server, tools and rules are missing here. AIPM tells you so at the start of a session and then at most once a day.
 
 - **Tell the human** in your next reply, with the two versions and what AIPM said to run.
-- **Do not update it without their word:** it changes the setup of every project on the machine.
+- **Do not update it without their word:** it changes the setup of every project on the machine. With their word, `aipm install available` renews every agent that is on it.
 - **To look yourself:** the `version` tool, or `aipm version`.
 
 ## Without the tools

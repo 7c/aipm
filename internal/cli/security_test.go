@@ -98,6 +98,15 @@ func TestTheCommandReportsAFinding(t *testing.T) {
 	if code, _, errOut = f.run("", "security", "answer", "S9", "Nothing."); code == 0 || !strings.Contains(errOut, "this project reported no finding S9") {
 		t.Fatalf("an answer on a finding that is not there: %d %s", code, errOut)
 	}
+	// Words where the code belongs, as when a title is pasted there, are not sent anywhere.
+	before := len(securityList(t, f)[1].Words)
+	if code, _, errOut = f.run("", "security", "answer", "The parser runs code from a crafted archive", "No login."); code == 0 ||
+		!strings.Contains(errOut, "is not the code of a finding") || !strings.Contains(errOut, "S3") {
+		t.Fatalf("an answer on words instead of a code: %d %s", code, errOut)
+	}
+	if now := len(securityList(t, f)[1].Words); now != before {
+		t.Fatalf("it was taken as an answer all the same: %d words, were %d", now, before)
+	}
 	if code, _, errOut = f.run("", "security", "answer", "S1"); code != 2 || !strings.Contains(errOut, "aipm security answer") {
 		t.Fatalf("an answer without words: %d %s", code, errOut)
 	}
@@ -168,6 +177,10 @@ func TestMCPReportsAFinding(t *testing.T) {
 	}
 	if words := securityList(t, f)[0].Words; len(words) != 2 || !strings.Contains(words[1].Text, "upload form") {
 		t.Fatalf("the exchange: %+v", words)
+	}
+	text, isErr = call(t, cs, "security_answer", map[string]any{"finding": `Security finding "The parser runs code from a crafted archive" (S1)`, "text": "No login."})
+	if !isErr || !strings.Contains(text, "is not the code of a finding") || strings.Contains(text, "aipm ") {
+		t.Fatalf("an answer on a pasted reference instead of a code: %v %q", isErr, text)
 	}
 }
 

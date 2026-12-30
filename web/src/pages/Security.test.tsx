@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -59,12 +59,13 @@ function open(route: string, list: Finding[] = all, more: Parameters<typeof mock
     ...more,
   });
   const router = createMemoryRouter(routes, { initialEntries: [route] });
+  const client = newQueryClient();
   render(
-    <QueryClientProvider client={newQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { calls, router, user: userEvent.setup() };
+  return { calls, router, client, user: userEvent.setup() };
 }
 const sent = (calls: Call[], method: string) => calls.filter((c) => c.method === method);
 const text = (e: Element) => e.textContent ?? "";
@@ -190,6 +191,82 @@ describe("a finding of the Security list", () => {
     expect(within(screen.getByTestId("finding-S2")).getByTestId("finding-details")).toBeTruthy();
   });
 
+  it("stays in the list of what waits for you when it is opened there, though it waits no longer", async () => {
+    // Home leads to this view. Opening a finding counts as looking at it: it must not be gone at that moment.
+    const { user, calls, router } = open("/security?show=needs");
+    const row = await screen.findByTestId("finding-S1");
+    expect(rows()).toEqual(["S1"]);
+    await user.click(within(row).getByTestId("finding-open"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toEqual([{ seen: true }]));
+    await waitFor(() => expect(screen.getByTestId("finding-S1").getAttribute("data-waits")).toBe(""));
+    expect(within(screen.getByTestId("finding-S1")).getByTestId("finding-details")).toBeTruthy();
+    expect(screen.queryByTestId("security-none")).toBeNull();
+    // Closed, it is still there to come back to. The list follows the filter again once that is changed.
+    await user.click(within(screen.getByTestId("finding-S1")).getByTestId("finding-open"));
+    expect(rows()).toEqual(["S1"]);
+    await user.click(screen.getByTestId("security-filter-show"));
+    await user.click(await screen.findByTestId("security-filter-show-option-asked"));
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    expect(router.state.location.search).toBe("?show=asked");
+  });
+
+  it("counts as looked at when you open it, not because it was open when something arrived", async () => {
+    const { user, calls, client } = open("/security");
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(within(row).getByTestId("finding-open"));
+    await waitFor(() => expect(sent(calls, "PATCH").length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("finding-S1").getAttribute("data-waits")).toBe(""));
+    expect(within(screen.getByTestId("finding-S1")).queryByTestId("finding-seen")).toBeNull();
+
+    // An agent writes on it while it stands open, perhaps in a tab that nobody looks at.
+    act(() => {
+      client.setQueryData(["security"], (old: Finding[] | undefined) =>
+        old?.map((x) => (x.id === "sec_1" ? { ...x, waits_on: "human" as const, seen_at: "2026-12-05T10:00:00Z", words: [{ id: "w9", by: "claude:s1", human: false, text: "Fixed upstream in 2.4.3.", created_at: "2026-12-06T10:00:00Z" }] } : x)),
+      );
+    });
+    const now = await screen.findByTestId("finding-S1");
+    expect(text(within(now).getByTestId("finding-waits"))).toBe("An agent wrote");
+    expect(text(now)).toContain("Fixed upstream in 2.4.3.");
+    // The page does not say for the human that they read it.
+    expect(sent(calls, "PATCH").length).toBe(1);
+    await user.click(within(now).getByTestId("finding-seen"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toEqual([{ seen: true }, { seen: true }]));
+  });
+
+  it("fetches and follows nothing that an agent put into the details", async () => {
+    open("/security?open=S1", [
+      finding({ waits_on: null, seen_at: "2026-12-02T10:00:00Z", details: "See ![the proof](https://tracker.example.com/p.png) and [the advisory](https://advisories.example.com/17).\n\n<img src=x onerror=alert(1)>" }),
+    ]);
+    const details = await within(await screen.findByTestId("finding-S1")).findByTestId("finding-details");
+    expect(details.querySelector("img")).toBeNull();
+    expect(details.querySelector("a")).toBeNull();
+    // What they point to stands there to be read.
+    expect(text(details)).toContain("the proof");
+    expect(text(details)).toContain("https://tracker.example.com/p.png");
+    expect(text(details)).toContain("the advisory");
+    expect(text(details)).toContain("https://advisories.example.com/17");
+  });
+
+  it("counts as looked at when the address opens it", async () => {
+    const { calls } = open("/security?open=S1");
+    await within(await screen.findByTestId("finding-S1")).findByTestId("finding-details");
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1", { seen: true }]]));
+  });
+
+  it("shows the finding that the address names also in a long list, before it counts as looked at", async () => {
+    // Sixty findings, and the one that is named is the oldest: beyond the fifty that a list shows at first.
+    const many = Array.from({ length: 60 }, (_, i) =>
+      finding({ id: `sec_${i + 1}`, code: `S${i + 1}`, title: `Finding number ${i + 1}`, created_at: new Date(Date.UTC(2026, 11, 2, 0, i)).toISOString(), waits_on: i === 0 ? "human" : null, seen_at: i === 0 ? null : "2026-12-01T00:00:00Z" }),
+    );
+    const { calls } = open("/security?open=S1", many);
+    const row = await screen.findByTestId("finding-S1");
+    expect(await within(row).findByTestId("finding-details")).toBeTruthy();
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1", { seen: true }]]));
+    // The rest of the list is still held back.
+    expect(rows().length).toBe(51);
+    expect(text(screen.getByTestId("security-more"))).toBe("Show 9 more");
+  });
+
   it("opens by itself when the address names it", async () => {
     open("/security?open=S2");
     const row = await screen.findByTestId("finding-S2");
@@ -245,6 +322,17 @@ describe("a finding of the Security list", () => {
     expect(text(await within(done).findByTestId("finding-closed"))).toContain("Told their support.");
     await user.click(within(done).getByTestId("finding-reopen"));
     await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toContainEqual(["/api/v1/security/sec_3", { state: "open" }]));
+  });
+
+  it("leaves the list when it is dealt with, though it was opened there", async () => {
+    const { user, calls } = open("/security");
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(within(row).getByTestId("finding-open"));
+    await user.click(await within(row).findByTestId("finding-dismiss"));
+    await user.click(within(row).getByTestId("finding-close-confirm"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toContainEqual({ state: "dismissed" }));
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    expect(await screen.findByText("Dismissed")).toBeTruthy();
   });
 
   it("is dismissed without a note", async () => {

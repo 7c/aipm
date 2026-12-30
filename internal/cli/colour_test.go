@@ -429,6 +429,7 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 	server(0, "token", "revoke", list[0].Id)
 
 	for _, args := range [][]string{{"install", "claude", "--print"}, {"install", "claude"}, {"uninstall", "claude"}, {"install", "codex", "--print"}, {"install", "codex"}, {"uninstall", "codex"},
+		{"install", "available", "--print"}, {"install", "available"}, {"uninstall", "claude"}, {"uninstall", "codex"},
 		{"service", "status"}, {"service", "install"}, {"service", "status"}, {"service", "uninstall"}} {
 		want := 0
 		if args[0] == "service" && args[1] == "status" && len(steps) > 0 && !strings.HasPrefix(steps[len(steps)-1].name, "service") {

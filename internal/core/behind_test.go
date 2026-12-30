@@ -38,7 +38,7 @@ func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 
 	start := hookSays(t, s, "claude", "SessionStart", "old-1", "0.11.0", "0.11.0")
 	for _, want := range []string{"The AIPM on this machine is behind the server", "the aipm command here is 0.11.0", "the server is 0.13.0", "Tell the human",
-		"go install github.com/7c/aipm/cmd/aipm@v0.13.0", "aipm install claude", "aipm version"} {
+		"go install github.com/7c/aipm/cmd/aipm@v0.13.0", "aipm install available", "aipm version"} {
 		if !strings.Contains(start, want) {
 			t.Errorf("the start of a session that is behind does not say %q:\n%s", want, start)
 		}
@@ -48,6 +48,15 @@ func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 		t.Fatalf("what the human sees of it: %+v", sess)
 	}
 
+	// A session starts again when it is compacted, resumed or cleared: that is no new session.
+	res, err := s.HandleHook(ctx, "claude", gen.HookRequest{Native: map[string]any{"hook_event_name": "SessionStart", "session_id": "old-1", "cwd": "/opt/shop", "source": "compact"},
+		Ctx: gen.HookContext{Cwd: "/opt/shop", Root: ptr("/opt/shop"), Host: ptr("testhost"), User: ptr("root"), Tools: ptr("0.11.0"), Plugin: ptr("0.11.0")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Stdout, "behind the server") {
+		t.Fatalf("it is told again when the session is compacted:\n%s", res.Stdout)
+	}
 	// Not at every prompt: again after a day.
 	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "behind the server") {
 		t.Fatalf("it is told again at the next prompt:\n%s", again)
@@ -82,7 +91,7 @@ func TestWhoIsBehind(t *testing.T) {
 	}{
 		{"the same version", "0.13.0", "claude", "0.13.0", "0.13.0", nil},
 		{"a newer command", "0.13.0", "claude", "0.14.0", "0.14.0", nil},
-		{"an older command", "0.13.0", "codex", "0.12.1", "0.12.1", []string{"the aipm command here is 0.12.1", "@v0.13.0", "aipm install codex"}},
+		{"an older command", "0.13.0", "codex", "0.12.1", "0.12.1", []string{"the aipm command here is 0.12.1", "@v0.13.0", "aipm install available"}},
 		{"a command that says no version", "0.13.0", "claude", "", "", []string{"the aipm command here does not say its version, so it is older than 0.12", "@v0.13.0"}},
 		{"a server between two versions", "0.13.0-dev+1a2b3c4", "claude", "0.12.0", "0.12.0",
 			[]string{"the server is 0.13.0-dev+1a2b3c4", "is not published", "ask the human how this machine gets it"}},
@@ -90,9 +99,9 @@ func TestWhoIsBehind(t *testing.T) {
 		{"a server without a number", "test", "claude", "0.11.0", "0.11.0", nil},
 		{"a server without a number, a command without a word", "test", "claude", "", "", nil},
 		{"files older than the command", "0.13.0", "claude", "0.13.0", "0.10.0",
-			[]string{"The files that AIPM installed into Claude Code here are from 0.10.0", "the aipm command is 0.13.0", "aipm install claude"}},
-		{"files of Codex older than the command", "0.13.0", "codex", "0.13.0", "0.10.0", []string{"installed into Codex here are from 0.10.0", "aipm install codex"}},
-		{"both", "0.13.0", "claude", "0.12.0", "0.10.0", []string{"the aipm command here is 0.12.0", "@v0.13.0", "aipm install claude"}},
+			[]string{"The files that AIPM installed into Claude Code here are from 0.10.0", "the aipm command is 0.13.0", "aipm install available"}},
+		{"files of Codex older than the command", "0.13.0", "codex", "0.13.0", "0.10.0", []string{"installed into Codex here are from 0.10.0", "aipm install available"}},
+		{"both", "0.13.0", "claude", "0.12.0", "0.10.0", []string{"the aipm command here is 0.12.0", "@v0.13.0", "aipm install available"}},
 		{"files of which nothing is known", "0.13.0", "claude", "0.13.0", "", nil},
 	} {
 		told, shown := behindWords(c.server, c.agent, c.tools, c.plugin, true)
