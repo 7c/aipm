@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.13.0
+
+Nothing yet.
+
 ## 0.12.0
 
 **AIPM on Windows.** The server, the command and the hooks work on Windows 11: projects in `C:\…` folders are registered and found again, hook commands are written so that `cmd`, Git's `bash` and PowerShell all run them, and Claude Code, Codex and Antigravity are found there. See [On Windows](README.md#on-windows).
