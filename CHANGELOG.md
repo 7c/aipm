@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.14.0
+
+Nothing yet.
+
 ## 0.13.0
 
 - **Versions: which AIPM runs on each machine.** A second view of the Heatmap page has a row for each agent on each machine and a field for each of the last 28 days, in four steps: up to date, files older than the command, older than the newest version, and a command so old that it says no version. Those that are behind come first, with what to run there, to copy as one line. Each row says what it runs now, which projects run there and when it last gave a sign. The server keeps what the hooks said for 90 days, from this version on. `GET /api/v1/versions` in the API.

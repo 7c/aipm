@@ -1060,8 +1060,8 @@ func TestOlderDatabaseIsMigratedInPlace(t *testing.T) {
 // A database that exists has run the shipped entries already: what is added to one of them, the
 // first schema included, reaches new installations only. (0.9.0 shipped this many.)
 func TestShippedMigrationsStayAsTheyAre(t *testing.T) {
-	// What 0.12.0 has, the last version that went out.
-	const shipped, want = 29, "d15a9860212e2a3cefe34999c3fc2cc977ac0bbff3373b573dab73dec7a1c0b5"
+	// What 0.13.0 has, the last version that went out.
+	const shipped, want = 30, "b2c58a4486fe17bfbe32a2f6abe7715c092daccf19e3e1103fa0c46e3ae4dea6"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(migrations[:shipped], "\x00")))); got != want {
 		t.Fatalf("one of the first %d entries of migrations, or schema.sql, was changed: add a new entry instead (%s)", shipped, got)
 	}
