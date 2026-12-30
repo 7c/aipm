@@ -1083,6 +1083,16 @@ security_flow() {
     eventually "on a phone of 360 px every entry of the navigation fits its place and can be hit" "(all => all.length === 7 && all.every(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().width >= 44 && e.getBoundingClientRect().height >= 44))([...document.querySelectorAll('nav[aria-label=Main] a, nav[aria-label=Main] button')].filter(e => e.getClientRects().length > 0))" 5
     no_sideways_scroll "the Security list at 360 px"
     ab screenshot "$ART/security-360.png" >/dev/null 2>&1
+    # The name of the page one is on stays on one line and inside its place: "Heatmap" in heavier
+    # letters did not, and broke in two.
+    local page
+    for page in / /board /heatmap /security /rules /docs; do
+      go "$page"
+      eventually "at 360 px the navigation's names stay on one line with $page open" "(all => all.length === 6 && all.some(a => a.getAttribute('aria-current') === 'page') && all.every(a => { const t = [...a.childNodes].find(n => n.nodeType === 3 && n.textContent.trim() !== ''); if (!t) return false; const r = document.createRange(); r.selectNodeContents(t); const lines = r.getClientRects(); return lines.length === 1 && lines[0].width <= a.getBoundingClientRect().width + 0.5; }))([...document.querySelectorAll('nav[aria-label=Main] a')].filter(e => e.getClientRects().length > 0))" 5
+    done
+    ab screenshot "$ART/navigation-360.png" >/dev/null 2>&1
+    go "/security"
+    eventually "and the Security list is there again" "$(srow "$one") != null && $(srow "$two") != null"
     ab set viewport "$width" "$height" >/dev/null 2>&1
   fi
 

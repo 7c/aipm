@@ -37,7 +37,7 @@ func (a *app) syncTodoFile(ctx context.Context, p *gen.Project, path string) err
 		return err
 	}
 	if server.Level == nil || *server.Level < levelTodoFile {
-		return fmt.Errorf("the server is AIPM %s and cannot mirror a %s yet: update it first. The file stays the main copy meanwhile; nothing was changed", server.Version, name)
+		return fmt.Errorf("the server is AIPM %s and cannot mirror a %s yet. Installing a newer one is the human's job: tell them. The file stays the main copy meanwhile; nothing was changed", server.Version, name)
 	}
 	board, err := a.todoList(ctx, p.Handle, "")
 	if err != nil {

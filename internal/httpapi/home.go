@@ -70,7 +70,7 @@ var reaches = map[string]scope{
 // sinceHomes are operations from after commands began to say where they work. No older command knows
 // them, so whoever says nothing here is refused, and not taken for one.
 var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true,
-	"ReportSecurity": true, "AnswerSecurity": true}
+	"ReportSecurity": true, "AnswerSecurity": true, "GetVersionMap": true}
 
 // partInPath are the things in a project that a path can name.
 var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo, "Picture": core.PartPicture}

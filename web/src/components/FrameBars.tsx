@@ -235,13 +235,15 @@ export function Bar(p: FrameProps) {
   // Once the heading of a project's page is out of sight, the bar says on a phone whose page it is.
   const scrolled = useScrolled(120);
   const project = scrolled ? p.projects.find((x) => x.project.handle === here)?.project : undefined;
-  // Seven of them stand side by side on a phone of 360 px: the letters stand a little closer there.
-  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs max-sm:tracking-tight";
+  // Seven of them stand side by side on a phone of 360 px: the letters stand a little closer there,
+  // and a name stays on one line. The entry of the open page is told by its colour and the line
+  // above it; heavier letters would make the longest name ("Heatmap") wider than its place.
+  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs max-sm:tracking-tight max-sm:whitespace-nowrap";
   const navClass = ({ isActive }: { isActive: boolean }) =>
     cx(
       cell,
       "sm:min-h-9 sm:rounded-lg sm:px-3 sm:text-sm",
-      isActive ? "font-semibold text-accent max-sm:shadow-[inset_0_2px_0_var(--accent)] sm:bg-accent-soft" : "text-muted hover:text-fg",
+      isActive ? "text-accent max-sm:font-medium max-sm:shadow-[inset_0_2px_0_var(--accent)] sm:bg-accent-soft sm:font-semibold" : "text-muted hover:text-fg",
     );
   const item = "flex min-h-11 items-center rounded-lg px-3 text-sm text-fg hover:bg-neutral-fill";
   const row = "flex items-center justify-between gap-3 px-3 text-sm text-muted";

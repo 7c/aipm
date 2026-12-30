@@ -161,11 +161,18 @@ func dayOf(signs []versionSign, start, end time.Time, have string) gen.VersionDa
 	return out
 }
 
+// machineNameMax is how much of a host's and of a user's name is kept: longer than any real one.
+const machineNameMax = 100
+
 // projectsOn names, for each machine and agent, the projects whose sessions gave a sign there
 // since from, by name. Archived projects are left out.
 func (s *Service) projectsOn(ctx context.Context, from time.Time) (map[string][]gen.VersionProject, error) {
+	// Sessions are never removed, and every hook call waits while this is read: the time is part
+	// of the question. Times are compared as text there, which is right from one whole second to
+	// another, so it asks from the second before and the exact edge is held below.
 	rows, err := s.db.QueryContext(ctx, `SELECT s.host, s.user, s.agent, s.last_seen, p.handle, p.name, COALESCE(p.theme, '')
-		FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.hooked = 1 AND p.archived = 0`)
+		FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.hooked = 1 AND p.archived = 0 AND s.last_seen >= ?`,
+		ts(from.Add(-time.Second).Truncate(time.Second)))
 	if err != nil {
 		return nil, err
 	}

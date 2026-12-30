@@ -596,8 +596,9 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 }
 
 func (s *Service) upsertHookSession(ctx context.Context, t *txn, agent, native, sid string, req *gen.HookRequest) (*sessionRow, *projectRow, error) {
-	host := shortHost(strings.ToLower(deref(req.Ctx.Host, s.Host)))
-	user := deref(req.Ctx.User, "")
+	// Both are what the agent's side says, and they name the machine wherever it is shown.
+	host := clip(shortHost(strings.ToLower(deref(req.Ctx.Host, s.Host))), machineNameMax)
+	user := clip(deref(req.Ctx.User, ""), machineNameMax)
 	cwd := req.Ctx.Cwd
 	if cwd == "" {
 		cwd = str(req.Native["cwd"])

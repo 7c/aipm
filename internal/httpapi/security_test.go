@@ -300,6 +300,13 @@ func TestTheVersionMapOverREST(t *testing.T) {
 	if code := e.do("GET", "/api/v1/versions", nil, &out, agent); code != 403 {
 		t.Fatalf("an agent that stays in its project: %d %v", code, out)
 	}
+	// The map came after commands began to say where they work. No older command asks for it, so
+	// one that says nothing of where it works is refused, and not taken for an older command.
+	for _, via := range []string{"cli", "mcp"} {
+		if code := e.do("GET", "/api/v1/versions", nil, &out, func(r *http.Request) { r.Header.Set("X-AIPM-Via", via) }); code != 403 {
+			t.Errorf("a command (%s) that does not say where it works: %d %v", via, code, out)
+		}
+	}
 	e.do("PATCH", "/api/v1/settings", obj{"cross_project": true}, nil, asHuman)
 	if code := e.do("GET", "/api/v1/versions", nil, &out, agent); code != 200 {
 		t.Fatalf("an agent that may work across projects: %d %v", code, out)

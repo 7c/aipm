@@ -190,3 +190,108 @@ func TestTheVersionMapForgets(t *testing.T) {
 		t.Fatalf("a server without a number: %+v %v", m, err)
 	}
 }
+
+// hookOnMachine is a hook call of Claude Code on a machine that names its project, as a command does
+// that found AIPM.conf.
+func hookOnMachine(t *testing.T, s *Service, project gen.Project, session, host, user string) {
+	t.Helper()
+	cwd := "/opt/" + project.Name
+	if _, err := s.HandleHook(ctx, "claude", gen.HookRequest{Native: map[string]any{"hook_event_name": "SessionStart", "session_id": session, "cwd": cwd},
+		Ctx: gen.HookContext{Cwd: cwd, Root: &cwd, Project: &project.Handle, Host: &host, User: &user, Tools: ptr("0.12.0"), Plugin: ptr("0.12.0")}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func projectsOf(row gen.VersionMachine) []string {
+	var out []string
+	for _, p := range row.Projects {
+		out = append(out, p.Handle)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The host and the user of a hook call are what an agent's side says. They name the machine in the
+// record, on the map and on the session: an absurd one is cut, like the versions beside it.
+func TestTheMachineOfAHookIsCut(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	long := strings.Repeat("h", 5000)
+	hookOnMachine(t, s, shop, "long-1", long, long)
+	hookOnMachine(t, s, shop, "plain-1", "attic", "ada")
+	m, err := s.VersionMap(ctx, time.Time{}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Machines) != 2 {
+		t.Fatalf("two machines: %+v", m.Machines)
+	}
+	if row := machineOf(t, m, "attic", gen.AgentKind("claude")); row.User != "ada" || !slices.Equal(projectsOf(row), []string{shop.Handle}) {
+		t.Errorf("an ordinary machine is as it said: %+v", row)
+	}
+	for _, row := range m.Machines {
+		if row.Host == "attic" {
+			continue
+		}
+		if n, u := len([]rune(row.Host)), len([]rune(row.User)); n > machineNameMax+1 || u > machineNameMax+1 || n < machineNameMax {
+			t.Errorf("a host of 5000 characters is kept with %d, its user with %d", n, u)
+		}
+		// Its session carries the same name, so the projects that run there are found.
+		if !slices.Equal(projectsOf(row), []string{shop.Handle}) {
+			t.Errorf("the projects of the machine with the long name: %+v", row.Projects)
+		}
+	}
+	if sess := sessionOf(t, s, "claude:long-1"); len([]rune(sess.Host)) > machineNameMax+1 || len([]rune(sess.User)) > machineNameMax+1 {
+		t.Errorf("the session keeps a host of %d characters and a user of %d", len([]rune(sess.Host)), len([]rune(sess.User)))
+	}
+}
+
+// The projects of a machine are those whose sessions gave a sign in the days of the map. Sessions
+// are never removed, so the question is asked with that time in it; this holds the edge.
+func TestTheProjectsOfAMachineAreThoseOfTheDaysShown(t *testing.T) {
+	s, clock := newTestService(t)
+	shop, blog := mustProject(t, s, "/opt/shop"), mustProject(t, s, "/opt/blog")
+	hookOnMachine(t, s, blog, "old-1", "attic", "ada")
+	clock.advance(5 * 24 * time.Hour)
+	hookOnMachine(t, s, shop, "new-1", "attic", "ada")
+	both := []string{blog.Handle, shop.Handle}
+	slices.Sort(both)
+	until := s.now().Add(time.Minute)
+	for _, c := range []struct {
+		days int
+		want []string
+	}{{3, []string{shop.Handle}}, {7, both}} {
+		m, err := s.VersionMap(ctx, until, c.days)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Machines) != 1 {
+			t.Fatalf("%d days: one machine: %+v", c.days, m.Machines)
+		}
+		if got := projectsOf(m.Machines[0]); !slices.Equal(got, c.want) {
+			t.Errorf("%d days: the projects are %v, want %v", c.days, got, c.want)
+		}
+	}
+	// A session whose last sign is in the very second where the days begin, a little after that
+	// edge: it counts. Its time is longer as text than the edge, and a later time for all that.
+	edge := until.Add(-3 * 24 * time.Hour)
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen = ? WHERE id = 'claude:old-1'`, ts(edge.Add(200*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.VersionMap(ctx, until, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := projectsOf(m.Machines[0]); !slices.Equal(got, both) {
+		t.Errorf("a sign just after the first day began: the projects are %v, want %v", got, both)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen = ? WHERE id = 'claude:old-1'`, ts(edge.Add(-200*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = s.VersionMap(ctx, until, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectsOf(m.Machines[0]); !slices.Equal(got, []string{shop.Handle}) {
+		t.Errorf("a sign just before it: the projects are %v, want %v", got, []string{shop.Handle})
+	}
+}

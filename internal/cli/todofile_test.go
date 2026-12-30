@@ -714,8 +714,14 @@ func TestTodoFileNeedsAServerThatKnowsIt(t *testing.T) {
 	before, real := f.text(), f.url
 	f.url = old.URL
 	code, _, errOut := f.run("", "todo", "sync")
-	if code != 1 || !strings.Contains(errOut, "AIPM 0.1.0") || !strings.Contains(errOut, "update") {
+	if code != 1 || !strings.Contains(errOut, "the server is AIPM 0.1.0 and cannot mirror a TODO.md yet") {
 		t.Fatalf("an old server: %d %q", code, errOut)
+	}
+	// Installing a newer server is the human's job (the human, 2026-12-30): the command says so,
+	// and tells whoever reads it, mostly an agent, to update nothing.
+	want(t, "what it says", errOut, "Installing a newer one is the human's job: tell them", "The file stays the main copy meanwhile; nothing was changed")
+	if strings.Contains(errOut, "update it") {
+		t.Errorf("it tells the reader to update the server:\n%s", errOut)
 	}
 	if f.url = real; f.text() != before || len(f.board()) != 0 {
 		t.Fatalf("something was changed: %s %+v", f.text(), f.board())

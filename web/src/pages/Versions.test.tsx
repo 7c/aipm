@@ -155,6 +155,8 @@ describe("the version map", () => {
   it("explains itself while no machine has said a version", async () => {
     open("/heatmap/versions", map({ machines: [] }));
     expect(await screen.findByText("No machine has said which AIPM it runs yet")).toBeTruthy();
+    // Agents say it since 0.12; the record is the server's, and it begins with 0.13.
+    expect(screen.getByText(/The server keeps it since version 0\.13, from the day it first ran that\./)).toBeTruthy();
     expect(screen.queryByTestId("version-legend")).toBeNull();
   });
 

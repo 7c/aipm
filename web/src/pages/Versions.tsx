@@ -45,8 +45,8 @@ const Rows = memo(function Rows({ until }: { until: string }) {
   if (data.machines.length === 0) {
     return (
       <Empty title="No machine has said which AIPM it runs yet" doodle="plan">
-        Agents say it with every hook call since version 0.12, and it is kept from the day this server first ran that version. A machine with an older AIPM shows here too, as one that says
-        no version.
+        Agents say it with every hook call since version 0.12. The server keeps it since version 0.13, from the day it first ran that. A machine with an older AIPM shows here too, as one
+        that says no version.
       </Empty>
     );
   }
