@@ -221,9 +221,16 @@ func TestTheSkillSaysWhereSecurityFindingsGo(t *testing.T) {
 // The skill says what to do when AIPM tells a session that its machine is behind.
 func TestTheSkillSaysWhatToDoWhenTheMachineIsBehind(t *testing.T) {
 	skill := string(Skill())
-	for _, want := range []string{"## When the AIPM on this machine is behind", "When a newer version is out", "Tell the human", "Do not update it without their word", "`version` tool", "`aipm version`"} {
+	for _, want := range []string{"## When the AIPM on this machine is behind", "When a newer version is out", "Tell the human", "Updating is the human's job",
+		"Never update it by yourself", "do not offer to do it", "`version` tool", "`aipm version`"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("the skill does not say %q", want)
+		}
+	}
+	// Getting the human's word for it is an offer to do it.
+	for _, never := range []string{"without their word", "With their word"} {
+		if strings.Contains(skill, never) {
+			t.Errorf("the skill still says %q", never)
 		}
 	}
 }

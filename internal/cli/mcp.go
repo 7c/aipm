@@ -852,7 +852,8 @@ func NewMCPServer(env Env) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "version",
 		Description: "Whether the AIPM you work with is as new as the server: the aipm command behind these tools and hooks on this machine, and the files it installed into your agent (the plugin, the skill). " +
-			"Call it when a tool or a rule that you expect is missing, or when you were told that this machine is behind. It says what to run to update; that changes the setup of every project on the machine, so the human decides."},
+			"Call it when a tool or a rule that you expect is missing, or when you were told that this machine is behind. What it says to run is for the human, and you tell them. " +
+			"Updating is the human's job, because it changes the setup of every project on the machine: never do it by yourself, and do not offer to do it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				if a.Via == "mcp-http" {

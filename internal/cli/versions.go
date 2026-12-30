@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -452,8 +453,22 @@ func (a *app) cmdVersion(args []string) error {
 		fmt.Fprintln(a.Stdout, "  None of Claude Code, Codex and Antigravity was found.")
 	}
 	a.showVersions(rows)
-	a.showAdvice(append(advice, onPath)...)
+	advice = append(advice, onPath)
+	if a.anAgentReads() && slices.ContainsFunc(advice, func(text string) bool { return text != "" }) {
+		advice = append(advice, updatingIsTheirs)
+	}
+	a.showAdvice(advice...)
 	return nil
+}
+
+// updatingIsTheirs stands under what there is to do, where an agent reads it: the versions on a
+// machine are the human's job (the human, 2026-12-30). An agent passes on what stands there.
+const updatingIsTheirs = "All of this is the human's to do: updating AIPM is their job. Tell them; never do it by yourself, and do not offer to do it."
+
+// anAgentReads says that what this command prints goes to an agent: it runs as a tool, or in the
+// shell of an agent's session.
+func (a *app) anAgentReads() bool {
+	return strings.HasPrefix(a.Via, "mcp") || a.c.Session != ""
 }
 
 // setUpLine says which version of AIPM an agent is set up with, and what to do about it.

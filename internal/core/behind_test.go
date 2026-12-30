@@ -38,8 +38,8 @@ func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 	mustProject(t, s, "/opt/shop")
 
 	start := hookSays(t, s, "claude", "SessionStart", "old-1", "0.11.0", "0.11.0")
-	for _, want := range []string{"The AIPM on this machine is behind: ", "the aipm command here is 0.11.0", "version 0.13.0 is out", "Tell the human",
-		"go install github.com/7c/aipm/cmd/aipm@v0.13.0", "aipm install available", "aipm version"} {
+	for _, want := range []string{"The AIPM on this machine is behind: ", "the aipm command here is 0.11.0", "version 0.13.0 is out", "Tell the human so in your next reply",
+		"`go install github.com/7c/aipm/cmd/aipm@v0.13.0`", "`aipm install available`", "Updating is the human's job", "aipm version"} {
 		if !strings.Contains(start, want) {
 			t.Errorf("the start of a session that is behind does not say %q:\n%s", want, start)
 		}
@@ -98,11 +98,11 @@ func TestWhoIsBehind(t *testing.T) {
 		// has all there is to install.
 		{"the newest version, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.12.0", "0.12.0", nil},
 		{"an older one, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.11.0", "0.11.0",
-			[]string{"the aipm command here is 0.11.0", "version 0.12.0 is out", "@v0.12.0."}},
+			[]string{"the aipm command here is 0.11.0", "version 0.12.0 is out", "@v0.12.0`"}},
 		{"no version said, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "codex", "", "",
-			[]string{"does not say its version, so it is older than 0.12", "version 0.12.0 is out", "@v0.12.0."}},
+			[]string{"does not say its version, so it is older than 0.12", "version 0.12.0 is out", "@v0.12.0`"}},
 		{"the checkout's own build, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.13.0-dev+1a2b3c4", "0.13.0-dev+1a2b3c4", nil},
-		{"a try of the next version", "0.13.0-rc.1", "claude", "0.12.0", "0.12.0", []string{"version 0.13.0-rc.1 is out", "@v0.13.0-rc.1."}},
+		{"a try of the next version", "0.13.0-rc.1", "claude", "0.12.0", "0.12.0", []string{"version 0.13.0-rc.1 is out", "@v0.13.0-rc.1`"}},
 		{"another build on the way to the same version", "0.13.0-dev+1a2b3c4", "claude", "0.13.0-dev+5d6e7f8", "0.13.0-dev+5d6e7f8", nil},
 		{"a server without a number", "test", "claude", "0.11.0", "0.11.0", nil},
 		{"a server without a number, a command without a word", "test", "claude", "", "", nil},
@@ -138,6 +138,30 @@ func TestWhoIsBehind(t *testing.T) {
 	}
 }
 
+// Updating the AIPM of a machine is the human's job (the human, 2026-12-30). The notice says what is
+// behind and what the human runs, for the agent to pass on: it is never told to update, nor asked to
+// get the human's word for it, which is an offer to do it.
+func TestUpdatingIsTheHumansJob(t *testing.T) {
+	for name, c := range map[string]struct{ tools, plugin string }{
+		"an older command":               {"0.11.0", "0.11.0"},
+		"a command that says no version": {"", ""},
+		"files older than the command":   {"0.12.0", "0.10.0"},
+	} {
+		told, _ := behindWords("0.12.0", "claude", c.tools, c.plugin, true)
+		for _, want := range []string{"Tell the human so in your next reply, with what they run to update", "`aipm install available`",
+			"Updating is the human's job: never do it by yourself, and do not offer to do it."} {
+			if !strings.Contains(told, want) {
+				t.Errorf("%s: the agent is not told %q:\n%s", name, want, told)
+			}
+		}
+		for _, never := range []string{"without their word", "To update", "Then: "} {
+			if strings.Contains(told, never) {
+				t.Errorf("%s: %q reads as something for the agent to do:\n%s", name, never, told)
+			}
+		}
+	}
+}
+
 // A board that runs a build on the way to its next version does not call a machine behind that has
 // the newest version there is to install. It did, in 0.12.0, with nothing to install.
 func TestAServerOnTheWayAsksForWhatIsOut(t *testing.T) {
@@ -151,7 +175,7 @@ func TestAServerOnTheWayAsksForWhatIsOut(t *testing.T) {
 		t.Fatalf("and shows it: %+v", sess.Behind)
 	}
 	start := hookSays(t, s, "claude", "SessionStart", "older-1", "0.11.0", "0.11.0")
-	for _, want := range []string{"The AIPM on this machine is behind: the aipm command here is 0.11.0, and version 0.12.0 is out.", "go install github.com/7c/aipm/cmd/aipm@v0.12.0.", "aipm install available"} {
+	for _, want := range []string{"The AIPM on this machine is behind: the aipm command here is 0.11.0, and version 0.12.0 is out.", "`go install github.com/7c/aipm/cmd/aipm@v0.12.0`", "`aipm install available`"} {
 		if !strings.Contains(start, want) {
 			t.Errorf("an older session is not told %q:\n%s", want, start)
 		}

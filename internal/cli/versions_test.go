@@ -301,6 +301,29 @@ func TestVersionShowsEverythingOnThisMachine(t *testing.T) {
 	m.run().says("AIPM plugin 0.2.0, switched off\n", "claude plugin enable aipm@aipm-local")
 }
 
+// What there is to do about the versions on a machine is the human's job (the human, 2026-12-30):
+// an agent that asks is told so under it, and somebody who types the command is told nothing more.
+func TestTheVersionCommandLeavesTheUpdateToTheHuman(t *testing.T) {
+	const theirs = "All of this is the human's to do: updating AIPM is their job. Tell them; never do it by yourself, and do not offer to do it."
+	m := aMachine(t, aServer(t, "0.3.0"), "version")
+	m.run().says("WHAT TO DO\n", "go install github.com/7c/aipm/cmd/aipm@v0.3.0")
+	m.never("the human's to do")
+
+	// As the version tool.
+	m.e.Via = "mcp"
+	m.run().says("WHAT TO DO\n", "go install github.com/7c/aipm/cmd/aipm@v0.3.0", theirs)
+
+	// Typed by an agent in its session.
+	m.e.Via = ""
+	m.env["CODEX_THREAD_ID"] = "t-1"
+	m.run().says("WHAT TO DO\n", theirs)
+
+	// With nothing to do, nothing is said about it.
+	m = aMachine(t, aServer(t, "0.2.0"), "version")
+	m.e.Via = "mcp"
+	m.run().never("WHAT TO DO", "the human's to do")
+}
+
 func TestVersionWithoutAgentsOrServer(t *testing.T) {
 	m := aMachine(t, "http://127.0.0.1:1", "version")
 	m.e.LookPath = func(string) (string, error) { return "", errors.New("not found") }

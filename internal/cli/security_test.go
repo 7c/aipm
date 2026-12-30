@@ -248,7 +248,7 @@ func TestMCPSaysWhichVersionItIs(t *testing.T) {
 	for _, tool := range tools.Tools {
 		if tool.Name == "version" {
 			found = true
-			want(t, "the tool", tool.Description, "as new as the server", "the files it installed into your agent", "the human decides")
+			want(t, "the tool", tool.Description, "as new as the server", "the files it installed into your agent", "Updating is the human's job", "never do it by yourself", "do not offer to do it")
 		}
 	}
 	if !found {

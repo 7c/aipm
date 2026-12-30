@@ -64,8 +64,12 @@ func behindWords(have, agent, tools, plugin string, hooked bool) (told, shown st
 		return "", ""
 	}
 	// One command for every agent on that machine: who updates for one wants the others too.
-	const install = "aipm install available"
-	const tell = "Tell the human in your next reply, and do not update it without their word."
+	const install = "`aipm install available`"
+	// Updating is the human's job (the human, 2026-12-30): the agent passes on what is behind and
+	// what they run. It is not told to update, and not to get their word for it either: an agent
+	// that asks "shall I?" has offered it.
+	const tell = "Tell the human so in your next reply, with what they run to update"
+	const theirs = "Updating is the human's job: never do it by yourself, and do not offer to do it."
 	const look = "To look again: the version tool, or aipm version."
 	command := ""
 	switch versionLevel(have, tools, plugin) {
@@ -81,14 +85,14 @@ func behindWords(have, agent, tools, plugin string, hooked bool) (told, shown st
 			name = agent
 		}
 		return fmt.Sprintf("[AIPM] The files that AIPM installed into %s here are from %s, and the aipm command is %s: the skill and the hooks are out of date. "+
-				"%s To update them: %s. %s", name, plugin, tools, tell, install, look),
+				"%s them: %s. %s %s", name, plugin, tools, tell, install, theirs, look),
 			fmt.Sprintf("files of %s, older than its aipm (%s)", plugin, tools)
 	default:
 		return "", ""
 	}
 	return fmt.Sprintf("[AIPM] The AIPM on this machine is behind: the aipm command here %s, and version %s is out. "+
-		"Tools and rules that the human counts on may be missing in this session. %s To update: go install %s@v%s. Then: %s. %s",
-		command, have, tell, SourcePackage, have, install, look), shown
+		"Tools and rules that the human counts on may be missing in this session. %s it: `go install %s@v%s`, and then %s. %s %s",
+		command, have, tell, SourcePackage, have, install, theirs, look), shown
 }
 
 // toolsSaid writes down the versions that a hook call says, and gives what the session is to be

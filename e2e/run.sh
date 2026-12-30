@@ -1175,14 +1175,16 @@ behind_flow() {
   local newest; newest=$(seen "versions?days=1" | json newest)
   case "$newest" in [0-9]*.[0-9]*.[0-9]*) ok "the server knows which version is the newest ($newest)" ;; *) ko "the server knows which version is the newest" "got: $newest" ;; esac
   contains "it names the version that is out, which is not the server's own build" "$out" "version $newest is out"
-  contains "and how to get it" "$out" "go install github.com/7c/aipm/cmd/aipm@v$newest. Then: aipm install available."
-  contains "and that the human decides about the update" "$out" "do not update it without their word"
+  contains "and what the human runs to get it, for the agent to pass on" "$out" "Tell the human so in your next reply, with what they run to update it: \`go install github.com/7c/aipm/cmd/aipm@v$newest\`, and then \`aipm install available\`."
+  contains "and that updating is the human's job" "$out" "Updating is the human's job: never do it by yourself, and do not offer to do it."
+  case "$out" in *"without their word"* | *"To update:"*) ko "nothing in it reads as something for the agent to run or to offer" ;; *) ok "nothing in it reads as something for the agent to run or to offer" ;; esac
   out=$(hooked "e2e-newest$n" SessionStart ",\"tools\":\"$newest\",\"plugin\":\"$newest\"")
   case "$out" in *"machine is behind"*) ko "a session with the newest version is not called behind by a server on the way to the next" ;; *) ok "a session with the newest version is not called behind by a server on the way to the next" ;; esac
   out=$(hooked "e2e-old$n" UserPromptSubmit ',"tools":"0.1.0","plugin":"0.1.0"')
   case "$out" in *"machine is behind"*) ko "it is not told again at the next prompt" ;; *) ok "it is not told again at the next prompt" ;; esac
   out=$(hooked "e2e-silent$n" SessionStart '')
   contains "a command that says no version is older still, and is told" "$out" "does not say its version"
+  contains "with the same rule" "$out" "Updating is the human's job: never do it by yourself, and do not offer to do it."
   out=$(cd "$dir" && printf '{"session_id":"e2e-current%s","hook_event_name":"SessionStart","cwd":"%s","source":"startup"}' "$n" "$dir" | "$BIN" hook claude 2>/dev/null)
   case "$out" in *"machine is behind"*) ko "the command of this version is not called behind" ;; *) ok "the command of this version is not called behind" ;; esac
   contains "and is told where security problems of third parties go" "$out" "security_report"

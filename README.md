@@ -749,9 +749,10 @@ In the page, nothing in a finding's details is fetched or followed: a picture an
 An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where that is older than the newest version, tools and rules are missing, and nobody notices.
 
 - **Every hook call says its version:** that of the command, and that of the files installed into the agent.
-- **The server tells the session** when its command is older than the newest published version that the server knows, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day, with what to run. The agent is to tell you, and not to update without your word: an update changes the setup of every project on that machine.
+- **The server tells the session** when its command is older than the newest published version that the server knows, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day. The agent is to tell you, with what you run to update.
+- **Updating is your job.** The agent is told never to do it by itself and not to offer it: an update changes the setup of every project on that machine, and when that happens is yours to choose.
 - **You see it** on the session, on the project's Sessions tab.
-- **An agent can ask** with the `version` tool or `aipm version`.
+- **An agent can ask** with the `version` tool or `aipm version`. Where an agent reads what there is to do, a line under it says that this is yours to do.
 
 Only what is certain is said, and only when there is something to install. A server that runs a build on the way to its next version compares a machine with the version published before it: a machine that has that one has all there is. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
 
