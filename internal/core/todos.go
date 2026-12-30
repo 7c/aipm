@@ -211,8 +211,11 @@ func (s *Service) scanTodo(sc scanner, now time.Time) (gen.Todo, error) {
 		}
 	}
 	t.Replies = []gen.TodoReply{}
+	if why, how, found := whyOf(t.Notes); found {
+		t.Why, t.How = &why, &how
+	}
 	if heldToFormat(t) {
-		if problems := todoFormat(t.Title, t.Notes); len(problems) > 0 {
+		if problems := todoFormat(t.Title, t.Notes, t.Owner); len(problems) > 0 {
 			t.NotInFormat = &problems
 		}
 	}
@@ -341,6 +344,12 @@ func (s *Service) checkTodoInput(ctx context.Context, t *txn, proj *projectRow, 
 		return out, err
 	}
 	out.notes = strings.TrimSpace(deref(in.Notes, ""))
+	if why := strings.TrimSpace(deref(in.Why, "")); why != "" {
+		if _, _, found := whyOf(out.notes); found {
+			return out, errBad("this todo says why twice: in why, and in a paragraph of its notes that begins with \"Why:\". Say it once")
+		}
+		out.notes = withWhy(out.notes, why)
+	}
 	if len(out.notes) > maxTodoNotes {
 		return out, errBad("the notes of a todo are too long (at most %d characters)", maxTodoNotes)
 	}
@@ -438,7 +447,7 @@ func (s *Service) CreateTodo(ctx context.Context, projectRef string, in gen.Todo
 			return err
 		}
 		if !who.Human {
-			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes), TodoFormat()); err != nil {
+			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes, checked.owner), TodoFormat()); err != nil {
 				return err
 			}
 		}
@@ -556,13 +565,25 @@ func offPatch(td gen.Todo, in gen.TodoPatch, finishes bool) error {
 	title, problems := td.Title, []string(nil)
 	if in.Title != nil {
 		if to, err := todoTitle(*in.Title); err == nil && to != td.Title {
-			title, problems = to, todoFormat(to, "")
+			title, problems = to, titleFormat(to)
+		}
+	}
+	// Whom it is for after the change: notes for the human say why, and a todo that is handed to
+	// them needs it from then on.
+	owner, notes := td.Owner, td.Notes
+	if in.Owner != nil && strings.TrimSpace(*in.Owner) != "" {
+		if to, err := normalizeOwner(*in.Owner); err == nil {
+			owner = to
 		}
 	}
 	if in.Notes != nil {
-		if to := strings.TrimSpace(*in.Notes); to != td.Notes {
-			problems = append(problems, todoFormat("", to)...)
-		}
+		notes = strings.TrimSpace(*in.Notes)
+	}
+	switch {
+	case notes != td.Notes:
+		problems = append(problems, notesFormat(notes, owner)...)
+	case owner != td.Owner && owner == ownerHuman:
+		problems = append(problems, whyFormat(notes)...)
 	}
 	return notInFormat("todo", title, problems, TodoFormat())
 }
@@ -685,13 +706,20 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	if _, err = t.ExecContext(ctx, `UPDATE todos SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...); err != nil {
 		return false, err
 	}
-	if in.Title != nil && !who.Human && td.Owner == ownerHuman {
-		if title, _ := todoTitle(*in.Title); title != td.Title {
+	if !who.Human && td.Owner == ownerHuman {
+		title, notes := false, in.Notes != nil && strings.TrimSpace(*in.Notes) != td.Notes
+		if in.Title != nil {
+			to, _ := todoTitle(*in.Title)
+			title = to != td.Title
+		}
+		// A new title is always something for the human to see. Notes change often and quietly;
+		// they are a rewording when the human asked for one.
+		if title || notes && td.RevisionAskedAt != nil {
 			proj, err := s.projectByRef(ctx, t, td.ProjectId)
 			if err != nil {
 				return false, err
 			}
-			return true, s.reworded(ctx, t, proj, td, who)
+			return true, s.reworded(ctx, t, proj, td, who, title, notes)
 		}
 	}
 	return true, nil
@@ -718,6 +746,25 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 		if err != nil {
 			return err
 		}
+		revise := deref(in.Revise, false)
+		if revise {
+			switch {
+			case !who.Human:
+				return Forbidden("only the human asks for a revised version of a todo. To change it yourself: edit")
+			case in.Done != nil || closing:
+				return errBad("a todo is sent back for a revised version or finished, not both at once")
+			case td.State != gen.TodoStateOpen:
+				return errBad("%s is finished: open it again before you ask for a revised version", todoLabel(td))
+			case td.CreatedBy == ownerHuman:
+				return errBad("%s is in your own words: nobody else rewords it. Change it yourself", todoLabel(td))
+			}
+		}
+		if in.Why != nil {
+			// The why is a paragraph of the notes: it replaces the one they have, in the notes that
+			// come with this change or in those that are there.
+			notes := withWhy(strings.TrimSpace(deref(in.Notes, td.Notes)), *in.Why)
+			in.Notes = &notes
+		}
 		if !who.Human {
 			if err := notInFormat("reply", td.Title, replyFormat(words), TodoFormat()); err != nil {
 				return err
@@ -740,6 +787,9 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 			}
 		}
 		kind := gen.TodoReplyKindReply
+		if revise {
+			kind = gen.TodoReplyKindRevise
+		}
 		if in.Done != nil || closing {
 			done := closing || *in.Done
 			change := changeTick
@@ -796,7 +846,7 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 		if in.Pictures != nil && len(*in.Pictures) > 0 && (!who.Human || words == "") {
 			return errBad("pictures go with the human's words about a todo: with a reply")
 		}
-		if words != "" || kind == gen.TodoReplyKindNotNeeded {
+		if words != "" || kind == gen.TodoReplyKindNotNeeded || kind == gen.TodoReplyKindRevise {
 			reply, message, err := s.answerTodo(ctx, t, proj, td, kind, words, who)
 			if err != nil {
 				return err
@@ -963,7 +1013,7 @@ func (s *Service) syncTodo(ctx context.Context, t *txn, proj *projectRow, e gen.
 		// A line that brings its code along was on a board before: the list outlived the
 		// server's data, and comes back whole. It says that it does not fit, as all from before do.
 		if !who.Human && !finished && code == "" {
-			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes), TodoFormat()); err != nil {
+			if err := notInFormat("todo", checked.title, todoFormat(checked.title, checked.notes, checked.owner), TodoFormat()); err != nil {
 				return err
 			}
 		}

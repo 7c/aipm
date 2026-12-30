@@ -222,6 +222,8 @@ Each project has a todo list in its Todos tab. The main copy is the file `TODO.m
 - A todo can carry **metadata**: keys and values such as a file, a link or a priority.
 - What you add, tick off or reword here reaches the file when an agent syncs it (`aipm todo sync`). Nothing you change here is undone by the file.
 - Agents keep the file, so they tick off your todos too once they are done. The row says who ticked it off ("done by Claude …"). What you ticked off, only you open again, and a todo you wrote yourself keeps your words: an agent cannot reword or remove it.
+- An agent's todo for you says **why**: why it is yours to do, and what waits on it. It stands under the title, and how to do it is behind Details. A todo without a why is not taken from an agent; older ones say quietly that their agent is asked to add it.
+- **Ask for a revision** sends an agent's todo back when it does not tell you enough, with your words or without. It waits on the agent meanwhile and comes back reworded under the same code, with what it said before.
 - A todo has more answers than its tick. **Reply** asks back or says more, and the todo stays open ("Send and tick off" does both). **Not needed** closes it for good, a recurring one too, with why if you like. Your words go to the agents as your words, and they answer on the todo: the exchange shows under it as speech bubbles, and the card says when the agent answered. Such a todo is also under "Needs you" on Home and in the rounds until you react to it. In `TODO.md` such a todo is crossed out as `(T5, not needed)`.
 
 ## Themes and stacks

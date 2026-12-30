@@ -5,6 +5,7 @@ import { cx } from "../lib/cx";
 import { agentLabel, sessionIdLabel } from "../lib/status";
 import { Ago } from "../lib/time";
 import { usePictures, wordsFor } from "../lib/pictures";
+import { Markdown } from "./Markdown";
 import { PictureTray, SentPictures } from "./Pictures";
 import { Button } from "./ui";
 
@@ -12,11 +13,32 @@ const FIELD = "w-full rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-s
 
 type Actions = ReturnType<typeof useTodoActions>;
 
-export type AnswerMode = "reply" | "not_needed";
+export type AnswerMode = "reply" | "not_needed" | "revise";
+
+/** Whether the human can send a todo back for a revised version: an agent wrote it, and it is still to be done. */
+export const canRevise = (todo: Todo) => todo.state === "open" && todo.created_by !== "human";
 
 /**
- * Words about a todo: a question back, or why it is not needed. They go to the project's agents
- * as the human's words, with the tick or close they come with.
+ * Why a todo is whose it is, and what waits on it: read without a click, because that is what is
+ * forgotten weeks later. An agent's words, shown as markdown, never as markup of its own.
+ */
+export function TodoWhy({ todo, className }: { todo: Todo; className?: string }) {
+  if (todo.state !== "open" || !todo.why) return null;
+  return (
+    <div data-testid="todo-why" className={cx("max-w-[75ch] text-sm", className)}>
+      <span className="mr-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Why</span>
+      <Markdown className="inline [&>p]:inline">{todo.why}</Markdown>
+    </div>
+  );
+}
+
+/** The notes of a todo below its why: how to do it. All of them when it says no why, or is finished. */
+export const todoDetails = (todo: Todo) => (todo.state === "open" && todo.why ? (todo.how ?? "") : todo.notes);
+
+/**
+ * Words about a todo: a question back, why it is not needed, or what a revised version is to
+ * say. They go to the project's agents as the human's words, with the tick, the close or the
+ * request for a revision they come with.
  */
 export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: AnswerMode; actions: Actions; onClose: () => void }) {
   const [words, setWords] = useState("");
@@ -24,8 +46,9 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
   const pictures = usePictures(todo.project_handle);
   const trimmed = words.trim() || (pictures.ids.length > 0 ? wordsFor(pictures.ids.length) : "");
   const busy = actions.change.isPending || pictures.busy;
-  const send = (extra: { done?: true; not_needed?: true }) => {
-    if (busy || (!trimmed && !extra.not_needed)) return;
+  const send = (extra: { done?: true; not_needed?: true; revise?: true }) => {
+    // A close and a request for a revision say enough without a word.
+    if (busy || (!trimmed && !extra.not_needed && !extra.revise)) return;
     actions.change.mutate(
       { id: todo.id, ...extra, ...(trimmed ? { reply: trimmed, ...(pictures.ids.length > 0 ? { pictures: pictures.ids } : {}) } : {}) },
       {
@@ -37,6 +60,7 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
     );
   };
   const closing = mode === "not_needed";
+  const revising = mode === "revise";
   return (
     <div className="space-y-2" data-testid="todo-answer" data-mode={mode} onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
       <textarea
@@ -46,15 +70,15 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
-            send(closing ? { not_needed: true } : {});
+            send(closing ? { not_needed: true } : revising ? { revise: true } : {});
           } else if (e.key === "Escape") {
             onClose();
           }
         }}
         rows={2}
         maxLength={4000}
-        placeholder={closing ? "Why it is not needed (optional)" : "Ask back, or say more…"}
-        aria-label={closing ? `Why ${todo.title} is not needed` : `Reply about ${todo.title}`}
+        placeholder={closing ? "Why it is not needed (optional)" : revising ? "What is missing? Without a word, its agent is asked to say why it is yours and how to do it" : "Ask back, or say more…"}
+        aria-label={closing ? `Why ${todo.title} is not needed` : revising ? `What is missing in ${todo.title}` : `Reply about ${todo.title}`}
         data-testid="todo-answer-text"
         className={cx(FIELD, "resize-y")}
       />
@@ -63,6 +87,10 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
         {closing ? (
           <Button small kind="primary" data-testid="todo-answer-close" className="max-md:min-h-11 max-md:px-3.5" disabled={busy} onClick={() => send({ not_needed: true })}>
             Close as not needed
+          </Button>
+        ) : revising ? (
+          <Button small kind="primary" data-testid="todo-answer-revise" className="max-md:min-h-11 max-md:px-3.5" disabled={busy} onClick={() => send({ revise: true })}>
+            Ask for a revision
           </Button>
         ) : (
           <>
@@ -141,8 +169,9 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
     <ol className="space-y-1.5 pt-0.5" aria-label="Replies" data-testid="todo-exchange">
       {replies.map((r) => {
         // Shown as text, never as markup: an agent's words are only to be read.
-        const words = r.text || (r.kind === "not_needed" ? "closed it as not needed" : r.kind === "revised" ? "reworded the todo" : "ticked it off");
-        const lead = r.kind === "not_needed" && r.text ? "Not needed: " : r.kind === "done" && r.text ? "Done: " : "";
+        const words =
+          r.text || (r.kind === "not_needed" ? "closed it as not needed" : r.kind === "revised" ? "reworded the todo" : r.kind === "revise" ? "asked for a revised version" : "ticked it off");
+        const lead = !r.text ? "" : r.kind === "not_needed" ? "Not needed: " : r.kind === "done" ? "Done: " : r.kind === "revise" ? "Revise: " : "";
         return (
           <li
             key={r.id}
@@ -163,6 +192,13 @@ export function Exchange({ replies }: { replies: Todo["replies"] }) {
               {r.human && <SentPictures pictures={r.pictures} className="pt-1" />}
               {/* A todo keeps its code when it is reworded: what it said before tells the two apart. */}
               {r.kind === "revised" && r.before && <p className="text-xs break-words text-muted">Before: {r.before}</p>}
+              {/* The notes before can be long: behind a click, as text. */}
+              {r.kind === "revised" && r.before_notes && (
+                <details data-testid="todo-reply-before" className="text-xs text-muted">
+                  <summary className="cursor-pointer py-1 max-md:min-h-11 max-md:content-center">What it said before</summary>
+                  <p className="break-words whitespace-pre-wrap">{r.before_notes}</p>
+                </details>
+              )}
             </div>
             {r.human && r.delivery && <Became delivery={r.delivery} />}
           </li>

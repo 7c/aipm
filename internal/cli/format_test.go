@@ -86,7 +86,7 @@ func TestTheStatusNamesWhatDoesNotFitYet(t *testing.T) {
 	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
 		t.Fatal(errOut)
 	}
-	f.write(t, "TODO.md", "# TODO\n\n## For agents\n\n- [ ] Make CI faster\n- [ ] Shorten the report\n\n## For the human\n\n- [ ] Look at the staging site\n")
+	f.write(t, "TODO.md", "# TODO\n\n## For agents\n\n- [ ] Make CI faster\n- [ ] Shorten the report\n\n## For the human\n\n- [ ] Look at the staging site\n"+fileWhy+"\n")
 	if code, _, errOut := f.run("", "todo", "sync"); code != 0 {
 		t.Fatal(errOut)
 	}

@@ -538,6 +538,103 @@ describe("the todos tab", () => {
     expect(within(row("T7")).getByTestId("todo-answered").textContent).toContain("Claude reworded it");
   });
 
+  it("shows why a todo is the human's to do before anything else, and how behind Details", async () => {
+    const why = "only you have the login of the registrar, and the launch on Friday waits on it.";
+    const said = makeTodo({ id: "t20", code: "T20", title: "Point the domain to the new server", owner: "human", notes: `Why: ${why}\n\n1. Sign in at the registrar`, why, how: "1. Sign in at the registrar" });
+    const alone = makeTodo({ id: "t21", code: "T21", title: "Renew the certificate", owner: "human", notes: `Why: ${why}`, why, how: "" });
+    const { user } = open({}, makeDetail({ project, todos: [...todos, said, alone] }));
+    await screen.findByTestId("todos-page");
+    // It is read without a click.
+    const reason = within(row("T20")).getByTestId("todo-why");
+    expect(reason.textContent).toBe(`Why${why}`);
+    expect(row("T20").textContent).not.toContain("Sign in at the registrar");
+    // How to do it is behind Details, and does not say the why a second time.
+    await user.click(within(row("T20")).getByTestId("todo-notes"));
+    await waitFor(() => expect(row("T20").textContent).toContain("Sign in at the registrar"));
+    expect(row("T20").textContent!.split("only you have the login").length).toBe(2);
+    // Nothing but the why: no empty fold.
+    expect(within(row("T21")).getByTestId("todo-why").textContent).toContain(why);
+    expect(within(row("T21")).queryByTestId("todo-notes")).toBeNull();
+    // A todo without one shows its notes as before.
+    expect(within(row("T2")).queryByTestId("todo-why")).toBeNull();
+    await user.click(within(row("T2")).getByTestId("todo-notes"));
+    await waitFor(() => expect(row("T2").textContent).toContain("Cover the backfill"));
+  });
+
+  it("says quietly that a todo for the human does not say why yet, and that its agent is asked to", async () => {
+    const off = ['the notes do not say why, and a todo for the human needs that: begin a paragraph of the notes with "Why:" and say why'];
+    const thin = makeTodo({ id: "t22", code: "T22", title: "Give me the staging key", owner: "human", not_in_format: off });
+    const both = makeTodo({ id: "t23", code: "T23", title: "Order the machine", owner: "human", not_in_format: [...off, "the notes have 2,400 characters (at most 2,000): keep what is needed"] });
+    open({}, makeDetail({ project, todos: [...todos, thin, both] }));
+    await screen.findByTestId("todos-page");
+    const mark = within(row("T22")).getByTestId("todo-off-format");
+    expect(mark.textContent).toBe("Does not say why yet. Its agent is asked to add that.");
+    expect(amberIn(mark)).toEqual([]);
+    expect(within(row("T23")).getByTestId("todo-off-format").textContent).toBe("Does not say why yet, and is not in the format for todos. Its agent is asked to put it right.");
+  });
+
+  it("sends an agent's todo back for a revised version, with words or without", async () => {
+    const asked = makeTodo({ id: "t20", code: "T20", title: "Point the domain to the new server", owner: "human" });
+    const { user, calls } = open({ "PATCH /api/v1/todos/t20": { json: asked } }, makeDetail({ project, todos: [...todos, asked] }));
+    await screen.findByTestId("todos-page");
+    // Not on what the human wrote themselves, and not on what is finished: nobody is to reword those.
+    expect(within(row("T1")).queryByTestId("todo-revise")).toBeNull();
+    await user.click(screen.getByTestId("todo-filter-all"));
+    expect(within(row("T6")).queryByTestId("todo-revise")).toBeNull();
+
+    await user.click(within(row("T20")).getByTestId("todo-revise"));
+    const box = within(row("T20")).getByTestId("todo-answer");
+    expect(box.getAttribute("data-mode")).toBe("revise");
+    expect(within(box).getByTestId("todo-answer-text").getAttribute("placeholder")).toContain("What is missing?");
+    // Without a word: the agent is asked for what is most often missing.
+    const send = within(box).getByTestId("todo-answer-revise");
+    expect(send.textContent).toBe("Ask for a revision");
+    expect(send).toHaveProperty("disabled", false);
+    await user.click(send);
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t20", body: { revise: true } }));
+    expect(sent(calls, "PATCH")?.body).not.toHaveProperty("reply");
+    await waitFor(() => expect(within(row("T20")).queryByTestId("todo-answer")).toBeNull());
+
+    await user.click(within(row("T20")).getByTestId("todo-revise"));
+    await user.type(within(row("T20")).getByTestId("todo-answer-text"), "Which registrar?");
+    await user.click(within(row("T20")).getByTestId("todo-answer-revise"));
+    await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ body: { revise: true, reply: "Which registrar?" } }));
+  });
+
+  it("says that a todo waits for its revision, and shows what it said before once it is reworded", async () => {
+    const waiting = makeTodo({
+      id: "t20", code: "T20", title: "Point the domain to the new server", owner: "human", revision_asked_at: "2026-11-19T09:05:00Z",
+      replies: [
+        { id: "r1", by: "human", human: true, kind: "revise", text: "", created_at: "2026-11-19T09:05:00Z" },
+        { id: "r2", by: "human", human: true, kind: "revise", text: "Which registrar?", created_at: "2026-11-19T09:06:00Z" },
+      ],
+    });
+    const back = makeTodo({
+      id: "t21", code: "T21", title: "Renew the certificate of the shop", owner: "human",
+      replies: [
+        { id: "r3", by: "human", human: true, kind: "revise", text: "Why me?", created_at: "2026-11-19T09:05:00Z" },
+        { id: "r4", by: "claude:3f9a1c2e-0000", human: false, kind: "revised", text: "", before_notes: "It runs <b>out</b> soon.", created_at: "2026-11-19T09:10:00Z" },
+      ],
+    });
+    open({}, makeDetail({ project, todos: [...todos, waiting, back] }));
+    await screen.findByTestId("todos-page");
+    const state = within(row("T20")).getByTestId("todo-revision");
+    expect(state.textContent).toBe("revision asked, waiting for the agent");
+    // It waits on the agent: no amber.
+    expect(amberIn(state)).toEqual([]);
+    const bubbles = within(row("T20")).getAllByTestId("todo-reply-bubble");
+    expect(bubbles[0]!.textContent).toContain("asked for a revised version");
+    expect(bubbles[1]!.textContent).toContain("Revise: Which registrar?");
+
+    expect(within(row("T21")).queryByTestId("todo-revision")).toBeNull();
+    expect(within(row("T21")).getByTestId("todo-answered").textContent).toContain("Claude reworded it");
+    const was = within(row("T21")).getByTestId("todo-reply-before");
+    expect(was.textContent).toContain("What it said before");
+    // An agent's words: text, never markup.
+    expect(was.textContent).toContain("It runs <b>out</b> soon.");
+    expect(was.querySelector("b")).toBeNull();
+  });
+
   it("goes through the human's todos one at a time, and says which were put off", async () => {
     const later = new Date(Date.now() + 5 * 86400_000 + 60_000).toISOString();
     open({}, {

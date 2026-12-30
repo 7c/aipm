@@ -153,7 +153,7 @@ func TestATodoThatAnAgentRewordsSaysSo(t *testing.T) {
 
 	// The same title again, the details, a todo for agents, and the human's own rewording say nothing of the kind.
 	before := len(td.Replies)
-	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the 64 GB database machine from the cheaper supplier"), Notes: ptr("By Friday.")}, asAgentA)
+	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the 64 GB database machine from the cheaper supplier"), Notes: ptr(testWhy + "\n\nBy Friday.")}, asAgentA)
 	td = answerTodo(t, s, id, gen.TodoPatch{Title: ptr("Order the machine")}, asHuman)
 	if len(td.Replies) != before {
 		t.Errorf("entries that no rewording by an agent made: %+v", td.Replies[before:])
@@ -300,7 +300,7 @@ func TestAMirroredListClosesATodoAsNotNeeded(t *testing.T) {
 		gen.TodoSyncEntry{Ref: "ci", Title: "Make CI faster"},
 		gen.TodoSyncEntry{Ref: "docs", Title: "Write the guide", Done: ptr(true), NotNeeded: ptr(true)},
 		gen.TodoSyncEntry{Ref: "deps", Title: "Update the dependencies", Recurrence: weekly},
-		gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human")},
+		gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human"), Notes: ptr(testWhy)},
 		gen.TodoSyncEntry{Ref: "notes", Title: "Write the release notes", Done: ptr(true)},
 	)
 	if !notNeeded(got["docs"]) || got["ci"].State != gen.TodoStateOpen {
@@ -311,7 +311,7 @@ func TestAMirroredListClosesATodoAsNotNeeded(t *testing.T) {
 		gen.TodoSyncEntry{Ref: "ci", Title: "Make CI faster", Done: ptr(true), NotNeeded: ptr(true)},
 		gen.TodoSyncEntry{Ref: "docs", Title: "Write the guide", Done: ptr(true), NotNeeded: ptr(true)},
 		gen.TodoSyncEntry{Ref: "deps", Title: "Update the dependencies", Recurrence: weekly, NotNeeded: ptr(true)},
-		gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human")},
+		gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human"), Notes: ptr(testWhy)},
 		gen.TodoSyncEntry{Ref: "notes", Title: "Write the release notes", Done: ptr(true), NotNeeded: ptr(true)},
 	)
 	if !notNeeded(got["ci"]) || !notNeeded(got["deps"]) || got["deps"].State != gen.TodoStateDone {
@@ -327,7 +327,7 @@ func TestAMirroredListClosesATodoAsNotNeeded(t *testing.T) {
 	if _, err := s.UpdateTodo(ctx, got["key"].Id, gen.TodoPatch{NotNeeded: ptr(true)}, asHuman); err != nil {
 		t.Fatal(err)
 	}
-	got = sync(gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human"), Done: ptr(true)})
+	got = sync(gen.TodoSyncEntry{Ref: "key", Title: "Put the key in .env", Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(true)})
 	if !notNeeded(got["key"]) {
 		t.Errorf("an entry without not_needed changes nothing about how a todo was finished: %+v", got["key"])
 	}
@@ -594,7 +594,7 @@ func TestAListDoesNotUndoTheRoundOfAChoreItOnceClosed(t *testing.T) {
 		for name, who := range map[string]Caller{"the human": asHuman, "an agent": asAgentA} {
 			s, clock := newTestService(t)
 			p := mustProject(t, s, "/opt/shop")
-			line := gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Owner: &owner, Recurrence: weekly}
+			line := gen.TodoSyncEntry{Ref: "guide", Title: "Write the guide", Owner: &owner, Notes: ptr(testWhy), Recurrence: weekly}
 			closed, emptied := line, line
 			closed.Done, closed.NotNeeded = ptr(true), ptr(true)
 			emptied.Done = ptr(false)

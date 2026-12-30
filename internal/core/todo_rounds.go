@@ -77,7 +77,7 @@ func waitsOnAnAnswer(td gen.Todo, now time.Time) bool {
 		return false
 	}
 	last := td.Replies[len(td.Replies)-1]
-	return last.Human && last.Kind == gen.TodoReplyKindReply && now.Sub(last.CreatedAt) < answerExpected &&
+	return last.Human && (last.Kind == gen.TodoReplyKindReply || last.Kind == gen.TodoReplyKindRevise) && now.Sub(last.CreatedAt) < answerExpected &&
 		(td.DoneAt == nil || last.CreatedAt.After(*td.DoneAt))
 }
 

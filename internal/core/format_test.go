@@ -65,7 +65,7 @@ func TestTheFormatOfATodo(t *testing.T) {
 		{"everything at once", "M4 P2 DB = S1 + S2 + S3; S4 / S5 " + prose(120), prose(2600),
 			[]string{"the title has ", "the title names 7 codes", "the notes have 2,600 characters (at most 1,200)", "a paragraph of the notes has 2,600 characters"}},
 	} {
-		got := todoFormat(c.title, c.notes)
+		got := todoFormat(c.title, c.notes, ownerAI)
 		switch {
 		case c.want == nil && len(got) > 0:
 			t.Errorf("%s: it fits, but: %q", c.name, got)
@@ -73,7 +73,7 @@ func TestTheFormatOfATodo(t *testing.T) {
 			t.Errorf("%s: got %q, want all of %q", c.name, got, c.want)
 		}
 	}
-	if got := todoFormat(prose(141), prose(2600)); len(got) != 3 {
+	if got := todoFormat(prose(141), prose(2600), ownerAI); len(got) != 3 {
 		t.Errorf("one sentence for each point, not more: %q", got)
 	}
 }
@@ -327,8 +327,13 @@ func TestWhatDoesNotFitYetSaysSo(t *testing.T) {
 	for _, td := range all {
 		problems := deref(td.NotInFormat, nil)
 		switch td.Code {
-		case "T2", "T3":
+		case "T3":
 			if !mentions(problems, "the notes have 3,000 characters (at most 1,200)", "a paragraph of the notes has 3,000 characters") || len(problems) != 2 {
+				t.Errorf("%s does not fit and says so: %q", td.Code, problems)
+			}
+		case "T2":
+			// For the human: its notes have more room, and they are to say why.
+			if !mentions(problems, "the notes do not say why", "the notes have 3,000 characters (at most 2,000)", "a paragraph of the notes has 3,000 characters") || len(problems) != 3 {
 				t.Errorf("%s does not fit and says so: %q", td.Code, problems)
 			}
 		default:

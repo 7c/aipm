@@ -25,12 +25,13 @@ import (
 
 const todoUsage = `aipm todo [--for OWNER] [--all] [--json]                 what is to be done, grouped by who it is for
 aipm todo add "title" [--for human|ai|system|NAME] [--every daily|weekly|monthly|3d|2w|6m]
-              [--due YYYY-MM-DD] [--note TEXT] [--meta key=value]... [--item PATH] [--ref KEY]
+              [--due YYYY-MM-DD] [--why TEXT] [--note TEXT] [--meta key=value]... [--item PATH] [--ref KEY]
+                                for the human it needs --why: why this is theirs to do, and what waits on it
 aipm todo done <code>... [-m WORDS] [--not-needed]   tick off (a recurring todo rests and comes back),
                                 or close as not needed any more; -m says why or what was done
 aipm todo reply <code> WORDS    answer the human on the todo: your words are shown to them
 aipm todo reopen <code>...      open again
-aipm todo edit <code> [--title T] [--for OWNER] [--every RHYTHM | --once] [--due DATE | --no-due] [--note TEXT] [--meta key=value]...
+aipm todo edit <code> [--title T] [--for OWNER] [--every RHYTHM | --once] [--due DATE | --no-due] [--why TEXT] [--note TEXT] [--meta key=value]...
 aipm todo rm <code>...          remove
 aipm todo sync                  mirror the project's TODO.md, the main copy of the list, on the board
 aipm todo sync -f TODO.md|todos.json|- [--prune]   mirror another file, or a list as JSON: ` + todosShape
@@ -350,7 +351,7 @@ func (a *app) todoFilePath(ctx context.Context, p *gen.Project, file string) (st
 }
 
 func (a *app) cmdTodo(args []string) error {
-	flags, pos := parse(args, "for", "every", "due", "note", "meta", "item", "ref", "title", "f", "file", "project", "m", "message")
+	flags, pos := parse(args, "for", "every", "due", "note", "why", "meta", "item", "ref", "title", "f", "file", "project", "m", "message")
 	ctx := context.Background()
 	st := a.look()
 	verb := ""
@@ -412,7 +413,7 @@ func (a *app) cmdTodo(args []string) error {
 			return usageError(todoUsage)
 		}
 		in := gen.TodoCreate{Title: title, Recurrence: recurrence, DueAt: due, Metadata: meta}
-		for name, target := range map[string]**string{"for": &in.Owner, "note": &in.Notes, "item": &in.Item, "ref": &in.Ref} {
+		for name, target := range map[string]**string{"for": &in.Owner, "note": &in.Notes, "why": &in.Why, "item": &in.Item, "ref": &in.Ref} {
 			if v := first(flags, name); v != "" {
 				*target = &v
 			}
@@ -512,7 +513,7 @@ func (a *app) cmdTodo(args []string) error {
 			return err
 		}
 		patch := gen.TodoPatch{Recurrence: recurrence, DueAt: due, Metadata: meta}
-		for name, target := range map[string]**string{"title": &patch.Title, "for": &patch.Owner, "note": &patch.Notes} {
+		for name, target := range map[string]**string{"title": &patch.Title, "for": &patch.Owner, "note": &patch.Notes, "why": &patch.Why} {
 			if v := first(flags, name); v != "" {
 				*target = &v
 			}

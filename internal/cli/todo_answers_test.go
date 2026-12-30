@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ func TestAgentsAnswerOnATodo(t *testing.T) {
 	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
 		t.Fatalf("project: %d %q", code, errOut)
 	}
-	f.run("", "todo", "add", "Order a larger machine", "--for", "human")
+	f.run("", "todo", "add", "Order a larger machine", "--for", "human", "--why", testWhy)
 	f.run("", "todo", "add", "Write the release notes")
 	f.run("", "todo", "add", "Rename the old tables")
 	projects, _ := f.svc.ListProjects(context.Background(), false)
@@ -71,7 +72,7 @@ func TestMCPTodoAnswers(t *testing.T) {
 	f := newFixture(t)
 	cs := connectMCP(t, f, f.dir)
 	call(t, cs, "project_open", map[string]any{"name": "Shop"})
-	call(t, cs, "todo_add", map[string]any{"title": "Order a larger machine", "owner": "human"})
+	call(t, cs, "todo_add", map[string]any{"title": "Order a larger machine", "owner": "human", "why": testWhy})
 	call(t, cs, "todo_add", map[string]any{"title": "Write the release notes"})
 
 	text, isErr := call(t, cs, "todo_update", map[string]any{"todo": "T1", "action": "reply", "text": "The 64 GB one"})
@@ -153,7 +154,7 @@ func TestAReplyMayStartWithADash(t *testing.T) {
 	f := newFixture(t)
 	cs := connectMCP(t, f, f.dir)
 	call(t, cs, "project_open", map[string]any{"name": "Shop"})
-	call(t, cs, "todo_add", map[string]any{"title": "Order a larger machine", "owner": "human"})
+	call(t, cs, "todo_add", map[string]any{"title": "Order a larger machine", "owner": "human", "why": testWhy})
 	said := []string{"- the 64 GB one\n- or the 128 GB one", "-1 is what it returns", "--project other"}
 	for _, text := range said {
 		if out, isErr := call(t, cs, "todo_update", map[string]any{"todo": "T1", "action": "reply", "text": text}); isErr {
@@ -197,5 +198,73 @@ func TestAnOlderServerDoesNotTakeReplies(t *testing.T) {
 	}
 	if code, _, errOut := f.run("", "todo", "done", "T1"); code != 0 {
 		t.Errorf("a plain tick works as before: %s", errOut)
+	}
+}
+
+// A todo that the human sent back is the agent's to reword: the status names it first, in the
+// words of the command and of the tools, and the rewording comes back under its code.
+func TestATodoThatWaitsForItsRevisionIsLeftToTheAgent(t *testing.T) {
+	f := newTodoFile(t)
+	if code, _, errOut := f.run("", "todo", "add", "Point the domain to the new server", "--for", "human", "--why", testWhy, "--note", "At the registrar."); code != 0 {
+		t.Fatal(errOut)
+	}
+	f.human("T1", gen.TodoPatch{Revise: ptr(true), Reply: ptr("Which registrar, and where is the new address?")})
+	_, out, _ := f.run("", "status")
+	want(t, "the status", out, "LEFT TO YOU: the human asks for a revision", "Point the domain to the new server", "Which registrar, and where is the new address?",
+		`reword it under its code: aipm todo edit T1 --why "..." --note "..."`, "aipm todo sync")
+	if left, waiting := strings.Index(out, "LEFT TO YOU: the human asks for a revision"), strings.Index(out, "WAITING ON YOU"); left < 0 || waiting < left {
+		t.Errorf("what is left to the agent comes before what waits on the human:\n%s", out)
+	}
+
+	cs := connectMCP(t, f.fixture, f.dir)
+	text, isErr := call(t, cs, "status", nil)
+	if isErr || !strings.Contains(text, "reword it under its code: todo_update with action edit and title, why or note, todo T1 (or change its line in TODO.md, then call todo_sync)") ||
+		strings.Contains(text, "aipm todo edit") || strings.Contains(text, "aipm todo sync") {
+		t.Errorf("the status in the words of the tools: %v\n%s", isErr, text)
+	}
+	// The human's request reached the session, with what to do about it.
+	inbox, _ := call(t, cs, "inbox_check", nil)
+	want(t, "the message", inbox, "The human asks you to revise their todo", "Which registrar, and where is the new address?", "todo_update", "It keeps its code T1")
+
+	if text, isErr = call(t, cs, "todo_update", map[string]any{"todo": "T1", "action": "edit",
+		"why": "only the owner of the account at registrar.example can change the address, and that is you.", "note": "At registrar.example, under DNS: set the A record to 203.0.113.7."}); isErr {
+		t.Fatalf("rewording it with the tool: %s", text)
+	}
+	td := f.board()["T1"]
+	if td.RevisionAskedAt != nil || deref(td.Why) != "only the owner of the account at registrar.example can change the address, and that is you." ||
+		deref(td.How) != "At registrar.example, under DNS: set the A record to 203.0.113.7." {
+		t.Fatalf("the reworded todo: %+v", td)
+	}
+	if last := td.Replies[len(td.Replies)-1]; last.Kind != gen.TodoReplyKindRevised || deref(last.BeforeNotes) != "Why: "+testWhy+"\n\nAt the registrar." {
+		t.Errorf("what it said before: %+v", last)
+	}
+	if _, out, _ = f.run("", "status"); strings.Contains(out, "the human asks for a revision") {
+		t.Errorf("it is still named as left to the agent:\n%s", out)
+	}
+
+	// The tool asks for the why by name, and says what to write when it is missing.
+	tools, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "todo_add" && tool.Name != "todo_update" {
+			continue
+		}
+		schema, _ := json.Marshal(tool.InputSchema)
+		want(t, tool.Name, string(schema), `"why"`)
+		want(t, tool.Name, tool.Description, "A todo for the human says why")
+		if tool.Name == "todo_add" {
+			want(t, "the why of todo_add", string(schema), "why this is theirs to do and not yours", "what waits on it")
+		} else {
+			want(t, "todo_update", tool.Description, "asks for a revised version of a todo", "keeps its code")
+		}
+	}
+	text, isErr = call(t, cs, "todo_add", map[string]any{"title": "Renew the certificate of the shop", "owner": "human", "note": "It runs out on the 14th."})
+	if !isErr || !strings.Contains(text, "the notes do not say why") || !strings.Contains(text, "the why of the tool writes it") {
+		t.Errorf("todo_add for the human without a why: %v %q", isErr, text)
+	}
+	if text, isErr = call(t, cs, "todo_add", map[string]any{"title": "Renew the certificate of the shop", "owner": "human", "why": testWhy, "note": "It runs out on the 14th."}); isErr {
+		t.Errorf("with a why: %q", text)
 	}
 }

@@ -235,6 +235,18 @@ func TestTheSkillSaysWhatToDoWhenTheMachineIsBehind(t *testing.T) {
 	}
 }
 
+// The skill says what a todo for the human needs, and what to do when the human sends one back.
+func TestTheSkillSaysThatATodoForTheHumanSaysWhy(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"### A todo for the human says why", "`Why:`", "why this is theirs to do and not yours", "what waits on it", "40 to 500 characters", "2,000 characters",
+		"will not remember this session", "is refused", "### When the human sends a todo back", "asks you to revise", "keeps its code", "Never add another todo for it",
+		"  Why: the deploy to staging stops at the login"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+}
+
 // The skill says how a question is changed: under its code, never by a new one.
 func TestTheSkillSaysHowAQuestionIsRevised(t *testing.T) {
 	skill := string(Skill())

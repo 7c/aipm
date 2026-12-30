@@ -25,6 +25,9 @@ URL="http://127.0.0.1:$PORT"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/aipm-e2e.XXXXXX")
 SESSION="aipm-e2e-$$"
 ART="$ROOT/e2e/artifacts"
+# The why of a todo for the human, where a flow is about something else: an agent's todo for the
+# human is not taken without one (why_flow has that rule).
+WHY="only you can do this, and the launch of the shop waits on it."
 
 [ -x "$BIN" ] || { echo "bin/aipm is missing; run make build"; exit 2; }
 
@@ -612,7 +615,7 @@ todos_flow() {
   go "/p/$handle/todos"
   eventually "the project has a Todos tab that explains itself when empty" "$(q todos-empty)?.textContent.includes('Nothing to do') === true"
   contains "the agent adds a recurring todo from the command line" "$(chores todo add "Update the dependencies ($n)" --every weekly --meta source=TODO.md)" "every week"
-  contains "and one for the human" "$(chores todo add "Hand over the staging key ($n)" --for human)" "for human"
+  contains "and one for the human" "$(chores todo add "Hand over the staging key ($n)" --for human --why "$WHY")" "for human"
   eventually "both appear without reload, the human's section first" "[...document.querySelectorAll('[data-testid=todo-section]')].map(s => s.dataset.owner).join() === 'human,ai'"
   eventually "its code is as easy to see as its title" "(c => { const t = getComputedStyle(c.previousElementSibling), s = getComputedStyle(c); return c.textContent === 'T1' && s.color === t.color && +s.fontWeight >= 600 && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(s.fontSize) >= 13; })($(trow T1).querySelector('[data-titled] > :last-child'))"
   eventually "a todo shows its rhythm and its metadata" "$(trow T1)?.textContent.includes('every week') === true && $(trow T1)?.textContent.includes('TODO.md') === true"
@@ -673,7 +676,7 @@ todos_flow() {
   eventually "a todo can be removed" "$(trow T3) === null"
   go "/"
   eventually "the project card does not claim todos for the human any more" "$(q "project-$handle") != null && $(q "project-$handle").querySelector('[data-testid=card-todos]') === null"
-  contains "a todo can have a day it is due" "$(chores todo add "Renew the parking permit ($n)" --for human --due 2099-03-05)" "for human"
+  contains "a todo can have a day it is due" "$(chores todo add "Renew the parking permit ($n)" --for human --why "$WHY" --due 2099-03-05)" "for human"
   contains "the command line says when it is due and when it was added" "$(chores todo)" "due 2099-03-05, in"
   contains "and on which day it was added" "$(chores todo)" "added $(date +%F)"
   go "/p/$handle/todos"
@@ -695,8 +698,8 @@ todo_answers_flow() {
   trow() { echo "$(q "todo-$1")"; }
   asked project --name "$name" >/dev/null
   local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
-  asked todo add "Order a larger machine ($n)" --for human >/dev/null
-  asked todo add "Renew the old domain ($n)" --for human >/dev/null
+  asked todo add "Order a larger machine ($n)" --for human --why "$WHY" >/dev/null
+  asked todo add "Renew the old domain ($n)" --for human --why "$WHY" >/dev/null
   go "/p/$handle/todos"
   eventually "a todo offers Reply and Not needed beside Edit" "$(trow T1)?.querySelector('[data-testid=todo-reply]') != null && $(trow T1)?.querySelector('[data-testid=todo-not-needed]') != null"
   [ "$width" -lt 600 ] && eventually "Reply and Not needed are comfortable tap targets" "[...document.querySelectorAll('[data-testid=todo-reply], [data-testid=todo-not-needed]')].every(b => b.getBoundingClientRect().height >= 44)" 3
@@ -766,7 +769,7 @@ todo_answers_flow() {
   tap "todo-filter-todo"
 
   # The todo is done while the human still writes about it on Home: their words stay.
-  asked todo add "Choose the new colour ($n)" --for human >/dev/null
+  asked todo add "Choose the new colour ($n)" --for human --why "$WHY" >/dev/null
   local id; id=$(seen "projects/$handle/todos" | tr -d ' \n' | grep -o '"code":"T3"[^{]*"id":"tod_[a-z0-9]*"' | grep -o 'tod_[a-z0-9]*')
   js "fetch('/api/v1/todos/$id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply: 'Which ones are there? ($n)' }) }); true" >/dev/null
   eventually "the human asks about a todo" "$(trow T3)?.querySelector('[data-testid=todo-reply-bubble][data-human=true]') != null"
@@ -782,7 +785,7 @@ todo_answers_flow() {
   js "[...$card.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel').click(); true" >/dev/null
   eventually "cancelled, it leaves Needs you" "$card === null"
   # A todo keeps its code when the agent rewords it: its exchange says so, with what it said before.
-  asked todo add "Look at the invoice ($n)" --for human >/dev/null
+  asked todo add "Look at the invoice ($n)" --for human --why "$WHY" >/dev/null
   go "/p/$handle/todos"
   eventually "a new todo for the human is there" "$(trow T4)?.textContent.includes('Look at the invoice ($n)') === true"
   asked todo edit T4 --title "Look at the invoice of March ($n)" >/dev/null
@@ -806,8 +809,8 @@ todo_filters_flow() {
   local rows="document.querySelectorAll('[data-testid=todos-page] li[data-testid^=todo-T]').length"
   long project --name "$name" >/dev/null
   local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
-  local i; for i in 1 2 3 4 5 6; do long todo add "Check partner $i ($n)" --for human --meta file=notes/partners.md >/dev/null; done
-  long todo add "Call the bank about the card ($n)" --for human --meta file=notes/bank.md >/dev/null
+  local i; for i in 1 2 3 4 5 6; do long todo add "Check partner $i ($n)" --for human --why "$WHY" --meta file=notes/partners.md >/dev/null; done
+  long todo add "Call the bank about the card ($n)" --for human --why "$WHY" --meta file=notes/bank.md >/dev/null
   long todo add "Write the release notes ($n)" >/dev/null
   long todo add "Rebuild the search index ($n)" --for system >/dev/null
   go "/p/$handle/todos"
@@ -899,6 +902,73 @@ revision_flow() {
 run revision_flow desktop 1280 900 1
 run revision_flow phone 390 844 2
 
+# A todo for the human says why it is theirs to do, and the human sends one back that does not say
+# enough: it comes back reworded under the same code.
+why_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "A todo for the human says why, and is sent back, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/why$n" name="Why $n"
+  mkdir -p "$dir/.git"
+  doer() { (cd "$dir" && AIPM_SESSION="claude:e2e-why$n" "$BIN" "$@"); }
+  doer project --name "$name" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  local row="document.querySelector('[data-testid=todo-T1]')"
+  local out
+  out=$(doer todo add "Point the shop's domain to the new server ($n)" --for human --note "At the registrar." 2>&1)
+  contains "an agent's todo for the human that does not say why is not taken" "$out" "the notes do not say why"
+  contains "and the agent is told what to write" "$out" "why this is theirs to do and not yours, and what waits on it"
+  out=$(doer todo add "Point the shop's domain to the new server ($n)" --for human --why "Needed." 2>&1)
+  contains "nor one whose why says nothing" "$out" "the why has 7 characters (at least 40)"
+  contains "with a why it is taken" "$(doer todo add "Point the shop's domain to the new server ($n)" --for human --why "Only you have the login of the registrar, and the launch on Friday waits on the new address." --note "At the registrar.")" "for human"
+  contains "a todo for agents needs none" "$(doer todo add "Make CI faster ($n)")" "for ai"
+
+  go "/p/$handle/todos"
+  eventually "the board shows why it is the human's, without a click" "$row?.querySelector('[data-testid=todo-why]')?.textContent === 'WhyOnly you have the login of the registrar, and the launch on Friday waits on the new address.' && $row.querySelector('[data-testid=todo-why]').closest('details') === null"
+  eventually "how to do it is behind Details, and the why is not said twice" "$row.querySelector('[data-testid=todo-notes]') != null && $row.textContent.split('Only you have the login').length === 2 && $row.textContent.includes('At the registrar.') === false"
+  js "$row.querySelector('[data-testid=todo-notes]').click(); true" >/dev/null
+  eventually "a click shows it" "$row.textContent.includes('At the registrar.') === true"
+  eventually "an agent's open todo can be sent back, the agents' own too" "$row.querySelector('[data-testid=todo-revise]')?.textContent === 'Ask for a revision' && $(q todo-T2)?.querySelector('[data-testid=todo-revise]') != null"
+  [ "$width" -lt 600 ] && eventually "Ask for a revision is a comfortable tap target" "$row.querySelector('[data-testid=todo-revise]').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a todo with its why"
+  ab screenshot "$ART/todo-why-$label.png" >/dev/null 2>&1
+
+  js "$row.querySelector('[data-testid=todo-revise]').click(); true" >/dev/null
+  eventually "it opens a box for what is missing, which can be sent without a word" "$row.querySelector('[data-testid=todo-answer]')?.dataset.mode === 'revise' && $row.querySelector('[data-testid=todo-answer-revise]')?.disabled === false && $row.querySelector('[data-testid=todo-answer-text]').placeholder.includes('What is missing?')"
+  ab fill "[data-testid=\"todo-T1\"] [data-testid=\"todo-answer-text\"]" "Which registrar, and what is the new address? ($n)" >/dev/null 2>&1 || ko "type what is missing"
+  [ "$width" -lt 600 ] && eventually "the button that sends it is a comfortable tap target" "$row.querySelector('[data-testid=todo-answer-revise]').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a todo with the box for a revision"
+  js "$row.querySelector('[data-testid=todo-answer-revise]').click(); true" >/dev/null
+  eventually "sent back, it says that it waits for the agent" "$row.querySelector('[data-testid=todo-revision]')?.textContent === 'revision asked, waiting for the agent' && $row.querySelector('[data-testid=todo-answer]') === null"
+  eventually "quietly: it is the agent's turn, so nothing of it is amber" "(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)))($row.querySelector('[data-testid=todo-revision]'))"
+  eventually "the exchange has the request" "(b => b.length === 1 && b[0].dataset.kind === 'revise' && b[0].textContent.includes('Revise: Which registrar, and what is the new address? ($n)'))([...$row.querySelectorAll('[data-testid=todo-reply-bubble]')])"
+  toasts_gone "the notice"
+  ab screenshot "$ART/todo-sent-back-$label.png" >/dev/null 2>&1
+
+  contains "the agent is told, with the human's words and how to come back" "$(doer inbox)" "The human asks you to revise their todo"
+  local status; status=$(doer status)
+  contains "its status has it as left to the agent" "$status" "LEFT TO YOU: the human asks for a revision"
+  contains "with what the human wrote" "$status" "Which registrar, and what is the new address? ($n)"
+  contains "the agent rewords it under its code" "$(doer todo edit T1 --why "Only the owner of the account at registrar.example can change the address, and that is you. The launch on Friday waits on it." --note "At registrar.example, under DNS: set the A record to 203.0.113.7.")" "T1"
+  eventually "the board shows the new why without reload" "$row?.querySelector('[data-testid=todo-why]')?.textContent.includes('registrar.example') === true"
+  eventually "it does not wait for a revision any more, and says that the agent reworded it" "$row.querySelector('[data-testid=todo-revision]') === null && $row.querySelector('[data-testid=todo-answered]')?.textContent.includes('reworded it') === true"
+  eventually "what it said before can be read" "(d => d != null && d.querySelector('summary').textContent === 'What it said before' && d.textContent.includes('At the registrar.'))($row.querySelector('[data-testid=todo-reply-before]'))"
+  [ "$width" -lt 600 ] && eventually "what opens it is a comfortable tap target" "$row.querySelector('[data-testid=todo-reply-before] summary').getBoundingClientRect().height >= 44" 3
+  contains "the agent's status has nothing left about it" "$(doer status | grep -c 'the human asks for a revision' || true)" "0"
+  no_sideways_scroll "a reworded todo"
+  ab screenshot "$ART/todo-reworded-$label.png" >/dev/null 2>&1
+
+  # In the rounds: the why stands on the card, and R sends it back.
+  go "/rounds/todos?project=$handle"
+  eventually "the rounds show why the todo is the human's" "$(q round-stop)?.querySelector('[data-testid=todo-why]')?.textContent.includes('registrar.example') === true && $(q round-todo-revise) != null"
+  [ "$width" -lt 600 ] && eventually "Ask for a revision in the rounds is a comfortable tap target" "$(q round-todo-revise).getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "a todo with its why in the rounds"
+  ab screenshot "$ART/todo-why-round-$label.png" >/dev/null 2>&1
+}
+
+run why_flow desktop 1280 900 1
+run why_flow phone 390 844 2
+
 # A screenshot is pasted into what the human writes, goes to the agent with the words, and the agent looks at it.
 pictures_flow() {
   local label=$1 width=$2 height=$3 n=$4
@@ -911,7 +981,7 @@ pictures_flow() {
   seer project --name "$name" >/dev/null
   local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
   seer ask "Which of the two layouts? ($n)" --option left="The left one" --option right="The right one" >/dev/null
-  seer todo add "Look at the invoice ($n)" --for human >/dev/null
+  seer todo add "Look at the invoice ($n)" --for human --why "$WHY" >/dev/null
   local card="document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]')"
   # What a browser does when a screenshot is pasted: an event with the picture among its files. A red square of 2 by 2.
   local png="iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII="
@@ -1279,11 +1349,11 @@ todo_rounds_flow() {
   first project --name "Pass $n one" >/dev/null
   second project --name "Pass $n two" >/dev/null
   local handle; handle=$(sed -n 's/^handle = //p' "$one/AIPM.conf")
-  first todo add "Give the crash report address number$n" --for human >/dev/null
-  second todo add "Provide a crash report address number$n, please" --for human >/dev/null
-  first todo add "Drop the old API ($n)?" --for human >/dev/null
-  first todo add "Choose a colour ($n)" --for human >/dev/null
-  first todo add "Look at the old site ($n)" --for human >/dev/null
+  first todo add "Give the crash report address number$n" --for human --why "$WHY" >/dev/null
+  second todo add "Provide a crash report address number$n, please" --for human --why "$WHY" >/dev/null
+  first todo add "Drop the old API ($n)?" --for human --why "$WHY" >/dev/null
+  first todo add "Choose a colour ($n)" --for human --why "$WHY" >/dev/null
+  first todo add "Look at the old site ($n)" --for human --why "$WHY" >/dev/null
 
   go "/"
   eventually "home offers to go through the open todos" "Number($(q todo-rounds-start)?.querySelector('span')?.textContent) >= 5"
@@ -1331,8 +1401,8 @@ todo_rounds_flow() {
   contains "the agent's list says the human put it off" "$(first todo)" "the human put it off"
 
   # One of two projects taken out of the answer, and an agent that answers while the round runs.
-  first todo add "Send the old logo number$n" --for human >/dev/null
-  second todo add "Send the old logo number$n, please" --for human >/dev/null
+  first todo add "Send the old logo number$n" --for human --why "$WHY" >/dev/null
+  second todo add "Send the old logo number$n, please" --for human --why "$WHY" >/dev/null
   local code; code=$(first todo | grep "old logo number$n" | grep -o '(T[0-9]*)' | head -1 | tr -d '()')
   go "/rounds/todos"
   # Skips to the card with these words. At the end of the round it goes through what still waits.
@@ -1395,7 +1465,7 @@ todo_file_flow() {
   go "/p/$handle/todos"
   eventually "the empty tab says where the list is kept" "$(q todos-empty)?.textContent.includes('TODO.md') === true"
   no_sideways_scroll "the empty todos tab"
-  printf '# TODO\n\nKept in the repository.\n\n## For the human\n\n- [ ] Approve the budget\n\n## For agents\n\n- [ ] Make CI faster\n  It takes 20 minutes.\n- [ ] Write the guide\n' >"$dir/TODO.md"
+  printf '# TODO\n\nKept in the repository.\n\n## For the human\n\n- [ ] Approve the budget\n  Why: only you can sign for it, and the order of the new server waits on it.\n\n## For agents\n\n- [ ] Make CI faster\n  It takes 20 minutes.\n- [ ] Write the guide\n' >"$dir/TODO.md"
   contains "the agent mirrors its TODO.md" "$(filed todo sync)" "3 to be done"
   eventually "its todos show without reload, under who they are for" "$(trow T1)?.dataset.owner === 'human' && $(trow T2)?.textContent.includes('Make CI faster') === true && $(trow T2)?.dataset.owner === 'ai'"
   contains "the file has their codes" "$(cat "$dir/TODO.md")" "- [ ] Make CI faster (T2)"
@@ -1415,7 +1485,7 @@ todo_file_flow() {
   local out; out=$(filed todo sync)
   contains "the next sync tells the agent what the human reworded" "$out" "Write the guide for admins (T3)"
   contains "the box is crossed in the file" "$(cat "$dir/TODO.md")" "- [x] Make CI faster (T2)"
-  contains "the human's new todo is in the file, under their heading" "$(grep -A4 '## For the human' "$dir/TODO.md" | tr '\n' '|')" "- [ ] Approve the budget (T1)|- [ ] Call the bank (T4)|"
+  contains "the human's new todo is in the file, under their heading" "$(grep -A5 '## For the human' "$dir/TODO.md" | tr '\n' '|')" "- [ ] Approve the budget (T1)|  Why: only you can sign for it, and the order of the new server waits on it.|- [ ] Call the bank (T4)|"
   contains "AIPM leaves the words of the file alone" "$(cat "$dir/TODO.md")" "- [ ] Write the guide (T3)"
   eventually "and the board keeps the human's words" "$(trow T3)?.textContent.includes('Write the guide for admins') === true && $(trow T2) === null"
 
@@ -1746,7 +1816,7 @@ waiting_flow() {
   site plan -f - >/dev/null <<JSON
 {"title":"Partner site","items":[{"ref":"M1","title":"Your look through the site ($n)"},{"ref":"M2","title":"Launch day ($n)"}]}
 JSON
-  site todo add "Look through the site on your phone ($n)" --for human >/dev/null
+  site todo add "Look through the site on your phone ($n)" --for human --why "$WHY" >/dev/null
   contains "an agent that waits on the human without saying what for is told so" "$(site item M2 waiting_decision -m "Pick the day")" "Nothing on the board says what the human should do for Launch day ($n) (M2)"
   local out; out=$(site item M1 waiting_decision -m "Waiting for your look (T1)")
   case "$out" in *"Nothing on the board"*) ko "a wait that names the human's todo says enough" "$out" ;; *) ok "a wait that names the human's todo says enough" ;; esac

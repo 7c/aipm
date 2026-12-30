@@ -3,7 +3,7 @@ import type { DismissReason } from "./dismiss";
 import { fmtDuration } from "./time";
 
 /** The human's one-key answers to a todo. */
-export type TodoAnswer = "go" | "dont" | "done" | "not_needed" | "later";
+export type TodoAnswer = "go" | "dont" | "done" | "not_needed" | "later" | "revise";
 
 /** How long a todo is put off for. */
 export const LATER_DAYS = 7;
@@ -30,7 +30,15 @@ export function todoAnswer(how: TodoAnswer, words: string): Schemas["TodoPatch"]
       return { not_needed: true, ...say("") };
     case "later":
       return { later_days: LATER_DAYS, ...say("") };
+    case "revise":
+      return { revise: true, ...say("") };
   }
+}
+
+/** Whether the todos of a stop can be sent back for a revised version: agents wrote them, and they are still to be done. */
+export function revisable(stop: RoundStop | undefined): boolean {
+  const about = todosOf(stop);
+  return about.length > 0 && about.every((t) => t.state === "open" && t.created_by !== "human");
 }
 
 /** The todo or todos a stop is about, when it is one the human answers as a todo. */
@@ -108,6 +116,8 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
       return decision ? { type: "dismiss", reason: "not_needed" } : null;
     case "d":
       return todo ? { type: "todo", how: "done" } : null;
+    case "r":
+      return revisable(stop) ? { type: "todo", how: "revise" } : null;
     case "s":
       if (todo) return { type: "todo", how: "later" };
       return decision ? { type: "snooze" } : null;

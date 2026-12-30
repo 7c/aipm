@@ -88,4 +88,20 @@ func olderThanFormat(w io.Writer, st style, todos []gen.Todo, questions []gen.De
 	}
 	fmt.Fprintln(w, "  "+st.dim(strings.Join(how, "; ")))
 	fmt.Fprintln(w, "  "+st.dim("what is long belongs in a file of the project: name the file"))
+	if saysNoWhy(todos) {
+		fmt.Fprintln(w, "  "+st.dim(whyHint))
+	}
+}
+
+// whyHint says how a todo for the human gets its why, where one that lacks it is named.
+const whyHint = `a todo for the human says why: a line "Why: ..." under it in TODO.md, on why it is theirs to do and what waits on it`
+
+// saysNoWhy is whether one of the todos is named for not saying why.
+func saysNoWhy(todos []gen.Todo) bool {
+	for _, t := range todos {
+		if t.NotInFormat != nil && strings.Contains(strings.Join(*t.NotInFormat, " "), "do not say why") {
+			return true
+		}
+	}
+	return false
 }

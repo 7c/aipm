@@ -197,10 +197,10 @@ human POST "/api/v1/projects/$SHOP/notes" '{"body":"Before the cutover, show me 
 agent "$S1" todo add "Write the refund runbook" --project "$SHOP" --item M2 --meta priority=high --meta file=docs/refunds.md >/dev/null
 agent "$S1" todo add "Update the Stripe SDK" --project "$SHOP" --every monthly --meta file=package.json >/dev/null
 agent "$S1" todo add "Check the dependency audit" --project "$SHOP" --every weekly --meta command="npm audit" >/dev/null
-agent "$S1" todo add "Give the agent access to the staging dashboard" --project "$SHOP" --for human --note "Needed to read the refund numbers." >/dev/null
+agent "$S1" todo add "Give the agent access to the staging dashboard" --project "$SHOP" --for human --why "Only you can give access to that dashboard, and the refund numbers of Checkout cannot be checked without it." --note "Under Settings, Members: add the agent's address as a viewer." >/dev/null
 agent "$S1" todo add "Remove the old checkout feature flag" --project "$SHOP" >/dev/null
 agent "$S1" todo done T3 T5 --project "$SHOP" >/dev/null
-agent "$S1" todo add "Renew the certificate of the payout API" --project "$SHOP" --for human --due "$(date -d '+4 days' +%F 2>/dev/null || date -v+4d +%F)" >/dev/null
+agent "$S1" todo add "Renew the certificate of the payout API" --project "$SHOP" --for human --why "The certificate is bought with your card, and payouts stop on the day it runs out." --due "$(date -d '+4 days' +%F 2>/dev/null || date -v+4d +%F)" >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Call the bank about the payout schedule","metadata":{"phone":"555-0100"}}' >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Rotate the webhook signing secret","owner":"system","recurrence":{"every":3,"unit":"month"}}' >/dev/null
 human POST "/api/v1/projects/$SHOP/todos" '{"title":"Test the checkout on Safari","owner":"qa"}' >/dev/null

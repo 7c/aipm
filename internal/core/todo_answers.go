@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
@@ -45,7 +46,10 @@ func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td g
 		if len(waiting) > 0 {
 			itemID = waiting[0].ID
 		}
-		if body == "" {
+		switch {
+		case body == "" && kind == gen.TodoReplyKindRevise:
+			body = "Asked for a revised version: " + todoLabel(td)
+		case body == "":
 			body = "Not needed any more: " + todoLabel(td)
 		}
 		if messageID, err = s.createMessage(ctx, t, proj, kindTodo, "", itemID, body, renderTodoAnswer(proj, td, kind, words, waiting), ""); err != nil {
@@ -57,7 +61,7 @@ func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td g
 		id, td.Id, who.Name(), who.Human, string(kind), words, emptyNull(messageID), ts(s.now())); err != nil {
 		return "", "", err
 	}
-	if words == "" {
+	if words == "" && kind != gen.TodoReplyKindRevise {
 		return id, messageID, nil // the close was told as todo.done
 	}
 	if !who.Human {
@@ -79,8 +83,12 @@ func (s *Service) answerTodo(ctx context.Context, t *txn, proj *projectRow, td g
 		return "", "", err
 	}
 	_, answers := agentAnswered(now)
+	summary := fmt.Sprintf("%s replied about todo %s for %s", actor, todoLabel(td), td.Owner)
+	if kind == gen.TodoReplyKindRevise {
+		summary = fmt.Sprintf("The human asked for a revised version of todo %s", todoLabel(td))
+	}
 	return id, messageID, t.emit(ctx, evt{Type: "todo.replied", Project: proj, Session: session, Actor: who.Name(),
-		Summary: fmt.Sprintf("%s replied about todo %s for %s", actor, todoLabel(td), td.Owner),
+		Summary: summary,
 		Data:    map[string]any{"todo_id": td.Id, "code": td.Code, "owner": td.Owner, "reply_id": id, "answers_human": answers}})
 }
 
@@ -102,6 +110,19 @@ func renderTodoAnswer(proj *projectRow, td gen.Todo, kind gen.TodoReplyKind, wor
 		fmt.Fprintf(&b, "[AIPM] The human replied about %s for project %s. %s\n%s\n", name, proj.label(), stays, words)
 		fmt.Fprintf(&b, "If they ask you something, answer on the todo: the todo_update tool with reply (or run: aipm todo reply %s \"...\"). "+
 			"If they tell you what to do, do it.", td.Code)
+	case gen.TodoReplyKindRevise:
+		// A todo the human cannot act on as it stands. It keeps its code: a second todo about the
+		// same thing would leave two on the board, and whatever names this one would point at the
+		// wrong one.
+		fmt.Fprintf(&b, "[AIPM] The human asks you to revise %s for project %s: they do not act on it as it stands.\n", name, proj.label())
+		if words != "" {
+			b.WriteString(words + "\n")
+		} else {
+			b.WriteString("They did not say what is missing. Say why it is theirs to do and not yours, what waits on it or goes wrong without it, and how to do it, step by step and where.\n")
+		}
+		fmt.Fprintf(&b, "Reword it: the todo_update tool with edit and title, why or note (or change its line in TODO.md and call todo_sync). It keeps its code %s, "+
+			"and shows the human what it said before. So do not add another todo for it, and do not answer in the chat instead. "+
+			"If it is right as it is, say why on the todo: todo_update with reply.", td.Code)
 	case gen.TodoReplyKindDone:
 		fmt.Fprintf(&b, "[AIPM] The human ticked off %s for project %s and wrote:\n%s", name, proj.label(), words)
 	case gen.TodoReplyKindNotNeeded:
@@ -197,7 +218,7 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 			args[i] = part[i].Id
 		}
 		// With what became of the message that took the human's words to the agents.
-		rows, err := db.QueryContext(ctx, `SELECT r.id, r.todo_id, r.author, r.human, r.kind, r.body, r.message_id, r.created_at, r.before,
+		rows, err := db.QueryContext(ctx, `SELECT r.id, r.todo_id, r.author, r.human, r.kind, r.body, r.message_id, r.created_at, r.before, r.before_notes,
 			m.status, m.delivered_via, m.delivered_to, m.delivered_at, m.acked_at, m.reply
 			FROM todo_replies r LEFT JOIN messages m ON m.id = r.message_id
 			WHERE r.todo_id IN (?`+strings.Repeat(",?", len(part)-1)+`) ORDER BY r.rowid`, args...)
@@ -211,7 +232,7 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 				message                          *string
 				status, via, to, at3, acked, did sql.NullString
 			)
-			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2, &r.Before, &status, &via, &to, &at3, &acked, &did); err != nil {
+			if err := rows.Scan(&r.Id, &todoID, &r.By, &r.Human, &kind, &r.Text, &message, &at2, &r.Before, &r.BeforeNotes, &status, &via, &to, &at3, &acked, &did); err != nil {
 				rows.Close()
 				return err
 			}
@@ -240,6 +261,7 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 				messages = append(messages, *r.MessageId)
 			}
 		}
+		todos[i].RevisionAskedAt = revisionAsked(todos[i])
 	}
 	if len(messages) == 0 {
 		return nil
@@ -261,12 +283,38 @@ func (s *Service) withReplies(ctx context.Context, db q, todos []gen.Todo) error
 	return nil
 }
 
-// reworded puts into the exchange of the human's todo that an agent changed its title, with what
-// it said before. A todo keeps its code when it is reworded, so nothing else says that it is not
-// the todo the human read, and they may have asked for exactly that.
-func (s *Service) reworded(ctx context.Context, t *txn, proj *projectRow, td gen.Todo, who Caller) error {
-	if _, err := t.ExecContext(ctx, `INSERT INTO todo_replies (id, todo_id, author, human, kind, body, before, created_at) VALUES (?,?,?,0,?,'',?,?)`,
-		newID("rpl"), td.Id, who.Name(), string(gen.TodoReplyKindRevised), td.Title, ts(s.now())); err != nil {
+// revisionAsked is when the human asked for a revised version of an open todo, if no agent has
+// reworded it or answered since: it waits on the agents then.
+func revisionAsked(td gen.Todo) *time.Time {
+	if td.State != gen.TodoStateOpen {
+		return nil
+	}
+	var asked *time.Time
+	for i := range td.Replies {
+		switch r := td.Replies[i]; {
+		case r.Human && r.Kind == gen.TodoReplyKindRevise:
+			asked = &td.Replies[i].CreatedAt
+		case !r.Human:
+			asked = nil
+		}
+	}
+	return asked
+}
+
+// reworded puts into the exchange of the human's todo that an agent changed its title, or its
+// notes when the human had asked for a revised version, with what it said before. A todo keeps
+// its code when it is reworded, so nothing else says that it is not the todo the human read, and
+// they may have asked for exactly that.
+func (s *Service) reworded(ctx context.Context, t *txn, proj *projectRow, td gen.Todo, who Caller, title, notes bool) error {
+	var beforeTitle, beforeNotes any
+	if title {
+		beforeTitle = td.Title
+	}
+	if notes {
+		beforeNotes = td.Notes
+	}
+	if _, err := t.ExecContext(ctx, `INSERT INTO todo_replies (id, todo_id, author, human, kind, body, before, before_notes, created_at) VALUES (?,?,?,0,?,'',?,?,?)`,
+		newID("rpl"), td.Id, who.Name(), string(gen.TodoReplyKindRevised), beforeTitle, beforeNotes, ts(s.now())); err != nil {
 		return err
 	}
 	// Something new on a todo the human put off: it is up again.

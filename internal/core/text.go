@@ -30,6 +30,13 @@ const WhereToAsk = "Ask the human in one place for each kind of thing. What they
 const KeepShort = "Todos and questions have a format, and what does not fit is refused: a todo's title in words, at most 140 characters, its notes at most 1,200; " +
 	"a question at most 200, its background at most 2,000; short paragraphs or a list, none over 500. What is longer goes into a file of the project, which you name."
 
+// SayWhy is the rule every agent has by default for a todo that it writes for the human. Of 306
+// such todos on a board of some fifty projects, 71 had no notes at all and about 35 anything like a
+// reason (2026-12-30; the human: "i tend to forget reasons and they just make small title with
+// short description").
+const SayWhy = "A todo for the human says why, or it is refused: its notes begin with a paragraph \"Why:\" on why this is theirs to do and not yours, " +
+	"and what waits on it or goes wrong without it; below it how, with the steps and where. They follow dozens of projects and will not remember this session."
+
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
 // ReportSecurity is the rule every agent has by default for the security problems it meets in
 // things that are not the project's own. Where they go is the human's list: agents write to it,
@@ -40,7 +47,7 @@ const ReportSecurity = "A security problem that you meet in something of a third
 
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " " + ReportSecurity + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " " + SayWhy + " " + ReportSecurity + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
 	"and call todo_sync to mirror it on the board and to get what the human did there."
 
 // asksFirst are the first words of a title that asks the human to choose or to answer.
@@ -270,7 +277,7 @@ func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room
 	// waits on the human matters more.
 	// The format goes next: who does not keep it is told when it is refused. And with it where
 	// security problems of third parties go, which the tools say as well.
-	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(strings.Replace(end, " "+KeepShort, "", 1), " "+ReportSecurity, "", 1)
+	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(strings.Replace(strings.Replace(end, " "+KeepShort, "", 1), " "+SayWhy, "", 1), " "+ReportSecurity, "", 1)
 	for _, most := range []struct {
 		plans, questions int
 		older, end       string
@@ -332,7 +339,7 @@ func notInFormatYet(todos []gen.Todo, open []gen.Decision) string {
 	if len(tds)+len(qs) == 1 {
 		verb = "is"
 	}
-	return fmt.Sprintf("Left to you: %s of this project %s from before the format and not in it. Shorten them: a todo in TODO.md, a question by revising it (decision_ask with revise and what_changed). "+
+	return fmt.Sprintf("Left to you: %s of this project %s from before the format and not in it. Put them right: a todo in TODO.md, where one for the human also says why; a question by revising it (decision_ask with revise and what_changed). "+
 		"The aipm status tool says what each one does not meet.\n", strings.Join(parts, " and "), verb)
 }
 

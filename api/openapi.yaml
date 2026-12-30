@@ -2674,9 +2674,12 @@ components:
         code: { type: string, example: T4 }
         ref: { type: string, nullable: true, description: The key an agent gave it when mirroring its own list }
         title: { type: string }
-        notes: { type: string, description: Markdown }
+        notes: { type: string, description: "Markdown. All of it: for a todo that says why, this includes the paragraph that begins with `Why:`" }
+        why: { type: string, nullable: true, description: "Why it is to be done by whom it is for, and what waits on it or goes wrong without it: the paragraph of the notes that begins with `Why:`, without that word. Markdown. Absent when the notes have none. An agent's todo for the human needs one" }
+        how: { type: string, nullable: true, description: "The notes without the paragraph that says why. Absent when the notes have none" }
         owner: { type: string, description: "Who it is for: `human`, `ai`, `system`, or any other short name" }
         state: { $ref: "#/components/schemas/TodoState" }
+        revision_asked_at: { type: string, format: date-time, nullable: true, description: "The human asked for a revised version of the todo and no agent has reworded it since: it waits on the agents until then, not on the human" }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
         due_at: { type: string, format: date-time, nullable: true, description: "When it is due; for a recurring todo, when it is due next" }
         later_until: { type: string, format: date-time, nullable: true, description: "The human put it off until then: it stays open, but the rounds leave it out" }
@@ -2687,7 +2690,7 @@ components:
         listed: { type: boolean, description: Whether a mirrored list (the project's TODO.md) ever had it }
         not_in_format:
           type: array
-          description: "For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it"
+          description: "For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each, a todo for the human that does not say why included. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it"
           items: { type: string }
         metadata:
           type: object
@@ -2712,10 +2715,16 @@ components:
         be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no
         paragraph or list item over 500. What is longer belongs in a file of the project, and the notes
         name that file. What the human writes is not held to it.
+
+        An agent's todo for the human says why, and is refused the same way when it does not: a
+        paragraph of its notes that begins with `Why:` (`why` writes it), of 40 to 500 characters: why
+        this is theirs to do, and what waits on it or goes wrong without it. Its notes may then have
+        2000 characters, as the background of a question.
       required: [title]
       properties:
         title: { type: string, description: "What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12" }
-        notes: { type: string, description: "Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500" }
+        notes: { type: string, description: "Markdown. From an agent: at most 1200 characters (2000 for a todo for the human), and no paragraph or list item over 500" }
+        why: { type: string, description: "Why it is to be done by whom it is for, and what waits on it or goes wrong without it. It becomes the first paragraph of the notes, `Why: ...`. From an agent, for a todo for the human: needed, 40 to 500 characters. Not together with notes that have such a paragraph already" }
         owner: { type: string, description: "Defaults to `human` when the human adds it and to `ai` when an agent does" }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
         due_at: { type: string, format: date-time }
@@ -2730,6 +2739,7 @@ components:
       properties:
         title: { type: string }
         notes: { type: string }
+        why: { type: string, description: "Replaces the paragraph of the notes that says why, or adds it as their first; empty takes it out" }
         owner: { type: string }
         recurrence: { $ref: "#/components/schemas/TodoRecurrence" }
         clear_recurrence: { type: boolean, description: Make it a one-time todo }
@@ -2755,6 +2765,13 @@ components:
             Words about the todo, added to its exchange: a question back, why it is not needed,
             what was done. From the human they go to the project's agents, with the tick or close
             of the same request; from an agent they are shown to the human
+        revise:
+          type: boolean
+          description: >
+            Only the human, on an open todo that an agent wrote: ask the project's agents for a
+            revised version of it. `reply` says what is missing; without words they are asked to say
+            why it is the human's to do and how. The todo keeps its code, waits on the agents until
+            one of them rewords it (`revision_asked_at`), and shows what it said before
         pictures: { $ref: "#/components/schemas/PictureIds" }
 
     TodoResolution:
@@ -2773,10 +2790,11 @@ components:
         human: { type: boolean, description: Whether the human wrote it }
         kind:
           type: string
-          description: "What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then"
-          enum: [reply, done, not_needed, revised]
-          x-enum-varnames: [TodoReplyKindReply, TodoReplyKindDone, TodoReplyKindNotNeeded, TodoReplyKindRevised]
+          description: "What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then"
+          enum: [reply, done, not_needed, revised, revise]
+          x-enum-varnames: [TodoReplyKindReply, TodoReplyKindDone, TodoReplyKindNotNeeded, TodoReplyKindRevised, TodoReplyKindRevise]
         before: { type: string, nullable: true, description: "For `revised`: the title of the todo before an agent reworded it. Shown sanitized" }
+        before_notes: { type: string, nullable: true, description: "For `revised`: the notes of the todo before, when the agent changed them. Shown sanitized" }
         pictures:
           type: array
           description: Pictures that the human sent with their words

@@ -381,12 +381,12 @@ func TestMCPSaysWhereToAskTheHumanWhat(t *testing.T) {
 	if _, isErr := call(t, cs, "project_open", map[string]any{"name": "Shop"}); isErr {
 		t.Fatal("project_open failed")
 	}
-	text, isErr := call(t, cs, "todo_add", map[string]any{"title": "Decide which statistics to store", "owner": "human"})
+	text, isErr := call(t, cs, "todo_add", map[string]any{"title": "Decide which statistics to store", "owner": "human", "why": testWhy})
 	if isErr || !strings.Contains(text, "reads like a question for the human") || !strings.Contains(text, "ask it with decision_ask") ||
 		!strings.Contains(text, "todo_update with action not_needed, todo T1") || strings.Contains(text, "aipm ") {
 		t.Errorf("a question as a todo, in the words of the tools: %v %q", isErr, text)
 	}
-	if text, _ = call(t, cs, "todo_add", map[string]any{"title": "Put the staging key in .env", "owner": "human"}); strings.Contains(text, "question") {
+	if text, _ = call(t, cs, "todo_add", map[string]any{"title": "Put the staging key in .env", "owner": "human", "why": testWhy}); strings.Contains(text, "question") {
 		t.Errorf("something to do: %q", text)
 	}
 }
@@ -403,7 +403,7 @@ func TestMCPTodoTools(t *testing.T) {
 	if isErr || !strings.Contains(text, "Update the dependencies (T1)") || !strings.Contains(text, "every week") {
 		t.Fatalf("todo_add: %v %q", isErr, text)
 	}
-	if text, isErr = call(t, cs, "todo_add", map[string]any{"title": "Give me the staging key", "owner": "human"}); isErr || !strings.Contains(text, "for human") {
+	if text, isErr = call(t, cs, "todo_add", map[string]any{"title": "Give me the staging key", "owner": "human", "why": testWhy}); isErr || !strings.Contains(text, "for human") {
 		t.Fatalf("todo_add for the human: %v %q", isErr, text)
 	}
 	if text, isErr = call(t, cs, "todo_list", nil); isErr || !strings.Contains(text, "FOR THE HUMAN") || !strings.Contains(text, "priority=low") {
@@ -426,7 +426,7 @@ func TestMCPTodoTools(t *testing.T) {
 	}
 	text, isErr = call(t, cs, "todo_sync", map[string]any{"prune": true, "todos": []any{
 		map[string]any{"ref": "ci", "title": "Make CI faster"},
-		map[string]any{"ref": "guide", "title": "Write the guide", "owner": "human"},
+		map[string]any{"ref": "guide", "title": "Write the guide", "owner": "human", "notes": "Why: " + testWhy},
 	}})
 	if isErr || !strings.Contains(text, "mirrored") {
 		t.Fatalf("todo_sync: %v %q", isErr, text)
@@ -646,7 +646,7 @@ func TestAWaitThatSaysNothingIsPointedOut(t *testing.T) {
 		t.Errorf("asking about an item of a named plan: %v %q", isErr, text)
 	}
 	// A todo of theirs named in the note says it.
-	if code, out, _ = f.run("", "todo", "add", "Choose the launch day", "--for", "human"); code != 0 {
+	if code, out, _ = f.run("", "todo", "add", "Choose the launch day", "--for", "human", "--why", testWhy); code != 0 {
 		t.Fatal(out)
 	}
 	if code, out, _ = f.run("", "item", "M2", "-m", "Waiting for you to choose the day (T1)"); code != 0 || strings.Contains(out, "Nothing on the board") {

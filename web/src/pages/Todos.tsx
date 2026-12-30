@@ -6,7 +6,7 @@ import { useTodoActions } from "../api/queries";
 import { Chevron, Fold, Picker, type PickerOption } from "../components/kit";
 import { Markdown } from "../components/Markdown";
 import { OffFormat } from "../components/OffFormat";
-import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
+import { AnswerBox, canRevise, Exchange, lastWord, todoDetails, TodoWhy, type AnswerMode } from "../components/TodoAnswer";
 import { Button, buttonClass, Code, Empty, ErrorNote, Ref, Rows, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { sessionIdLabel } from "../lib/status";
@@ -189,6 +189,12 @@ function TodoFacts({ todo, now, showOwner, onMeta }: { todo: Todo; now: number; 
         {answered}
       </span>
     ),
+    // It waits on the agent, not on the human: no amber.
+    todo.revision_asked_at && (
+      <span key="revision" data-testid="todo-revision" title={`You asked ${exactly(todo.revision_asked_at)}`}>
+        revision asked, waiting for the agent
+      </span>
+    ),
     waiting && (
       <span key="waiting" data-testid="todo-waiting" title={`Since ${exactly(todo.created_at)}`}>
         {waiting}
@@ -261,6 +267,9 @@ function TodoRow({ todo, actions, showOwner, onMeta }: { todo: Todo; actions: Ac
   const [answering, setAnswering] = useState<AnswerMode | null>(null);
   const open = todo.state === "open";
   const tickLabel = open ? `Tick off ${todo.title}` : todo.state === "resting" ? `Do ${todo.title} again now` : `Open ${todo.title} again`;
+  // The why stands above the fold while the todo is to be done; behind it is how. A finished
+  // todo keeps all of its notes behind the fold.
+  const details = todoDetails(todo);
 
   const buttons = (
     <>
@@ -273,6 +282,12 @@ function TodoRow({ todo, actions, showOwner, onMeta }: { todo: Todo; actions: Ac
       <Button small kind="ghost" data-testid="todo-reply" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("reply")}>
         Reply
       </Button>
+      {/* What an agent wrote and the human cannot act on goes back to it, as a question does. */}
+      {canRevise(todo) && (
+        <Button small kind="ghost" data-testid="todo-revise" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("revise")}>
+          Ask for a revision
+        </Button>
+      )}
       {todo.state !== "done" && (
         <Button small kind="ghost" data-testid="todo-not-needed" className="max-md:min-h-11 max-md:px-3.5" onClick={() => setAnswering("not_needed")}>
           Not needed
@@ -322,9 +337,10 @@ function TodoRow({ todo, actions, showOwner, onMeta }: { todo: Todo; actions: Ac
             </div>
             <TodoFacts todo={todo} now={now} showOwner={showOwner} onMeta={onMeta} />
             <OffFormat kind="todo" problems={todo.not_in_format} testId="todo-off-format" />
-            {todo.notes && (
+            <TodoWhy todo={todo} />
+            {details && (
               <Fold summary="Details" testId="todo-notes">
-                <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{todo.notes}</Markdown>
+                <Markdown className="mt-1 mb-2 max-w-[75ch] text-sm">{details}</Markdown>
               </Fold>
             )}
             {(todo.replies.length > 0 || answering) && (

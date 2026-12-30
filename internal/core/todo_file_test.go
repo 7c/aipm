@@ -72,10 +72,10 @@ func TestAMirrorRestoresALostListWithItsCodes(t *testing.T) {
 	got := syncTodos(t, s, p.Handle, false, asAgentA,
 		gen.TodoSyncEntry{Ref: "new", Title: "Just added to the file"},
 		gen.TodoSyncEntry{Ref: "T9", Title: "Make CI faster"},
-		gen.TodoSyncEntry{Ref: "T4", Title: "Give me the staging key", Owner: ptr("human")},
+		gen.TodoSyncEntry{Ref: "T4", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy)},
 		gen.TodoSyncEntry{Ref: "T7", Title: "Write the guide", Done: ptr(true)},
 		// What was finished comes back finished, for the human as for agents.
-		gen.TodoSyncEntry{Ref: "T8", Title: "Approve the budget", Owner: ptr("human"), Done: ptr(true)})
+		gen.TodoSyncEntry{Ref: "T8", Title: "Approve the budget", Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(true)})
 	if len(got) != 5 || got["T9"].Title != "Make CI faster" || got["T4"].Owner != "human" || got["T7"].State != gen.TodoStateDone ||
 		got["T8"].Owner != "human" || got["T8"].State != gen.TodoStateDone {
 		t.Fatalf("restored: %+v", got)

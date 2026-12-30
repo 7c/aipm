@@ -12,7 +12,7 @@ import { GroupToggle } from "../components/GroupToggle";
 import { Fold } from "../components/kit";
 import { ProjectRow } from "../components/ProjectRow";
 import { SessionChip } from "../components/SessionChip";
-import { AnswerBox, Exchange, lastWord, type AnswerMode } from "../components/TodoAnswer";
+import { AnswerBox, canRevise, Exchange, lastWord, TodoWhy, type AnswerMode } from "../components/TodoAnswer";
 import { VaultAsks, VaultWaits } from "../components/VaultAsks";
 import { WaitsOnYou } from "../components/WaitsOnYou";
 import { Button, buttonClass, Code, Empty, ErrorNote, Loading, Panel, Pill, Ref, SectionTitle, Titled } from "../components/ui";
@@ -179,6 +179,7 @@ function AnsweredTodo({ stop, movedOn, onWriting }: { stop: RoundStop; movedOn: 
         </Link>
         <span className="ml-auto text-xs font-semibold text-warn">for {fmtDuration(stop.waiting_seconds)}</span>
       </div>
+      <TodoWhy todo={todo} />
       <Exchange replies={todo.replies.slice(-3)} />
       {movedOn && (
         <p data-testid="answered-moved-on" role="status" className="rounded-xl border border-dashed border-line px-3 py-1.5">
@@ -196,6 +197,11 @@ function AnsweredTodo({ stop, movedOn, onWriting }: { stop: RoundStop; movedOn: 
           <Button small data-testid="todo-done" className={small} disabled={actions.change.isPending} onClick={() => actions.change.mutate({ id: todo.id, done: true })}>
             Tick off
           </Button>
+          {canRevise(todo) && (
+            <Button small data-testid="todo-revise" className={small} onClick={() => setAnswering("revise")}>
+              Ask for a revision
+            </Button>
+          )}
           <Button small data-testid="todo-not-needed" className={small} onClick={() => setAnswering("not_needed")}>
             Not needed
           </Button>

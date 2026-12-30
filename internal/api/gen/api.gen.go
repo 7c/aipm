@@ -779,6 +779,7 @@ const (
 	TodoReplyKindDone      TodoReplyKind = "done"
 	TodoReplyKindNotNeeded TodoReplyKind = "not_needed"
 	TodoReplyKindReply     TodoReplyKind = "reply"
+	TodoReplyKindRevise    TodoReplyKind = "revise"
 	TodoReplyKindRevised   TodoReplyKind = "revised"
 )
 
@@ -790,6 +791,8 @@ func (e TodoReplyKind) Valid() bool {
 	case TodoReplyKindNotNeeded:
 		return true
 	case TodoReplyKindReply:
+		return true
+	case TodoReplyKindRevise:
 		return true
 	case TodoReplyKindRevised:
 		return true
@@ -2944,10 +2947,13 @@ type Todo struct {
 	DoneCount int `json:"done_count"`
 
 	// DueAt When it is due; for a recurring todo, when it is due next
-	DueAt     *time.Time `json:"due_at,omitempty"`
-	Id        string     `json:"id"`
-	ItemPath  *string    `json:"item_path,omitempty"`
-	ItemTitle *string    `json:"item_title,omitempty"`
+	DueAt *time.Time `json:"due_at,omitempty"`
+
+	// How The notes without the paragraph that says why. Absent when the notes have none
+	How       *string `json:"how,omitempty"`
+	Id        string  `json:"id"`
+	ItemPath  *string `json:"item_path,omitempty"`
+	ItemTitle *string `json:"item_title,omitempty"`
 
 	// LaterUntil The human put it off until then: it stays open, but the rounds leave it out
 	LaterUntil *time.Time `json:"later_until,omitempty"`
@@ -2958,10 +2964,10 @@ type Todo struct {
 	// Metadata Free key and value pairs, for example a file, a link or a priority
 	Metadata map[string]string `json:"metadata"`
 
-	// NotInFormat For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it
+	// NotInFormat For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each, a todo for the human that does not say why included. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it
 	NotInFormat *[]string `json:"not_in_format,omitempty"`
 
-	// Notes Markdown
+	// Notes Markdown. All of it: for a todo that says why, this includes the paragraph that begins with `Why:`
 	Notes string `json:"notes"`
 
 	// Owner Who it is for: `human`, `ai`, `system`, or any other short name
@@ -2981,6 +2987,9 @@ type Todo struct {
 	// Resolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open
 	Resolution *TodoResolution `json:"resolution,omitempty"`
 
+	// RevisionAskedAt The human asked for a revised version of the todo and no agent has reworded it since: it waits on the agents until then, not on the human
+	RevisionAskedAt *time.Time `json:"revision_asked_at,omitempty"`
+
 	// State `open` to be done; `resting` a recurring todo that was done and is not due again yet; `done` finished for good
 	State TodoState `json:"state"`
 	Title string    `json:"title"`
@@ -2988,9 +2997,13 @@ type Todo struct {
 	// UndoUntil Until when who last ticked it off or closed it (`done_by`) can take that back; absent when there is nothing to take back
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at"`
+
+	// Why Why it is to be done by whom it is for, and what waits on it or goes wrong without it: the paragraph of the notes that begins with `Why:`, without that word. Markdown. Absent when the notes have none. An agent's todo for the human needs one
+	Why *string `json:"why,omitempty"`
 }
 
 // TodoCreate What an agent writes is held to the format for todos, and is refused (400, with every point at once) when it does not fit: a title of at most 140 characters that says in words what is to be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no paragraph or list item over 500. What is longer belongs in a file of the project, and the notes name that file. What the human writes is not held to it.
+// An agent's todo for the human says why, and is refused the same way when it does not: a paragraph of its notes that begins with `Why:` (`why` writes it), of 40 to 500 characters: why this is theirs to do, and what waits on it or goes wrong without it. Its notes may then have 2000 characters, as the background of a question.
 type TodoCreate struct {
 	DueAt *time.Time `json:"due_at,omitempty"`
 
@@ -2998,7 +3011,7 @@ type TodoCreate struct {
 	Item     *string            `json:"item,omitempty"`
 	Metadata *map[string]string `json:"metadata,omitempty"`
 
-	// Notes Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500
+	// Notes Markdown. From an agent: at most 1200 characters (2000 for a todo for the human), and no paragraph or list item over 500
 	Notes *string `json:"notes,omitempty"`
 
 	// Owner Defaults to `human` when the human adds it and to `ai` when an agent does
@@ -3012,6 +3025,9 @@ type TodoCreate struct {
 
 	// Title What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12
 	Title string `json:"title"`
+
+	// Why Why it is to be done by whom it is for, and what waits on it or goes wrong without it. It becomes the first paragraph of the notes, `Why: ...`. From an agent, for a todo for the human: needed, 40 to 500 characters. Not together with notes that have such a paragraph already
+	Why *string `json:"why,omitempty"`
 }
 
 // TodoPatch defines model for TodoPatch.
@@ -3044,7 +3060,13 @@ type TodoPatch struct {
 
 	// Reply Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human
 	Reply *string `json:"reply,omitempty"`
-	Title *string `json:"title,omitempty"`
+
+	// Revise Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how. The todo keeps its code, waits on the agents until one of them rewords it (`revision_asked_at`), and shows what it said before
+	Revise *bool   `json:"revise,omitempty"`
+	Title  *string `json:"title,omitempty"`
+
+	// Why Replaces the paragraph of the notes that says why, or adds it as their first; empty takes it out
+	Why *string `json:"why,omitempty"`
 }
 
 // TodoRecurrence How often a recurring todo comes back, counted from when it was last done
@@ -3061,6 +3083,9 @@ type TodoReply struct {
 	// Before For `revised`: the title of the todo before an agent reworded it. Shown sanitized
 	Before *string `json:"before,omitempty"`
 
+	// BeforeNotes For `revised`: the notes of the todo before, when the agent changed them. Shown sanitized
+	BeforeNotes *string `json:"before_notes,omitempty"`
+
 	// By `human` or the agent session that wrote it
 	By        string    `json:"by"`
 	CreatedAt time.Time `json:"created_at"`
@@ -3070,7 +3095,7 @@ type TodoReply struct {
 	Human bool   `json:"human"`
 	Id    string `json:"id"`
 
-	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
+	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
 	Kind TodoReplyKind `json:"kind"`
 
 	// MessageId The message that took the human's words to the agents
@@ -3083,7 +3108,7 @@ type TodoReply struct {
 	Text string `json:"text"`
 }
 
-// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
+// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
 type TodoReplyKind string
 
 // TodoResolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open

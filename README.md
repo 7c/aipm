@@ -705,6 +705,27 @@ What is longer belongs in a file of the project, and the todo or question names 
 - **What stood on the board before** stays as it is. An open todo or question of an agent that does not fit says so quietly on the board ("Not in the format for todos yet. Its agent is asked to shorten it."), and the agents of its project are told at the start of every session and in `aipm status` which ones are left to them.
 - Agents know the format beforehand: it is in the tools, in the skill and at the start of a session.
 
+### A todo for you says why
+
+A title with a line under it does not tell you, weeks later, why this was yours to do or what stood still for it. So an agent's todo for you is refused unless it says why:
+
+- **A "Why"**, in 40 to 500 characters: why it is yours to do and not the agent's, and what waits on it or goes wrong without it. It is a paragraph of the details that begins with `Why:`; the `why` of the `todo_add` tool and `--why` of `aipm todo add` write it, and in `TODO.md` it is an indented line under the todo.
+- **Then how:** the steps and where. The details of a todo for you may have 2,000 characters for that, as the background of a question.
+- **On the board** the why stands under the title, read without a click, and how to do it is behind Details.
+- **Agents are led to it where they write:** the tool asks for the why by name, the refusal says what to write, and every session is told the rule at its start. The answer to a todo without a why is the prompt for the next try.
+- **Todos from before** stay as they are and say so quietly ("Does not say why yet. Its agent is asked to add that."). Their agents are told at the start of every session, in `aipm status` and at every `aipm todo sync`, until they say why.
+- **A line that you typed into `TODO.md` yourself** under "For the human" is held to it as well, because the file does not say who wrote a line. Add it on the board instead, where what you write is never refused.
+
+### Ask for a revision of a todo
+
+When a todo of an agent does not tell you enough to act on it, send it back instead of guessing: **Ask for a revision** on the todo, in the rounds with **R**.
+
+- **With your words, or without:** say what is missing ("Which registrar?"), or send it as it is: the agent is then asked to say why it is yours, what waits on it and how to do it.
+- **It waits on the agent meanwhile,** says so ("revision asked, waiting for the agent") and is left out of your rounds.
+- **It comes back under the same code,** reworded, with "What it said before" to open, and the card says "Claude reworded it".
+- **An agent that finds it right as it is** says why on the todo, and you read that as its answer.
+- Not for a todo that you wrote yourself: those are your words, and nobody else rewords them.
+
 ## Security: what agents find in things of third parties
 
 While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default every agent reports each one to the **Security** list, one list for all your projects.
@@ -1179,6 +1200,7 @@ When a module or phase waits on the todo, the message names it, as for a tick. T
 ## For the human
 
 - [ ] Put the staging key in .env (T2)
+  Why: the deploy to staging stops at the login, and only you have the key.
 
 ## For agents
 

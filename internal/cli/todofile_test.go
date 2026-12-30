@@ -103,7 +103,12 @@ type todoFile struct {
 	*fixture
 	project gen.Project
 	path    string
+	// whys are the todos for the human under which write put a why.
+	whys map[string]bool
 }
+
+// inBrackets is what stands in brackets at the end of a todo's line: its code, rhythm, due date.
+var inBrackets = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 
 func newTodoFile(t *testing.T, lines ...string) *todoFile {
 	t.Helper()
@@ -122,9 +127,40 @@ func newTodoFile(t *testing.T, lines ...string) *todoFile {
 	return f
 }
 
+// testWhy is the why of a todo for the human in tests that are about something else, and fileWhy
+// the line that says it in a TODO.md. An agent's todo for the human needs one
+// (TestATodoFileSaysWhyForTheHuman has that rule).
+const (
+	testWhy = "only you can do this, and the launch of the shop waits on it."
+	fileWhy = "  Why: " + testWhy
+)
+
+// write writes the file. Under every new open todo of a part for the human that says no why it
+// puts fileWhy, as an agent has to, and again whenever the file is written anew with that todo;
+// text takes those lines out again, so that a test about something else reads as what it is
+// about. A todo that came from the board with its code has the words of whoever wrote it there.
 func (f *todoFile) write(lines ...string) {
 	f.t.Helper()
-	if err := os.WriteFile(f.path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+	if f.whys == nil {
+		f.whys = map[string]bool{}
+	}
+	var out []string
+	human := false
+	for i, line := range lines {
+		out = append(out, line)
+		if strings.HasPrefix(line, "## ") {
+			human = strings.Contains(strings.ToLower(line), "for the human")
+		}
+		if !human || !strings.HasPrefix(line, "- [ ] ") || i+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i+1]), "Why:") {
+			continue
+		}
+		title := inBrackets.ReplaceAllString(strings.TrimPrefix(line, "- [ ] "), "")
+		if isNew := title == strings.TrimPrefix(line, "- [ ] ") || !regexp.MustCompile(`\(T[0-9]+[,)]`).MatchString(line); isNew || f.whys[title] {
+			f.whys[title] = true
+			out = append(out, fileWhy)
+		}
+	}
+	if err := os.WriteFile(f.path, []byte(strings.Join(out, "\n")+"\n"), 0o644); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -135,7 +171,7 @@ func (f *todoFile) text() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return string(raw)
+	return strings.ReplaceAll(string(raw), fileWhy+"\n", "")
 }
 
 func (f *todoFile) sync() string {
@@ -275,9 +311,9 @@ func TestATodoThatReadsLikeAQuestionIsToBeADecision(t *testing.T) {
 	}
 
 	// And with the command that adds one.
-	_, out, _ = f.run("", "todo", "add", "Approve the new price list", "--for", "human")
+	_, out, _ = f.run("", "todo", "add", "Approve the new price list", "--for", "human", "--why", testWhy)
 	want(t, "the command", out, "Approve the new price list (T4)", "reads like a question", "aipm ask", "aipm todo done T4 --not-needed")
-	if _, out, _ = f.run("", "todo", "add", "Renew the domain at the registrar", "--for", "human"); strings.Contains(out, "question") {
+	if _, out, _ = f.run("", "todo", "add", "Renew the domain at the registrar", "--for", "human", "--why", testWhy); strings.Contains(out, "question") {
 		t.Errorf("something to do:\n%s", out)
 	}
 	if _, out, _ = f.run("", "todo", "add", "Decide how to cache the feed"); strings.Contains(out, "question") {
@@ -286,7 +322,7 @@ func TestATodoThatReadsLikeAQuestionIsToBeADecision(t *testing.T) {
 }
 
 func TestTodoFileRestoresWhatAIPMLost(t *testing.T) {
-	lost := newTodoFile(t, "# TODO", "", "- [ ] Make CI faster (T9)", "- [x] Write the guide (T12)", "- [ ] Just thought of", "", "## For the human", "- [ ] Give me the key (T4)", "- [x] Approve the budget (T11)")
+	lost := newTodoFile(t, "# TODO", "", "- [ ] Make CI faster (T9)", "- [x] Write the guide (T12)", "- [ ] Just thought of", "", "## For the human", "- [ ] Give me the key (T4)", fileWhy, "- [x] Approve the budget (T11)")
 	out := lost.sync()
 	b := lost.board()
 	if b["T9"].Title != "Make CI faster" || b["T12"].State != gen.TodoStateDone || b["T4"].Owner != "human" || b["T13"].Title != "Just thought of" ||
@@ -308,7 +344,7 @@ func TestTodoFileIsMadeFromTheBoard(t *testing.T) {
 		t.Fatal("an empty list makes no file")
 	}
 	f.run("", "todo", "add", "Make CI faster", "--due", "2031-01-02")
-	f.run("", "todo", "add", "Give me the key", "--for", "human")
+	f.run("", "todo", "add", "Give me the key", "--for", "human", "--why", testWhy)
 	f.run("", "todo", "add", "Fill the printer", "--for", "bob")
 	f.run("", "todo", "add", "Finished already")
 	f.run("", "todo", "done", "T4")
@@ -368,9 +404,9 @@ func TestTodoFileKeepsItsBytes(t *testing.T) {
 	if err := os.Symlink(real, f.path); err != nil {
 		t.Fatal(err)
 	}
-	f.run("", "todo", "add", "Ask for the invoice", "--for", "human")
+	f.run("", "todo", "add", "Ask for the invoice", "--for", "human", "--why", testWhy)
 	f.sync()
-	wantText := "\ufeff# TODO\r\n\r\n- [ ] " + long + " (T2)\r\n  The format is in the docs.\r\n- [ ] Ship it (T3, every month)  \r\n\r\n## For the human\r\n\r\n- [ ] Ask for the invoice (T1)\r\n"
+	wantText := "\ufeff# TODO\r\n\r\n- [ ] " + long + " (T2)\r\n  The format is in the docs.\r\n- [ ] Ship it (T3, every month)  \r\n\r\n## For the human\r\n\r\n- [ ] Ask for the invoice (T1)\r\n" + fileWhy + "\r\n"
 	raw, err := os.ReadFile(real)
 	if err != nil || string(raw) != wantText {
 		t.Fatalf("%v\n got %q\nwant %q", err, raw, wantText)
@@ -613,7 +649,9 @@ func TestTodoFileTitlesAreKept(t *testing.T) {
 // file, and once the agent has done what it was told, a further one has nothing to say.
 func TestTodoFileOnlyGrows(t *testing.T) {
 	pieces := []string{
-		"# TODO", "## For the human", "## For agents", "### Later", "## Phase 2 (T3)", "", "", "Some text (T1) here.", "- a plain line", "  indented text", "\tindented with a tab",
+		// No part for the human: a todo for them needs a why, which lines put together by chance do
+		// not have (TestATodoFileSaysWhyForTheHuman holds that rule).
+		"# TODO", "## For the system", "## For agents", "### Later", "## Phase 2 (T3)", "", "", "Some text (T1) here.", "- a plain line", "  indented text", "\tindented with a tab",
 		"- [ ] Make CI faster", "- [ ] Make CI faster", "- [x] Finished long ago", "* [ ] **Approve** the budget (due 2031-01-02)", "1. [ ] Update the dependencies (every 2 weeks)",
 		"- [ ] A long title that a formatter has wrapped since it does not fit on", "  one line of the file", "- [ ] A long title with its brackets on two lines, such as formatters do (every", "  month)",
 		"  - [ ] a step of it", "  - file=ci.yml", "  Blocked by Make CI faster (T1)", "```", "- [ ] in a code block", "```", "<!-- hidden -->", "- [ ]", "- [] no box", "- [ ] Windows line\r", "> - [ ] quoted",
@@ -954,5 +992,58 @@ func TestTodoFileSaysNotNeededWhileTheHumansRoundRests(t *testing.T) {
 	want(t, "opened again", out, "was opened again on the board: empty its box")
 	if td := f.board()["T1"]; td.State != gen.TodoStateOpen || f.text() != before {
 		t.Errorf("the human opened it again: %+v\n%s", td, f.text())
+	}
+}
+
+// An agent's line for the human says why, in the file as on the board: a line "Why: ..." under
+// it. Without one the list is not taken, and the answer says what to write.
+func TestATodoFileSaysWhyForTheHuman(t *testing.T) {
+	f := newTodoFile(t)
+	lines := func(under ...string) {
+		t.Helper()
+		text := append([]string{"# TODO", "", "- [ ] Make CI faster", "", "## For the human", "", "- [ ] Point the domain to the new server"}, under...)
+		if err := os.WriteFile(f.path, []byte(strings.Join(text, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines("  At the registrar.")
+	code, out, errOut := f.run("", "todo", "sync")
+	if code == 0 {
+		t.Fatalf("a line for the human without a why was taken:\n%s", out)
+	}
+	want(t, "the refusal", errOut, "1 todo of the list is not in the format", `"Point the domain to the new server": the notes do not say why`,
+		`begin a paragraph of the notes with "Why:"`, "why this is theirs to do and not yours", "what waits on it")
+	if len(f.board()) != 0 {
+		t.Errorf("nothing of a refused list is on the board: %+v", f.board())
+	}
+
+	lines("  Why: only you have the login of the registrar, and the launch on Friday waits on it.", "", "  1. Sign in at registrar.example", "  2. Set the A record to 203.0.113.7")
+	if out := f.sync(); strings.Contains(out, "LEFT TO YOU") {
+		t.Fatalf("with a why there is nothing left to do:\n%s", out)
+	}
+	td := f.board()["T2"]
+	if td.Owner != "human" || deref(td.Why) != "only you have the login of the registrar, and the launch on Friday waits on it." ||
+		deref(td.How) != "1. Sign in at registrar.example\n2. Set the A record to 203.0.113.7" || td.NotInFormat != nil {
+		t.Fatalf("on the board: %+v", td)
+	}
+	raw, _ := os.ReadFile(f.path)
+	want(t, "the file keeps its line", string(raw), "- [ ] Point the domain to the new server (T2)\n  Why: only you have the login of the registrar")
+
+	// With the command, and what the command wrote comes into the file with its why.
+	if code, _, errOut := f.run("", "todo", "add", "Renew the certificate of the shop", "--for", "human"); code == 0 || !strings.Contains(errOut, "the notes do not say why") {
+		t.Errorf("the command without --why: %d %q", code, errOut)
+	}
+	if code, _, errOut := f.run("", "todo", "add", "Renew the certificate of the shop", "--for", "human", "--why", testWhy, "--note", "It runs out on the 14th."); code != 0 {
+		t.Fatal(errOut)
+	}
+	f.sync()
+	raw, _ = os.ReadFile(f.path)
+	want(t, "the file after the command", string(raw), "- [ ] Renew the certificate of the shop (T3)\n  Why: "+testWhy+"\n\n  It runs out on the 14th.\n")
+	// And the why can be changed alone.
+	if code, _, errOut := f.run("", "todo", "edit", "T3", "--why", "the certificate is bought with your card, and the shop shows a warning from the 14th on."); code != 0 {
+		t.Fatal(errOut)
+	}
+	if td := f.board()["T3"]; deref(td.Why) != "the certificate is bought with your card, and the shop shows a warning from the 14th on." || deref(td.How) != "It runs out on the 14th." {
+		t.Errorf("a why changed with the command: %+v", td)
 	}
 }

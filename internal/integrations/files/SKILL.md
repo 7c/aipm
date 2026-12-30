@@ -90,6 +90,34 @@ How it is enforced:
 
 Todos and questions from before the format stay on the board. `status` names the open ones under "LEFT TO YOU", with what each does not meet: shorten a todo in `TODO.md`, and revise a question under its code.
 
+### A todo for the human says why
+
+The human follows dozens of projects and will not remember this session. Weeks later a title with a line under it does not tell them why this was theirs to do, or what stood still for it. So a todo that you write for the human is refused unless its notes say why:
+
+- **A paragraph that begins with `Why:`,** of 40 to 500 characters. The `why` of `todo_add` and `todo_update` writes it; in `TODO.md` it is an indented line `Why: ...` under the todo.
+- **What it says:** why this is theirs to do and not yours (only they have the login, the card, the say), and what waits on it or goes wrong without it, with the module and the date where there is one.
+- **Below it, how:** the steps, and where: the page, the file, the command. The notes of a todo for the human may have 2,000 characters for that, as the background of a question.
+- **Not a reason:** "needed for the launch", "see above", or the title again.
+
+```markdown
+- [ ] Put the staging key in .env (T2)
+  Why: the deploy to staging stops at the login, and only you have the key. Nothing of Checkout (M4) can be tried there until then.
+
+  1. Copy the key from the admin page of the host, under API keys
+  2. Paste it into `.env` as `STAGING_KEY=...` (the file is not committed)
+```
+
+Open todos for the human from before this rule stay; `status` and `todo_sync` name them under "LEFT TO YOU" until they say why.
+
+### When the human sends a todo back
+
+Instead of doing a todo the human can ask for a revised version of it: a message says "The human asks you to revise their todo", with their words, or without any when the todo simply does not say enough.
+
+- **Reword it under its code:** `todo_update` with action `edit` and `title`, `why` or `note`, or change its line in `TODO.md` and call `todo_sync`. It keeps its code, and the board shows the human what it said before.
+- **Never add another todo for it,** and do not answer in the chat instead: the human reads the todo on the board.
+- **If it is right as it is,** say why on the todo with `reply`.
+- Until then the todo waits on you, not on them: `status` names it under "LEFT TO YOU".
+
 ## Security problems in things of third parties
 
 While you work and test you use things that are not this project's own: a package, a service, a docker image, a tool. When you meet a security problem in one of them, report it with `security_report`. It goes to the human's Security list, one list for all their projects.
@@ -170,6 +198,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 ## For the human
 
 - [ ] Put the staging key in .env (T2)
+  Why: the deploy to staging stops at the login, and only you have the key.
 
 ## For agents
 
@@ -180,7 +209,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 - [x] Write the guide (T6)
 ```
 
-1. **Change the file first.** One line with a box per todo, under who it is for: `## For the human`, `## For agents`, `## For the system`. In brackets at the end: how often a chore comes back (`every week`, `every 3 days`) and when something is due. Bullets like `file=ci.yml` below it are its details. Cross the box when it is done.
+1. **Change the file first.** One line with a box per todo, under who it is for: `## For the human`, `## For agents`, `## For the system`. In brackets at the end: how often a chore comes back (`every week`, `every 3 days`) and when something is due. Bullets like `file=ci.yml` below it are its details. A todo for the human has a line `Why: ...` first: why it is theirs to do, and what waits on it. Cross the box when it is done.
 2. **Then call `todo_sync`** without a list (shell: `aipm todo sync`). It brings the file to the board and writes the code of each new todo behind it: leave the codes there. It also adds to the file what was added or ticked off on the board. What it lists under LEFT TO YOU is for you to change in the file, for example a todo the human reworded or removed.
 3. **When:** when you join a project, after every change of the list, and before you stop. Commit `TODO.md` with your work.
 

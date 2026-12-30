@@ -17,8 +17,17 @@ var (
 	asAgentA = Caller{Session: agentA}
 )
 
+// testWhy is the why of a todo for the human in tests that are about something else.
+const testWhy = "Why: only you can do this, and the launch of the shop waits on it."
+
+// addTodo adds a todo. An agent's todo for the human says why (todo_why_test.go has that rule):
+// where a test says none, this says one for it, as an agent would have to.
 func addTodo(t *testing.T, s *Service, project string, in gen.TodoCreate, who Caller) gen.Todo {
 	t.Helper()
+	owner, _ := normalizeOwner(deref(in.Owner, ownerAI))
+	if _, _, found := whyOf(deref(in.Notes, "")); !who.Human && owner == ownerHuman && in.Why == nil && !found {
+		in.Why = ptr(strings.TrimPrefix(testWhy, "Why: "))
+	}
 	out, err := s.CreateTodo(ctx, project, in, who)
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +271,7 @@ func TestAgentsMirrorTheirTodoList(t *testing.T) {
 	list := sync(false,
 		gen.TodoSyncEntry{Ref: "deps", Title: "Update the dependencies", Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}},
 		gen.TodoSyncEntry{Ref: "ci", Title: "Make CI faster", Metadata: &map[string]string{"source": "TODO.md"}},
-		gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human")},
+		gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy)},
 		gen.TodoSyncEntry{Ref: "old", Title: "Remove the old importer", Done: ptr(true)},
 	)
 	if len(list) != 6 || byRef(list, "deps").Recurrence == nil || byRef(list, "ci").Metadata["source"] != "TODO.md" ||
@@ -274,7 +283,7 @@ func TestAgentsMirrorTheirTodoList(t *testing.T) {
 	// Mirroring again updates in place: same todo, same code, new words, and done states follow.
 	list = sync(false,
 		gen.TodoSyncEntry{Ref: "ci", Title: "Make CI twice as fast", Done: ptr(true)},
-		gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Done: ptr(true)},
+		gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(true)},
 		gen.TodoSyncEntry{Ref: "old", Title: "Remove the old importer", Done: ptr(false)},
 	)
 	if len(list) != 6 || byRef(list, "ci").Code != ciCode || byRef(list, "ci").Title != "Make CI twice as fast" || byRef(list, "ci").State != gen.TodoStateDone ||

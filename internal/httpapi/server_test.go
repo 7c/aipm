@@ -574,7 +574,7 @@ func TestTheRoundOfTodosOverREST(t *testing.T) {
 	var ens, td, r obj
 	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:s1"))
 	handle := ens["project"].(obj)["handle"].(string)
-	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Renew the domain", "owner": "human"}, &td, session("claude:s1"))
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Renew the domain", "owner": "human", "why": "only you can do this, and the launch of the shop waits on it."}, &td, session("claude:s1"))
 	id := td["id"].(string)
 
 	for _, path := range []string{"/api/v1/rounds/todos", "/api/v1/rounds/todos?project=" + handle} {
@@ -883,7 +883,7 @@ func TestTodoAnswersOverREST(t *testing.T) {
 	var ens, td, out obj
 	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
 	handle := ens["project"].(obj)["handle"].(string)
-	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human"}, &td, agent)
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human", "why": "only you can do this, and the launch of the shop waits on it."}, &td, agent)
 	if replies, ok := td["replies"].([]any); !ok || len(replies) != 0 || td["resolution"] != nil {
 		t.Fatalf("a new todo has an empty exchange and no resolution: %v", td)
 	}
@@ -1054,7 +1054,7 @@ func TestATickIsTakenBackOverREST(t *testing.T) {
 	var ens, td, out obj
 	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, agent)
 	handle := ens["project"].(obj)["handle"].(string)
-	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human"}, &td, agent)
+	e.do("POST", "/api/v1/projects/"+handle+"/todos", obj{"title": "Order a larger machine", "owner": "human", "why": "only you can do this, and the launch of the shop waits on it."}, &td, agent)
 	if td["undo_until"] != nil {
 		t.Fatalf("a new todo has nothing to take back: %v", td)
 	}
@@ -1170,5 +1170,45 @@ func TestPlansAreArchivedOverREST(t *testing.T) {
 	e.do("GET", "/api/v1/projects/"+handle, nil, &detail)
 	if detail["project"].(obj)["active_plan"] != nil || len(detail["plans"].([]any)) != 1 {
 		t.Fatalf("an archived plan is listed but not current: %v", detail["project"].(obj)["active_plan"])
+	}
+}
+
+// A todo for the human says why, and the human sends one back for a revised version, over REST as
+// the board does it.
+func TestATodoSaysWhyAndIsSentBackOverREST(t *testing.T) {
+	e := newEnv(t)
+	shop, _, _ := twoProjects(e)
+	agent := func(r *http.Request) { session("claude:a1")(r); home(shop)(r) }
+	var refused obj
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/todos", obj{"title": "Point the domain to the new server", "owner": "human"}, &refused, agent); code != 400 ||
+		refused["error"].(obj)["code"] != "not_in_format" || !strings.Contains(refused["error"].(obj)["message"].(string), "the notes do not say why") {
+		t.Fatalf("an agent's todo for the human without a why: %d %v", code, refused)
+	}
+	var td obj
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/todos", obj{"title": "Point the domain to the new server", "owner": "human",
+		"why": "only you have the login of the registrar, and the launch waits on it.", "notes": "At the registrar."}, &td, agent); code != 201 ||
+		td["why"] != "only you have the login of the registrar, and the launch waits on it." || td["how"] != "At the registrar." {
+		t.Fatalf("with a why: %d %v", code, td)
+	}
+	id := td["id"].(string)
+	var out obj
+	if code := e.do("PATCH", "/api/v1/todos/"+id, obj{"revise": true, "reply": "Which registrar?"}, &out, agent); code != 403 {
+		t.Errorf("an agent sends a todo back: %d %v", code, out)
+	}
+	if code := e.do("PATCH", "/api/v1/todos/"+id, obj{"revise": true, "reply": "Which registrar?"}, &out, asHuman); code != 200 || out["revision_asked_at"] == nil {
+		t.Fatalf("the human sends it back: %d %v", code, out)
+	}
+	replies := out["replies"].([]any)
+	if last := replies[len(replies)-1].(obj); last["kind"] != "revise" || last["text"] != "Which registrar?" || last["human"] != true {
+		t.Errorf("the request in the exchange: %v", last)
+	}
+	var reworded obj // a new one: what an answer leaves out would stay in one that was filled before
+	if code := e.do("PATCH", "/api/v1/todos/"+id, obj{"notes": "Why: only you have the login of registrar.example, and the launch waits on it.\n\nUnder DNS."}, &reworded, agent); code != 200 ||
+		reworded["revision_asked_at"] != nil {
+		t.Fatalf("the agent rewords it: %d %v", code, reworded)
+	}
+	replies = reworded["replies"].([]any)
+	if last := replies[len(replies)-1].(obj); last["kind"] != "revised" || !strings.Contains(last["before_notes"].(string), "At the registrar.") {
+		t.Errorf("what it said before: %v", last)
 	}
 }

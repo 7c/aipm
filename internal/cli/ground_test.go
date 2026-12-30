@@ -26,7 +26,7 @@ func sharedServer(t *testing.T) (f *fixture, blog string) {
 	f.run("", "project", "--name", "Shop")
 	ofTheBlog := map[string]string{"AIPM_URL": f.url, "CLAUDE_CODE_SESSION_ID": "b1", "USER": "tester", "HOME": f.home}
 	f.runEnv(blog, ofTheBlog, "project", "--name", "Blog")
-	f.runEnv(blog, ofTheBlog, "todo", "add", "Move the database on db1.example.com to the new disk", "--for", "human")
+	f.runEnv(blog, ofTheBlog, "todo", "add", "Move the database on db1.example.com to the new disk", "--for", "human", "--why", testWhy)
 	command := func(dir, session, command string) string {
 		raw, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": dir, "tool_name": "Bash",
 			"tool_input": map[string]any{"command": command}})

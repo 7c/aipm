@@ -207,6 +207,8 @@ var migrations = []string{
 	   tools TEXT NOT NULL, plugin TEXT NOT NULL,
 	   first_at TEXT NOT NULL, last_at TEXT NOT NULL,
 	   PRIMARY KEY (host, user, agent, day, tools, plugin));`,
+	// What the notes of the human's todo said before an agent reworded them.
+	`ALTER TABLE todo_replies ADD COLUMN before_notes TEXT;`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

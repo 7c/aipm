@@ -42,7 +42,7 @@ func TestTodosThroughTheCLI(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Write the migration tests (T1)") || !strings.Contains(out, "for ai") {
 		t.Fatalf("todo add: %d %q %q", code, out, errOut)
 	}
-	if code, out, _ = f.run("", "todo", "add", "Give me the staging key", "--for", "human"); code != 0 || !strings.Contains(out, "(T2)") || !strings.Contains(out, "for human") {
+	if code, out, _ = f.run("", "todo", "add", "Give me the staging key", "--for", "human", "--why", testWhy); code != 0 || !strings.Contains(out, "(T2)") || !strings.Contains(out, "for human") {
 		t.Fatalf("todo add for the human: %d %q", code, out)
 	}
 	if code, out, _ = f.run("", "todo", "add", "Update the dependencies", "--every", "weekly", "--ref", "deps"); code != 0 || !strings.Contains(out, "every week") {

@@ -195,6 +195,21 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 	}
 
 	if d.Todos != nil {
+		for _, t := range *d.Todos {
+			if t.RevisionAskedAt == nil {
+				continue
+			}
+			words := "they did not say what is missing: say why it is theirs to do, what waits on it, and how to do it"
+			for _, r := range t.Replies {
+				if r.Human && r.Kind == gen.TodoReplyKindRevise && strings.TrimSpace(r.Text) != "" {
+					words = r.Text
+				}
+			}
+			st.section(w, "LEFT TO YOU: the human asks for a revision", &started)
+			fmt.Fprintf(w, "  %s  %s\n", st.warn(t.Code), st.bold(t.Title))
+			fmt.Fprintf(w, "      the human asks for a revised version of this todo before they do it: %s\n", st.prose(words))
+			fmt.Fprintf(w, "      %s\n", st.dim("reword it under its code: aipm todo edit "+t.Code+" --why \"...\" --note \"...\" (or change its line in TODO.md, then aipm todo sync)"))
+		}
 		olderThanFormat(w, st, *d.Todos, d.Decisions, &started)
 	} else {
 		olderThanFormat(w, st, nil, d.Decisions, &started)

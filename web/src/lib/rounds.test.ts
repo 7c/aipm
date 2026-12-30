@@ -34,6 +34,9 @@ describe("what an answer to a todo sends", () => {
     expect(todoAnswer("dont", "It is in use")).toEqual({ done: true, reply: "Don't do it. It is in use" });
     expect(todoAnswer("done", "")).toEqual({ done: true });
     expect(todoAnswer("not_needed", "Covered by T4")).toEqual({ not_needed: true, reply: "Covered by T4" });
+    // Sent back for a revised version, with what is missing or without a word.
+    expect(todoAnswer("revise", "")).toEqual({ revise: true });
+    expect(todoAnswer("revise", "Which registrar?")).toEqual({ revise: true, reply: "Which registrar?" });
     expect(todoAnswer("later", "")).toEqual({ later_days: 7 });
   });
 });
@@ -103,11 +106,14 @@ describe("keys in rounds", () => {
       expect(keyAction("d", about)).toEqual({ type: "todo", how: "done" });
       expect(keyAction("s", about)).toEqual({ type: "todo", how: "later" });
       expect(keyAction("X", about)).toEqual({ type: "todo", how: "not_needed" });
+      // An agent's todo can be sent back; the human's own is nobody else's to reword.
+      expect(keyAction("r", about)).toEqual({ type: "todo", how: "revise" });
+      expect(keyAction("r", { ...about, todos: [makeTodo({ id: "t7", code: "T7", created_by: "human" })] })).toBeNull();
       expect(keyAction("n", about)).toEqual({ type: "note" });
       for (const key of ["3", "c", "Enter"]) expect(keyAction(key, about)).toBeNull();
     }
     expect(keyAction("d", question())).toBeNull();
-    for (const key of ["1", "x", "s", "d"]) expect(keyAction(key, idle)).toBeNull();
+    for (const key of ["1", "x", "s", "d", "r"]) expect(keyAction(key, idle)).toBeNull();
   });
 
   it("maps the other keys, in either case", () => {

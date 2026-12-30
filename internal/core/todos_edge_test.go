@@ -91,7 +91,7 @@ func TestAgentsMayTickOffTheHumansTodos(t *testing.T) {
 	// as a line for agents, so a list that outlived the board brings back what was finished.
 	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{
 		{Ref: "bill", Code: ptr(key.Code), Title: "Pay the hosting bill", Done: ptr(true)},
-		{Ref: "budget", Title: "Approve the budget", Owner: ptr("human"), Done: ptr(true)},
+		{Ref: "budget", Title: "Approve the budget", Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(true)},
 		{Ref: "ci", Title: "Make CI faster", Done: ptr(true)},
 	}}, asAgentA); err != nil {
 		t.Fatal(err)
@@ -184,11 +184,11 @@ func TestAgentsCannotReopenWhatTheHumanTickedOffThroughRhythmOrDueDate(t *testin
 		t.Fatalf("%s is not in the list", e.Ref)
 		return gen.Todo{}
 	}
-	key := mirror(gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human")})
+	key := mirror(gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy)})
 	if _, err := s.UpdateTodo(ctx, key.Id, gen.TodoPatch{Done: ptr(true)}, asHuman); err != nil {
 		t.Fatal(err)
 	}
-	if got := mirror(gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Recurrence: weekly}); got.State != gen.TodoStateDone {
+	if got := mirror(gen.TodoSyncEntry{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy), Recurrence: weekly}); got.State != gen.TodoStateDone {
 		t.Fatalf("a mirror reopened the human's todo: %+v", got)
 	}
 }
@@ -258,7 +258,7 @@ func TestPruningLeavesTheHumansTodos(t *testing.T) {
 	s, _ := newTestService(t)
 	p := mustProject(t, s, "/opt/shop")
 	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: []gen.TodoSyncEntry{
-		{Ref: "key", Title: "Give me the staging key", Owner: ptr("human")},
+		{Ref: "key", Title: "Give me the staging key", Owner: ptr("human"), Notes: ptr(testWhy)},
 		{Ref: "ci", Title: "Make CI faster"},
 	}}, asAgentA); err != nil {
 		t.Fatal(err)
@@ -340,8 +340,8 @@ func TestAnEarlierRefusedTickOfTheHumansTodoCountsAfterTheUpgrade(t *testing.T) 
 	asked := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Give me the staging key", Owner: ptr("human")}, asAgentA)
 	list := func(done bool) []gen.TodoSyncEntry {
 		return []gen.TodoSyncEntry{
-			{Ref: own.Code, Code: ptr(own.Code), Title: own.Title, Owner: ptr("human"), Done: ptr(done)},
-			{Ref: asked.Code, Code: ptr(asked.Code), Title: asked.Title, Owner: ptr("human"), Done: ptr(done)},
+			{Ref: own.Code, Code: ptr(own.Code), Title: own.Title, Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(done)},
+			{Ref: asked.Code, Code: ptr(asked.Code), Title: asked.Title, Owner: ptr("human"), Notes: ptr(testWhy), Done: ptr(done)},
 		}
 	}
 	if _, err := s.SyncTodos(ctx, p.Handle, gen.TodoSync{Todos: list(false)}, asAgentA); err != nil {

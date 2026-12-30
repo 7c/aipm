@@ -6,14 +6,14 @@ import { keys, useDecisionsById, useOverview, useRounds, useTodoRounds } from ".
 import { AskedBefore } from "../components/AskedBefore";
 import { AgentFace, Doodle } from "../components/Bot";
 import { Markdown } from "../components/Markdown";
-import { Exchange } from "../components/TodoAnswer";
+import { Exchange, todoDetails, TodoWhy } from "../components/TodoAnswer";
 import { TodoTicks } from "../components/WaitsOnYou";
 import { toast } from "../components/kit";
 import { Button, buttonClass, ErrorNote, Loading, Pill, ProgressBar, Ref, Titled } from "../components/ui";
 import { cx } from "../lib/cx";
 import { DISMISS } from "../lib/dismiss";
 import { dialogIsOpen, inOverlay, isTyping } from "../lib/pageKeys";
-import { isBack, keyAction, LATER_DAYS, recommendedOption, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
+import { isBack, keyAction, LATER_DAYS, recommendedOption, revisable, swipeAction, TODO_ANSWERS, todoAnswer, todosOf, type RoundAction, type TodoAnswer } from "../lib/rounds";
 import { autoAnswerLine } from "../lib/standing";
 import { agentLabel, mechanismLabel } from "../lib/status";
 import { measured } from "../lib/measured";
@@ -69,12 +69,13 @@ const TODO_LABEL: Record<TodoAnswer, string> = {
   done: "Done",
   not_needed: "Not needed any more",
   later: `for ${LATER_DAYS === 7 ? "1 week" : `${LATER_DAYS} days`}`,
+  revise: "Asked for a revision",
 };
 function doneLabel(stop: RoundStop): string {
   const about = todosOf(stop);
   return about.length === 1 ? `${stop.title} (${about[0]!.code})` : stop.title;
 }
-const TODO_RESULT: Record<TodoAnswer, Result> = { go: "answered", dont: "answered", done: "ticked", not_needed: "dismissed", later: "snoozed" };
+const TODO_RESULT: Record<TodoAnswer, Result> = { go: "answered", dont: "answered", done: "ticked", not_needed: "dismissed", later: "snoozed", revise: "sent_back" };
 
 const measureBar = measured("--round-bar");
 const measureUndo = measured("--round-undo");
@@ -809,6 +810,19 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       Not needed <Key>X</Key>
     </Button>
   );
+  // What an agent wrote and the human cannot act on goes back to it, as a question does.
+  const revise = revisable(stop) && (
+    <Button
+      kind="quiet"
+      data-testid="round-todo-revise"
+      title="Its agent rewords it under the same code. Write first what is missing, or leave that to the agent"
+      className={restClass}
+      disabled={chosen === 0}
+      onClick={() => act({ type: "todo", how: "revise" })}
+    >
+      Ask for a revision <Key>R</Key>
+    </Button>
+  );
   const inChat = (
     <Button
       kind="quiet"
@@ -963,7 +977,8 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
                 {autoAnswerLine(d)}
               </p>
             )}
-            {todo && !shared && todo.notes && <Markdown className="text-sm text-muted max-w-prose">{todo.notes}</Markdown>}
+            {todo && !shared && <TodoWhy todo={todo} className="max-w-prose" />}
+            {todo && !shared && todoDetails(todo) && <Markdown className="text-sm text-muted max-w-prose">{todoDetails(todo)}</Markdown>}
             {todo && todo.replies.length > 0 && <Exchange replies={todo.replies.slice(-4)} />}
             {!d && !todo && stop.detail && <p className="text-sm text-muted max-w-prose">{stop.detail}</p>}
             {waits && stop.todos && <TodoTicks handle={stop.project_handle} todos={stop.todos} onTick={tick} />}
@@ -1110,6 +1125,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
               <>
                 {later}
                 {notNeeded}
+                {revise}
               </>
             ) : (
               <>

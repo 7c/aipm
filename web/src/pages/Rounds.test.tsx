@@ -747,7 +747,32 @@ describe("the buttons of a stop", () => {
     const todo = makeTodo({ id: "t1", code: "T1", title: "Buy a USB stick", owner: "human", project_handle: "0x995" });
     start([{ id: "open:t1", kind: "todo", project_handle: "0x995", project_name: "payments-api", title: todo.title, todos: [todo], url: "/p/0x995/todos", waiting_seconds: 60 }]);
     await waitFor(() => expect(stop().textContent).toContain("Buy a USB stick"));
-    expect(buttons()).toEqual(["round-todo-go", "round-todo-dont", "round-add-note", "round-todo-done", "round-skip", "round-todo-later", "round-todo-not-needed"]);
+    expect(buttons()).toEqual(["round-todo-go", "round-todo-dont", "round-add-note", "round-todo-done", "round-skip", "round-todo-later", "round-todo-not-needed", "round-todo-revise"]);
+  });
+
+  it("says why a todo is the human's, and sends one back for a revised version with R", async () => {
+    const why = "only you have the login of the registrar, and the launch on Friday waits on it.";
+    const said = makeTodo({ id: "t1", code: "T1", title: "Point the domain to the new server", owner: "human", project_handle: "0x995", notes: `Why: ${why}\n\nAt the registrar.`, why, how: "At the registrar." });
+    const own = makeTodo({ id: "t2", code: "T2", title: "Call the bank", owner: "human", created_by: "human", project_handle: "0x995" });
+    const w = start(
+      [
+        { id: "open:t1", kind: "todo", project_handle: "0x995", project_name: "payments-api", title: said.title, todos: [said], url: "/p/0x995/todos", waiting_seconds: 60 },
+        { id: "open:t2", kind: "todo", project_handle: "0x995", project_name: "payments-api", title: own.title, todos: [own], url: "/p/0x995/todos", waiting_seconds: 60 },
+      ],
+      30,
+      { "PATCH /api/v1/todos/t1": { json: said } },
+    );
+    await waitFor(() => expect(stop().textContent).toContain("Point the domain to the new server"));
+    expect(within(stop()).getByTestId("todo-why").textContent).toBe(`Why${why}`);
+    // How to do it follows, and the why is not said twice.
+    expect(stop().textContent).toContain("At the registrar.");
+    expect(stop().textContent!.split("only you have the login").length).toBe(2);
+    expect(screen.getByTestId("round-todo-revise").textContent).toContain("Ask for a revision");
+    await w.user.keyboard("r");
+    await waitFor(() => expect(w.calls.find((c) => c.method === "PATCH" && c.path === "/api/v1/todos/t1")?.body).toEqual({ revise: true }));
+    // The human's own todo is nobody else's to reword.
+    await waitFor(() => expect(stop().textContent).toContain("Call the bank"));
+    expect(screen.queryByTestId("round-todo-revise")).toBeNull();
   });
 
 });

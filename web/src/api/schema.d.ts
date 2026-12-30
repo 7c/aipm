@@ -2261,11 +2261,20 @@ export interface components {
             /** @description The key an agent gave it when mirroring its own list */
             ref?: string | null;
             title: string;
-            /** @description Markdown */
+            /** @description Markdown. All of it: for a todo that says why, this includes the paragraph that begins with `Why:` */
             notes: string;
+            /** @description Why it is to be done by whom it is for, and what waits on it or goes wrong without it: the paragraph of the notes that begins with `Why:`, without that word. Markdown. Absent when the notes have none. An agent's todo for the human needs one */
+            why?: string | null;
+            /** @description The notes without the paragraph that says why. Absent when the notes have none */
+            how?: string | null;
             /** @description Who it is for: `human`, `ai`, `system`, or any other short name */
             owner: string;
             state: components["schemas"]["TodoState"];
+            /**
+             * Format: date-time
+             * @description The human asked for a revised version of the todo and no agent has reworded it since: it waits on the agents until then, not on the human
+             */
+            revision_asked_at?: string | null;
             recurrence?: components["schemas"]["TodoRecurrence"];
             /**
              * Format: date-time
@@ -2293,7 +2302,7 @@ export interface components {
             undo_until?: string | null;
             /** @description Whether a mirrored list (the project's TODO.md) ever had it */
             listed: boolean;
-            /** @description For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it */
+            /** @description For an open todo whose words an agent wrote: what of the format for todos it does not meet, one sentence each, a todo for the human that does not say why included. Absent when it fits, when it is done, and when the human wrote it. Such a todo is older than the format; the agents of its project are told to shorten it */
             not_in_format?: string[];
             /** @description Free key and value pairs, for example a file, a link or a priority */
             metadata: {
@@ -2311,12 +2320,17 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description What an agent writes is held to the format for todos, and is refused (400, with every point at once) when it does not fit: a title of at most 140 characters that says in words what is to be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no paragraph or list item over 500. What is longer belongs in a file of the project, and the notes name that file. What the human writes is not held to it. */
+        /**
+         * @description What an agent writes is held to the format for todos, and is refused (400, with every point at once) when it does not fit: a title of at most 140 characters that says in words what is to be done, with at most three codes in it; notes in markdown of at most 1200 characters, with no paragraph or list item over 500. What is longer belongs in a file of the project, and the notes name that file. What the human writes is not held to it.
+         *     An agent's todo for the human says why, and is refused the same way when it does not: a paragraph of its notes that begins with `Why:` (`why` writes it), of 40 to 500 characters: why this is theirs to do, and what waits on it or goes wrong without it. Its notes may then have 2000 characters, as the background of a question.
+         */
         TodoCreate: {
             /** @description What is to be done, in one short line. From an agent: at most 140 characters and at most three codes such as M4 or T12 */
             title: string;
-            /** @description Markdown. From an agent: at most 1200 characters, and no paragraph or list item over 500 */
+            /** @description Markdown. From an agent: at most 1200 characters (2000 for a todo for the human), and no paragraph or list item over 500 */
             notes?: string;
+            /** @description Why it is to be done by whom it is for, and what waits on it or goes wrong without it. It becomes the first paragraph of the notes, `Why: ...`. From an agent, for a todo for the human: needed, 40 to 500 characters. Not together with notes that have such a paragraph already */
+            why?: string;
             /** @description Defaults to `human` when the human adds it and to `ai` when an agent does */
             owner?: string;
             recurrence?: components["schemas"]["TodoRecurrence"];
@@ -2333,6 +2347,8 @@ export interface components {
         TodoPatch: {
             title?: string;
             notes?: string;
+            /** @description Replaces the paragraph of the notes that says why, or adds it as their first; empty takes it out */
+            why?: string;
             owner?: string;
             recurrence?: components["schemas"]["TodoRecurrence"];
             /** @description Make it a one-time todo */
@@ -2352,6 +2368,8 @@ export interface components {
             later_days?: number;
             /** @description Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human */
             reply?: string;
+            /** @description Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how. The todo keeps its code, waits on the agents until one of them rewords it (`revision_asked_at`), and shows what it said before */
+            revise?: boolean;
             pictures?: components["schemas"]["PictureIds"];
         };
         /**
@@ -2366,12 +2384,14 @@ export interface components {
             /** @description Whether the human wrote it */
             human: boolean;
             /**
-             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close; `revised` says that an agent reworded the human's todo, and `before` has its title until then
+             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
              * @enum {string}
              */
-            kind: "reply" | "done" | "not_needed" | "revised";
+            kind: "reply" | "done" | "not_needed" | "revised" | "revise";
             /** @description For `revised`: the title of the todo before an agent reworded it. Shown sanitized */
             before?: string | null;
+            /** @description For `revised`: the notes of the todo before, when the agent changed them. Shown sanitized */
+            before_notes?: string | null;
             /** @description Pictures that the human sent with their words */
             pictures?: components["schemas"]["Picture"][];
             /** @description The words; empty when the human closed or ticked it off without any. An agent's words are shown sanitized */

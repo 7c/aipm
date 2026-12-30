@@ -154,6 +154,9 @@ func (a *app) syncTodoFile(ctx context.Context, p *gen.Project, path string) err
 			fmt.Fprintln(a.Stdout, st.dim(fmt.Sprintf("  and %d more", n-olderNamed)))
 		}
 		fmt.Fprintln(a.Stdout, "  "+st.dim("shorten them in "+name+" and sync again; what is long belongs in a file of the project: name the file"))
+		if saysNoWhy(now) {
+			fmt.Fprintln(a.Stdout, "  "+st.dim(whyHint))
+		}
 	}
 	// Said once, when the todo is new: the list is the agent's, and an old one may be meant as it is.
 	before := make(map[string]bool, len(board))

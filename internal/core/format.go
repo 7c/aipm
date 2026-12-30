@@ -30,6 +30,8 @@ const (
 	formatLabel     = 60   // characters of an option's label: it stands on a button
 	formatOption    = 200  // characters of an option's description
 	formatCodes     = 3    // codes such as M4 in a title or a question
+	formatWhyMin    = 40   // characters of the why of a todo for the human, at least
+	formatWhy       = 500  // and at most: it is one paragraph
 	formatListed    = 20   // todos of a list that a refusal names
 )
 
@@ -37,8 +39,11 @@ const (
 func TodoFormat() string {
 	return fmt.Sprintf("a title of at most %d characters that says in words what is to be done, with at most %d codes such as M4 in it; "+
 		"notes in markdown of at most %s characters, in short paragraphs or a list (none over %d characters). "+
-		"What is longer belongs in a file of the project: name the file in the notes",
-		formatTitle, formatCodes, grouped(formatNotes), formatParagraph)
+		"What is longer belongs in a file of the project: name the file in the notes. "+
+		"A todo for the human says why: a paragraph of its notes that begins with \"Why:\" (the why of the tool writes it), of %d to %d characters, "+
+		"on why this is theirs to do and not yours, and what waits on it or goes wrong without it; below it how, with the steps and where. "+
+		"Its notes may have %s characters",
+		formatTitle, formatCodes, grouped(formatNotes), formatParagraph, formatWhyMin, formatWhy, grouped(formatContext))
 }
 
 // QuestionFormat is the format for questions in words, as agents are told it.
@@ -145,9 +150,13 @@ func tooLong(what, text, rest string, most int) []string {
 	return out
 }
 
-// todoFormat is what a todo does not meet of the format for todos, one sentence each; none when
-// it fits.
-func todoFormat(title, notes string) []string {
+// todoFormat is what a todo for owner does not meet of the format for todos, one sentence each;
+// none when it fits.
+func todoFormat(title, notes, owner string) []string {
+	return append(titleFormat(title), notesFormat(notes, owner)...)
+}
+
+func titleFormat(title string) []string {
 	var out []string
 	if n := utf8.RuneCountInString(title); n > formatTitle {
 		out = append(out, fmt.Sprintf("the title has %d characters (at most %d): say what is to be done in one short line, the rest goes into the notes", n, formatTitle))
@@ -155,7 +164,93 @@ func todoFormat(title, notes string) []string {
 	if codes := tooManyCodes("title", title); codes != "" {
 		out = append(out, codes)
 	}
-	return append(out, tooLong("notes", notes, "keep what is needed to act on it, write the rest into a file of the project and name that file", formatNotes)...)
+	return out
+}
+
+// notesFormat is the same for the notes alone. Those of a todo for the human say why, and have
+// the room of a question's background for it.
+func notesFormat(notes, owner string) []string {
+	var out []string
+	most := formatNotes
+	if owner == ownerHuman {
+		out, most = whyFormat(notes), formatContext
+	}
+	return append(out, tooLong("notes", notes, "keep what is needed to act on it, write the rest into a file of the project and name that file", most)...)
+}
+
+// A todo for the human says why. The human follows dozens of projects, and a title with a line
+// under it does not tell them weeks later why this was theirs to do, or what stood still for it
+// (the human, 2026-12-30: "they should explain why i should be doing this … i tend to forget
+// reasons"). The why is a paragraph of the notes, so that a TODO.md and a command from before
+// carry it without knowing of it.
+
+// whyLine is the beginning of that paragraph: the word, a colon, and what markdown may put around them.
+var whyLine = regexp.MustCompile(`(?i)^[*_]{0,2}why[*_]{0,2}[ \t]*:[*_]{0,2}[ \t]*`)
+
+// whyOf finds the paragraph of the notes that says why: what it says, without the word, and the
+// notes without it.
+func whyOf(notes string) (why, how string, found bool) {
+	var blocks []string
+	cur := []string{}
+	end := func() {
+		if len(cur) > 0 {
+			blocks = append(blocks, strings.Join(cur, "\n"))
+			cur = cur[:0]
+		}
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			end()
+			continue
+		}
+		cur = append(cur, strings.TrimRight(line, " \t"))
+	}
+	end()
+	for i, block := range blocks {
+		start := strings.TrimLeft(block, " \t")
+		at := whyLine.FindStringIndex(start)
+		if at == nil {
+			continue
+		}
+		rest := append(append([]string{}, blocks[:i]...), blocks[i+1:]...)
+		return strings.TrimSpace(start[at[1]:]), strings.Join(rest, "\n\n"), true
+	}
+	return "", "", false
+}
+
+// withWhy gives the notes with why as their first paragraph, in place of the one they had; an
+// empty why takes it out.
+func withWhy(notes, why string) string {
+	_, how, found := whyOf(notes)
+	if !found {
+		how = strings.TrimSpace(notes)
+	}
+	why = strings.TrimSpace(why)
+	if at := whyLine.FindStringIndex(why); at != nil {
+		why = strings.TrimSpace(why[at[1]:]) // the word came along
+	}
+	switch {
+	case why == "":
+		return how
+	case how == "":
+		return "Why: " + why
+	}
+	return "Why: " + why + "\n\n" + how
+}
+
+// whyFormat is what the notes of a todo for the human lack of a why.
+func whyFormat(notes string) []string {
+	const say = "say why this is theirs to do and not yours, and what waits on it or goes wrong without it"
+	why, _, found := whyOf(notes)
+	switch n := utf8.RuneCountInString(why); {
+	case !found:
+		return []string{fmt.Sprintf("the notes do not say why, and a todo for the human needs that: begin a paragraph of the notes with \"Why:\" (the why of the tool writes it) and %s, in %d to %d characters", say, formatWhyMin, formatWhy)}
+	case n < formatWhyMin:
+		return []string{fmt.Sprintf("the why has %d characters (at least %d): %s", n, formatWhyMin, say)}
+	case n > formatWhy:
+		return []string{fmt.Sprintf("the why has %d characters (at most %d): the reason in two or three sentences; how to do it goes below it", n, formatWhy)}
+	}
+	return nil
 }
 
 // replyFormat is the same for what an agent says about a todo: it is read in the same place.
