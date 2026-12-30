@@ -112,6 +112,30 @@ paths:
               schema: { $ref: "#/components/schemas/Heatmap" }
         "400": { $ref: "#/components/responses/Error" }
 
+  /api/v1/versions:
+    get:
+      tags: [system]
+      operationId: getVersionMap
+      summary: Which AIPM the agents on each machine ran, day by day, and who is behind
+      description: |
+        One row for each machine and agent that gave a sign in these days, with one entry for each
+        day: the version of the `aipm` command behind its hooks and of the files that command
+        installed into the agent, as its hooks said them. A machine is behind when a newer
+        published version is known to this server (`newest`): a server on the way to its next
+        version does not call a machine behind that has the newest published one. Machines that
+        are behind come first. The record begins when the server first ran a version that keeps
+        it, and goes back 90 days at most.
+      parameters:
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC" }
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 90, default: 28 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionMap" }
+        "400": { $ref: "#/components/responses/Error" }
+
   /api/v1/board:
     get:
       tags: [system]
@@ -4025,7 +4049,7 @@ components:
         attended: { type: boolean, nullable: true, description: "False for a headless session, true for an interactive one, absent when unknown" }
         tools: { type: string, nullable: true, description: "The version of the aipm command behind the session's hooks, as it last said; absent when it never said one" }
         plugin: { type: string, nullable: true, description: "The version of the files that AIPM installed into the agent, as the command last said" }
-        behind: { type: string, nullable: true, description: "In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day" }
+        behind: { type: string, nullable: true, description: "In words, when the session's command is older than the newest published version that the server knows, or its installed files are older than its command, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day" }
         listening: { type: boolean, description: "An idle waiter is connected, so a message wakes this session immediately" }
         resumable: { type: boolean, description: The session has ended and can be resumed headlessly on this host }
 
@@ -4209,6 +4233,68 @@ components:
       properties:
         sealed: { type: string, description: "A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password" }
 
+    VersionLevel:
+      type: integer
+      description: "How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12"
+      enum: [0, 1, 2, 3, 4]
+      x-enum-varnames: [VersionNoSign, VersionUpToDate, VersionFilesOlder, VersionOlder, VersionNotSaid]
+
+    VersionMap:
+      type: object
+      required: [from, until, days, server, machines]
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time, description: The end of the last day; it may lie ahead }
+        days: { type: integer }
+        server: { type: string, description: The version this server runs }
+        newest: { type: string, nullable: true, description: "The newest published version that this server knows: its own when that is one, else the one before it. What a machine is compared with; absent when the server cannot say" }
+        machines:
+          type: array
+          description: Those that are behind first, then those that gave a sign last
+          items: { $ref: "#/components/schemas/VersionMachine" }
+
+    VersionMachine:
+      type: object
+      description: One agent on one machine, for one user there
+      required: [host, user, agent, tools, plugin, level, last_at, projects, days]
+      properties:
+        host: { type: string }
+        user: { type: string }
+        agent: { $ref: "#/components/schemas/AgentKind" }
+        tools: { type: string, description: "The version of the aipm command behind its hooks, as it said last; empty when it says none" }
+        plugin: { type: string, description: "The version of the files that AIPM installed into the agent, as the command said last; empty when it did not say" }
+        level: { $ref: "#/components/schemas/VersionLevel" }
+        behind: { type: string, nullable: true, description: "In words, when it is behind; absent when it is not" }
+        last_at: { type: string, format: date-time, description: When it last gave a sign }
+        projects:
+          type: array
+          description: The projects whose sessions ran there in these days, by name
+          items: { $ref: "#/components/schemas/VersionProject" }
+        days:
+          type: array
+          description: One entry for each day, oldest first
+          items: { $ref: "#/components/schemas/VersionDay" }
+
+    VersionProject:
+      type: object
+      required: [handle, name]
+      properties:
+        handle: { type: string }
+        name: { type: string }
+        theme: { type: string, nullable: true }
+
+    VersionDay:
+      type: object
+      required: [level]
+      properties:
+        level: { $ref: "#/components/schemas/VersionLevel" }
+        tools: { type: string, nullable: true, description: "What it ran when it last gave a sign that day; absent on a day without a sign" }
+        plugin: { type: string, nullable: true }
+        before:
+          type: array
+          description: "What else it ran that day, as `tools` values, oldest first: it was updated that day"
+          items: { type: string }
+
     Heatmap:
       type: object
       required: [from, until, step_minutes, together, projects]
@@ -4318,7 +4404,7 @@ components:
         root: { type: string, description: "Project root as detected by the hook (the directory of the nearest AIPM.conf, else the repository root, else cwd)" }
         project: { type: string, description: The project id named by the nearest AIPM.conf; the session joins that project wherever it runs }
         attended: { type: boolean, description: False when the session runs headless with nobody at the keyboard }
-        tools: { type: string, description: "The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind" }
+        tools: { type: string, description: "The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind. The server keeps for each machine and agent what was said on each day" }
         plugin: { type: string, description: "The version of the files that AIPM installed into the agent (the plugin of Claude Code, the hooks and tools of Codex), where the command can tell" }
         rules_files:
           type: array

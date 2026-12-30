@@ -52,6 +52,8 @@ var reaches = map[string]scope{
 
 	"GetOverview": wholeBoard, "GetBoard": wholeBoard, "GetHeatmap": wholeBoard, "GetCatchup": wholeBoard, "GetRounds": wholeBoard, "GetTodoRounds": wholeBoard,
 	"GetSendoff": wholeBoard, "ListUnheeded": wholeBoard, "ListRulesByProject": wholeBoard,
+	// Which AIPM runs on each machine, with the projects that run there: all projects at once.
+	"GetVersionMap": wholeBoard,
 
 	"GetHealth": noProject, "GetMe": noProject, "Login": noProject, "Logout": noProject, "GetSettings": noProject,
 	"CreatePairing": noProject, "CollectPairing": noProject, "CancelPairing": noProject,

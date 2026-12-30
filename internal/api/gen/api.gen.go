@@ -915,6 +915,33 @@ func (e VaultState) Valid() bool {
 	}
 }
 
+// Defines values for VersionLevel.
+const (
+	VersionFilesOlder VersionLevel = 2
+	VersionNoSign     VersionLevel = 0
+	VersionNotSaid    VersionLevel = 4
+	VersionOlder      VersionLevel = 3
+	VersionUpToDate   VersionLevel = 1
+)
+
+// Valid indicates whether the value is a known member of the VersionLevel enum.
+func (e VersionLevel) Valid() bool {
+	switch e {
+	case VersionFilesOlder:
+		return true
+	case VersionNoSign:
+		return true
+	case VersionNotSaid:
+		return true
+	case VersionOlder:
+		return true
+	case VersionUpToDate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetHeatmapParamsStepMinutes.
 const (
 	N1440 GetHeatmapParamsStepMinutes = 1440
@@ -1386,7 +1413,7 @@ type HookContext struct {
 	// Servers Before a shell command, the servers it goes to with ssh, scp, sftp or rsync. The command itself is not sent
 	Servers *[]ServerReached `json:"servers,omitempty"`
 
-	// Tools The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind
+	// Tools The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind. The server keeps for each machine and agent what was said on each day
 	Tools *string `json:"tools,omitempty"`
 	User  *string `json:"user,omitempty"`
 }
@@ -2783,7 +2810,7 @@ type Session struct {
 	Attended        *bool   `json:"attended,omitempty"`
 	AttentionReason *string `json:"attention_reason,omitempty"`
 
-	// Behind In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day
+	// Behind In words, when the session's command is older than the newest published version that the server knows, or its installed files are older than its command, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day
 	Behind  *string    `json:"behind,omitempty"`
 	Cwd     string     `json:"cwd"`
 	EndedAt *time.Time `json:"ended_at,omitempty"`
@@ -3251,6 +3278,76 @@ type VaultShut struct {
 // VaultState `locked`: nothing can be approved until the human opens it with the passphrase; `refused`: it does not know the key of this server any more
 type VaultState string
 
+// VersionDay defines model for VersionDay.
+type VersionDay struct {
+	// Before What else it ran that day, as `tools` values, oldest first: it was updated that day
+	Before *[]string `json:"before,omitempty"`
+
+	// Level How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+	Level  VersionLevel `json:"level"`
+	Plugin *string      `json:"plugin,omitempty"`
+
+	// Tools What it ran when it last gave a sign that day; absent on a day without a sign
+	Tools *string `json:"tools,omitempty"`
+}
+
+// VersionLevel How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+type VersionLevel int
+
+// VersionMachine One agent on one machine, for one user there
+type VersionMachine struct {
+	// Agent The agent program a session runs in. `antigravity` is Google's Antigravity, the IDE and its `agy` command.
+	Agent AgentKind `json:"agent"`
+
+	// Behind In words, when it is behind; absent when it is not
+	Behind *string `json:"behind,omitempty"`
+
+	// Days One entry for each day, oldest first
+	Days []VersionDay `json:"days"`
+	Host string       `json:"host"`
+
+	// LastAt When it last gave a sign
+	LastAt time.Time `json:"last_at"`
+
+	// Level How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+	Level VersionLevel `json:"level"`
+
+	// Plugin The version of the files that AIPM installed into the agent, as the command said last; empty when it did not say
+	Plugin string `json:"plugin"`
+
+	// Projects The projects whose sessions ran there in these days, by name
+	Projects []VersionProject `json:"projects"`
+
+	// Tools The version of the aipm command behind its hooks, as it said last; empty when it says none
+	Tools string `json:"tools"`
+	User  string `json:"user"`
+}
+
+// VersionMap defines model for VersionMap.
+type VersionMap struct {
+	Days int       `json:"days"`
+	From time.Time `json:"from"`
+
+	// Machines Those that are behind first, then those that gave a sign last
+	Machines []VersionMachine `json:"machines"`
+
+	// Newest The newest published version that this server knows: its own when that is one, else the one before it. What a machine is compared with; absent when the server cannot say
+	Newest *string `json:"newest,omitempty"`
+
+	// Server The version this server runs
+	Server string `json:"server"`
+
+	// Until The end of the last day; it may lie ahead
+	Until time.Time `json:"until"`
+}
+
+// VersionProject defines model for VersionProject.
+type VersionProject struct {
+	Handle string  `json:"handle"`
+	Name   string  `json:"name"`
+	Theme  *string `json:"theme,omitempty"`
+}
+
 // WakeResult defines model for WakeResult.
 type WakeResult struct {
 	Command string `json:"command"`
@@ -3614,6 +3711,13 @@ type UndoTodoParams struct {
 	// underscores and starts with a letter or a digit. Anything else is refused with 400
 	// (`bad_session`), whoever sends it.
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// GetVersionMapParams defines parameters for GetVersionMap.
+type GetVersionMapParams struct {
+	// Until The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC
+	Until *time.Time `form:"until,omitempty" json:"until,omitempty"`
+	Days  *int       `form:"days,omitempty" json:"days,omitempty"`
 }
 
 // MarkCaughtUpJSONRequestBody defines body for MarkCaughtUp for application/json ContentType.
@@ -4239,6 +4343,9 @@ type ClientInterface interface {
 	ConnectVaultWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	ConnectVault(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVersionMap request
+	GetVersionMap(ctx context.Context, params *GetVersionMapParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) GetBoard(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6067,6 +6174,18 @@ func (c *Client) ConnectVaultWithBody(ctx context.Context, contentType string, b
 
 func (c *Client) ConnectVault(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewConnectVaultRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetVersionMap(ctx context.Context, params *GetVersionMapParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVersionMapRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -10850,6 +10969,71 @@ func NewConnectVaultRequestWithBody(server string, contentType string, body io.R
 	return req, nil
 }
 
+// NewGetVersionMapRequest generates requests for GetVersionMap
+func NewGetVersionMapRequest(server string, params *GetVersionMapParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/versions")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Until != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "until", *params.Until, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Days != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "days", *params.Days, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -11305,6 +11489,9 @@ type ClientWithResponsesInterface interface {
 	ConnectVaultWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error)
 
 	ConnectVaultWithResponse(ctx context.Context, body ConnectVaultJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectVaultResponse, error)
+
+	// GetVersionMapWithResponse request
+	GetVersionMapWithResponse(ctx context.Context, params *GetVersionMapParams, reqEditors ...RequestEditorFn) (*GetVersionMapResponse, error)
 }
 
 type GetBoardResponse struct {
@@ -13844,6 +14031,29 @@ func (r ConnectVaultResponse) StatusCode() int {
 	return 0
 }
 
+type GetVersionMapResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *VersionMap
+	JSON400      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVersionMapResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVersionMapResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBoardWithResponse request returning *GetBoardResponse
 func (c *ClientWithResponses) GetBoardWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBoardResponse, error) {
 	rsp, err := c.GetBoard(ctx, reqEditors...)
@@ -15173,6 +15383,15 @@ func (c *ClientWithResponses) ConnectVaultWithResponse(ctx context.Context, body
 		return nil, err
 	}
 	return ParseConnectVaultResponse(rsp)
+}
+
+// GetVersionMapWithResponse request returning *GetVersionMapResponse
+func (c *ClientWithResponses) GetVersionMapWithResponse(ctx context.Context, params *GetVersionMapParams, reqEditors ...RequestEditorFn) (*GetVersionMapResponse, error) {
+	rsp, err := c.GetVersionMap(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVersionMapResponse(rsp)
 }
 
 // ParseGetBoardResponse parses an HTTP response from a GetBoardWithResponse call
@@ -19217,6 +19436,39 @@ func ParseConnectVaultResponse(rsp *http.Response) (*ConnectVaultResponse, error
 	return response, nil
 }
 
+// ParseGetVersionMapResponse parses an HTTP response from a GetVersionMapWithResponse call
+func ParseGetVersionMapResponse(rsp *http.Response) (*GetVersionMapResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVersionMapResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VersionMap
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -19540,6 +19792,9 @@ type ServerInterface interface {
 	// Connect this server to a vault (human only)
 	// (PUT /api/v1/vault)
 	ConnectVault(w http.ResponseWriter, r *http.Request)
+	// Which AIPM the agents on each machine ran, day by day, and who is behind
+	// (GET /api/v1/versions)
+	GetVersionMap(w http.ResponseWriter, r *http.Request, params GetVersionMapParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -22637,6 +22892,41 @@ func (siw *ServerInterfaceWrapper) ConnectVault(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// GetVersionMap operation middleware
+func (siw *ServerInterfaceWrapper) GetVersionMap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetVersionMapParams
+
+	// ------------- Optional query parameter "until" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "until", r.URL.Query(), &params.Until, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "until", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "days" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVersionMap(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -22864,6 +23154,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/vault", wrapper.DisconnectVault)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/vault", wrapper.GetVault)
 	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/vault", wrapper.ConnectVault)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/versions", wrapper.GetVersionMap)
 
 	return m
 }
@@ -26481,6 +26772,32 @@ func (response ConnectVault503JSONResponse) VisitConnectVaultResponse(w http.Res
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetVersionMapRequestObject struct {
+	Params GetVersionMapParams
+}
+
+type GetVersionMapResponseObject interface {
+	VisitGetVersionMapResponse(w http.ResponseWriter) error
+}
+
+type GetVersionMap200JSONResponse VersionMap
+
+func (response GetVersionMap200JSONResponse) VisitGetVersionMapResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetVersionMap400JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetVersionMap400JSONResponse) VisitGetVersionMapResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// The current plan of every project, for the board across projects, in one call
@@ -26804,6 +27121,9 @@ type StrictServerInterface interface {
 	// Connect this server to a vault (human only)
 	// (PUT /api/v1/vault)
 	ConnectVault(ctx context.Context, request ConnectVaultRequestObject) (ConnectVaultResponseObject, error)
+	// Which AIPM the agents on each machine ran, day by day, and who is behind
+	// (GET /api/v1/versions)
+	GetVersionMap(ctx context.Context, request GetVersionMapRequestObject) (GetVersionMapResponseObject, error)
 }
 
 type StrictHandlerFunc = strictnethttp.StrictHTTPHandlerFunc
@@ -29905,6 +30225,32 @@ func (sh *strictHandler) ConnectVault(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ConnectVaultResponseObject); ok {
 		if err := validResponse.VisitConnectVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVersionMap operation middleware
+func (sh *strictHandler) GetVersionMap(w http.ResponseWriter, r *http.Request, params GetVersionMapParams) {
+	var request GetVersionMapRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVersionMap(ctx, request.(GetVersionMapRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVersionMap")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVersionMapResponseObject); ok {
+		if err := validResponse.VisitGetVersionMapResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

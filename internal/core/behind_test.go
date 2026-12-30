@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
+	"github.com/7c/aipm/internal/ver"
 )
 
 // hookSays is a hook call of a command that says which versions it and its files are; "" for a
@@ -29,7 +30,7 @@ func hookSays(t *testing.T, s *Service, agent, event, session, tools, plugin str
 	return additionalContext(t, res, event)
 }
 
-// A session whose command is older than the server lacks tools and rules. It is told so at its
+// A session whose command is older than the newest version lacks tools and rules. It is told so at its
 // start and then at most once a day, and the human sees it on the session.
 func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 	s, clock := newTestService(t)
@@ -37,14 +38,14 @@ func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 	mustProject(t, s, "/opt/shop")
 
 	start := hookSays(t, s, "claude", "SessionStart", "old-1", "0.11.0", "0.11.0")
-	for _, want := range []string{"The AIPM on this machine is behind the server", "the aipm command here is 0.11.0", "the server is 0.13.0", "Tell the human",
+	for _, want := range []string{"The AIPM on this machine is behind: ", "the aipm command here is 0.11.0", "version 0.13.0 is out", "Tell the human",
 		"go install github.com/7c/aipm/cmd/aipm@v0.13.0", "aipm install available", "aipm version"} {
 		if !strings.Contains(start, want) {
 			t.Errorf("the start of a session that is behind does not say %q:\n%s", want, start)
 		}
 	}
 	if sess := sessionOf(t, s, "claude:old-1"); deref(sess.Tools, "") != "0.11.0" || deref(sess.Plugin, "") != "0.11.0" ||
-		!strings.Contains(deref(sess.Behind, ""), "aipm 0.11.0") || !strings.Contains(deref(sess.Behind, ""), "older than the server (0.13.0)") {
+		!strings.Contains(deref(sess.Behind, ""), "aipm 0.11.0") || !strings.Contains(deref(sess.Behind, ""), "older than the newest version (0.13.0)") {
 		t.Fatalf("what the human sees of it: %+v", sess)
 	}
 
@@ -54,22 +55,22 @@ func TestASessionIsToldThatItsCommandIsBehind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(res.Stdout, "behind the server") {
+	if strings.Contains(res.Stdout, "machine is behind") {
 		t.Fatalf("it is told again when the session is compacted:\n%s", res.Stdout)
 	}
 	// Not at every prompt: again after a day.
-	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "behind the server") {
+	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "machine is behind") {
 		t.Fatalf("it is told again at the next prompt:\n%s", again)
 	}
 	clock.advance(23 * time.Hour)
-	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "behind the server") {
+	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "machine is behind") {
 		t.Fatalf("it is told again within a day:\n%s", again)
 	}
 	clock.advance(2 * time.Hour)
-	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); !strings.Contains(again, "The AIPM on this machine is behind the server") {
+	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); !strings.Contains(again, "The AIPM on this machine is behind: ") {
 		t.Fatalf("it is not told again after a day:\n%s", again)
 	}
-	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "behind the server") {
+	if again := hookSays(t, s, "claude", "UserPromptSubmit", "old-1", "0.11.0", "0.11.0"); strings.Contains(again, "machine is behind") {
 		t.Fatalf("and then at once again:\n%s", again)
 	}
 
@@ -93,8 +94,15 @@ func TestWhoIsBehind(t *testing.T) {
 		{"a newer command", "0.13.0", "claude", "0.14.0", "0.14.0", nil},
 		{"an older command", "0.13.0", "codex", "0.12.1", "0.12.1", []string{"the aipm command here is 0.12.1", "@v0.13.0", "aipm install available"}},
 		{"a command that says no version", "0.13.0", "claude", "", "", []string{"the aipm command here does not say its version, so it is older than 0.12", "@v0.13.0"}},
-		{"a server between two versions", "0.13.0-dev+1a2b3c4", "claude", "0.12.0", "0.12.0",
-			[]string{"the server is 0.13.0-dev+1a2b3c4", "is not published", "ask the human how this machine gets it"}},
+		// A server on the way to its next version: what is out is the one before, and who has that
+		// has all there is to install.
+		{"the newest version, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.12.0", "0.12.0", nil},
+		{"an older one, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.11.0", "0.11.0",
+			[]string{"the aipm command here is 0.11.0", "version 0.12.0 is out", "@v0.12.0."}},
+		{"no version said, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "codex", "", "",
+			[]string{"does not say its version, so it is older than 0.12", "version 0.12.0 is out", "@v0.12.0."}},
+		{"the checkout's own build, with a server on the way to the next", "0.13.0-dev+1a2b3c4", "claude", "0.13.0-dev+1a2b3c4", "0.13.0-dev+1a2b3c4", nil},
+		{"a try of the next version", "0.13.0-rc.1", "claude", "0.12.0", "0.12.0", []string{"version 0.13.0-rc.1 is out", "@v0.13.0-rc.1."}},
 		{"another build on the way to the same version", "0.13.0-dev+1a2b3c4", "claude", "0.13.0-dev+5d6e7f8", "0.13.0-dev+5d6e7f8", nil},
 		{"a server without a number", "test", "claude", "0.11.0", "0.11.0", nil},
 		{"a server without a number, a command without a word", "test", "claude", "", "", nil},
@@ -104,7 +112,11 @@ func TestWhoIsBehind(t *testing.T) {
 		{"both", "0.13.0", "claude", "0.12.0", "0.10.0", []string{"the aipm command here is 0.12.0", "@v0.13.0", "aipm install available"}},
 		{"files of which nothing is known", "0.13.0", "claude", "0.13.0", "", nil},
 	} {
-		told, shown := behindWords(c.server, c.agent, c.tools, c.plugin, true)
+		// The version before the server's is 0.12.0 in all of these.
+		told, shown := behindWords(ver.ToHave(c.server, "0.12.0"), c.agent, c.tools, c.plugin, true)
+		if strings.Contains(told, "not published") || strings.Contains(told, "ask the human how") {
+			t.Errorf("%s: it is told of something that nobody can install:\n%s", c.name, told)
+		}
 		if len(c.want) == 0 {
 			if told != "" || shown != "" {
 				t.Errorf("%s: nothing is to be said, got %q and %q", c.name, told, shown)
@@ -123,6 +135,34 @@ func TestWhoIsBehind(t *testing.T) {
 	// A session that no hook ever spoke for has no command that could say a version.
 	if told, shown := behindWords("0.13.0", "claude", "", "", false); told != "" || shown != "" {
 		t.Errorf("a session without hooks is called behind: %q %q", told, shown)
+	}
+}
+
+// A board that runs a build on the way to its next version does not call a machine behind that has
+// the newest version there is to install. It did, in 0.12.0, with nothing to install.
+func TestAServerOnTheWayAsksForWhatIsOut(t *testing.T) {
+	s, _ := newTestService(t)
+	s.Version, s.Published = "0.13.0-dev+1a2b3c4", "0.12.0"
+	mustProject(t, s, "/opt/shop")
+	if start := hookSays(t, s, "claude", "SessionStart", "newest-1", "0.12.0", "0.12.0"); strings.Contains(start, "is behind") {
+		t.Fatalf("a session with the newest version is told that it is behind:\n%s", start)
+	}
+	if sess := sessionOf(t, s, "claude:newest-1"); sess.Behind != nil {
+		t.Fatalf("and shows it: %+v", sess.Behind)
+	}
+	start := hookSays(t, s, "claude", "SessionStart", "older-1", "0.11.0", "0.11.0")
+	for _, want := range []string{"The AIPM on this machine is behind: the aipm command here is 0.11.0, and version 0.12.0 is out.", "go install github.com/7c/aipm/cmd/aipm@v0.12.0.", "aipm install available"} {
+		if !strings.Contains(start, want) {
+			t.Errorf("an older session is not told %q:\n%s", want, start)
+		}
+	}
+	if sess := sessionOf(t, s, "claude:older-1"); deref(sess.Behind, "") != "aipm 0.11.0, older than the newest version (0.12.0)" {
+		t.Fatalf("what the human sees of it: %q", deref(sess.Behind, ""))
+	}
+	// A server that knows of no version before its own says nothing rather than something vague.
+	s.Published = ""
+	if start := hookSays(t, s, "claude", "SessionStart", "older-2", "0.11.0", "0.11.0"); strings.Contains(start, "is behind") {
+		t.Fatalf("a server that cannot name a version to install calls a session behind:\n%s", start)
 	}
 }
 

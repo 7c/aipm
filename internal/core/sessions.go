@@ -91,7 +91,7 @@ func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
 	}
 	out.Tools, out.Plugin = emptyPtr(r.Tools), emptyPtr(r.Plugin)
 	if r.State != sessEnded {
-		_, shown := behindWords(s.Version, r.Agent, r.Tools, r.Plugin, r.Hooked)
+		_, shown := behindWords(s.toHave(), r.Agent, r.Tools, r.Plugin, r.Hooked)
 		out.Behind = emptyPtr(shown)
 	}
 	return out
@@ -380,8 +380,8 @@ func (s *Service) handleHook(ctx context.Context, agent string, req gen.HookRequ
 		if waitMode {
 			return nil
 		}
-		// Which AIPM it works with, and what it is to be told when that is behind the server.
-		behind, err := s.toolsSaid(ctx, t, sid, agent, req.Ctx, event)
+		// Which AIPM it works with, and what it is to be told when a newer version is out.
+		behind, err := s.toolsSaid(ctx, t, sess, req.Ctx, event)
 		if err != nil {
 			return err
 		}
@@ -707,6 +707,9 @@ func (s *Service) Reap(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+		}
+		if err := t.forgetVersions(ctx, now); err != nil {
+			return err
 		}
 		return t.forgetServers(ctx, now)
 	})

@@ -147,7 +147,9 @@ The number beside **Security** in the navigation is what waits for you: new find
 
 ## When a machine's AIPM is behind
 
-An agent works with the AIPM installed on its machine. Where that is older than this server, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, with what to run, and is to tell you. On the project's **Sessions** tab the session says it too. Updating is yours to decide: it changes the setup of every project on that machine.
+An agent works with the AIPM installed on its machine. Where a newer version is out, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, with what to run, and is to tell you. On the project's **Sessions** tab the session says it too. Updating is yours to decide: it changes the setup of every project on that machine.
+
+The second view of the **Heatmap** page, **Versions**, says which AIPM the agents on each machine ran on each of the last 28 days. Those that are behind come first, with what to run there. Behind means that a newer published version exists: a board that itself runs a build on the way to its next version does not call a machine behind that has the newest one.
 
 ## Finished plans
 

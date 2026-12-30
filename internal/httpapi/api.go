@@ -72,6 +72,18 @@ func (a *api) GetHeatmap(ctx context.Context, r gen.GetHeatmapRequestObject) (ge
 	return gen.GetHeatmap200JSONResponse(out), nil
 }
 
+func (a *api) GetVersionMap(ctx context.Context, r gen.GetVersionMapRequestObject) (gen.GetVersionMapResponseObject, error) {
+	days := 28
+	if r.Params.Days != nil {
+		days = *r.Params.Days
+	}
+	out, err := a.s.svc.VersionMap(ctx, val(r.Params.Until), days)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetVersionMap200JSONResponse(out), nil
+}
+
 func (a *api) Resolve(ctx context.Context, r gen.ResolveRequestObject) (gen.ResolveResponseObject, error) {
 	out, err := a.s.svc.ResolveFor(ctx, coreCaller(ctx), r.Params.Q, val(r.Params.Project))
 	if err != nil {

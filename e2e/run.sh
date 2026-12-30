@@ -1156,7 +1156,7 @@ security_flow() {
 run security_flow desktop 1280 900 1
 run security_flow phone 390 844 2
 
-# A machine whose aipm is older than the server: its session is told, and the human sees it.
+# A machine whose aipm is older than the newest version: its session is told, and the human sees it.
 behind_flow() {
   local label=$1 width=$2 height=$3 n=$4
   section "A session whose AIPM is behind, $label (${width}x${height})"
@@ -1169,20 +1169,27 @@ behind_flow() {
   hooked() { curl -fsS -H 'Content-Type: application/json' -d "{\"native\":{\"hook_event_name\":\"$2\",\"session_id\":\"$1\",\"cwd\":\"$dir\"},\"ctx\":{\"cwd\":\"$dir\",\"project\":\"$handle\"$3}}" "$URL/api/v1/hooks/claude"; }
   local out
   out=$(hooked "e2e-old$n" SessionStart ',"tools":"0.1.0","plugin":"0.1.0"')
-  contains "a session whose command is older than the server is told so at its start" "$out" "The AIPM on this machine is behind the server"
+  contains "a session whose command is older than the newest version is told so at its start" "$out" "The AIPM on this machine is behind: "
   contains "with the two versions" "$out" "the aipm command here is 0.1.0"
+  # This server runs a build on the way to its next version: what there is to install is the one before.
+  local newest; newest=$(seen "versions?days=1" | json newest)
+  case "$newest" in [0-9]*.[0-9]*.[0-9]*) ok "the server knows which version is the newest ($newest)" ;; *) ko "the server knows which version is the newest" "got: $newest" ;; esac
+  contains "it names the version that is out, which is not the server's own build" "$out" "version $newest is out"
+  contains "and how to get it" "$out" "go install github.com/7c/aipm/cmd/aipm@v$newest. Then: aipm install available."
   contains "and that the human decides about the update" "$out" "do not update it without their word"
+  out=$(hooked "e2e-newest$n" SessionStart ",\"tools\":\"$newest\",\"plugin\":\"$newest\"")
+  case "$out" in *"machine is behind"*) ko "a session with the newest version is not called behind by a server on the way to the next" ;; *) ok "a session with the newest version is not called behind by a server on the way to the next" ;; esac
   out=$(hooked "e2e-old$n" UserPromptSubmit ',"tools":"0.1.0","plugin":"0.1.0"')
-  case "$out" in *"behind the server"*) ko "it is not told again at the next prompt" ;; *) ok "it is not told again at the next prompt" ;; esac
+  case "$out" in *"machine is behind"*) ko "it is not told again at the next prompt" ;; *) ok "it is not told again at the next prompt" ;; esac
   out=$(hooked "e2e-silent$n" SessionStart '')
   contains "a command that says no version is older still, and is told" "$out" "does not say its version"
   out=$(cd "$dir" && printf '{"session_id":"e2e-current%s","hook_event_name":"SessionStart","cwd":"%s","source":"startup"}' "$n" "$dir" | "$BIN" hook claude 2>/dev/null)
-  case "$out" in *"behind the server"*) ko "the command of this version is not called behind" ;; *) ok "the command of this version is not called behind" ;; esac
+  case "$out" in *"machine is behind"*) ko "the command of this version is not called behind" ;; *) ok "the command of this version is not called behind" ;; esac
   contains "and is told where security problems of third parties go" "$out" "security_report"
 
   go "/p/$handle/sessions"
   local old="document.querySelector('[data-testid=session-row][data-session=\"claude:e2e-old$n\"]')" current="document.querySelector('[data-testid=session-row][data-session=\"claude:e2e-current$n\"]')"
-  eventually "the session says to the human that its AIPM is behind" "$old?.querySelector('[data-testid=session-behind]')?.textContent.includes('aipm 0.1.0, older than the server') === true"
+  eventually "the session says to the human that its AIPM is behind" "$old?.querySelector('[data-testid=session-behind]')?.textContent.includes('aipm 0.1.0, older than the newest version') === true"
   eventually "quietly: it is not one of the things that wait for the human" "(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)) && [...e.querySelectorAll('*')].every(x => ![...x.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c))))($old.querySelector('[data-testid=session-behind]'))"
   eventually "a session of this version says which aipm it has, and nothing else" "$current?.querySelector('[data-testid=session-behind]') === null && $current.querySelector('[data-testid=session-tools]')?.textContent.startsWith('aipm ') === true"
   no_sideways_scroll "sessions with one that is behind"
@@ -1191,6 +1198,60 @@ behind_flow() {
 
 run behind_flow desktop 1280 900 1
 run behind_flow phone 390 844 2
+
+# Which AIPM the agents on each machine ran, day by day: the second view of the Heatmap page.
+versions_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "The version map, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/vmap$n" name="Version map $n"
+  mkdir -p "$dir/.git"
+  (cd "$dir" && AIPM_SESSION="claude:e2e-vmap-own$n" "$BIN" project --name "$name" >/dev/null)
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  # said <host> <agent> <session> <what the hook says of its versions>: a hook call from that machine.
+  said() { curl -fsS -H 'Content-Type: application/json' -d "{\"native\":{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$3\",\"cwd\":\"$dir\"},\"ctx\":{\"cwd\":\"$dir\",\"project\":\"$handle\",\"host\":\"$1\",\"user\":\"ada\"$4}}" "$URL/api/v1/hooks/$2" >/dev/null; }
+  mrow() { echo "document.querySelector('[data-testid=version-row][data-host=\"$1\"]')"; }
+  local newest; newest=$(seen "versions?days=1" | json newest)
+  said "laptop$n" claude "e2e-vmap-new$n" ",\"tools\":\"$newest\",\"plugin\":\"$newest\""
+  said "attic$n" claude "e2e-vmap-old$n" ',"tools":"0.1.0","plugin":"0.1.0"'
+  said "cellar$n" codex "e2e-vmap-silent$n" ''
+  said "shed$n" codex "e2e-vmap-files$n" ",\"tools\":\"$newest\",\"plugin\":\"0.1.0\""
+
+  go "/heatmap"
+  eventually "the Heatmap page has two views, and opens with when agents were at work" "$(q heat-view-work)?.getAttribute('aria-current') === 'page' && $(q heat-view-versions) != null && $(q heatmap) != null"
+  [ "$width" -lt 600 ] && eventually "the two views are comfortable tap targets" "[$(q heat-view-work), $(q heat-view-versions)].every(e => e.getBoundingClientRect().height >= 44)" 3
+  tap "heat-view-versions"
+  eventually "the other one is the version map, under the same entry of the navigation" "location.pathname === '/heatmap/versions' && $(q versions) != null && $(q heat-view-versions).getAttribute('aria-current') === 'page' && [...document.querySelectorAll('[data-testid=nav-heatmap]')].some(e => e.getAttribute('aria-current') === 'page')"
+  eventually "it says which version is the newest, and that some are behind" "$(q versions-now)?.textContent.includes('The newest version is $newest') === true && / (is|are) behind\./.test($(q versions-now).textContent)"
+  eventually "a machine with the newest version is up to date" "$(mrow "laptop$n")?.dataset.level === '1' && $(mrow "laptop$n").querySelector('[data-testid=version-behind]') === null && $(mrow "laptop$n").querySelector('[data-testid=version-run]') === null"
+  eventually "one with an older version is behind, with what to run there" "$(mrow "attic$n")?.dataset.level === '3' && (t => t.includes('go install github.com/7c/aipm/cmd/aipm@v$newest') && t.includes('aipm install available'))($(mrow "attic$n").querySelector('[data-testid=version-run]').textContent)"
+  eventually "one whose command says no version is the furthest behind" "$(mrow "cellar$n")?.dataset.level === '4' && $(mrow "cellar$n").querySelector('[data-testid=version-runs]').textContent === 'an aipm that says no version'"
+  eventually "one whose files are older than its command needs only the files renewed" "$(mrow "shed$n")?.dataset.level === '2' && (t => t.includes('aipm install available') && !t.includes('go install'))($(mrow "shed$n").querySelector('[data-testid=version-run]').textContent)"
+  eventually "those behind come first, the furthest at the top" "(rows => (at => at('cellar$n') < at('attic$n') && at('attic$n') < at('shed$n') && at('shed$n') < at('laptop$n'))(h => rows.findIndex(r => r.dataset.host === h)))([...document.querySelectorAll('[data-testid=version-row]')])"
+  eventually "each row has a cell for each of the last 28 days, and today's says what it runs" "(cells => cells.length === 28 && cells[27].dataset.level === '3' && cells.slice(0, 27).every(c => c.dataset.level === '0'))([...$(mrow "attic$n").querySelectorAll('[data-testid=version-day]')])"
+  eventually "it names the project that runs there" "$(mrow "attic$n").querySelector('a[href=\"/p/$handle\"]')?.textContent === '$name'"
+  eventually "being behind is not amber: nothing here waits for the human" "[$(mrow "attic$n"), ...$(mrow "attic$n").querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)))"
+  [ "$width" -lt 600 ] && eventually "what copies the commands is a comfortable tap target" "$(mrow "attic$n").querySelector('[data-testid=version-run] button').getBoundingClientRect().height >= 44" 3
+  no_sideways_scroll "the version map"
+  ab screenshot "$ART/version-map-$label.png" >/dev/null 2>&1
+  js "$(mrow "attic$n").querySelector('[role=slider]').focus(); true" >/dev/null
+  eventually "the day under the keys says what the machine ran" "$(q version-tip)?.textContent.includes('aipm 0.1.0') === true && $(q version-tip).textContent.includes('Today') === true"
+  js "document.activeElement.blur(); true" >/dev/null
+  # Updated on that machine, it is up to date at once, and the day says both.
+  said "attic$n" claude "e2e-vmap-upd$n" ",\"tools\":\"$newest\",\"plugin\":\"$newest\""
+  eventually "updated, the machine is up to date and leaves the top" "$(mrow "attic$n")?.dataset.level === '1' && $(mrow "attic$n").querySelector('[data-testid=version-run]') === null" 20
+  js "$(mrow "attic$n").querySelector('[role=slider]').focus(); true" >/dev/null
+  eventually "and the day it was updated says what it ran before" "$(q version-tip)?.textContent.includes('aipm 0.1.0, then aipm $newest') === true"
+  js "document.activeElement.blur(); true" >/dev/null
+  go "/"
+  open_palette "the palette opens on another page"
+  pick "which aipm each machine" "Versions: which AIPM each machine runs"
+  eventually "the palette leads there too" "location.pathname === '/heatmap/versions'"
+  check "the API refuses the map to an agent that stays in its project" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-vmap-own$n" -H "X-AIPM-Home: $handle" "$URL/api/v1/versions")" = 403
+}
+
+run versions_flow desktop 1280 900 1
+run versions_flow phone 390 844 2
 
 # Every open todo of the human, in all projects or in one, one at a time.
 todo_rounds_flow() {

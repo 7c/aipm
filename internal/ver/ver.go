@@ -174,6 +174,24 @@ func Compare(a, b string) Comparison {
 	return Different
 }
 
+// ToHave is the version that a machine should have, as a server of this version knows it: the
+// server's own when that is one anybody can install, else the newest one published before it. A
+// server on the way to its next version must not call a machine behind that has all there is to
+// install. Empty when the server cannot say.
+func ToHave(server, published string) string {
+	v := Read(server)
+	switch {
+	case v.Kind == Unnumbered:
+		return ""
+	case (v.Kind == Released || v.Kind == Tried) && !v.Changed:
+		return strings.TrimPrefix(v.Raw, "v")
+	}
+	if Read(published).Kind != Released || Compare(published, server) != Older {
+		return ""
+	}
+	return strings.TrimPrefix(published, "v")
+}
+
 func compareNumbers(a, b [3]int) int {
 	for i := range a {
 		if a[i] != b[i] {

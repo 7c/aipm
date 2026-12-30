@@ -1,10 +1,12 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { errorMessage, type Schemas, type Session } from "../api/client";
 import { useHeatmap } from "../api/queries";
 import { AgentFace, moodOfSession } from "../components/Bot";
+import { HeatViews } from "../components/HeatViews";
 import { Fold } from "../components/kit";
+import { COLUMNS, LEVEL, StepMarks, StepStrip } from "../components/StepStrip";
 import { Empty, ErrorNote, Loading, Ref } from "../components/ui";
 import { cx } from "../lib/cx";
 import { heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords, type HeatRange } from "../lib/heat";
@@ -15,10 +17,6 @@ import { Ago, useNow } from "../lib/time";
 type HeatmapProject = Schemas["HeatmapProject"];
 type Heat = Schemas["Heat"];
 
-const LEVEL = ["bg-(--heat-0)", "bg-(--heat-1)", "bg-(--heat-2)", "bg-(--heat-3)", "bg-(--heat-4)"];
-/** Name, steps, sum. On a phone the steps have a line of their own. */
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_4.5rem] md:items-center";
-const STEPS = "grid auto-cols-fr grid-flow-col gap-[2px]";
 const FACES = 4;
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -60,6 +58,7 @@ export function Heatmap() {
           ))}
         </SegmentedControl>
       </div>
+      <HeatViews />
       <Rows range={range} until={until} />
     </div>
   );
@@ -99,7 +98,7 @@ const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: str
       <Legend range={range} />
       <div className={cx(COLUMNS, "max-md:block")} aria-hidden>
         <span className="max-md:hidden" />
-        <Marks range={range} from={from} />
+        <StepMarks marks={ticks(range, from)} steps={range.steps} />
       </div>
       <div className="divide-y divide-line border-y border-line">
         <div className={cx(COLUMNS, "max-md:pt-3 md:py-2")} data-testid="heat-row-all">
@@ -191,97 +190,21 @@ function Legend({ range }: { range: HeatRange }) {
   );
 }
 
-/** The marks of time above the steps. */
-function Marks({ range, from }: { range: HeatRange; from: Date }) {
-  // The last one is "now"; a mark right before it would run into it.
-  const marks = ticks(range, from).filter((m) => m.step < range.steps - 3);
-  return (
-    <div className="relative h-5 text-2xs text-muted">
-      {marks.map((m) => (
-        <span key={m.step} className="absolute whitespace-nowrap" style={{ left: `${(m.step / range.steps) * 100}%` }}>
-          {m.label}
-        </span>
-      ))}
-      <span className="absolute right-0">now</span>
-    </div>
-  );
-}
-
-/**
- * One row of steps. The whole of it takes the pointer, the finger and the arrow keys, as one step
- * is too small to hit on a phone; what the step under them stands for is said above it.
- */
+/** One row of steps: when agents were at work there. */
 const Strip = memo(function Strip({ range, from, asOf, name, id, heat }: { range: HeatRange; from: Date; asOf: number; name: string; id: string; heat: Heat }) {
   const last = heat.minutes.length - 1;
-  const [at, setAt] = useState<number | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const open = at !== null;
-  useEffect(() => {
-    if (!open) return;
-    const elsewhere = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) setAt(null);
-    };
-    document.addEventListener("pointerdown", elsewhere);
-    return () => document.removeEventListener("pointerdown", elsewhere);
-  }, [open]);
   const stepMs = range.stepMinutes * 60_000;
   const start = (i: number) => new Date(from.getTime() + i * stepMs);
-  const words = (i: number) => ({ when: stepWords(range, start(i), asOf), what: workedWords(heat.minutes[i] ?? 0, heat.most[i] ?? 0) });
-
-  const point = (e: PointerEvent<HTMLElement>) => {
-    const { left, width } = e.currentTarget.getBoundingClientRect();
-    const i = Math.floor(((e.clientX - left) / width) * heat.minutes.length);
-    setAt(Math.min(last, Math.max(0, i)));
-  };
-  const keys = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key === "Escape") return setAt(null);
-    const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -Infinity, End: Infinity }[e.key];
-    if (by === undefined) return;
-    e.preventDefault();
-    setAt((was) => Math.min(last, Math.max(0, (was ?? last) + by)));
-  };
-
-  const value = words(Math.min(at ?? last, last));
-  const middle = at === null ? 0 : ((at + 0.5) / heat.minutes.length) * 100;
   return (
-    <div
-      ref={box}
-      role="slider"
-      tabIndex={0}
-      aria-label={`${name}: when agents were at work`}
-      aria-valuemin={1}
-      aria-valuemax={heat.minutes.length}
-      aria-valuenow={(at ?? last) + 1}
-      aria-valuetext={`${value.when}: ${value.what}`}
-      data-testid={`heat-strip-${id}`}
-      onPointerDown={point}
-      onPointerMove={point}
-      // A finger is gone after every tap; what it asked for stays.
-      onPointerLeave={(e) => e.pointerType !== "touch" && setAt(null)}
-      onPointerCancel={() => setAt(null)}
-      onFocus={() => setAt((was) => was ?? last)}
-      onBlur={() => setAt(null)}
-      onKeyDown={keys}
-      className="relative col-span-full cursor-default touch-pan-y rounded-sm max-md:pb-3 md:col-span-1 md:py-1"
-    >
-      <div className={STEPS}>
-        {heat.minutes.map((minutes, i) => {
-          const over = i === last ? (asOf - start(i).getTime()) / stepMs : 1;
-          const level = heatLevel(range, minutes, over);
-          return <span key={i} data-testid="heat-step" data-level={level} className={cx("h-8 rounded-[3px] md:h-6", LEVEL[level], i === at && "outline-2 outline-fg")} />;
-        })}
-      </div>
-      {at !== null && (
-        // Moved to the left by the same share, so that it stays within the row at both ends.
-        <div
-          data-testid="heat-tip"
-          className="popup pointer-events-none absolute bottom-full z-20 mb-0.5 w-max max-w-full px-2.5 py-1.5 text-xs"
-          style={{ left: `${middle}%`, transform: `translateX(-${middle}%)` }}
-        >
-          <b className="font-semibold">{value.what}</b>
-          <span className="block text-muted">{value.when}</span>
-        </div>
-      )}
-    </div>
+    <StepStrip
+      count={heat.minutes.length}
+      // The step that is going on is measured by the part of it that has passed.
+      level={(i) => heatLevel(range, heat.minutes[i] ?? 0, i === last ? (asOf - start(i).getTime()) / stepMs : 1)}
+      words={(i) => ({ when: stepWords(range, start(i), asOf), what: workedWords(heat.minutes[i] ?? 0, heat.most[i] ?? 0) })}
+      label={`${name}: when agents were at work`}
+      testId={`heat-strip-${id}`}
+      stepTestId="heat-step"
+      tipTestId="heat-tip"
+    />
   );
 });

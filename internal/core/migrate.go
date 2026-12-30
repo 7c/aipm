@@ -200,6 +200,13 @@ var migrations = []string{
 	 ALTER TABLE sessions ADD COLUMN tools_version TEXT NOT NULL DEFAULT '';
 	 ALTER TABLE sessions ADD COLUMN plugin_version TEXT NOT NULL DEFAULT '';
 	 ALTER TABLE sessions ADD COLUMN behind_told_at TEXT;`,
+	// The version map: what each agent on each machine said it runs, one line for each day (UTC)
+	// and each pair of versions, with the first and the last time it said so.
+	`CREATE TABLE IF NOT EXISTS version_days (
+	   host TEXT NOT NULL, user TEXT NOT NULL, agent TEXT NOT NULL, day TEXT NOT NULL,
+	   tools TEXT NOT NULL, plugin TEXT NOT NULL,
+	   first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+	   PRIMARY KEY (host, user, agent, day, tools, plugin));`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

@@ -256,3 +256,52 @@ func TestAReportThroughTheToolsOverHTTPStaysOutOfTheAuditLog(t *testing.T) {
 		t.Fatalf("three calls about a finding are kept out and the other one is logged as ever: %d and %d", hidden, shown)
 	}
 }
+
+// The version map is about all machines and the projects on them: for the human, and for agents
+// only where they may work across projects.
+func TestTheVersionMapOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:in-shop"))
+	shop := ens["project"].(obj)["handle"].(string)
+	hooked := func(sid, tools string) {
+		t.Helper()
+		hc := obj{"cwd": "/opt/shop", "project": shop, "host": "mac", "user": "ada"}
+		if tools != "" {
+			hc["tools"], hc["plugin"] = tools, tools
+		}
+		if code := e.do("POST", "/api/v1/hooks/claude", obj{"native": obj{"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": "/opt/shop"}, "ctx": hc}, nil); code != 200 {
+			t.Fatalf("a hook: %d", code)
+		}
+	}
+	hooked("in-shop", "0.1.0")
+
+	var m obj
+	if code := e.do("GET", "/api/v1/versions?days=3", nil, &m, asHuman); code != 200 || m["days"] != float64(3) || m["server"] != "test" {
+		t.Fatalf("the human's map: %d %v", code, m)
+	}
+	rows := m["machines"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("one machine: %v", rows)
+	}
+	row := rows[0].(obj)
+	if row["host"] != "mac" || row["user"] != "ada" || row["agent"] != "claude" || row["tools"] != "0.1.0" || len(row["days"].([]any)) != 3 ||
+		row["days"].([]any)[2].(obj)["tools"] != "0.1.0" || len(row["projects"].([]any)) != 1 || row["projects"].([]any)[0].(obj)["handle"] != shop {
+		t.Fatalf("its row: %v", row)
+	}
+	var out obj
+	if code := e.do("GET", "/api/v1/versions?days=91", nil, &out, asHuman); code != 400 {
+		t.Fatalf("91 days: %d %v", code, out)
+	}
+	if code := e.do("GET", "/api/v1/versions?until=tomorrow", nil, &out, asHuman); code != 400 {
+		t.Fatalf("an end that is no time: %d %v", code, out)
+	}
+	agent := func(r *http.Request) { session("claude:in-shop")(r); home(shop)(r) }
+	if code := e.do("GET", "/api/v1/versions", nil, &out, agent); code != 403 {
+		t.Fatalf("an agent that stays in its project: %d %v", code, out)
+	}
+	e.do("PATCH", "/api/v1/settings", obj{"cross_project": true}, nil, asHuman)
+	if code := e.do("GET", "/api/v1/versions", nil, &out, agent); code != 200 {
+		t.Fatalf("an agent that may work across projects: %d %v", code, out)
+	}
+}

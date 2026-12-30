@@ -9,6 +9,11 @@ export { cx };
 /** Makes a link a comfortable touch target on phones without changing it on desktop. */
 export const TAP = "max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
+/** A link among a few that stand side by side as the views of one page; the one that is open is underlined. */
+export const TAB_LINK =
+  "inline-flex shrink-0 items-center py-2 text-sm whitespace-nowrap text-muted hover:text-fg focus-visible:-outline-offset-3 max-md:min-h-11 max-md:min-w-11 " +
+  "aria-[current=page]:font-semibold aria-[current=page]:text-fg aria-[current=page]:shadow-[inset_0_-2px_0_var(--accent)]";
+
 /** Title first, then the ref: the one way AIPM writes an item in plain text. */
 export function formatTitled(title: string, code: string): string {
   return `${title} · ${code}`;

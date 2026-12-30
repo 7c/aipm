@@ -23,6 +23,7 @@ import (
 	"github.com/7c/aipm/internal/api/gen"
 	"github.com/7c/aipm/internal/integrations"
 	"github.com/7c/aipm/internal/vaultlink"
+	"github.com/7c/aipm/internal/ver"
 )
 
 //go:embed schema.sql
@@ -56,8 +57,11 @@ func Unauthorized(msg string) *Error { return &Error{http.StatusUnauthorized, "u
 // Service is the single entry point to AIPM state.
 type Service struct {
 	Version string
-	DataDir string
-	Host    string // name of the machine the server runs on
+	// Published is the newest version that was out before this one. A server on the way to its
+	// next version asks machines to have this one, since that is what there is to install.
+	Published string
+	DataDir   string
+	Host      string // name of the machine the server runs on
 
 	db  *sql.DB
 	bus *Bus
@@ -130,6 +134,7 @@ func Open(opts Options) (*Service, error) {
 	host, _ := os.Hostname()
 	s := &Service{
 		Version:      opts.Version,
+		Published:    ver.Published,
 		DataDir:      opts.DataDir,
 		Host:         normalizeHost(host),
 		db:           db,

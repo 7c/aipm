@@ -4,16 +4,14 @@ import spec from "../api/openapi.json";
 import { useServerVersion } from "../api/queries";
 import { Chevron } from "../components/kit";
 import { Markdown } from "../components/Markdown";
-import { Button, Code, Panel, SectionTitle } from "../components/ui";
+import { Button, Code, Panel, SectionTitle, TAB_LINK } from "../components/ui";
 import { cx } from "../lib/cx";
 import { useWide } from "../lib/viewport";
 import { buildApiDoc, filterApiDoc, shapesOf, type ApiDoc, type DocField, type DocOperation } from "../lib/apidoc";
 import concepts from "../docs/concepts.md?raw";
 
 /** Words on a line, the chosen one underlined, as on the page of a project. */
-const TAB =
-  "inline-flex shrink-0 items-center py-2 text-sm whitespace-nowrap text-muted hover:text-fg focus-visible:-outline-offset-3 max-md:min-h-11 max-md:min-w-11 " +
-  "aria-[current=page]:font-semibold aria-[current=page]:text-fg aria-[current=page]:shadow-[inset_0_-2px_0_var(--accent)]";
+const TAB = TAB_LINK;
 
 /** The Docs section: how AIPM works (Concepts) and how to talk to it (API). */
 export function DocsLayout() {

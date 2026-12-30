@@ -746,14 +746,14 @@ In the page, nothing in a finding's details is fetched or followed: a picture an
 
 ## When the AIPM on a machine is behind
 
-An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where that is older than the server, tools and rules are missing, and nobody notices.
+An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where that is older than the newest version, tools and rules are missing, and nobody notices.
 
 - **Every hook call says its version:** that of the command, and that of the files installed into the agent.
-- **The server tells the session** when its command is older than the server, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day, with what to run. The agent is to tell you, and not to update without your word: an update changes the setup of every project on that machine.
+- **The server tells the session** when its command is older than the newest published version that the server knows, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day, with what to run. The agent is to tell you, and not to update without your word: an update changes the setup of every project on that machine.
 - **You see it** on the session, on the project's Sessions tab.
 - **An agent can ask** with the `version` tool or `aipm version`.
 
-Only what is certain is said. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
+Only what is certain is said, and only when there is something to install. A server that runs a build on the way to its next version compares a machine with the version published before it: a machine that has that one has all there is. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
 
 ## Work that waits on you
 
@@ -1045,7 +1045,7 @@ Tell it yourself what it may grant and what it should leave to you: the guide ha
 - **Send-off** (`/sendoff`, "Heading out?" or L on home): what each agent does once you leave, and one instruction for many projects. See [Send-off](#send-off).
 - **Project**: roadmap (default), board, decisions with their delivery trail, activity, the plan document, sessions, and a box to tell the agent something. With more than one plan, the plan picker groups them into in progress, completed, abandoned and archived (see [Finished plans](#finished-plans)).
 - **Board**: all modules of all projects in columns.
-- **Heatmap** (`/heatmap`): which agents are at work now, and when agents were at work in each project. See [When agents are at work](#when-agents-are-at-work).
+- **Heatmap** (`/heatmap`): which agents are at work now, and when agents were at work in each project. See [When agents are at work](#when-agents-are-at-work). Its second view, **Versions**, says which AIPM runs on each machine: see [Which AIPM runs where](#which-aipm-runs-where).
 - **Security** (`/security`): what agents found in things of third parties, for you alone, with search, filters and groups. See [Security](#security-what-agents-find-in-things-of-third-parties).
 - **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules). The switch that lets agents work [across projects](#every-agent-in-its-own-project) is here too.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
@@ -1078,6 +1078,16 @@ The page **Heatmap** has a row for each project and a field for each hour of the
 - It is made from the log of events, so it goes back to before this page existed. In the API it is `GET /api/v1/heatmap`, for you and not for agents, which [stay in their own project](#every-agent-in-its-own-project).
 
 ![Heatmap: one row per project, one field per quarter of a day for a week, with the agents that are there now](assets/screenshots/heatmap.png)
+
+### Which AIPM runs where
+
+The second view of the Heatmap page, **Versions**, has a row for each agent on each machine and a field for each of the last 28 days. The field says which AIPM that machine ran that day: the `aipm` command behind its hooks, and the files that command installed into the agent. A day without a sign from it stays empty.
+
+- **Four steps of colour:** up to date, files older than the command, older than the newest version, and so old that it says no version (a command from before 0.12).
+- **Those that are behind come first,** the furthest at the top, each with what to run there: `go install …@vX.Y.Z` and `aipm install available`, to copy as one line.
+- **Each row says** what it runs now, which projects run there and when it last gave a sign. Point at a field, tap it or use the arrow keys: it says what the machine ran that day, and on the day it was updated what it ran before.
+- **Behind means that there is something to install.** A machine is compared with the newest published version that the server knows, as in [the notice to its sessions](#when-the-aipm-on-a-machine-is-behind).
+- The record begins on the day the server first ran a version that keeps it, and goes back 90 days. A machine shows once one of its sessions has run. In the API it is `GET /api/v1/versions`, for you and not for agents.
 
 ## Rounds
 

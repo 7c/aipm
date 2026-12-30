@@ -39,6 +39,7 @@ export const keys = {
   projectRules: (handle: string) => ["rules", "project", handle] as const,
   // All about the vault is below "vault", so that one event refreshes it.
   security: ["security"] as const,
+  versions: ["versions"] as const,
   vault: ["vault"] as const,
   vaultLink: ["vault", "link"] as const,
   projectVault: (handle: string) => ["vault", "project", handle] as const,
@@ -237,6 +238,17 @@ export function useHeatmap(stepMinutes: 60 | 360 | 1440, steps: number, until: s
     // The step that is going on fills up without an event.
     refetchInterval: 60_000,
     placeholderData: (was) => (was?.step_minutes === stepMinutes ? was : undefined),
+  });
+}
+
+/** Which AIPM the agents on each machine ran on each of the last days, and who is behind. */
+export function useVersionMap(days: number, until: string) {
+  return useQuery({
+    queryKey: [...keys.versions, days, until],
+    queryFn: () => unwrap(api.GET("/api/v1/versions", { params: { query: { days, until } } })),
+    // A machine says what it runs with a hook call, which is no event of its own.
+    refetchInterval: 60_000,
+    placeholderData: (was) => was,
   });
 }
 

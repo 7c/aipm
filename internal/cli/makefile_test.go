@@ -239,7 +239,7 @@ func repoCopy(t *testing.T) (dir string, read func(string) string) {
 	t.Helper()
 	dir = t.TempDir()
 	for _, file := range []string{"VERSION", "CHANGELOG.md", "api/openapi.yaml", "web/package.json", "web/package-lock.json",
-		"web/src/api/openapi.json", "scripts/version.sh", "scripts/bump.mjs"} {
+		"web/src/api/openapi.json", "scripts/version.sh", "scripts/bump.mjs", "internal/ver/published.go"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", file))
 		if err != nil {
 			t.Fatal(err)
@@ -324,6 +324,10 @@ func TestBumpChangesTheNumberEverywhere(t *testing.T) {
 		if !strings.Contains(read(file), want) {
 			t.Errorf("%s should say %q", file, want)
 		}
+	}
+	// What was out before the new one: a build on the way to 99.10.0 tells machines to have that.
+	if !strings.Contains(read("internal/ver/published.go"), "\nconst Published = \""+number+"\"\n") {
+		t.Errorf("internal/ver/published.go should say that %s was published before:\n%s", number, read("internal/ver/published.go"))
 	}
 	if n := strings.Count(read("web/package-lock.json"), `"version": "99.10.0"`); n != 2 {
 		t.Errorf("the lock file names its own package twice, %d were changed", n)

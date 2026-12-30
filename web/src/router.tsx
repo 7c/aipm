@@ -4,6 +4,7 @@ import { Activity } from "./pages/Activity";
 import { ProjectAccess } from "./pages/ProjectAccess";
 import { Security } from "./pages/Security";
 import { VaultPage } from "./pages/Vault";
+import { Versions } from "./pages/Versions";
 import { Decisions } from "./pages/Decisions";
 import { DocsApi, DocsConcepts, DocsLayout } from "./pages/Docs";
 import { DocumentPage } from "./pages/DocumentPage";
@@ -37,6 +38,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Home /> },
       { path: "board", element: <GlobalBoard /> },
       { path: "heatmap", element: <Heatmap /> },
+      { path: "heatmap/versions", element: <Versions /> },
       { path: "rounds", element: <RoundsPage /> },
       { path: "rounds/todos", element: <TodoRounds /> },
       { path: "sendoff", element: <SendoffPage /> },

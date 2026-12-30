@@ -62,6 +62,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which AIPM the agents on each machine ran, day by day, and who is behind
+         * @description One row for each machine and agent that gave a sign in these days, with one entry for each
+         *     day: the version of the `aipm` command behind its hooks and of the files that command
+         *     installed into the agent, as its hooks said them. A machine is behind when a newer
+         *     published version is known to this server (`newest`): a server on the way to its next
+         *     version does not call a machine behind that has the newest published one. Machines that
+         *     are behind come first. The record begins when the server first ran a version that keeps
+         *     it, and goes back 90 days at most.
+         */
+        get: operations["getVersionMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/board": {
         parameters: {
             query?: never;
@@ -3471,7 +3497,7 @@ export interface components {
             tools?: string | null;
             /** @description The version of the files that AIPM installed into the agent, as the command last said */
             plugin?: string | null;
-            /** @description In words, when the session's command or installed files are older than the server, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day */
+            /** @description In words, when the session's command is older than the newest published version that the server knows, or its installed files are older than its command, and so lack tools and rules; absent when they are not, or nobody can tell. The session is told so at its start and then at most once a day */
             behind?: string | null;
             /** @description An idle waiter is connected, so a message wakes this session immediately */
             listening: boolean;
@@ -3626,6 +3652,62 @@ export interface components {
             /** @description A NaCl sealed box in base64url. It holds a JSON object with the parts of the login, such as host, user and password */
             sealed: string;
         };
+        /**
+         * @description How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+         * @enum {integer}
+         */
+        VersionLevel: 0 | 1 | 2 | 3 | 4;
+        VersionMap: {
+            /** Format: date-time */
+            from: string;
+            /**
+             * Format: date-time
+             * @description The end of the last day; it may lie ahead
+             */
+            until: string;
+            days: number;
+            /** @description The version this server runs */
+            server: string;
+            /** @description The newest published version that this server knows: its own when that is one, else the one before it. What a machine is compared with; absent when the server cannot say */
+            newest?: string | null;
+            /** @description Those that are behind first, then those that gave a sign last */
+            machines: components["schemas"]["VersionMachine"][];
+        };
+        /** @description One agent on one machine, for one user there */
+        VersionMachine: {
+            host: string;
+            user: string;
+            agent: components["schemas"]["AgentKind"];
+            /** @description The version of the aipm command behind its hooks, as it said last; empty when it says none */
+            tools: string;
+            /** @description The version of the files that AIPM installed into the agent, as the command said last; empty when it did not say */
+            plugin: string;
+            level: components["schemas"]["VersionLevel"];
+            /** @description In words, when it is behind; absent when it is not */
+            behind?: string | null;
+            /**
+             * Format: date-time
+             * @description When it last gave a sign
+             */
+            last_at: string;
+            /** @description The projects whose sessions ran there in these days, by name */
+            projects: components["schemas"]["VersionProject"][];
+            /** @description One entry for each day, oldest first */
+            days: components["schemas"]["VersionDay"][];
+        };
+        VersionProject: {
+            handle: string;
+            name: string;
+            theme?: string | null;
+        };
+        VersionDay: {
+            level: components["schemas"]["VersionLevel"];
+            /** @description What it ran when it last gave a sign that day; absent on a day without a sign */
+            tools?: string | null;
+            plugin?: string | null;
+            /** @description What else it ran that day, as `tools` values, oldest first: it was updated that day */
+            before?: string[];
+        };
         Heatmap: {
             /** Format: date-time */
             from: string;
@@ -3710,7 +3792,7 @@ export interface components {
             project?: string;
             /** @description False when the session runs headless with nobody at the keyboard */
             attended?: boolean;
-            /** @description The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind */
+            /** @description The version of the aipm command that runs the hook. A command from before 0.12 does not say it, and its session is told that it is behind. The server keeps for each machine and agent what was said on each day */
             tools?: string;
             /** @description The version of the files that AIPM installed into the agent (the plugin of Claude Code, the hooks and tools of Codex), where the command can tell */
             plugin?: string;
@@ -3846,6 +3928,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Heatmap"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getVersionMap: {
+        parameters: {
+            query?: {
+                /** @description The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC */
+                until?: string;
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionMap"];
                 };
             };
             400: components["responses"]["Error"];

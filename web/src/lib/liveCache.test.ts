@@ -26,6 +26,7 @@ describe("affectedKeys", () => {
       keys.sendoff,
       keys.unheeded,
       keys.heatmap,
+      keys.versions,
       keys.ruleProjects,
     ]);
   });
@@ -63,6 +64,7 @@ describe("affectedKeys", () => {
       keys.catchup,
       keys.sendoff,
       keys.heatmap,
+      keys.versions,
       keys.board,
     ]);
     expect(affectedKeys(makeEvent({ type: "project.deleted", project_handle: null }))).toEqual([
@@ -73,6 +75,7 @@ describe("affectedKeys", () => {
       keys.catchup,
       keys.sendoff,
       keys.heatmap,
+      keys.versions,
       keys.board,
     ]);
   });
