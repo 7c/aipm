@@ -116,7 +116,8 @@ export function keyAction(key: string, stop: RoundStop): RoundAction | null {
       return decision ? { type: "dismiss", reason: "not_needed" } : null;
     case "d":
       return todo ? { type: "todo", how: "done" } : null;
-    case "r":
+    // Not R: that key starts the rounds from Home, and pressed twice it would send the first todo back.
+    case "v":
       return revisable(stop) ? { type: "todo", how: "revise" } : null;
     case "s":
       if (todo) return { type: "todo", how: "later" };

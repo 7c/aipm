@@ -935,6 +935,8 @@ why_flow() {
 
   js "$row.querySelector('[data-testid=todo-revise]').click(); true" >/dev/null
   eventually "it opens a box for what is missing, which can be sent without a word" "$row.querySelector('[data-testid=todo-answer]')?.dataset.mode === 'revise' && $row.querySelector('[data-testid=todo-answer-revise]')?.disabled === false && $row.querySelector('[data-testid=todo-answer-text]').placeholder.includes('What is missing?')"
+  eventually "what happens then is said above the field, with the code that stays" "(p => p != null && p.textContent.includes('It keeps its code, T1') && p.textContent.includes('Without a word the agent is asked to say why it is yours') && p.scrollWidth <= p.clientWidth + 1)($row.querySelector('[data-testid=todo-revise-how]'))"
+  eventually "the button that opens the box and the one that sends have names of their own" "$row.querySelector('[data-testid=todo-answer-revise]').textContent === 'Send it back'"
   ab fill "[data-testid=\"todo-T1\"] [data-testid=\"todo-answer-text\"]" "Which registrar, and what is the new address? ($n)" >/dev/null 2>&1 || ko "type what is missing"
   [ "$width" -lt 600 ] && eventually "the button that sends it is a comfortable tap target" "$row.querySelector('[data-testid=todo-answer-revise]').getBoundingClientRect().height >= 44" 3
   no_sideways_scroll "a todo with the box for a revision"
@@ -958,9 +960,27 @@ why_flow() {
   no_sideways_scroll "a reworded todo"
   ab screenshot "$ART/todo-reworded-$label.png" >/dev/null 2>&1
 
-  # In the rounds: the why stands on the card, and R sends it back.
+  # A todo for agents is sent back too, and stops waiting when its agent rewords it.
+  local own="document.querySelector('[data-testid=todo-T2]')"
+  js "$own.querySelector('[data-testid=todo-revise]').click(); true" >/dev/null
+  eventually "for a todo of the agents, nobody is asked why it is the human's" "$own.querySelector('[data-testid=todo-revise-how]')?.textContent.includes('say what is to be done, and how') === true"
+  js "$own.querySelector('[data-testid=todo-answer-revise]').click(); true" >/dev/null
+  eventually "it waits for its agent" "$own.querySelector('[data-testid=todo-revision]') != null"
+  contains "the agent is asked what is to be done, not why it is the human's" "$(doer inbox)" "Say what is to be done, and how"
+  doer todo edit T2 --title "Halve the time of CI by caching the modules ($n)" >/dev/null
+  eventually "reworded, it does not wait any more and shows what it said before" "$own.querySelector('[data-testid=todo-revision]') === null && [...$own.querySelectorAll('[data-testid=todo-reply-bubble]')].at(-1)?.textContent.includes('Before: Make CI faster ($n)') === true"
+  toasts_gone "the notice"
+
+  # In the rounds: the why stands on the card, and V sends it back.
   go "/rounds/todos?project=$handle"
-  eventually "the rounds show why the todo is the human's" "$(q round-stop)?.querySelector('[data-testid=todo-why]')?.textContent.includes('registrar.example') === true && $(q round-todo-revise) != null"
+  eventually "the rounds show why the todo is the human's, and offer to send it back with V" "$(q round-stop)?.querySelector('[data-testid=todo-why]')?.textContent.includes('registrar.example') === true && $(q round-todo-revise)?.textContent === 'Ask for a revision V'"
+  # R starts the rounds from Home: pressed again here, it must not send the todo back.
+  ab press r >/dev/null 2>&1
+  # Had it sent the todo back, the round would have gone on, and the request would go out when the
+  # moment for Undo is over: wait for longer than that.
+  sleep 6
+  eventually "the key that starts the rounds does not move the round on" "$(q round-stop)?.textContent.includes('Point the shop') === true && $(q round-todo-revise) != null" 3
+  contains "and sends nothing back" "$(doer status | grep -c 'the human asks for a revision' || true)" "0"
   [ "$width" -lt 600 ] && eventually "Ask for a revision in the rounds is a comfortable tap target" "$(q round-todo-revise).getBoundingClientRect().height >= 44" 3
   no_sideways_scroll "a todo with its why in the rounds"
   ab screenshot "$ART/todo-why-round-$label.png" >/dev/null 2>&1

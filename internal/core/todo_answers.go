@@ -114,13 +114,19 @@ func renderTodoAnswer(proj *projectRow, td gen.Todo, kind gen.TodoReplyKind, wor
 		// A todo the human cannot act on as it stands. It keeps its code: a second todo about the
 		// same thing would leave two on the board, and whatever names this one would point at the
 		// wrong one.
-		fmt.Fprintf(&b, "[AIPM] The human asks you to revise %s for project %s: they do not act on it as it stands.\n", name, proj.label())
+		theirs := td.Owner == ownerHuman
+		stands, missing, with := "it does not tell them enough as it stands", "Say what is to be done, and how, so that they can follow it.", "title or note"
+		if theirs {
+			stands, with = "they do not act on it as it stands", "title, why or note"
+			missing = "Say why it is theirs to do and not yours, what waits on it or goes wrong without it, and how to do it, step by step and where."
+		}
+		fmt.Fprintf(&b, "[AIPM] The human asks you to revise %s for project %s: %s.\n", name, proj.label(), stands)
 		if words != "" {
 			b.WriteString(words + "\n")
 		} else {
-			b.WriteString("They did not say what is missing. Say why it is theirs to do and not yours, what waits on it or goes wrong without it, and how to do it, step by step and where.\n")
+			b.WriteString("They did not say what is missing. " + missing + "\n")
 		}
-		fmt.Fprintf(&b, "Reword it: the todo_update tool with edit and title, why or note (or change its line in TODO.md and call todo_sync). It keeps its code %s, "+
+		fmt.Fprintf(&b, "Reword it: the todo_update tool with edit and "+with+" (or change its line in TODO.md and call todo_sync). It keeps its code %s, "+
 			"and shows the human what it said before. So do not add another todo for it, and do not answer in the chat instead. "+
 			"If it is right as it is, say why on the todo: todo_update with reply.", td.Code)
 	case gen.TodoReplyKindDone:
@@ -292,6 +298,8 @@ func revisionAsked(td gen.Todo) *time.Time {
 	var asked *time.Time
 	for i := range td.Replies {
 		switch r := td.Replies[i]; {
+		case td.DoneAt != nil && !r.CreatedAt.After(*td.DoneAt):
+			// About a round of a chore that is over: that request went with it.
 		case r.Human && r.Kind == gen.TodoReplyKindRevise:
 			asked = &td.Replies[i].CreatedAt
 		case !r.Human:

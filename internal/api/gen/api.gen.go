@@ -3048,9 +3048,11 @@ type TodoPatch struct {
 	Metadata *map[string]string `json:"metadata,omitempty"`
 
 	// NotNeeded True closes it as not needed any more: finished for good, a recurring todo too. Reopen it with `done` false
-	NotNeeded *bool   `json:"not_needed,omitempty"`
-	Notes     *string `json:"notes,omitempty"`
-	Owner     *string `json:"owner,omitempty"`
+	NotNeeded *bool `json:"not_needed,omitempty"`
+
+	// Notes All of the notes. From an agent, for a todo for the human that says why: notes without a paragraph that begins with `Why:` keep the one that is there
+	Notes *string `json:"notes,omitempty"`
+	Owner *string `json:"owner,omitempty"`
 
 	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
 	Pictures *PictureIds `json:"pictures,omitempty"`
@@ -3061,7 +3063,7 @@ type TodoPatch struct {
 	// Reply Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human
 	Reply *string `json:"reply,omitempty"`
 
-	// Revise Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how. The todo keeps its code, waits on the agents until one of them rewords it (`revision_asked_at`), and shows what it said before
+	// Revise Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how, or for a todo that is not for the human what is to be done and how. The todo keeps its code, waits on the agents until one of them rewords it or answers on it (`revision_asked_at`), and shows what it said before
 	Revise *bool   `json:"revise,omitempty"`
 	Title  *string `json:"title,omitempty"`
 
@@ -3095,7 +3097,7 @@ type TodoReply struct {
 	Human bool   `json:"human"`
 	Id    string `json:"id"`
 
-	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
+	// Kind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, or any todo that waited for its revision, and `before` and `before_notes` have what it said until then
 	Kind TodoReplyKind `json:"kind"`
 
 	// MessageId The message that took the human's words to the agents
@@ -3108,7 +3110,7 @@ type TodoReply struct {
 	Text string `json:"text"`
 }
 
-// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
+// TodoReplyKind What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, or any todo that waited for its revision, and `before` and `before_notes` have what it said until then
 type TodoReplyKind string
 
 // TodoResolution How it was finished: `done` ticked off, `not_needed` closed as not needed any more; null while it is open

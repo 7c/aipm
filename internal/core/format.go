@@ -41,7 +41,7 @@ func TodoFormat() string {
 		"notes in markdown of at most %s characters, in short paragraphs or a list (none over %d characters). "+
 		"What is longer belongs in a file of the project: name the file in the notes. "+
 		"A todo for the human says why: a paragraph of its notes that begins with \"Why:\" (the why of the tool writes it), of %d to %d characters, "+
-		"on why this is theirs to do and not yours, and what waits on it or goes wrong without it; below it how, with the steps and where. "+
+		"on why this is theirs to do and not yours, and what waits on it or goes wrong without it; below it, after an empty line, how: the steps and where. "+
 		"Its notes may have %s characters",
 		formatTitle, formatCodes, grouped(formatNotes), formatParagraph, formatWhyMin, formatWhy, grouped(formatContext))
 }
@@ -188,38 +188,77 @@ func notesFormat(notes, owner string) []string {
 var whyLine = regexp.MustCompile(`(?i)^[*_]{0,2}why[*_]{0,2}[ \t]*:[*_]{0,2}[ \t]*`)
 
 // whyOf finds the paragraph of the notes that says why: what it says, without the word, and the
-// notes without it.
+// notes without it, which keep their lines as they are. The paragraph begins at a line that
+// begins with "Why:" and ends before an empty line, and before a list, a heading, a quote or a
+// block of code: agents write the steps right below it. What is code is no why.
 func whyOf(notes string) (why, how string, found bool) {
-	var blocks []string
-	cur := []string{}
-	end := func() {
-		if len(cur) > 0 {
-			blocks = append(blocks, strings.Join(cur, "\n"))
-			cur = cur[:0]
+	lines := strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n")
+	fence := func(line string) bool { return strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") }
+	from, fenced := -1, "" // fenced: the three marks that opened the block of code a line is in
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case fenced != "":
+			if strings.HasPrefix(trimmed, fenced) {
+				fenced = "" // closed by the marks that opened it, not by the other kind
+			}
+		case fence(trimmed):
+			fenced = trimmed[:3]
+		case strings.HasPrefix(line, "    "), strings.HasPrefix(line, "\t"):
+		case whyLine.MatchString(trimmed):
+			from = i
+		}
+		if from >= 0 {
+			break
 		}
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(line) == "" {
-			end()
-			continue
-		}
-		cur = append(cur, strings.TrimRight(line, " \t"))
+	if from < 0 {
+		return "", "", false
 	}
-	end()
-	for i, block := range blocks {
-		start := strings.TrimLeft(block, " \t")
-		at := whyLine.FindStringIndex(start)
-		if at == nil {
-			continue
+	to := from + 1
+	for ; to < len(lines); to++ {
+		if next := strings.TrimSpace(lines[to]); next == "" || fence(next) || beginsBlock.MatchString(next) {
+			break
 		}
-		rest := append(append([]string{}, blocks[:i]...), blocks[i+1:]...)
-		return strings.TrimSpace(start[at[1]:]), strings.Join(rest, "\n\n"), true
 	}
-	return "", "", false
+	first := strings.TrimSpace(lines[from])
+	said := []string{first[whyLine.FindStringIndex(first)[1]:]}
+	for _, line := range lines[from+1 : to] {
+		said = append(said, strings.TrimSpace(line))
+	}
+	before, after := withoutEmptyEnds(lines[:from]), withoutEmptyEnds(lines[to:])
+	how = strings.Join(before, "\n")
+	if len(before) > 0 && len(after) > 0 {
+		how += "\n\n"
+	}
+	return strings.TrimSpace(strings.Join(said, "\n")), how + strings.Join(after, "\n"), true
+}
+
+// SaysWhy says whether the notes of a todo have a paragraph that says why.
+func SaysWhy(notes string) bool {
+	_, _, found := whyOf(notes)
+	return found
+}
+
+// WithWhy gives the notes with why as their first paragraph, in place of the one they had. The
+// command writes it there itself: a server from before the rule knows no field for it, and
+// would take the todo without its reason.
+func WithWhy(notes, why string) string { return withWhy(notes, why) }
+
+// withoutEmptyEnds are the lines without the empty ones at their beginning and their end.
+func withoutEmptyEnds(lines []string) []string {
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
 
 // withWhy gives the notes with why as their first paragraph, in place of the one they had; an
-// empty why takes it out.
+// empty why takes it out. A why that comes in several lines or paragraphs is one paragraph here:
+// only the first of them would be read as the why.
 func withWhy(notes, why string) string {
 	_, how, found := whyOf(notes)
 	if !found {
@@ -227,8 +266,9 @@ func withWhy(notes, why string) string {
 	}
 	why = strings.TrimSpace(why)
 	if at := whyLine.FindStringIndex(why); at != nil {
-		why = strings.TrimSpace(why[at[1]:]) // the word came along
+		why = why[at[1]:] // the word came along
 	}
+	why = strings.Join(strings.Fields(why), " ")
 	switch {
 	case why == "":
 		return how
@@ -248,7 +288,7 @@ func whyFormat(notes string) []string {
 	case n < formatWhyMin:
 		return []string{fmt.Sprintf("the why has %d characters (at least %d): %s", n, formatWhyMin, say)}
 	case n > formatWhy:
-		return []string{fmt.Sprintf("the why has %d characters (at most %d): the reason in two or three sentences; how to do it goes below it", n, formatWhy)}
+		return []string{fmt.Sprintf("the why has %d characters (at most %d): the reason in two or three sentences; how to do it goes below it, after an empty line", n, formatWhy)}
 	}
 	return nil
 }

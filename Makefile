@@ -178,7 +178,9 @@ test-go: ## Go tests with the race detector (needs a C compiler, except on macOS
 	  printf "  $(R)cgo is off$(N): the race detector needs it, with a C compiler (gcc or clang) and without CGO_ENABLED=0. Without them, run go test ./...\n" >&2; exit 1; }
 	$(call say,"Go tests")
 	@mkdir -p $(EMBED) && touch $(EMBED)/.placeholder
-	@go test -race -count=1 ./...
+	@# The two largest packages take nearly ten minutes with the race detector on a machine that is
+	@# busy with other work, and ten minutes is where go test gives up by itself.
+	@go test -race -count=1 -timeout 30m ./...
 
 .PHONY: test-web
 test-web: ## Web unit tests (Vitest)

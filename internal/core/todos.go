@@ -706,15 +706,16 @@ func (s *Service) applyTodoPatch(ctx context.Context, t *txn, td gen.Todo, in ge
 	if _, err = t.ExecContext(ctx, `UPDATE todos SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...); err != nil {
 		return false, err
 	}
-	if !who.Human && td.Owner == ownerHuman {
+	if !who.Human {
 		title, notes := false, in.Notes != nil && strings.TrimSpace(*in.Notes) != td.Notes
 		if in.Title != nil {
 			to, _ := todoTitle(*in.Title)
 			title = to != td.Title
 		}
-		// A new title is always something for the human to see. Notes change often and quietly;
-		// they are a rewording when the human asked for one.
-		if title || notes && td.RevisionAskedAt != nil {
+		// A new title of the human's todo is always something for them to see. Everything else
+		// changes often and quietly: it is a rewording when the human asked for one, of a todo for
+		// agents too.
+		if title && td.Owner == ownerHuman || (title || notes) && td.RevisionAskedAt != nil {
 			proj, err := s.projectByRef(ctx, t, td.ProjectId)
 			if err != nil {
 				return false, err
@@ -759,11 +760,23 @@ func (s *Service) UpdateTodo(ctx context.Context, id string, in gen.TodoPatch, w
 				return errBad("%s is in your own words: nobody else rewords it. Change it yourself", todoLabel(td))
 			}
 		}
-		if in.Why != nil {
+		switch {
+		case in.Why != nil:
 			// The why is a paragraph of the notes: it replaces the one they have, in the notes that
 			// come with this change or in those that are there.
 			notes := withWhy(strings.TrimSpace(deref(in.Notes, td.Notes)), *in.Why)
 			in.Notes = &notes
+		case in.Notes != nil && !who.Human && td.Owner == ownerHuman:
+			// An agent's new details that say no why keep the one that is there. It cannot take the
+			// why out anyway, and a tool from before the rule has no other way to change how it is
+			// done. A mirrored list does not come this way: the file says what it says.
+			// Trimmed first, as they are stored: a first line that is indented is not code.
+			if given := strings.TrimSpace(*in.Notes); !SaysWhy(given) {
+				if why, _, had := whyOf(td.Notes); had {
+					notes := withWhy(given, why)
+					in.Notes = &notes
+				}
+			}
 		}
 		if !who.Human {
 			if err := notInFormat("reply", td.Title, replyFormat(words), TodoFormat()); err != nil {

@@ -94,9 +94,9 @@ Todos and questions from before the format stay on the board. `status` names the
 
 The human follows dozens of projects and will not remember this session. Weeks later a title with a line under it does not tell them why this was theirs to do, or what stood still for it. So a todo that you write for the human is refused unless its notes say why:
 
-- **A paragraph that begins with `Why:`,** of 40 to 500 characters. The `why` of `todo_add` and `todo_update` writes it; in `TODO.md` it is an indented line `Why: ...` under the todo.
+- **A paragraph that begins with `Why:`,** of 40 to 500 characters. The `why` of `todo_add` and `todo_update` writes it; in `TODO.md` it is an indented line `Why: ...` under the todo. It ends at an empty line, or where a list begins: text on the next line is still part of it.
 - **What it says:** why this is theirs to do and not yours (only they have the login, the card, the say), and what waits on it or goes wrong without it, with the module and the date where there is one.
-- **Below it, how:** the steps, and where: the page, the file, the command. The notes of a todo for the human may have 2,000 characters for that, as the background of a question.
+- **Below it, after an empty line, how:** the steps, and where: the page, the file, the command. The notes of a todo for the human may have 2,000 characters for that, as the background of a question.
 - **Not a reason:** "needed for the launch", "see above", or the title again.
 
 ```markdown
@@ -209,7 +209,7 @@ The main copy of the todo list is the file `TODO.md` at the project's root. It i
 - [x] Write the guide (T6)
 ```
 
-1. **Change the file first.** One line with a box per todo, under who it is for: `## For the human`, `## For agents`, `## For the system`. In brackets at the end: how often a chore comes back (`every week`, `every 3 days`) and when something is due. Bullets like `file=ci.yml` below it are its details. A todo for the human has a line `Why: ...` first: why it is theirs to do, and what waits on it. Cross the box when it is done.
+1. **Change the file first.** One line with a box per todo, under who it is for: `## For the human`, `## For agents`, `## For the system`. In brackets at the end: how often a chore comes back (`every week`, `every 3 days`) and when something is due. Bullets like `file=ci.yml` below it are its details. A todo for the human has a line `Why: ...` first: why it is theirs to do, and what waits on it; then an empty line, and how. Cross the box when it is done.
 2. **Then call `todo_sync`** without a list (shell: `aipm todo sync`). It brings the file to the board and writes the code of each new todo behind it: leave the codes there. It also adds to the file what was added or ticked off on the board. What it lists under LEFT TO YOU is for you to change in the file, for example a todo the human reworded or removed.
 3. **When:** when you join a project, after every change of the list, and before you stop. Commit `TODO.md` with your work.
 
@@ -284,7 +284,7 @@ aipm rules sync                    # write them into the repository, where the h
 aipm ground db1.example.com        # who else works on this server
 aipm todo                          # the todo list; add --all for finished ones
 aipm todo add "Update the dependencies" --every weekly
-aipm todo add "Put the staging key in .env" --for human
+aipm todo add "Put the staging key in .env" --for human --why "The deploy to staging stops at the login, and only you have the key."
 aipm todo done T3
 aipm todo done T4 --not-needed -m "the changelog covers it"
 aipm todo reply T5 "the 64 GB machine; it halves the import"   # answer the human on a todo

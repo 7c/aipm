@@ -1047,3 +1047,75 @@ func TestATodoFileSaysWhyForTheHuman(t *testing.T) {
 		t.Errorf("a why changed with the command: %+v", td)
 	}
 }
+
+// The command writes the why into the notes itself, where every server keeps it: one from before
+// the rule knows no field for it, and would take the todo without its reason.
+func TestTheCommandSendsTheWhyInTheNotes(t *testing.T) {
+	f := newTodoFile(t)
+	board, err := url.Parse(f.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	pass := httputil.NewSingleHostReverseProxy(board)
+	seen := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" || r.Method == "PATCH" {
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, r.Method+" "+string(raw))
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	t.Cleanup(seen.Close)
+	env := map[string]string{"AIPM_URL": seen.URL, "CLAUDE_CODE_SESSION_ID": "abc", "USER": "tester", "HOME": f.home}
+	if code, _, errOut := f.runEnv(f.dir, env, "todo", "add", "Point the domain to the new server", "--for", "human", "--why", testWhy, "--note", "At the registrar."); code != 0 {
+		t.Fatal(errOut)
+	}
+	last := bodies[len(bodies)-1]
+	if !strings.HasPrefix(last, "POST ") || !strings.Contains(last, `"notes":"Why: `+testWhy+`\n\nAt the registrar."`) || strings.Contains(last, `"why"`) {
+		t.Fatalf("what the command sent for a new todo: %s", last)
+	}
+	if code, _, errOut := f.runEnv(f.dir, env, "todo", "edit", "T1", "--why", "the registrar lets only the owner of the account change the address, and that is you."); code != 0 {
+		t.Fatal(errOut)
+	}
+	last = bodies[len(bodies)-1]
+	if !strings.HasPrefix(last, "PATCH ") || !strings.Contains(last, `"notes":"Why: the registrar lets only the owner of the account change the address, and that is you.\n\nAt the registrar."`) || strings.Contains(last, `"why"`) {
+		t.Fatalf("what the command sent for a changed why: %s", last)
+	}
+	// Said twice, it says so before anything is sent.
+	n := len(bodies)
+	for _, note := range []string{"Why: " + testWhy, "    Why: " + testWhy + "\n\nSteps."} {
+		if code, _, errOut := f.runEnv(f.dir, env, "todo", "add", "Renew the certificate", "--for", "human", "--why", testWhy, "--note", note); code == 0 ||
+			!strings.Contains(errOut, "says why twice") || len(bodies) != n {
+			t.Errorf("a why given twice (%q): %d %q, sent %d", note, code, errOut, len(bodies)-n)
+		}
+	}
+}
+
+// What the command shows as the way to write the list is taken when it is written like that.
+func TestTheShownShapeOfATodoFileIsTaken(t *testing.T) {
+	f := newTodoFile(t)
+	if err := os.WriteFile(f.path, []byte(todoFileShape), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := f.run("", "todo", "sync"); code != 0 || strings.Contains(out, "LEFT TO YOU") {
+		t.Fatalf("the shape that the command shows: %d %q\n%s", code, errOut, out)
+	}
+	if td := f.board()["T1"]; td.Owner != "human" || td.Why == nil {
+		t.Errorf("its todo for the human: %+v", td)
+	}
+}
+
+// A line that says why is the first of the notes, also in small letters under a title so long
+// that the next line could be the rest of it.
+func TestAWhyLineIsNeverTheRestOfATitle(t *testing.T) {
+	f := newTodoFile(t)
+	title := "Point the domain of the shop to the new server at the registrar of the old company"
+	if err := os.WriteFile(f.path, []byte("# TODO\n\n## For the human\n\n- [ ] "+title+"\n  why: only you have the login of the registrar, and the launch on Friday waits on it.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.sync()
+	if td := f.board()["T1"]; td.Title != title || deref(td.Why) != "only you have the login of the registrar, and the launch on Friday waits on it." {
+		t.Fatalf("the todo: %+v", td)
+	}
+}

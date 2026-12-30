@@ -184,6 +184,9 @@ func todoLine(st style, t gen.Todo) string {
 	if t.ItemPath != nil && t.ItemTitle != nil {
 		add(fmt.Sprintf("about %s (%s)", *t.ItemTitle, *t.ItemPath))
 	}
+	if t.RevisionAskedAt != nil {
+		add("the human asks for a revised version")
+	}
 	keys := make([]string, 0, len(t.Metadata))
 	for k := range t.Metadata {
 		keys = append(keys, k)
@@ -239,6 +242,14 @@ func exchangeLines(st style, t gen.Todo) string {
 		}
 		words := strings.Join(strings.Fields(r.Text), " ")
 		switch {
+		case r.Kind == gen.TodoReplyKindRevise && words == "":
+			words = "asks for a revised version"
+		case r.Kind == gen.TodoReplyKindRevise:
+			words = "asks for a revised version: " + words
+		case r.Kind == gen.TodoReplyKindRevised && r.Before != nil:
+			words = "reworded it; before: " + strings.Join(strings.Fields(*r.Before), " ")
+		case r.Kind == gen.TodoReplyKindRevised:
+			words = "reworded it"
 		case r.Kind == gen.TodoReplyKindNotNeeded && words == "":
 			words = "closed it as not needed"
 		case r.Kind == gen.TodoReplyKindNotNeeded:
@@ -350,6 +361,16 @@ func (a *app) todoFilePath(ctx context.Context, p *gen.Project, file string) (st
 	return findTodoFile(ProjectRoot(a.Cwd)), nil
 }
 
+// notesWithWhy are the notes of a new todo with its why as their first paragraph. The command
+// writes it there itself: a server from before the rule knows no field for it.
+func notesWithWhy(notes, why string) (string, error) {
+	// Trimmed first, as they are stored: a first line that is indented is not code.
+	if notes = strings.TrimSpace(notes); core.SaysWhy(notes) {
+		return "", errors.New("this todo says why twice: in --why, and in a paragraph of --note that begins with \"Why:\". Say it once")
+	}
+	return core.WithWhy(notes, why), nil
+}
+
 func (a *app) cmdTodo(args []string) error {
 	flags, pos := parse(args, "for", "every", "due", "note", "why", "meta", "item", "ref", "title", "f", "file", "project", "m", "message")
 	ctx := context.Background()
@@ -413,10 +434,17 @@ func (a *app) cmdTodo(args []string) error {
 			return usageError(todoUsage)
 		}
 		in := gen.TodoCreate{Title: title, Recurrence: recurrence, DueAt: due, Metadata: meta}
-		for name, target := range map[string]**string{"for": &in.Owner, "note": &in.Notes, "why": &in.Why, "item": &in.Item, "ref": &in.Ref} {
+		for name, target := range map[string]**string{"for": &in.Owner, "note": &in.Notes, "item": &in.Item, "ref": &in.Ref} {
 			if v := first(flags, name); v != "" {
 				*target = &v
 			}
+		}
+		if why := first(flags, "why"); why != "" {
+			notes, err := notesWithWhy(deref(in.Notes), why)
+			if err != nil {
+				return err
+			}
+			in.Notes = &notes
 		}
 		var out gen.Todo
 		if err := a.c.Do(ctx, "POST", base, in, &out); err != nil {
@@ -513,10 +541,21 @@ func (a *app) cmdTodo(args []string) error {
 			return err
 		}
 		patch := gen.TodoPatch{Recurrence: recurrence, DueAt: due, Metadata: meta}
-		for name, target := range map[string]**string{"title": &patch.Title, "for": &patch.Owner, "note": &patch.Notes, "why": &patch.Why} {
+		for name, target := range map[string]**string{"title": &patch.Title, "for": &patch.Owner, "note": &patch.Notes} {
 			if v := first(flags, name); v != "" {
 				*target = &v
 			}
+		}
+		if why := first(flags, "why"); why != "" {
+			// Into the details that come with it, or else into those that the todo has.
+			from := t.Notes
+			if patch.Notes != nil {
+				from = strings.TrimSpace(*patch.Notes)
+				if core.SaysWhy(from) {
+					return errors.New("this todo says why twice: in --why, and in a paragraph of --note that begins with \"Why:\". Say it once")
+				}
+			}
+			patch.Notes = ptr(core.WithWhy(from, why))
 		}
 		if first(flags, "once") != "" {
 			patch.ClearRecurrence = ptr(true)

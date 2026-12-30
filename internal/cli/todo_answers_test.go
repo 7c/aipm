@@ -218,7 +218,7 @@ func TestATodoThatWaitsForItsRevisionIsLeftToTheAgent(t *testing.T) {
 
 	cs := connectMCP(t, f.fixture, f.dir)
 	text, isErr := call(t, cs, "status", nil)
-	if isErr || !strings.Contains(text, "reword it under its code: todo_update with action edit and title, why or note, todo T1 (or change its line in TODO.md, then call todo_sync)") ||
+	if isErr || !strings.Contains(text, "reword it under its code: todo_update with action edit, todo T1, with title, why or note (or change its line in TODO.md, then call todo_sync)") ||
 		strings.Contains(text, "aipm todo edit") || strings.Contains(text, "aipm todo sync") {
 		t.Errorf("the status in the words of the tools: %v\n%s", isErr, text)
 	}
@@ -240,6 +240,22 @@ func TestATodoThatWaitsForItsRevisionIsLeftToTheAgent(t *testing.T) {
 	}
 	if _, out, _ = f.run("", "status"); strings.Contains(out, "the human asks for a revision") {
 		t.Errorf("it is still named as left to the agent:\n%s", out)
+	}
+	// The list says what happened: who reworded it, and what it said before.
+	_, out, _ = f.run("", "todo")
+	want(t, "the list after the rewording", out, "human, just now: asks for a revised version: Which registrar, and where is the new address?", "agent, just now: reworded it")
+
+	// A second request, without words: the status says this one, not the words of the one before.
+	f.human("T1", gen.TodoPatch{Revise: ptr(true)})
+	_, out, _ = f.run("", "status")
+	want(t, "the status of the second request", out, "LEFT TO YOU: the human asks for a revision", "they did not say what is missing")
+	if at := strings.Index(out, "LEFT TO YOU: the human asks for a revision"); strings.Contains(out[at:strings.Index(out, "WAITING ON YOU")], "Which registrar") {
+		t.Errorf("the status names the words of an earlier request:\n%s", out)
+	}
+	_, out, _ = f.run("", "todo")
+	want(t, "the list while it waits", out, "human, just now: asks for a revised version\n", "the human asks for a revised version")
+	if code, _, errOut := f.run("", "todo", "reply", "T1", "It is as it should be: the registrar is named in the contract."); code != 0 {
+		t.Fatal(errOut)
 	}
 
 	// The tool asks for the why by name, and says what to write when it is missing.
@@ -266,5 +282,25 @@ func TestATodoThatWaitsForItsRevisionIsLeftToTheAgent(t *testing.T) {
 	}
 	if text, isErr = call(t, cs, "todo_add", map[string]any{"title": "Renew the certificate of the shop", "owner": "human", "why": testWhy, "note": "It runs out on the 14th."}); isErr {
 		t.Errorf("with a why: %q", text)
+	}
+}
+
+// For a todo of the agents that the human sent back, the status does not offer a why: it is
+// nobody's to explain as the human's.
+func TestTheStatusOfATodoForAgentsThatWaitsForItsRevision(t *testing.T) {
+	f := newTodoFile(t)
+	if code, _, errOut := f.run("", "todo", "add", "Make CI faster"); code != 0 {
+		t.Fatal(errOut)
+	}
+	f.human("T1", gen.TodoPatch{Revise: ptr(true)})
+	_, out, _ := f.run("", "status")
+	want(t, "the status", out, "LEFT TO YOU: the human asks for a revision", "the human asks for a revised version of this todo: they did not say what is missing: say what is to be done, and how",
+		`reword it under its code: aipm todo edit T1 --title "..." --note "..."`)
+	if strings.Contains(out, "--why") || strings.Contains(out, "before they do it") {
+		t.Errorf("a todo for agents is spoken of as the human's:\n%s", out)
+	}
+	cs := connectMCP(t, f.fixture, f.dir)
+	if text, _ := call(t, cs, "status", nil); !strings.Contains(text, "todo_update with action edit, todo T1, with title or note (or change its line in TODO.md, then call todo_sync)") {
+		t.Errorf("in the words of the tools:\n%s", text)
 	}
 }

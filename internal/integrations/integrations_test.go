@@ -240,9 +240,15 @@ func TestTheSkillSaysThatATodoForTheHumanSaysWhy(t *testing.T) {
 	skill := string(Skill())
 	for _, want := range []string{"### A todo for the human says why", "`Why:`", "why this is theirs to do and not yours", "what waits on it", "40 to 500 characters", "2,000 characters",
 		"will not remember this session", "is refused", "### When the human sends a todo back", "asks you to revise", "keeps its code", "Never add another todo for it",
-		"  Why: the deploy to staging stops at the login"} {
+		"  Why: the deploy to staging stops at the login", "an empty line"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("the skill does not say %q", want)
+		}
+	}
+	// A command that the skill shows must not be one that is refused.
+	for _, line := range strings.Split(skill, "\n") {
+		if strings.Contains(line, "aipm todo add") && strings.Contains(line, "--for human") && !strings.Contains(line, "--why") {
+			t.Errorf("the skill shows a todo for the human without a why, which is refused: %s", line)
 		}
 	}
 }

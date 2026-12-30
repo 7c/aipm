@@ -26,6 +26,7 @@ const todoFileShape = `# TODO
 ## For the human
 
 - [ ] Put the staging key in .env
+  Why: the deploy to staging stops at the login, and only you have the key.
 
 ## For agents
 
@@ -224,8 +225,9 @@ func (d *todoDoc) readTitle(e *todoEntry, text string) error {
 	}
 	// The next line belongs to the title when this one is long and the next one starts in the
 	// middle of a sentence or with the brackets; else it is the first of the notes.
+	// A line that says why is the first of the notes, in small letters too.
 	goesOn := func(line, next string) bool {
-		return len(line) >= wrappedAfter && !strings.ContainsAny(line[len(line)-1:], ".!?:;)") &&
+		return len(line) >= wrappedAfter && !strings.ContainsAny(line[len(line)-1:], ".!?:;)") && !core.SaysWhy(next) &&
 			(strings.HasPrefix(next, "(") || strings.IndexFunc(next, unicode.IsLower) == 0)
 	}
 	joined := text

@@ -94,7 +94,7 @@ func olderThanFormat(w io.Writer, st style, todos []gen.Todo, questions []gen.De
 }
 
 // whyHint says how a todo for the human gets its why, where one that lacks it is named.
-const whyHint = `a todo for the human says why: a line "Why: ..." under it in TODO.md, on why it is theirs to do and what waits on it`
+const whyHint = `a todo for the human says why: a line "Why: ..." under it in TODO.md, on why it is theirs to do and what waits on it, and an empty line before how to do it`
 
 // saysNoWhy is whether one of the todos is named for not saying why.
 func saysNoWhy(todos []gen.Todo) bool {

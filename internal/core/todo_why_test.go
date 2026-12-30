@@ -44,6 +44,17 @@ func TestTheWhyOfATodo(t *testing.T) {
 		{"later in the notes", "Sign in at the registrar.\n\nWhy: only you have the login.\n\nThen tell me.", "only you have the login.", "Sign in at the registrar.\n\nThen tell me.", true},
 		{"over two lines", "Why: only you have the login,\nand the launch waits.\n\nSteps.", "only you have the login,\nand the launch waits.", "Steps.", true},
 		{"a point of a list", "- Why: only you have the login.\n- How: sign in.", "", "", false},
+		// How to do it right below, without an empty line: a list or a heading ends the why.
+		{"steps right below", "Why: only you have the login.\n1. Sign in\n2. Change the A record", "only you have the login.", "1. Sign in\n2. Change the A record", true},
+		{"a list right below", "Why: only you have the login.\n- sign in\n- change it", "only you have the login.", "- sign in\n- change it", true},
+		{"the second line of the notes", "At the registrar.\nWhy: only you have the login.", "only you have the login.", "At the registrar.", true},
+		// What is code is no why, and the rest keeps its lines as they are.
+		{"in a block of code", "Run this:\n\n```\n\nWhy: not a reason\n```", "", "", false},
+		{"indented as code", "Run this:\n\n    Why: not a reason", "", "", false},
+		{"in a block of code of the other kind", "~~~\n```\nWhy: not a reason\n```\n~~~", "", "", false},
+		{"code and line ends below", "Why: only you have the login.\n\n```\na\n\n\nb\n```\n\nTwo spaces at the end  \nbreak the line", "only you have the login.",
+			"```\na\n\n\nb\n```\n\nTwo spaces at the end  \nbreak the line", true},
+		{"Windows line ends", "Why: only you have the login.\r\n\r\nSteps.", "only you have the login.", "Steps.", true},
 		{"a word that begins like it", "Whyever: nobody knows.", "", "", false},
 		{"in the middle of a line", "I do not know why: it broke.", "", "", false},
 	} {
@@ -61,6 +72,10 @@ func TestTheWhyOfATodo(t *testing.T) {
 	if got := withWhy("Sign in.\n\nWhy: the old reason.", ""); got != "Sign in." {
 		t.Errorf("a why taken out: %q", got)
 	}
+	// A why given in several paragraphs is one all the same: the first alone would be half of it.
+	if got := withWhy("Steps.", "Short one.\n\nAnd the rest of it,\nover two lines."); got != "Why: Short one. And the rest of it, over two lines.\n\nSteps." {
+		t.Errorf("a why of several paragraphs: %q", got)
+	}
 }
 
 // An agent's todo for the human says why, or it is not taken. What the agent writes for itself,
@@ -77,7 +92,7 @@ func TestATodoForTheHumanSaysWhy(t *testing.T) {
 	_, err = s.CreateTodo(ctx, p.Handle, gen.TodoCreate{Title: "Point the domain to the new server", Owner: human, Why: ptr("It is needed.")}, asAgentA)
 	refusedFor(t, err, "the why has 13 characters (at least 40)")
 	_, err = s.CreateTodo(ctx, p.Handle, gen.TodoCreate{Title: "Point the domain to the new server", Owner: human, Why: ptr(prose(700))}, asAgentA)
-	refusedFor(t, err, "the why has 700 characters (at most 500)", "how to do it goes below it")
+	refusedFor(t, err, "the why has 700 characters (at most 500)", "how to do it goes below it, after an empty line")
 
 	// With the tool's own field: it becomes the first paragraph of the notes.
 	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Point the domain to the new server", Owner: human, Why: ptr(whyRegistrar),
@@ -124,10 +139,25 @@ func TestChangingATodoForTheHumanKeepsItsWhy(t *testing.T) {
 	human := ptr(ownerHuman)
 	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Point the domain to the new server", Owner: human, Why: ptr(whyRegistrar), Notes: ptr("At the registrar.")}, asAgentA)
 
-	_, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Notes: ptr("At the registrar, under DNS.")}, asAgentA)
+	// New details without a why keep the one that is there: a tool from before the rule has no
+	// other way to change how it is done.
+	kept := answerTodo(t, s, td.Id, gen.TodoPatch{Notes: ptr("At the registrar, under DNS.")}, asAgentA)
+	if kept.Notes != "Why: "+whyRegistrar+"\n\nAt the registrar, under DNS." {
+		t.Errorf("details changed without a why: %q", kept.Notes)
+	}
+	// New details that begin with a why of their own, however they are indented, replace the one
+	// that is there: nothing is said twice.
+	own := answerTodo(t, s, td.Id, gen.TodoPatch{Notes: ptr("    Why: the registrar lets only the owner of the account in, and that is you.\n\nUnder DNS.")}, asAgentA)
+	if own.Notes != "Why: the registrar lets only the owner of the account in, and that is you.\n\nUnder DNS." {
+		t.Errorf("details with a why of their own: %q", own.Notes)
+	}
+	// Taking it out is another thing, and the human does as they like.
+	_, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Why: ptr("")}, asAgentA)
 	refusedFor(t, err, "the notes do not say why")
-	_, err = s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Why: ptr("")}, asAgentA)
-	refusedFor(t, err, "the notes do not say why")
+	if cleared := answerTodo(t, s, td.Id, gen.TodoPatch{Notes: ptr("Just do it.")}, asHuman); cleared.Notes != "Just do it." {
+		t.Errorf("the human's own change of the notes: %q", cleared.Notes)
+	}
+	answerTodo(t, s, td.Id, gen.TodoPatch{Notes: ptr("At the registrar."), Why: ptr(whyRegistrar)}, asAgentA)
 	got := answerTodo(t, s, td.Id, gen.TodoPatch{Why: ptr("the registrar lets only the owner of the account change the address, and that is you.")}, asAgentA)
 	if deref(got.Why, "") != "the registrar lets only the owner of the account change the address, and that is you." || deref(got.How, "") != "At the registrar." {
 		t.Errorf("a why that was replaced: %+v", got)
@@ -195,6 +225,11 @@ func TestAMirroredListSaysWhyForTheHuman(t *testing.T) {
 	}
 	if deref(dns.Why, "") != whyRegistrar+"\nAt the registrar." {
 		t.Errorf("the line with its why: %+v", dns)
+	}
+	// The file is the main copy: a why that is taken out of it there is not kept behind its back.
+	_, err = s.SyncTodos(ctx, p.Handle, list(gen.TodoSyncEntry{Ref: "dns", Title: "Point the domain to the new server", Owner: human, Notes: ptr("At the registrar.")}), asAgentA)
+	if err == nil || !mentions([]string{err.Error()}, `"Point the domain to the new server": the notes do not say why`) {
+		t.Fatalf("a why taken out of the list: %v", err)
 	}
 }
 
@@ -291,5 +326,49 @@ func TestTheHumanAsksForARevisionOfATodo(t *testing.T) {
 	answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(true)}, asHuman)
 	if _, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Revise: ptr(true)}, asHuman); err == nil || !strings.Contains(err.Error(), "is finished") {
 		t.Errorf("a revision of a finished todo: %v", err)
+	}
+}
+
+// A todo for agents can be sent back as well: it stops waiting when its agent rewords it, and
+// nobody is asked why it is the human's.
+func TestTheHumanAsksForARevisionOfATodoForAgents(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Make CI faster", Notes: ptr("It takes 20 minutes.")}, asAgentA)
+	got := answerTodo(t, s, td.Id, gen.TodoPatch{Revise: ptr(true)}, asHuman)
+	if got.RevisionAskedAt == nil {
+		t.Fatalf("sent back: %+v", got)
+	}
+	told := inboxOf(t, s, p.Handle, agentA).Text
+	mustSay(t, told, `The human asks you to revise the todo "Make CI faster" (T1) for ai`, "They did not say what is missing", "what is to be done, and how")
+	if strings.Contains(told, "theirs to do") {
+		t.Errorf("a todo for agents is nobody's to explain as the human's:\n%s", told)
+	}
+	clock.advance(time.Minute)
+	revised := answerTodo(t, s, td.Id, gen.TodoPatch{Title: ptr("Halve the time of CI by caching the modules"), Notes: ptr("It takes 20 minutes; the download of modules is 11 of them.")}, asAgentA)
+	if revised.RevisionAskedAt != nil {
+		t.Fatalf("reworded, and it still waits: %+v", revised.Replies)
+	}
+	if last := revised.Replies[len(revised.Replies)-1]; last.Kind != gen.TodoReplyKindRevised || deref(last.Before, "") != "Make CI faster" || deref(last.BeforeNotes, "") != "It takes 20 minutes." {
+		t.Errorf("what it said before: %+v", last)
+	}
+	// Without a request, an agent's change of its own todo is no entry in the exchange.
+	n := len(revised.Replies)
+	if quiet := answerTodo(t, s, td.Id, gen.TodoPatch{Title: ptr("Halve the time of CI")}, asAgentA); len(quiet.Replies) != n {
+		t.Errorf("an entry for a change nobody asked for: %+v", quiet.Replies[n:])
+	}
+}
+
+// A request for a revision belongs to the round of a chore in which it was made.
+func TestARevisionAskedBeforeTheLastTickIsOver(t *testing.T) {
+	s, clock := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	td := addTodo(t, s, p.Handle, gen.TodoCreate{Title: "Look at the backups", Owner: ptr(ownerHuman), Recurrence: &gen.TodoRecurrence{Every: 1, Unit: gen.Week}}, asAgentA)
+	answerTodo(t, s, td.Id, gen.TodoPatch{Revise: ptr(true), Reply: ptr("Which backups?")}, asHuman)
+	clock.advance(time.Hour)
+	answerTodo(t, s, td.Id, gen.TodoPatch{Done: ptr(true)}, asHuman)
+	clock.advance(8 * 24 * time.Hour)
+	if again := todoState(t, s, td.Id); again.State != gen.TodoStateOpen || again.RevisionAskedAt != nil {
+		t.Errorf("due again, a round later: state %s, revision asked %v", again.State, again.RevisionAskedAt)
 	}
 }

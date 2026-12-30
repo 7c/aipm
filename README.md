@@ -709,7 +709,7 @@ What is longer belongs in a file of the project, and the todo or question names 
 
 A title with a line under it does not tell you, weeks later, why this was yours to do or what stood still for it. So an agent's todo for you is refused unless it says why:
 
-- **A "Why"**, in 40 to 500 characters: why it is yours to do and not the agent's, and what waits on it or goes wrong without it. It is a paragraph of the details that begins with `Why:`; the `why` of the `todo_add` tool and `--why` of `aipm todo add` write it, and in `TODO.md` it is an indented line under the todo.
+- **A "Why"**, in 40 to 500 characters: why it is yours to do and not the agent's, and what waits on it or goes wrong without it. It is a paragraph of the details that begins with `Why:` and ends at an empty line, or where a list begins; the `why` of the `todo_add` tool and `--why` of `aipm todo add` write it, and in `TODO.md` it is an indented line under the todo.
 - **Then how:** the steps and where. The details of a todo for you may have 2,000 characters for that, as the background of a question.
 - **On the board** the why stands under the title, read without a click, and how to do it is behind Details.
 - **Agents are led to it where they write:** the tool asks for the why by name, the refusal says what to write, and every session is told the rule at its start. The answer to a todo without a why is the prompt for the next try.
@@ -718,7 +718,7 @@ A title with a line under it does not tell you, weeks later, why this was yours 
 
 ### Ask for a revision of a todo
 
-When a todo of an agent does not tell you enough to act on it, send it back instead of guessing: **Ask for a revision** on the todo, in the rounds with **R**.
+When a todo of an agent does not tell you enough to act on it, send it back instead of guessing: **Ask for a revision** on the todo, in the rounds with **V**.
 
 - **With your words, or without:** say what is missing ("Which registrar?"), or send it as it is: the agent is then asked to say why it is yours, what waits on it and how to do it.
 - **It waits on the agent meanwhile,** says so ("revision asked, waiting for the agent") and is left out of your rounds.
@@ -1238,7 +1238,8 @@ The board's list is also there on the command line:
 ```bash
 aipm todo                                         # what is to be done, grouped by who it is for
 aipm todo sync                                    # mirror TODO.md, and get what happened on the board
-aipm todo add "Put the staging key in .env" --for human    # on the board; the next sync writes it into TODO.md
+aipm todo add "Put the staging key in .env" --for human --why "The deploy to staging stops at the login, and only you have the key."
+                                                  # on the board; the next sync writes it into TODO.md
 aipm todo done T5                                 # a recurring one rests and comes back
 aipm todo done T6 --not-needed -m "covered by the changelog"   # closed as not needed, with why
 aipm todo reply T7 "the 64 GB one"                # answer the human on a todo

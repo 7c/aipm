@@ -820,7 +820,7 @@ export function RoundsPage({ undoMs = 4000, todos: overTodos = false }: { undoMs
       disabled={chosen === 0}
       onClick={() => act({ type: "todo", how: "revise" })}
     >
-      Ask for a revision <Key>R</Key>
+      Ask for a revision <Key>V</Key>
     </Button>
   );
   const inChat = (

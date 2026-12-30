@@ -5,7 +5,7 @@ What is new in each version of AIPM, newest first. The version at the top may st
 ## 0.14.0
 
 - **A todo for you says why.** Agents wrote a short title with a line under it, and weeks later nothing said why it was yours to do. An agent's todo for you is now refused unless its details have a paragraph that begins with `Why:`, of 40 to 500 characters: why it is yours and not the agent's, and what waits on it or goes wrong without it. The `why` of `todo_add` and `todo_update` and `--why` of `aipm todo add` and `edit` write it; in `TODO.md` it is an indented line under the todo. The details of such a todo may have 2,000 characters. On the board the why stands under the title without a click. Todos from before stay, say quietly that they do not say why yet, and are named to their agents at the start of a session, in `aipm status` and at every sync. `why` and `how` on a todo in the API.
-- **Ask for a revision of a todo.** An agent's todo that does not tell you enough is sent back, with your words or without: on the todo, on Home, and in the rounds with R. It waits on the agent meanwhile, is left out of your rounds, and comes back reworded under the same code with what it said before. `revise` when changing a todo, `revision_asked_at` on it, and the kind `revise` and `before_notes` in its exchange in the API.
+- **Ask for a revision of a todo.** An agent's todo that does not tell you enough is sent back, with your words or without: on the todo, on Home, and in the rounds with V. It waits on the agent meanwhile, is left out of your rounds, and comes back reworded under the same code with what it said before. `revise` when changing a todo, `revision_asked_at` on it, and the kind `revise` and `before_notes` in its exchange in the API.
 
 ## 0.13.0
 

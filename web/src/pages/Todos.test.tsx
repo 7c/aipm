@@ -585,10 +585,15 @@ describe("the todos tab", () => {
     await user.click(within(row("T20")).getByTestId("todo-revise"));
     const box = within(row("T20")).getByTestId("todo-answer");
     expect(box.getAttribute("data-mode")).toBe("revise");
-    expect(within(box).getByTestId("todo-answer-text").getAttribute("placeholder")).toContain("What is missing?");
-    // Without a word: the agent is asked for what is most often missing.
+    expect(within(box).getByTestId("todo-answer-text").getAttribute("placeholder")).toBe("What is missing?");
+    // What happens is said above the field, in full on a phone too, with the code that stays.
+    expect(within(box).getByTestId("todo-revise-how").textContent).toBe(
+      "Its agent rewords this todo and comes back with it. It keeps its code, T20, and waits on the agent until then. Without a word the agent is asked to say why it is yours and how to do it.",
+    );
+    // Without a word: the agent is asked for what is most often missing. One button is named for
+    // opening the box, another for sending.
     const send = within(box).getByTestId("todo-answer-revise");
-    expect(send.textContent).toBe("Ask for a revision");
+    expect(send.textContent).toBe("Send it back");
     expect(send).toHaveProperty("disabled", false);
     await user.click(send);
     await waitFor(() => expect(sent(calls, "PATCH")).toMatchObject({ path: "/api/v1/todos/t20", body: { revise: true } }));

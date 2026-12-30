@@ -199,16 +199,21 @@ func (a *app) renderProject(st style, d gen.ProjectDetail) {
 			if t.RevisionAskedAt == nil {
 				continue
 			}
-			words := "they did not say what is missing: say why it is theirs to do, what waits on it, and how to do it"
+			// The request that is open: the last one, with its words or without any.
+			words, before, with := "they did not say what is missing: say what is to be done, and how", "", `--title "..." --note "..."`
+			if t.Owner == "human" {
+				words, before = "they did not say what is missing: say why it is theirs to do, what waits on it, and how to do it", " before they do it"
+				with = `--why "..." --note "..."`
+			}
 			for _, r := range t.Replies {
-				if r.Human && r.Kind == gen.TodoReplyKindRevise && strings.TrimSpace(r.Text) != "" {
+				if r.Human && r.Kind == gen.TodoReplyKindRevise && r.CreatedAt.Equal(*t.RevisionAskedAt) && strings.TrimSpace(r.Text) != "" {
 					words = r.Text
 				}
 			}
 			st.section(w, "LEFT TO YOU: the human asks for a revision", &started)
 			fmt.Fprintf(w, "  %s  %s\n", st.warn(t.Code), st.bold(t.Title))
-			fmt.Fprintf(w, "      the human asks for a revised version of this todo before they do it: %s\n", st.prose(words))
-			fmt.Fprintf(w, "      %s\n", st.dim("reword it under its code: aipm todo edit "+t.Code+" --why \"...\" --note \"...\" (or change its line in TODO.md, then aipm todo sync)"))
+			fmt.Fprintf(w, "      the human asks for a revised version of this todo%s: %s\n", before, st.prose(words))
+			fmt.Fprintf(w, "      %s\n", st.dim("reword it under its code: aipm todo edit "+t.Code+" "+with+" (or change its line in TODO.md, then aipm todo sync)"))
 		}
 		olderThanFormat(w, st, *d.Todos, d.Decisions, &started)
 	} else {

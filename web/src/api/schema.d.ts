@@ -2346,6 +2346,7 @@ export interface components {
         };
         TodoPatch: {
             title?: string;
+            /** @description All of the notes. From an agent, for a todo for the human that says why: notes without a paragraph that begins with `Why:` keep the one that is there */
             notes?: string;
             /** @description Replaces the paragraph of the notes that says why, or adds it as their first; empty takes it out */
             why?: string;
@@ -2368,7 +2369,7 @@ export interface components {
             later_days?: number;
             /** @description Words about the todo, added to its exchange: a question back, why it is not needed, what was done. From the human they go to the project's agents, with the tick or close of the same request; from an agent they are shown to the human */
             reply?: string;
-            /** @description Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how. The todo keeps its code, waits on the agents until one of them rewords it (`revision_asked_at`), and shows what it said before */
+            /** @description Only the human, on an open todo that an agent wrote: ask the project's agents for a revised version of it. `reply` says what is missing; without words they are asked to say why it is the human's to do and how, or for a todo that is not for the human what is to be done and how. The todo keeps its code, waits on the agents until one of them rewords it or answers on it (`revision_asked_at`), and shows what it said before */
             revise?: boolean;
             pictures?: components["schemas"]["PictureIds"];
         };
@@ -2384,7 +2385,7 @@ export interface components {
             /** @description Whether the human wrote it */
             human: boolean;
             /**
-             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, and `before` and `before_notes` have what it said until then
+             * @description What came with the words: `reply` nothing else, `done` a tick, `not_needed` a close, `revise` the human's request for a revised version of the todo; `revised` says that an agent reworded the human's todo, or any todo that waited for its revision, and `before` and `before_notes` have what it said until then
              * @enum {string}
              */
             kind: "reply" | "done" | "not_needed" | "revised" | "revise";

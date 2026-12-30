@@ -107,13 +107,15 @@ describe("keys in rounds", () => {
       expect(keyAction("s", about)).toEqual({ type: "todo", how: "later" });
       expect(keyAction("X", about)).toEqual({ type: "todo", how: "not_needed" });
       // An agent's todo can be sent back; the human's own is nobody else's to reword.
-      expect(keyAction("r", about)).toEqual({ type: "todo", how: "revise" });
-      expect(keyAction("r", { ...about, todos: [makeTodo({ id: "t7", code: "T7", created_by: "human" })] })).toBeNull();
+      expect(keyAction("v", about)).toEqual({ type: "todo", how: "revise" });
+      expect(keyAction("v", { ...about, todos: [makeTodo({ id: "t7", code: "T7", created_by: "human" })] })).toBeNull();
+      // Not R: that key starts the rounds from Home, and pressed twice it would send the first todo back.
+      expect(keyAction("r", about)).toBeNull();
       expect(keyAction("n", about)).toEqual({ type: "note" });
       for (const key of ["3", "c", "Enter"]) expect(keyAction(key, about)).toBeNull();
     }
     expect(keyAction("d", question())).toBeNull();
-    for (const key of ["1", "x", "s", "d", "r"]) expect(keyAction(key, idle)).toBeNull();
+    for (const key of ["1", "x", "s", "d", "r", "v"]) expect(keyAction(key, idle)).toBeNull();
   });
 
   it("maps the other keys, in either case", () => {

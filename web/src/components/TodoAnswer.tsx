@@ -7,7 +7,7 @@ import { Ago } from "../lib/time";
 import { usePictures, wordsFor } from "../lib/pictures";
 import { Markdown } from "./Markdown";
 import { PictureTray, SentPictures } from "./Pictures";
-import { Button } from "./ui";
+import { Button, Ref } from "./ui";
 
 const FIELD = "w-full rounded-xl border border-ink bg-panel px-2.5 py-1.5 text-sm text-fg placeholder:text-faint max-md:text-[1rem]";
 
@@ -63,6 +63,11 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
   const revising = mode === "revise";
   return (
     <div className="space-y-2" data-testid="todo-answer" data-mode={mode} onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
+      {revising && (
+        <p className="text-xs text-muted" data-testid="todo-revise-how">
+          Its agent rewords this todo and comes back with it. It keeps its code, <Ref strong>{todo.code}</Ref>, and waits on the agent until then. {todo.owner === "human" ? "Without a word the agent is asked to say why it is yours and how to do it." : "Without a word the agent is asked to say what is to be done, and how."}
+        </p>
+      )}
       <textarea
         value={words}
         autoFocus
@@ -77,7 +82,7 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
         }}
         rows={2}
         maxLength={4000}
-        placeholder={closing ? "Why it is not needed (optional)" : revising ? "What is missing? Without a word, its agent is asked to say why it is yours and how to do it" : "Ask back, or say more…"}
+        placeholder={closing ? "Why it is not needed (optional)" : revising ? "What is missing?" : "Ask back, or say more…"}
         aria-label={closing ? `Why ${todo.title} is not needed` : revising ? `What is missing in ${todo.title}` : `Reply about ${todo.title}`}
         data-testid="todo-answer-text"
         className={cx(FIELD, "resize-y")}
@@ -90,7 +95,7 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
           </Button>
         ) : revising ? (
           <Button small kind="primary" data-testid="todo-answer-revise" className="max-md:min-h-11 max-md:px-3.5" disabled={busy} onClick={() => send({ revise: true })}>
-            Ask for a revision
+            Send it back
           </Button>
         ) : (
           <>

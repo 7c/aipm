@@ -35,7 +35,7 @@ const KeepShort = "Todos and questions have a format, and what does not fit is r
 // reason (2026-12-30; the human: "i tend to forget reasons and they just make small title with
 // short description").
 const SayWhy = "A todo for the human says why, or it is refused: its notes begin with a paragraph \"Why:\" on why this is theirs to do and not yours, " +
-	"and what waits on it or goes wrong without it; below it how, with the steps and where. They follow dozens of projects and will not remember this session."
+	"and what waits on it or goes wrong without it; below it, after an empty line, how: the steps and where. They follow dozens of projects and will not remember this session."
 
 // Protocol is the short reminder appended wherever AIPM speaks to an agent.
 // ReportSecurity is the rule every agent has by default for the security problems it meets in
