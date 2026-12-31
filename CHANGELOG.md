@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.17.0
+
+Nothing yet.
+
 ## 0.16.0
 
 - **A language for the search, in the page and in Cmd+K.** Words as before, and now `"words together"`, `-word` to leave out, `a OR b`, and qualifiers that narrow down: `in:` a project by its handle or a piece of its name, `kind:`, `by:` (me, agent, or a piece of a session's name), `where:` the part that has the words, `is:` open, closed or answered, `after:`, `before:` and `on:` a day or how long ago, `also:audit`, `sort:oldest`. A minus turns a qualifier around, and qualifiers alone are a search: `by:me where:answer after:7d` lists what you answered last week. The page says how it read a search. In Cmd+K a question mark in front, or any qualifier, searches the words and lists the hits. Up to eight words.
