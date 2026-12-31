@@ -311,6 +311,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     { key: "page:tokens", group: "go", kind: "page", title: "Agent tokens for other machines", keywords: "remote access credentials connect token revoke", quiet: true, run: { type: "go", url: "/tokens" } },
     { key: "page:versions", group: "go", kind: "page", title: "Versions: which AIPM each machine runs", keywords: "version map plugin behind update outdated machines hosts install heatmap", quiet: true, run: { type: "go", url: "/heatmap/versions" } },
     { key: "page:security", group: "go", kind: "page", title: "Security: what agents found in things of third parties", keywords: "findings vulnerability vulnerabilities cve advisory package service image docker severity report weakness", quiet: true, run: { type: "go", url: "/security" } },
+    { key: "page:search", group: "go", kind: "page", title: "Search: every word on the board, in all projects", keywords: "find full text everything grep who ordered history audit log look for where", quiet: true, run: { type: "go", url: "/search" } },
     { key: "page:vault", group: "go", kind: "page", title: "Vault: temporary accounts for projects", keywords: "access database login password credentials mysql mariadb postgres redis valkey ssh secret connect", quiet: true, run: { type: "go", url: "/vault" } },
     { key: "page:docs-api", group: "go", kind: "page", title: "Docs: API reference", keywords: "help documentation openapi endpoints rest contract", quiet: true, run: { type: "go", url: "/docs/api" } },
   );

@@ -179,6 +179,53 @@ describe("the resolver palette", () => {
     );
     expect(results()).toHaveLength(0);
   });
+
+  // The palette finds things by their name. What stands in them is the search's to find, and
+  // the way there is offered under whatever is typed.
+  it("offers to search everything for what is typed, and goes there with Enter when no name matches", async () => {
+    const { user, onDone } = openPalette();
+    expect(screen.queryByTestId("palette-search-all")).toBeNull();
+    await user.type(screen.getByTestId("palette-input"), "nothing");
+    const everywhere = await screen.findByTestId("palette-search-all");
+    expect(everywhere.textContent).toContain("Search everything for “nothing”");
+    expect(everywhere.getAttribute("href")).toBe("/search?q=nothing");
+    await waitFor(() => expect(screen.getByTestId("palette-empty").textContent).toContain("Enter searches everything for it"));
+    await user.keyboard("{Enter}");
+    expect(where()).toBe("/search?q=nothing");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches everything with Cmd+Enter while names match, and leaves Enter to the match", async () => {
+    const { user, onDone } = openPalette();
+    await user.type(screen.getByTestId("palette-input"), "M20 P8");
+    await waitFor(() => expect(results()).toHaveLength(2));
+    // It is no result of the list: the arrows and Enter go on choosing among the names.
+    expect(screen.getByTestId("palette-search-all").getAttribute("href")).toBe("/search?q=M20%20P8");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(where()).toBe("/search?q=M20%20P8");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the names before Enter means the search: a name may still match", async () => {
+    const { user, onDone } = openPalette();
+    // Typed and Enter at once, before the server was asked for names.
+    await user.type(screen.getByTestId("palette-input"), "M20 P8{Enter}");
+    expect(where()).not.toContain("/search");
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByTestId("palette-empty").textContent).not.toContain("Enter searches everything");
+    await waitFor(() => expect(results()).toHaveLength(2));
+    await user.keyboard("{Enter}");
+    expect(where()).toBe("/p/0x995?plan=PL1&item=M20/P8");
+  });
+
+  it("does not offer the search for one letter, nor where actions are asked for", async () => {
+    const { user } = openPalette();
+    await user.type(screen.getByTestId("palette-input"), "M");
+    expect(screen.queryByTestId("palette-search-all")).toBeNull();
+    await user.clear(screen.getByTestId("palette-input"));
+    await user.type(screen.getByTestId("palette-input"), ">theme");
+    expect(screen.queryByTestId("palette-search-all")).toBeNull();
+  });
 });
 
 const search = overview.projects[1]!;

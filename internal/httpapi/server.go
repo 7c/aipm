@@ -77,6 +77,8 @@ var humanOnly = map[string]bool{
 	"SendOff": true, "GetSaidBefore": true,
 	"ListPairings": true, "ApprovePairing": true, "RefusePairing": true, "CreateLoginLink": true,
 	"ListBrowsers": true, "SignOutBrowser": true,
+	// The search reads every project: an agent stays in its own.
+	"Search":    true,
 	"SaveRules": true, "RestoreRules": true, "TellRules": true, "PatchProjectRules": true,
 	"ListRuleSuggestions": true, "DismissRuleSuggestion": true,
 	"ConnectVault": true, "DisconnectVault": true,

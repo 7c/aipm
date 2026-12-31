@@ -40,6 +40,7 @@ export const keys = {
   // All about the vault is below "vault", so that one event refreshes it.
   security: ["security"] as const,
   versions: ["versions"] as const,
+  search: ["search"] as const,
   vault: ["vault"] as const,
   vaultLink: ["vault", "link"] as const,
   projectVault: (handle: string) => ["vault", "project", handle] as const,
@@ -249,6 +250,19 @@ export function useVersionMap(days: number, until: string) {
     // A machine says what it runs with a hook call, which is no event of its own.
     refetchInterval: 60_000,
     placeholderData: (was) => was,
+  });
+}
+
+/** The human's search of everything on the board. Nothing is asked for less than two characters. */
+export function useSearch(q: string, kinds: string, audit: boolean) {
+  return useQuery({
+    queryKey: [...keys.search, q, kinds, audit],
+    queryFn: () => unwrap(api.GET("/api/v1/search", { params: { query: { q, ...(kinds ? { kinds } : {}), ...(audit ? { audit: true } : {}) } } })),
+    enabled: q.trim().length >= 2,
+    // The hits of the search before stay while the next one runs, so the page does not blink.
+    placeholderData: (was) => was,
+    staleTime: 10_000,
+    retry: false,
   });
 }
 

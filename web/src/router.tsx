@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { Activity } from "./pages/Activity";
 import { ProjectAccess } from "./pages/ProjectAccess";
 import { Security } from "./pages/Security";
+import { SearchPage } from "./pages/Search";
 import { VaultPage } from "./pages/Vault";
 import { Versions } from "./pages/Versions";
 import { Decisions } from "./pages/Decisions";
@@ -46,6 +47,7 @@ export const routes: RouteObject[] = [
       { path: "tokens", element: <Tokens /> },
       { path: "vault", element: <VaultPage /> },
       { path: "security", element: <Security /> },
+      { path: "search", element: <SearchPage /> },
       {
         path: "docs",
         element: <DocsLayout />,

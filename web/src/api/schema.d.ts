@@ -477,6 +477,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything on the board searched for words, across all projects (human only)
+         * @description Finds what has every one of the words, whatever their case and wherever in a word they stand: in questions (question, background, options, answer, what a revision was asked for, earlier versions), todos (title, details, metadata, the exchange), plans (title, goal, document) with their modules and phases (title, summary, note), the human's own words to agents, activity, security findings, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a question what was answered: who ordered something is found that way. Newest first. Only the human: it reads every project, and an agent stays in its own.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -2437,6 +2457,52 @@ export interface components {
              * @default false
              */
             prune: boolean;
+        };
+        /**
+         * @description What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+         * @enum {string}
+         */
+        SearchKind: "project" | "plan" | "item" | "decision" | "todo" | "message" | "event" | "finding" | "rule" | "audit";
+        SearchHit: {
+            kind: components["schemas"]["SearchKind"];
+            project_handle?: string | null;
+            project_name?: string | null;
+            theme?: string | null;
+            /** @description What it is called: the question, the todo's title, the plan's, the module's. An agent's words: shown sanitized */
+            title: string;
+            /** @description Its code or path: D9, T58, PL2, M3/P1 */
+            code?: string | null;
+            /** @description The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request */
+            where: string;
+            /** @description The words around the first hit, on one line, cut at both ends where there is more. An agent's words: shown sanitized */
+            snippet: string;
+            /** @description Who wrote that part: `human`, or the agent session */
+            by?: string | null;
+            /**
+             * Format: date-time
+             * @description When that part was written or last changed
+             */
+            at?: string | null;
+            /** @description What became of it, in a few words: for a question whether and how it was answered and when, for a todo whether it is done and by whom, for a module or phase its status */
+            fact?: string | null;
+            /** @description Where it is on the board; empty for a line of the audit log */
+            url: string;
+        };
+        SearchResult: {
+            query: string;
+            /** @description The words that were looked for, as the page marks them */
+            words: string[];
+            hits: components["schemas"]["SearchHit"][];
+            /** @description How many hits each kind has, before the limit */
+            counts: {
+                [key: string]: number;
+            };
+            /** @description Whether there are more hits than the limit let through */
+            more: boolean;
+            /** @description With audit: how many days of the audit log were read */
+            audit_days?: number | null;
+            /** @description With audit: the log was not read to its end, because it took too long or had too many hits */
+            audit_cut?: boolean | null;
         };
         /**
          * @description A colour theme. Status colours (needs you, working, done) are the same in every theme.
@@ -4508,6 +4574,39 @@ export interface operations {
                     "application/json": components["schemas"]["SaidBefore"][];
                 };
             };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description One to six words of at least two characters; what is in double quotes is one word with its spaces */
+                q: string;
+                /** @description Only this project, by id or handle */
+                project?: string;
+                /** @description Only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit */
+                kinds?: string;
+                limit?: number;
+                /** @description Also read the audit log of the last 7 days: every request and hook call. Slower */
+                audit?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResult"];
+                };
+            };
+            400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };

@@ -989,6 +989,80 @@ why_flow() {
 run why_flow desktop 1280 900 1
 run why_flow phone 390 844 2
 
+# The human searches everything on the board for a word, and finds who ordered what it names.
+search_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "The human searches every project, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local a="$WORK/seek-a$n" b="$WORK/seek-b$n" word="zq${n}_rlimit_nofile"
+  mkdir -p "$a/.git" "$b/.git"
+  first() { (cd "$a" && AIPM_SESSION="claude:e2e-seek-a$n" "$BIN" "$@"); }
+  second() { (cd "$b" && AIPM_SESSION="claude:e2e-seek-b$n" "$BIN" "$@"); }
+  first project --name "Seek A $n" >/dev/null
+  second project --name "Seek B $n" >/dev/null
+  local ha hb; ha=$(sed -n 's/^handle = //p' "$a/AIPM.conf"); hb=$(sed -n 's/^handle = //p' "$b/AIPM.conf")
+  first ask "May the web server open more files at once? ($n)" --context "Its log said too many open files on two mornings. The change in the configuration: \`$word 65536\`." --option yes="Yes, more files" --option no="No, as it is" >/dev/null
+  second todo add "Let the web server of the blog open more files ($n)" --for human --why "$WHY" --note "In the configuration: $word 65535, then a reload." >/dev/null
+  # The human answers the question: that is the order the search is to find.
+  go "/p/$ha/decisions"
+  local card="document.querySelector('[data-testid=decision-D1][data-project=\"$ha\"]')"
+  eventually "the question is there to answer" "$card?.querySelector('[data-testid=option-yes]') != null"
+  js "$card.querySelector('[data-testid=option-yes]').click(); true" >/dev/null
+  eventually "it can be answered" "$card.querySelector('[data-testid=answer-submit]')?.disabled === false" 5
+  js "$card.querySelector('[data-testid=answer-submit]').click(); true" >/dev/null
+  eventually "and is answered" "$card?.dataset.status === 'answered'"
+  toasts_gone "the notice"
+
+  check "the API refuses the search to an agent" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-seek-a$n" -H "X-AIPM-Home: $ha" "$URL/api/v1/search?q=$word")" = 403
+
+  # By name nothing is found: the quick find offers the search of everything.
+  go "/"
+  eventually "Home is there" "document.querySelector('[data-testid=palette-open]') != null" 6
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent != null)?.click(); true" >/dev/null
+  eventually "the quick find opens" "$(q palette-input) != null"
+  ab fill '[data-testid="palette-input"]' "$word" >/dev/null 2>&1 || ko "type the word"
+  eventually "it finds nothing by that name, and offers to search everything" "$(q palette-search-all)?.textContent.includes('Search everything for “$word”') === true && $(q palette-empty)?.textContent.includes('Enter searches everything for it') === true"
+  [ "$width" -lt 600 ] && eventually "the offer is a comfortable tap target" "$(q palette-search-all).getBoundingClientRect().height >= 44" 3
+  ab press Enter >/dev/null 2>&1
+  eventually "Enter goes to the search, with the word in the address and in the field" "location.pathname === '/search' && new URLSearchParams(location.search).get('q') === '$word' && $(q search-field)?.value === '$word'"
+
+  local hits="[...document.querySelectorAll('[data-testid=search-hit]')]"
+  eventually "both projects are found: the question and the todo" "$hits.length === 2 && $hits.map(h => h.dataset.kind).sort().join() === 'decision,todo'"
+  local dec="$hits.find(h => h.dataset.kind === 'decision')" td="$hits.find(h => h.dataset.kind === 'todo')"
+  eventually "the question says where the word stands, with the word marked" "$dec.querySelector('[data-testid=search-where]').textContent === 'in its background' && [...$dec.querySelectorAll('mark')].map(m => m.textContent).join() === '$word'"
+  eventually "and what was answered: who ordered it" "$dec.querySelector('[data-testid=search-fact]').textContent.startsWith('you answered: Yes, more files') === true"
+  eventually "each hit names its project and who wrote it" "$dec.querySelector('[data-testid=search-project]').textContent.includes('Seek A $n') && $td.querySelector('[data-testid=search-project]').textContent.includes('Seek B $n') && $td.querySelector('[data-testid=search-by]').textContent.startsWith('added by Claude')"
+  eventually "nothing of it is amber: nothing here waits on the human" "[...$(q search-page).querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border|card)-warn/.test(c)))"
+  [ "$width" -lt 600 ] && eventually "the field, the button, the kinds and the links are comfortable tap targets" "[...document.querySelectorAll('[data-testid=search-field], [data-testid=search-go], [data-testid^=search-kind-], [data-testid=search-open], [data-testid=search-audit]')].every(e => e.getBoundingClientRect().height >= 44)" 3
+  eventually "the button beside the field keeps its word on one line" "(b => b.getBoundingClientRect().height <= 48 && b.scrollWidth <= b.clientWidth + 1)($(q search-go))" 3
+  no_sideways_scroll "the search with its hits"
+  ab screenshot "$ART/search-$label.png" >/dev/null 2>&1
+
+  tap "search-kind-todo"
+  eventually "narrowed down to todos, which stands in the address" "$hits.length === 1 && $hits[0].dataset.kind === 'todo' && new URLSearchParams(location.search).get('kinds') === 'todo' && $(q search-kind-decision)?.textContent === 'Questions 1'"
+  tap "search-kind-all"
+  eventually "and all kinds again" "$hits.length === 2"
+  tap "search-audit"
+  eventually "on request the audit log is read: the request that wrote the todo stands there" "$hits.some(h => h.dataset.kind === 'audit' && h.textContent.includes('POST /api/v1/projects/$hb/todos') && h.querySelector('[data-testid=search-open]') === null) && $(q search-audit-note)?.textContent.startsWith('The audit log of the last 1 day was read') === true" 12
+  eventually "the searches themselves are not found by what they look for" "$hits.every(h => !h.textContent.includes('/api/v1/search'))"
+  no_sideways_scroll "the search with lines of the audit log"
+  ab screenshot "$ART/search-audit-$label.png" >/dev/null 2>&1
+  js "$dec.querySelector('[data-testid=search-open]').click(); true" >/dev/null
+  eventually "a hit leads to the thing on the board" "location.pathname === '/p/$ha/decisions' && new URLSearchParams(location.search).get('d') === 'D1'"
+
+  # From Home with one key, and a search that finds nothing says so.
+  go "/"
+  eventually "Home is there again" "document.querySelector('[data-testid=palette-open]') != null" 6
+  ab press / >/dev/null 2>&1
+  eventually "the key / opens the search, which says what it reads" "location.pathname === '/search' && $(q search-start)?.textContent.includes('every project') === true"
+  ab fill '[data-testid="search-field"]' "nothing${n}has${n}this" >/dev/null 2>&1 || ko "type a word nothing has"
+  ab press Enter >/dev/null 2>&1
+  eventually "it says when nothing has the word" "$(q search-none)?.textContent.includes('Nothing on the board has') === true"
+}
+
+run search_flow desktop 1280 900 1
+run search_flow phone 390 844 2
+
 # A screenshot is pasted into what the human writes, goes to the agent with the words, and the agent looks at it.
 pictures_flow() {
   local label=$1 width=$2 height=$3 n=$4

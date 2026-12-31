@@ -64,6 +64,8 @@ Filter the roadmap by status, for example everything that is not done yet:
 
 ![House rules: five rules with whom each is for, and the projects that are behind](assets/screenshots/rules.png)
 
+**Search.** Cmd+K finds by name; [Search](#search-every-word-on-the-board) finds every word in every project: the background of a question, the details of a todo, a note, your own words. It says who wrote it and what was answered.
+
 **Quick actions.** Press Cmd+K (Ctrl+K) to switch projects, answer a question, tell the agent something, change the theme, or look up agent shorthand such as "M3 P2". Press **Tab** on a project, module or phase you found (on a phone, the › at the end of its row) to act on it without going there: tell its agent about exactly that item, line something up for when the agent finishes, copy a reference for the chat (for a project: the prompt, or wake an ended session), or open it. A reference pasted from the chat finds its item too. When you write, your own earlier instructions are offered, the ones you gave that project first; Enter puts one in the field and sends nothing yet.
 
 | Things to do here | Search | Tab on what you found |
@@ -725,6 +727,21 @@ When a todo of an agent does not tell you enough to act on it, send it back inst
 - **It comes back under the same code,** reworded, with "What it said before" to open, and the card says "Claude reworded it".
 - **An agent that finds it right as it is** says why on the todo, and you read that as its answer.
 - Not for a todo that you wrote yourself: those are your words, and nobody else rewords them.
+
+## Search: every word on the board
+
+Cmd+K finds things by their name. To find them by what stands in them, there is **Search**: one field for every project. It answers questions such as "who ordered the change of this setting": type the setting's name, and the question in whose background it stands is there, with what you answered and when.
+
+- **Where:** Cmd+K offers "Search everything for ..." under whatever you type, and Enter takes it when no name matches. On Home, the key `/`. The address is `/search?q=...`, so a search can be kept.
+- **What it reads:** the question, background, options and answer of every question, what you asked to revise and earlier versions; the title, details, metadata and exchange of every todo; plans with their goal and document; modules and phases with their summary and note; your own notes to agents; the activity; security findings; the names and places of projects; the house rules.
+- **How it matches:** every word has to be there somewhere in the thing, in any case and any alphabet, also inside a longer word. `worker_rlimit` finds `worker_rlimit_nofile`. What belongs together goes in "double quotes". One to six words, each of at least two characters.
+- **One hit for one thing:** a question with its background, answer and earlier versions is one hit, and so is a todo with its exchange, and a plan with its document. The hit shows the part that has your first word.
+- **What a hit says:** what it is, in which project, its title with its code, the part that has the words with the words marked, who wrote it and when, and what became of it: for a question whether and how it was answered, for a todo whether it is done and by whom. A click goes to the thing.
+- **Narrowing down:** by kind, with how many each has. The newest 60 are shown.
+- **The audit log, on request:** "Also read the audit log" adds every request and hook call of the last 7 days that has the words, with who made it. That log is some hundred megabytes, so it is read from its newest line back, stops after five seconds or a hundred hits, and says when it did. The searches themselves are not in it.
+- **Only you have it.** It reads every project, and an agent stays in its own: no tool and no command offers it, and the API refuses an agent, also one that may work across projects.
+
+`GET /api/v1/search` in the API.
 
 ## Security: what agents find in things of third parties
 

@@ -145,6 +145,16 @@ While agents work and test, they meet security problems in things that are not y
 
 The number beside **Security** in the navigation is what waits for you: new findings, and ones an agent wrote on.
 
+## Search
+
+**Cmd+K** finds things by their name. **Search** finds them by what stands in them, in every project at once: the background of a question and what you answered, the details of a todo and what was said about it, plans with their documents, modules and notes, your own notes to agents, the activity, security findings and the house rules.
+
+- Get there from Cmd+K ("Search everything for ..." under what you type), or with `/` on Home.
+- Every word you type has to be there, in any case, also inside a longer word. What belongs together goes in "double quotes".
+- A hit says who wrote it and when, and what became of it. For a question that is the answer, which is how you find out who ordered something.
+- "Also read the audit log" adds the requests and hook calls of the last 7 days. It takes a moment.
+- Only you have it: an agent stays in its own project.
+
 ## When a machine's AIPM is behind
 
 An agent works with the AIPM installed on its machine. Where a newer version is out, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, and is to tell you, with what you run to update. On the project's **Sessions** tab the session says it too. Updating is your job: an agent is told never to do it by itself and not to offer it, because it changes the setup of every project on that machine.

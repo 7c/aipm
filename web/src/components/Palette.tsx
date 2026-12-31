@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMatch, useNavigate } from "react-router-dom";
+import { Link, useMatch, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   Command,
@@ -530,7 +530,27 @@ function PaletteBody({
 
   // Tab acts on the highlighted row when it is something to act on (in the list), or fills in
   // an earlier instruction (in a note). Otherwise it is the browser's, like Shift+Tab always.
+  // The palette finds things by their name. What stands in them (the background of a question,
+  // the details of a todo, a note) is the search's to find: the way there is offered under
+  // whatever is typed, and Enter takes it when no name matches.
+  const everywhere = mode.type === "list" && !typed.startsWith(">") && typed.trim().length >= 2 ? typed.trim() : "";
+  const everywhereUrl = `/search?q=${encodeURIComponent(everywhere)}`;
+  // What was typed has been asked of the server, and the server has answered.
+  const namesAreBack = term === typed && !resolved.isFetching && (resolved.isSuccess || resolved.isError);
+  const searchEverything = () => {
+    reset();
+    onDone();
+    navigate(everywhereUrl);
+  };
+
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Without a name that matches, and only once the names are back: until then one may still match.
+    if (e.key === "Enter" && everywhere && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || (entries.length === 0 && namesAreBack))) {
+      e.preventDefault();
+      e.stopPropagation();
+      searchEverything();
+      return;
+    }
     if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
     const entry = entries.find((x) => x.key === controller.getValue());
     if (mode.type === "list") {
@@ -562,7 +582,7 @@ function PaletteBody({
               : waiting
                 ? "Searching…"
                 : typed.length > 0
-                  ? `Nothing matches “${typed}”.`
+                  ? `Nothing matches “${typed}”.${everywhere && namesAreBack ? " Enter searches everything for it." : ""}`
                   : "No projects yet.";
 
   const placeholder =
@@ -744,6 +764,20 @@ function PaletteBody({
               ),
           )}
         </div>
+      )}
+      {everywhere && (
+        <Link
+          to={everywhereUrl}
+          data-testid="palette-search-all"
+          onClick={() => {
+            reset();
+            onDone();
+          }}
+          className="flex items-center gap-2 border-t border-line px-4 py-2 text-sm text-muted hover:bg-neutral-fill hover:text-fg max-md:min-h-11"
+        >
+          <span className="min-w-0 truncate">Search everything for “{everywhere}”</span>
+          <span className="ml-auto shrink-0 text-2xs max-md:hidden">{entries.length === 0 ? "↵" : "⌘↵ or ctrl ↵"}</span>
+        </Link>
       )}
       <div className="flex flex-wrap items-center gap-x-3 border-t border-line px-4 py-1.5 text-2xs text-muted">
         <span className="max-md:hidden">↑↓ move</span>

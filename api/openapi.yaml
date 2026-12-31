@@ -527,6 +527,36 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/search:
+    get:
+      tags: [human]
+      operationId: search
+      summary: Everything on the board searched for words, across all projects (human only)
+      description: >
+        Finds what has every one of the words, whatever their case and wherever in a word they
+        stand: in questions (question, background, options, answer, what a revision was asked for,
+        earlier versions), todos (title, details, metadata, the exchange), plans (title, goal,
+        document) with their modules and phases (title, summary, note), the human's own words to
+        agents, activity, security findings, projects and house rules. Each hit says what it is,
+        where the words stand, who wrote it and when, and for a question what was answered: who
+        ordered something is found that way. Newest first. Only the human: it reads every
+        project, and an agent stays in its own.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 200 }, description: "One to six words of at least two characters; what is in double quotes is one word with its spaces" }
+        - { name: project, in: query, required: false, schema: { type: string }, description: "Only this project, by id or handle" }
+        - { name: kinds, in: query, required: false, schema: { type: string }, description: "Only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit" }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 60 } }
+        - { name: audit, in: query, required: false, schema: { type: boolean, default: false }, description: "Also read the audit log of the last 7 days: every request and hook call. Slower" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/settings:
     get:
       tags: [system]
@@ -2835,6 +2865,44 @@ components:
           type: array
           items: { $ref: "#/components/schemas/TodoSyncEntry" }
         prune: { type: boolean, default: false, description: Remove mirrored todos that are no longer in the list }
+
+    SearchKind:
+      type: string
+      description: "What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log"
+      enum: [project, plan, item, decision, todo, message, event, finding, rule, audit]
+      x-enum-varnames: [SearchProject, SearchPlan, SearchItem, SearchDecision, SearchTodo, SearchMessage, SearchEvent, SearchFinding, SearchRule, SearchAudit]
+
+    SearchHit:
+      type: object
+      required: [kind, title, where, snippet, url]
+      properties:
+        kind: { $ref: "#/components/schemas/SearchKind" }
+        project_handle: { type: string, nullable: true }
+        project_name: { type: string, nullable: true }
+        theme: { type: string, nullable: true }
+        title: { type: string, description: "What it is called: the question, the todo's title, the plan's, the module's. An agent's words: shown sanitized" }
+        code: { type: string, nullable: true, description: "Its code or path: D9, T58, PL2, M3/P1" }
+        where: { type: string, description: "The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request" }
+        snippet: { type: string, description: "The words around the first hit, on one line, cut at both ends where there is more. An agent's words: shown sanitized" }
+        by: { type: string, nullable: true, description: "Who wrote that part: `human`, or the agent session" }
+        at: { type: string, format: date-time, nullable: true, description: When that part was written or last changed }
+        fact: { type: string, nullable: true, description: "What became of it, in a few words: for a question whether and how it was answered and when, for a todo whether it is done and by whom, for a module or phase its status" }
+        url: { type: string, description: "Where it is on the board; empty for a line of the audit log" }
+
+    SearchResult:
+      type: object
+      required: [query, words, hits, counts, more]
+      properties:
+        query: { type: string }
+        words: { type: array, items: { type: string }, description: "The words that were looked for, as the page marks them" }
+        hits: { type: array, items: { $ref: "#/components/schemas/SearchHit" } }
+        counts:
+          type: object
+          description: How many hits each kind has, before the limit
+          additionalProperties: { type: integer }
+        more: { type: boolean, description: Whether there are more hits than the limit let through }
+        audit_days: { type: integer, nullable: true, description: "With audit: how many days of the audit log were read" }
+        audit_cut: { type: boolean, nullable: true, description: "With audit: the log was not read to its end, because it took too long or had too many hits" }
 
     ThemeName:
       type: string

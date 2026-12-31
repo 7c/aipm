@@ -344,7 +344,7 @@ function Archived() {
 }
 
 /** Single keys on the home screen and where they go. */
-const HOME_KEYS: Record<string, string> = { r: "/rounds", t: "/rounds/todos", l: "/sendoff" };
+const HOME_KEYS: Record<string, string> = { r: "/rounds", t: "/rounds/todos", l: "/sendoff", "/": "/search" };
 
 function HeadingOut() {
   return (
@@ -388,6 +388,8 @@ export function Home() {
       const to = HOME_KEYS[e.key.toLowerCase()];
       if (!to || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       if (isTyping(e.target) || inOverlay(e.target) || dialogIsOpen()) return;
+      // The key is taken: "/" would otherwise open the browser's own quick find in Firefox.
+      e.preventDefault();
       navigate(to);
     };
     window.addEventListener("keydown", onKey);

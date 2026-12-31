@@ -522,6 +522,48 @@ func (e RulesStandingState) Valid() bool {
 	}
 }
 
+// Defines values for SearchKind.
+const (
+	SearchAudit    SearchKind = "audit"
+	SearchDecision SearchKind = "decision"
+	SearchEvent    SearchKind = "event"
+	SearchFinding  SearchKind = "finding"
+	SearchItem     SearchKind = "item"
+	SearchMessage  SearchKind = "message"
+	SearchPlan     SearchKind = "plan"
+	SearchProject  SearchKind = "project"
+	SearchRule     SearchKind = "rule"
+	SearchTodo     SearchKind = "todo"
+)
+
+// Valid indicates whether the value is a known member of the SearchKind enum.
+func (e SearchKind) Valid() bool {
+	switch e {
+	case SearchAudit:
+		return true
+	case SearchDecision:
+		return true
+	case SearchEvent:
+		return true
+	case SearchFinding:
+		return true
+	case SearchItem:
+		return true
+	case SearchMessage:
+		return true
+	case SearchPlan:
+		return true
+	case SearchProject:
+		return true
+	case SearchRule:
+		return true
+	case SearchTodo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SecurityFindingWaitsOn.
 const (
 	SecurityWaitsOnAgent SecurityFindingWaitsOn = "agent"
@@ -2492,6 +2534,62 @@ type ScopeDay struct {
 	Planned int       `json:"planned"`
 }
 
+// SearchHit defines model for SearchHit.
+type SearchHit struct {
+	// At When that part was written or last changed
+	At *time.Time `json:"at,omitempty"`
+
+	// By Who wrote that part: `human`, or the agent session
+	By *string `json:"by,omitempty"`
+
+	// Code Its code or path: D9, T58, PL2, M3/P1
+	Code *string `json:"code,omitempty"`
+
+	// Fact What became of it, in a few words: for a question whether and how it was answered and when, for a todo whether it is done and by whom, for a module or phase its status
+	Fact *string `json:"fact,omitempty"`
+
+	// Kind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+	Kind          SearchKind `json:"kind"`
+	ProjectHandle *string    `json:"project_handle,omitempty"`
+	ProjectName   *string    `json:"project_name,omitempty"`
+
+	// Snippet The words around the first hit, on one line, cut at both ends where there is more. An agent's words: shown sanitized
+	Snippet string  `json:"snippet"`
+	Theme   *string `json:"theme,omitempty"`
+
+	// Title What it is called: the question, the todo's title, the plan's, the module's. An agent's words: shown sanitized
+	Title string `json:"title"`
+
+	// Url Where it is on the board; empty for a line of the audit log
+	Url string `json:"url"`
+
+	// Where The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request
+	Where string `json:"where"`
+}
+
+// SearchKind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+type SearchKind string
+
+// SearchResult defines model for SearchResult.
+type SearchResult struct {
+	// AuditCut With audit: the log was not read to its end, because it took too long or had too many hits
+	AuditCut *bool `json:"audit_cut,omitempty"`
+
+	// AuditDays With audit: how many days of the audit log were read
+	AuditDays *int `json:"audit_days,omitempty"`
+
+	// Counts How many hits each kind has, before the limit
+	Counts map[string]int `json:"counts"`
+	Hits   []SearchHit    `json:"hits"`
+
+	// More Whether there are more hits than the limit let through
+	More  bool   `json:"more"`
+	Query string `json:"query"`
+
+	// Words The words that were looked for, as the page marks them
+	Words []string `json:"words"`
+}
+
 // SecurityAnswer defines model for SecurityAnswer.
 type SecurityAnswer struct {
 	// Text At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials
@@ -3701,6 +3799,22 @@ type GetSaidBeforeParams struct {
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 }
 
+// SearchParams defines parameters for Search.
+type SearchParams struct {
+	// Q One to six words of at least two characters; what is in double quotes is one word with its spaces
+	Q string `form:"q" json:"q"`
+
+	// Project Only this project, by id or handle
+	Project *string `form:"project,omitempty" json:"project,omitempty"`
+
+	// Kinds Only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit
+	Kinds *string `form:"kinds,omitempty" json:"kinds,omitempty"`
+	Limit *int    `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Audit Also read the audit log of the last 7 days: every request and hook call. Slower
+	Audit *bool `form:"audit,omitempty" json:"audit,omitempty"`
+}
+
 // ListServersParams defines parameters for ListServers.
 type ListServersParams struct {
 	// Name One server; the answer then also says what names it. Without it, every server used in the last 7 days
@@ -4296,6 +4410,9 @@ type ClientInterface interface {
 
 	// GetSaidBefore request
 	GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// Search request
+	Search(ctx context.Context, params *SearchParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSecurity request
 	ListSecurity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5877,6 +5994,18 @@ func (c *Client) RestoreRules(ctx context.Context, version int, reqEditors ...Re
 
 func (c *Client) GetSaidBefore(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSaidBeforeRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) Search(ctx context.Context, params *SearchParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSearchRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -10211,6 +10340,115 @@ func NewGetSaidBeforeRequest(server string, params *GetSaidBeforeParams) (*http.
 	return req, nil
 }
 
+// NewSearchRequest generates requests for Search
+func NewSearchRequest(server string, params *SearchParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/search")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if params.Project != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", *params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Kinds != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kinds", *params.Kinds, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Audit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "audit", *params.Audit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListSecurityRequest generates requests for ListSecurity
 func NewListSecurityRequest(server string) (*http.Request, error) {
 	var err error
@@ -11442,6 +11680,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetSaidBeforeWithResponse request
 	GetSaidBeforeWithResponse(ctx context.Context, params *GetSaidBeforeParams, reqEditors ...RequestEditorFn) (*GetSaidBeforeResponse, error)
+
+	// SearchWithResponse request
+	SearchWithResponse(ctx context.Context, params *SearchParams, reqEditors ...RequestEditorFn) (*SearchResponse, error)
 
 	// ListSecurityWithResponse request
 	ListSecurityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityResponse, error)
@@ -13586,6 +13827,31 @@ func (r GetSaidBeforeResponse) StatusCode() int {
 	return 0
 }
 
+type SearchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SearchResult
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r SearchResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SearchResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListSecurityResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -15174,6 +15440,15 @@ func (c *ClientWithResponses) GetSaidBeforeWithResponse(ctx context.Context, par
 		return nil, err
 	}
 	return ParseGetSaidBeforeResponse(rsp)
+}
+
+// SearchWithResponse request returning *SearchResponse
+func (c *ClientWithResponses) SearchWithResponse(ctx context.Context, params *SearchParams, reqEditors ...RequestEditorFn) (*SearchResponse, error) {
+	rsp, err := c.Search(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSearchResponse(rsp)
 }
 
 // ListSecurityWithResponse request returning *ListSecurityResponse
@@ -18719,6 +18994,53 @@ func ParseGetSaidBeforeResponse(rsp *http.Response) (*GetSaidBeforeResponse, err
 	return response, nil
 }
 
+// ParseSearchResponse parses an HTTP response from a SearchWithResponse call
+func ParseSearchResponse(rsp *http.Response) (*SearchResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SearchResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SearchResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListSecurityResponse parses an HTTP response from a ListSecurityWithResponse call
 func ParseListSecurityResponse(rsp *http.Response) (*ListSecurityResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -19759,6 +20081,9 @@ type ServerInterface interface {
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(w http.ResponseWriter, r *http.Request, params GetSaidBeforeParams)
+	// Everything on the board searched for words, across all projects (human only)
+	// (GET /api/v1/search)
+	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
 	// The Security list, newest first, with the exchange of each finding (human only)
 	// (GET /api/v1/security)
 	ListSecurity(w http.ResponseWriter, r *http.Request)
@@ -22456,6 +22781,72 @@ func (siw *ServerInterfaceWrapper) GetSaidBefore(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// Search operation middleware
+func (siw *ServerInterfaceWrapper) Search(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchParams
+
+	// ------------- Required query parameter "q" -------------
+
+	if paramValue := r.URL.Query().Get("q"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		return
+	}
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "kinds" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kinds", r.URL.Query(), &params.Kinds, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kinds", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "audit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audit", r.URL.Query(), &params.Audit, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Search(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSecurity operation middleware
 func (siw *ServerInterfaceWrapper) ListSecurity(w http.ResponseWriter, r *http.Request) {
 
@@ -23161,6 +23552,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/rules/versions", wrapper.ListRuleVersions)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/rules/versions/{version}/restore", wrapper.RestoreRules)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/search", wrapper.Search)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security", wrapper.ListSecurity)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security/{finding}", wrapper.UpdateSecurity)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security/{finding}/questions", wrapper.AskSecurity)
@@ -26156,6 +26548,50 @@ func (response GetSaidBefore404JSONResponse) VisitGetSaidBeforeResponse(w http.R
 	return json.NewEncoder(w).Encode(response)
 }
 
+type SearchRequestObject struct {
+	Params SearchParams
+}
+
+type SearchResponseObject interface {
+	VisitSearchResponse(w http.ResponseWriter) error
+}
+
+type Search200JSONResponse SearchResult
+
+func (response Search200JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type Search400JSONResponse struct{ ErrorJSONResponse }
+
+func (response Search400JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type Search403JSONResponse Error
+
+func (response Search403JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type Search404JSONResponse Error
+
+func (response Search404JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListSecurityRequestObject struct {
 }
 
@@ -27088,6 +27524,9 @@ type StrictServerInterface interface {
 	// The human's own earlier instructions, to use again (human only)
 	// (GET /api/v1/said-before)
 	GetSaidBefore(ctx context.Context, request GetSaidBeforeRequestObject) (GetSaidBeforeResponseObject, error)
+	// Everything on the board searched for words, across all projects (human only)
+	// (GET /api/v1/search)
+	Search(ctx context.Context, request SearchRequestObject) (SearchResponseObject, error)
 	// The Security list, newest first, with the exchange of each finding (human only)
 	// (GET /api/v1/security)
 	ListSecurity(ctx context.Context, request ListSecurityRequestObject) (ListSecurityResponseObject, error)
@@ -29702,6 +30141,32 @@ func (sh *strictHandler) GetSaidBefore(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSaidBeforeResponseObject); ok {
 		if err := validResponse.VisitGetSaidBeforeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// Search operation middleware
+func (sh *strictHandler) Search(w http.ResponseWriter, r *http.Request, params SearchParams) {
+	var request SearchRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.Search(ctx, request.(SearchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Search")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchResponseObject); ok {
+		if err := validResponse.VisitSearchResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
