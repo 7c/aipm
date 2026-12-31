@@ -134,32 +134,86 @@ An account that you make by hand, where the vault has no driver, comes back to y
 
 ## Security
 
-While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default each one is reported to the **Security** page, one list for all projects.
+While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. What is new is reported to the **Security** page, one list for all projects.
 
-- **A finding says** how severe it is, what it is about with its version, the versions of the stack it was seen with, and the details.
+- **Only what is new.** Before it reports, an agent looks whether the makers know the problem already: a CVE record or an advisory, an issue about the same thing, a fix in their commits or in a build that is not published yet. What is known is not reported. A report says in a paragraph that begins "New:" where the agent looked, or it is refused.
+- **A finding says** how severe it is, what it is about with its version, the versions of the stack it was seen with, and the details. It may carry addresses of advisories about something related, and public links to the thing itself.
+- **Names have one form.** A package is named by its registry and its name there, such as `tarsplit (npm)`; an image by its repository, without the tag. So **By name** puts findings about the same thing together, however an agent wrote the name.
 - **Agents write, only you read.** An agent gets a code for its report and cannot read it back. Nothing of a finding is in a project's activity.
-- **Ask back** on a finding: the agents of its project get your question with the report as it was written, and one answers there. That is the only way a report goes back.
+- **Ask its agents** on a finding: the agents of its project get your question with the report as it was written, and one answers there. That is the only way a report goes back.
+- **Tags** are a word or two on a finding that say how far its checking is: confirmed, not reproduced, fixed upstream. Set and take them off in the open finding; a checking agent with a token does the same. A tag says who set it, and **Any tag** narrows the list down to one.
+- **Add a note** of your own on a finding: what you found out, whom you told, what is next. Notes stand in the thread of the finding with what was asked and answered, oldest first. They go to no agent and into no log, and you can change and remove them.
 - **Find, narrow down and group** the list; what you choose stands in the address.
-- **Copy** a reference with the button beside the code, or the whole finding as text with **Copy report**, to hand to whoever fixes it.
+- **Copy** a reference with the button beside the code, or the whole finding as text with **Copy report**, to hand to whoever fixes it. Your notes and questions are not in it.
 - **Addressed** or **Dismiss** when it is dealt with. It leaves the list, and can be opened again.
 
-The number beside **Security** in the navigation is what waits for you: new findings, and ones an agent wrote on.
+The number beside **Security** in the navigation is what waits for you: new findings, and ones somebody wrote on.
+
+### Tokens for agents that check findings
+
+No agent of a project reads the Security list. An agent whose work is to check findings gets a token for that, which you make under **Tokens for checking agents** on the Security page.
+
+| A token has | |
+|---|---|
+| **A name** | what it is for, or who gets it; it stands under what its holder writes |
+| **Scopes** | **read**: the findings, their tags and what was asked, answered and changed about them. **write**: report a finding, change what one says and how it stands, tag one, remove one, and write on one |
+| **On or off** | switched off, it is refused until you switch it on again |
+| **An end**, if you want | after it the token is refused |
+| **Addresses**, if you want | IP addresses or ranges it works from, and from no other |
+
+- **It reaches the Security list and nothing else on the board:** no project, no tools, no activity.
+- **Three things stay yours alone, whatever its scopes:** your notes, a question to the agents of a project, and the tokens themselves.
+- **It never reads what is yours alone:** your notes, what you wrote when you closed a finding, whether you looked at it, and which project met it.
+- **What a token changes is in the thread** of the finding, with what it said before, and the finding waits for you: "Changed by a token", "Closed by a token", "Removed by a token". That holds for how it stands too: the thread keeps who had closed it and what they wrote then.
+- **Your question takes the report as its own agent first wrote it** back to a project, not what a token made of it since.
+- **What a token removes is not lost:** it is gone for the token and off your list, and **Open again** puts it back. **Removed** in the list's choices shows what was removed.
+- **You can see a token again** after you made it: **Show**, or **Copy token**.
+- **Copy prompt** gives you what to hand to the agent: the board's address, the token, where the API is described, what its scopes mean, and the rules.
+- **A refusal says why:** switched off, ended, or not from that address.
+- **Its value is in no log.** What it does is in the audit log under its name.
 
 ## Search
 
-**Cmd+K** finds things by their name. **Search** finds them by what stands in them, in every project at once: the background of a question and what you answered, the details of a todo and what was said about it, plans with their documents, modules and notes, your own notes to agents, the activity, security findings and the house rules.
+**Cmd+K** finds things by their name. **Search** finds them by what stands in them, in every project at once: the background of a question and what you answered, the details of a todo and what was said about it, plans with their documents, modules and notes, your own notes to agents, the activity, security findings with your notes on them, and the house rules.
 
 - Get there from Cmd+K ("Search everything for ..." under what you type), or with `/` on Home.
-- Every word you type has to be there, in any case, also inside a longer word. What belongs together goes in "double quotes".
 - A hit says who wrote it and when, and what became of it. For a question that is the answer, which is how you find out who ordered something.
+- Of what was found you choose a kind and a project: the page offers the projects that have hits, each with how many.
 - "Also read the audit log" adds the requests and hook calls of the last 7 days. It takes a moment.
 - Only you have it: an agent stays in its own project.
 
+### The search language
+
+What you type is read as a small language. The page says under the field how it read a search, so a slip shows.
+
+| You write | It means |
+|---|---|
+| `nginx reload` | has both words, in any case, also inside a longer word |
+| `"worker processes"` | has these words together |
+| `-staging` | leaves out what has the word |
+| `nginx OR apache` | has either |
+| `in:0x955` `in:billing` | only in this project: its handle, or a piece of its name |
+| `kind:question,todo` | only these kinds: question, todo, plan, item, words, activity, finding, project, rule, audit |
+| `by:me` `by:agent` | who wrote the part that has the words |
+| `where:answer` | the part that has them: title, answer, background, details, note, document and more |
+| `is:open` | how it stands: open, closed or answered |
+| `after:2026-12-01` `after:7d` | when that part was written, in UTC; also `before:` and `on:`, with `today`, `yesterday`, `12h` or `2w` |
+| `also:audit` | reads the audit log too |
+| `sort:oldest` | the oldest first |
+
+- **A minus turns a qualifier around:** `-kind:activity` leaves the activity out.
+- **Qualifiers alone are a search:** `by:me where:answer after:7d` lists what you answered in the last week.
+- **A word with a colon that is no qualifier is a word:** `localhost:7717`. In double quotes everything is a word.
+- **In Cmd+K** a question mark in front, or any qualifier, searches the words instead of the names: `?worker_rlimit_nofile`, `nginx in:billing`. The hits are listed there; Enter opens one.
+
 ## When a machine's AIPM is behind
 
-An agent works with the AIPM installed on its machine. Where a newer version is out, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, and is to tell you, with what you run to update. On the project's **Sessions** tab the session says it too. Updating is your job: an agent is told never to do it by itself and not to offer it, because it changes the setup of every project on that machine.
+An agent works with the AIPM installed on its machine. Where a newer version would give its agents something, tools and rules are missing there. The agent is told so at the start of a session and then at most once a day, and is to tell you, with what you run to update. On the project's **Sessions** tab the session says it too. Updating is your job: an agent is told never to do it by itself and not to offer it, because it changes the setup of every project on that machine.
 
-The second view of the **Heatmap** page, **Versions**, says which AIPM the agents on each machine ran on each of the last 28 days. Those that are behind come first, with what to run there. Behind means that a newer published version exists: a board that itself runs a build on the way to its next version does not call a machine behind that has the newest one.
+The second view of the **Heatmap** page, **Versions**, says which AIPM the agents on each machine ran on each of the last 28 days. Those that are behind come first, with what to run there.
+
+- **Behind means that a newer published version gives agents something:** another tool, other words in a tool, a hook that does more, a newer skill. A version that changed only the board calls nobody behind; the page says since which version nothing changed for agents.
+- **A board on the way to its next version** does not call a machine behind that has the newest published one.
 
 ## Finished plans
 

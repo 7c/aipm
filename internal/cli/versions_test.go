@@ -78,7 +78,11 @@ func TestWhichVersionIsNewer(t *testing.T) {
 }
 
 // aServer answers like an AIPM server of this version.
-func aServer(t *testing.T, version string) string {
+func aServer(t *testing.T, version string) string { return aServerWith(t, version, "") }
+
+// aServerWith is a server that also says which command is enough for its agents, as servers do
+// since a machine counts as behind only when the agents' side changed.
+func aServerWith(t *testing.T, version, enough string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -86,7 +90,11 @@ func aServer(t *testing.T, version string) string {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "version": version, "time": time.Now()})
+		health := map[string]any{"status": "ok", "version": version, "time": time.Now()}
+		if enough != "" {
+			health["enough"] = enough
+		}
+		_ = json.NewEncoder(w).Encode(health)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -322,6 +330,38 @@ func TestTheVersionCommandLeavesTheUpdateToTheHuman(t *testing.T) {
 	m = aMachine(t, aServer(t, "0.2.0"), "version")
 	m.e.Via = "mcp"
 	m.run().never("WHAT TO DO", "the human's to do")
+}
+
+// A server that is newer and changed only the board gives this command's agents nothing: then
+// there is nothing to get, and the command says so instead of sending the human to update (the
+// human, 2026-12-31: a machine counts as behind only when the agents' side changed).
+func TestTheVersionCommandAsksForNoUpdateThatBringsAgentsNothing(t *testing.T) {
+	// This command is 0.2.0. The server is 0.3.0 and says that 0.2.0 has all there is for agents.
+	m := aMachine(t, aServerWith(t, "0.3.0", "0.2.0"), "version")
+	m.e.Via = "mcp"
+	m.run().says("SERVER\n", "0.3.0", "It gives agents nothing that this command lacks: for them nothing changed since 0.2.0. Nothing to update here.")
+	m.never("go install github.com/7c/aipm/cmd/aipm@v0.3.0", "The server is newer than this command", "WHAT TO DO", "the human's to do")
+
+	// It says an older command is enough too: the same.
+	m = aMachine(t, aServerWith(t, "0.3.0", "0.1.0"), "version")
+	m.run().never("go install github.com/7c/aipm/cmd/aipm@v0.3.0", "WHAT TO DO")
+
+	// A server whose own version is what agents need: this command lacks something.
+	m = aMachine(t, aServerWith(t, "0.3.0", "0.3.0"), "version")
+	m.run().says("WHAT TO DO\n", "The server is newer than this command", "go install github.com/7c/aipm/cmd/aipm@v0.3.0")
+	m.never("Nothing to update here")
+	// One between the two: the same, with the server's version to get, which has it all.
+	m = aMachine(t, aServerWith(t, "0.3.0", "0.2.5"), "version")
+	m.run().says("go install github.com/7c/aipm/cmd/aipm@v0.3.0")
+
+	// A server from before it said so, and one that says something that is no version: as ever.
+	for _, enough := range []string{"", "soon"} {
+		m = aMachine(t, aServerWith(t, "0.3.0", enough), "version")
+		m.run().says("go install github.com/7c/aipm/cmd/aipm@v0.3.0")
+	}
+	// For a machine: what the server said is in what the command gives.
+	m = aMachine(t, aServerWith(t, "0.3.0", "0.2.0"), "version", "--json")
+	m.run().says(`"enough": "0.2.0"`, `"compared": "newer"`)
 }
 
 func TestVersionWithoutAgentsOrServer(t *testing.T) {

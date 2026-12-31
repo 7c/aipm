@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../api/client";
-import { behindCount, dayWords, levelWords, machineName, ranWords, toRun } from "./versions";
+import { behindCount, dayWords, levelWords, machineName, olderIsEnough, ranWords, toRun } from "./versions";
 
 type Machine = Schemas["VersionMachine"];
 
@@ -44,6 +44,13 @@ describe("the words of the version map", () => {
   it("says what each colour stands for, with the version that is the newest", () => {
     expect(levelWords("0.12.0")).toEqual(["no sign", "up to date", "files older than the command", "older than 0.12.0", "says no version"]);
     expect(levelWords(null)[3]).toBe("older than the newest version");
+    // A version that changed only the board: machines are compared with the one that is enough.
+    expect(levelWords("0.15.0", "0.14.0")[3]).toBe("older than 0.14.0");
+    expect(levelWords("0.15.0", null)[3]).toBe("older than 0.15.0");
+    expect(olderIsEnough("0.15.0", "0.14.0")).toBe(true);
+    expect(olderIsEnough("0.15.0", "0.15.0")).toBe(false);
+    expect(olderIsEnough("0.15.0", null)).toBe(false);
+    expect(olderIsEnough(null, "0.14.0")).toBe(false);
   });
 
   it("says what to run on a machine that is behind, in the order to run it", () => {

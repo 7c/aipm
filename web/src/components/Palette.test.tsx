@@ -228,6 +228,90 @@ describe("the resolver palette", () => {
   });
 });
 
+// The human asked for one language for the search and for Cmd+K (2026-12-31). A question mark in
+// front, or a qualifier, asks the palette for what stands in things, and not for a name.
+describe("the palette searches the words", () => {
+  const hit = (over: Record<string, unknown> = {}) => ({
+    kind: "decision", project_handle: "0x995", project_name: "payments-api", title: "May the web server open more files?", code: "D4", where: "answer",
+    snippet: "Yes, more files: worker_rlimit_nofile 65536", by: "human", at: "2026-11-19T09:40:00Z", fact: "you answered: Yes, more files", url: "/p/0x995/decisions?d=D4", ...over,
+  });
+  const wordsApi = (answer: (q: string) => { status?: number; json: unknown }) => ({ "GET /api/v1/search": (call: { search: URLSearchParams }) => answer(call.search.get("q") ?? "") });
+  const found = (q: string, hits: unknown[], more = false) => ({ json: { query: q, words: [], understood: [], hits, counts: { decision: more ? 40 : hits.length }, projects: [], more } });
+  const asked = (calls: { path: string; search: URLSearchParams }[], path: string) => calls.filter((c) => c.path === path);
+
+  it("lists what the search found after a question mark, and opens a hit with Enter", async () => {
+    const { user, calls, onDone } = openPalette("/", {
+      api: wordsApi((q) => found(q, [hit(), hit({ kind: "todo", title: "Let the web server open more files", code: "T7", url: "/p/0x7aa/todos?q=T7&list=all", project_name: "search" }), hit({ kind: "audit", title: "POST /api/v1/projects/0x995/todos", url: "" })])),
+    });
+    await user.type(screen.getByTestId("palette-input"), "?worker_rlimit_nofile");
+    await waitFor(() => expect(results()).toHaveLength(2));
+    // The server gets the search without the question mark, and is asked for a few hits only.
+    const sent = asked(calls, "/api/v1/search").at(-1)!;
+    expect(sent.search.get("q")).toBe("worker_rlimit_nofile");
+    expect(sent.search.get("limit")).toBe("12");
+    // Names are not asked for: the question mark is no part of a name.
+    expect(asked(calls, "/api/v1/resolve")).toHaveLength(0);
+    const first = results()[0]!;
+    expect(first.getAttribute("data-kind")).toBe("decision");
+    expect(first.textContent).toContain("May the web server open more files?");
+    expect(first.textContent).toContain("D4");
+    expect(first.textContent).toContain("payments-api");
+    expect(first.textContent).toContain("worker_rlimit_nofile 65536");
+    // A line of the audit log is nowhere to go to: it is on the search page only.
+    expect(results().map((r) => r.getAttribute("data-url"))).toEqual(["/p/0x995/decisions?d=D4", "/p/0x7aa/todos?q=T7&list=all"]);
+    expect(screen.getByTestId("palette-search-all").getAttribute("href")).toBe("/search?q=worker_rlimit_nofile");
+    await user.keyboard("{Enter}");
+    expect(where()).toBe("/p/0x995/decisions?d=D4");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches the words as soon as a qualifier is typed, with the search as it was typed", async () => {
+    const { user, calls } = openPalette("/", { api: wordsApi((q) => found(q, [hit()])) });
+    await user.type(screen.getByTestId("palette-input"), "nginx in:payments kind:question");
+    await waitFor(() => expect(results()).toHaveLength(1));
+    expect(asked(calls, "/api/v1/search").at(-1)!.search.get("q")).toBe("nginx in:payments kind:question");
+    expect(screen.getByTestId("palette-search-all").getAttribute("href")).toBe(`/search?q=${encodeURIComponent("nginx in:payments kind:question")}`);
+    // What was typed before the qualifier was asked of the names, as ever; with it, no more.
+    expect(asked(calls, "/api/v1/resolve").every((c) => !(c.search.get("q") ?? "").includes("in:"))).toBe(true);
+  });
+
+  it("goes to the search page with Enter when nothing was found, and with Cmd+Enter always", async () => {
+    const { user, onDone } = openPalette("/", { api: wordsApi((q) => found(q, [])) });
+    await user.type(screen.getByTestId("palette-input"), "?zebra");
+    await waitFor(() => expect(screen.getByTestId("palette-empty").textContent).toBe("Nothing on the board has “zebra”. Enter opens the search page."));
+    await user.keyboard("{Enter}");
+    expect(where()).toBe("/search?q=zebra");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("says how many hits there are when it lists only the newest", async () => {
+    const { user } = openPalette("/", { api: wordsApi((q) => found(q, [hit()], true)) });
+    await user.type(screen.getByTestId("palette-input"), "?worker");
+    await waitFor(() => expect(screen.getByTestId("palette-search-all").textContent).toContain("All 40 hits: search everything for “worker”"));
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(where()).toBe("/search?q=worker");
+  });
+
+  it("says what the server cannot read of a search, and what to type after a bare question mark", async () => {
+    const { user, calls } = openPalette("/", {
+      api: wordsApi(() => ({ status: 400, json: { error: { code: "bad_request", message: "is: takes open, closed or answered, not \"pending\"" } } })),
+    });
+    await user.type(screen.getByTestId("palette-input"), "?");
+    expect(screen.getByTestId("palette-empty").textContent).toContain("Type what to find in every project");
+    expect(screen.queryByTestId("palette-search-all")).toBeNull();
+    expect(asked(calls, "/api/v1/search")).toHaveLength(0);
+    await user.type(screen.getByTestId("palette-input"), "nginx is:pending");
+    await waitFor(() => expect(screen.getByTestId("palette-empty").textContent).toContain("is: takes open, closed or answered"));
+    // Enter does not leave for a search that cannot be read... it goes to the page, which says the same.
+    expect(results()).toHaveLength(0);
+  });
+
+  it("names the question mark where the keys are explained", () => {
+    openPalette();
+    expect(screen.getByTestId("palette-words-hint").textContent).toBe("? search the words");
+  });
+});
+
 const search = overview.projects[1]!;
 const inSearch = { "GET /api/v1/projects/0x7aa": { json: makeDetail({ project: search }) } };
 const palette = () => screen.getByTestId("palette");

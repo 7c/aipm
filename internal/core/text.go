@@ -42,8 +42,9 @@ const SayWhy = "A todo for the human says why, or it is refused: its notes begin
 // things that are not the project's own. Where they go is the human's list: agents write to it,
 // and none of them reads it.
 const ReportSecurity = "A security problem that you meet in something of a third party while you work or test (a package, a service, a docker image, a tool: " +
-	"what this project cannot fix itself) goes to the human's Security list: the aipm security_report tool, with how severe it is and the versions of it " +
-	"and of the stack you saw it with. Only the human reads that list."
+	"what this project cannot fix itself) goes to the human's Security list, if it is new: the aipm security_report tool, with how severe it is, its name in its " +
+	"standard form, and the versions of it and of the stack you saw it with. Look first whether its makers know it: a CVE or an advisory, an issue about it, " +
+	"a fix in their commits or in a build that is not published yet. What is known is not reported. Only the human reads that list."
 
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"and when you talk to the human name things by title with the ref beside it " +

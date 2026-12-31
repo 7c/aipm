@@ -109,6 +109,67 @@ func TestTheSearchOverREST(t *testing.T) {
 	if code := e.do("GET", find, nil, &res, asHuman); code != 200 || res["audit_days"] != nil {
 		t.Errorf("the log read unasked: %d %v", code, res["audit_days"])
 	}
+
+	// The search language: how it was read, and what was found counted by project.
+	ask := func(query string) obj {
+		t.Helper()
+		var out obj
+		if code := e.do("GET", "/api/v1/search?q="+url.QueryEscape(query), nil, &out, asHuman); code != 200 {
+			t.Fatalf("%q: %d %v", query, code, out)
+		}
+		return out
+	}
+	plain := ask("worker_rlimit_nofile")
+	if len(plain["understood"].([]any)) != 0 || len(plain["projects"].([]any)) != 2 {
+		t.Errorf("plain words: read back as %v, in the projects %v", plain["understood"], plain["projects"])
+	}
+	narrowed := ask("worker_rlimit_nofile in:" + shop + " kind:todo")
+	if hits := narrowed["hits"].([]any); len(hits) != 1 || hits[0].(obj)["kind"] != "todo" || len(narrowed["understood"].([]any)) != 2 || len(narrowed["projects"].([]any)) != 1 {
+		t.Errorf("a search in one project and one kind: %v", narrowed)
+	}
+	// The log on the search's own word, and its lines by who made them and whose they are: the
+	// request that asked the question in the blog and the line of the activity about it, and
+	// the request that wrote the todo in the shop.
+	asked, wroteTodo := "POST /api/v1/projects/"+blog+"/decisions", "POST /api/v1/projects/"+shop+"/todos"
+	for query, want := range map[string][]string{
+		"worker_rlimit_nofile kind:audit by:claude:b1":                 {"event decision.asked", asked},
+		"worker_rlimit_nofile kind:audit in:" + blog:                   {"event decision.asked", asked},
+		"worker_rlimit_nofile kind:audit -by:claude:b1":                {wroteTodo},
+		"worker_rlimit_nofile kind:audit in:blog where:request":        {asked},
+		"worker_rlimit_nofile kind:audit -in:blog after:1h":            {wroteTodo},
+		"worker_rlimit_nofile kind:audit before:1h":                    {},
+		"worker_rlimit_nofile OR nothinghasthisword kind:audit -65535": {"event decision.asked", asked},
+	} {
+		out := ask(query)
+		titles := []string{}
+		for _, h := range out["hits"].([]any) {
+			titles = append(titles, h.(obj)["title"].(string))
+		}
+		// The request and the line of the activity about it are of the same moment: in either order.
+		slices.Sort(titles)
+		slices.Sort(want)
+		if !slices.Equal(titles, want) || out["audit_days"] != 1.0 {
+			t.Errorf("%q: %q, want %q, days %v", query, titles, want, out["audit_days"])
+		}
+	}
+	if out := ask("worker_rlimit_nofile also:audit"); out["audit_days"] != 1.0 || out["counts"].(obj)["audit"] != 3.0 || out["counts"].(obj)["todo"] != 1.0 {
+		t.Errorf("the log beside the board: %v %v", out["audit_days"], out["counts"])
+	}
+	// A line of the log is not open or closed; one that is left out is not read at all.
+	if out := ask("worker_rlimit_nofile kind:audit is:open"); len(out["hits"].([]any)) != 0 {
+		t.Errorf("lines of the log that are open: %v", out["hits"])
+	}
+	if code := e.do("GET", find+"%20-kind%3Aaudit&audit=true", nil, &res, asHuman); code != 200 || res["audit_days"] != nil {
+		t.Errorf("the log read though the search leaves it out: %d %v", code, res["audit_days"])
+	}
+	// A kind chosen of what was found leaves the log counted.
+	if code := e.do("GET", find+"&audit=true&kinds=todo", nil, &res, asHuman); code != 200 || res["counts"].(obj)["audit"] != 3.0 || len(res["hits"].([]any)) != 1 {
+		t.Errorf("a kind chosen with the log read: %d %v %v", code, res["counts"], res["hits"])
+	}
+	var refused obj
+	if code := e.do("GET", "/api/v1/search?q="+url.QueryEscape("worker in:nosuchproject"), nil, &refused, asHuman); code != 400 {
+		t.Errorf("a project that is not there: %d %v", code, refused)
+	}
 }
 
 // A file is read from its end: the newest line first, whatever the lengths of the lines.
@@ -243,7 +304,8 @@ func TestTheAuditLogIsReadAsItReads(t *testing.T) {
 			time.Sleep(50 * time.Millisecond) // the log is written after the answer
 		}
 	}
-	for _, query := range []string{`"make build"`, "&&", "r&d", "a->b", "<ok>", `"ends here and the second"`, `c:\new\table`, "zebrafix"} {
+	// Also by the name of a field with what it says, as a line reads: in the file a quote stands between them.
+	for _, query := range []string{`"make build"`, "&&", "r&d", "a->b", "<ok>", `"ends here and the second"`, `c:\new\table`, "zebrafix", `"notes: run"`, `"title: zebrafix"`} {
 		hits := find(query, "")
 		if len(hits) == 0 {
 			t.Errorf("%q is not found in the log", query)
@@ -262,5 +324,20 @@ func TestTheAuditLogIsReadAsItReads(t *testing.T) {
 	hits := find("zebrafix", "&project="+shop)
 	if len(hits) == 0 || hits[0].(obj)["project_handle"] != shop {
 		t.Errorf("the lines of an archived project: %v", hits)
+	}
+}
+
+// A number in a line reads with all its digits, however large it is.
+func TestNumbersInTheAuditLogReadAsTheyAre(t *testing.T) {
+	var b strings.Builder
+	spoken(map[string]any{"bytes": float64(12345678), "ratio": 0.25, "ok": true, "seq": float64(3)}, &b)
+	if got := b.String(); got != "bytes: 12345678 ok: true ratio: 0.25 seq: 3 " {
+		t.Errorf("what a line with numbers says: %q", got)
+	}
+	if piece := asWritten("notes:"); piece != "notes" {
+		t.Errorf("the piece of %q that a line has as it is: %q", "notes:", piece)
+	}
+	if piece := asWritten("localhost:7717"); piece != "localhost" {
+		t.Errorf("the piece of an address that a line has as it is: %q", piece)
 	}
 }

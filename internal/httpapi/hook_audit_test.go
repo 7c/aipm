@@ -20,6 +20,10 @@ func TestTheAuditLogKeepsNoPromptsAndNoOutput(t *testing.T) {
 			t.Fatalf("%v: %d", native["hook_event_name"], code)
 		}
 	}
+	// To an address that is only nearly the one for hooks: no less what the human typed.
+	for _, nearly := range []string{"/api/v1/hooks/", "/api/v1/Hooks/claude", "/api/v1/hooks", "/api/v1/hooks/claude/"} {
+		e.do("POST", nearly, obj{"native": obj{"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/w", "prompt": "private words"}, "ctx": ctx}, nil)
+	}
 	e.do("POST", "/api/v1/hooks/claude", `{"native": {"prompt": "private words"`, nil) // cut off
 	recs := e.auditRecords(func(rec obj) bool { return rec["path"] == "/api/v1/hooks/claude" && rec["status"] == 400.0 })
 	if strings.Contains(e.auditText(), "private words") {

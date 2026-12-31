@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/7c/aipm/internal/ver"
 	"maps"
 	"os"
 	"os/exec"
@@ -239,7 +240,7 @@ func repoCopy(t *testing.T) (dir string, read func(string) string) {
 	t.Helper()
 	dir = t.TempDir()
 	for _, file := range []string{"VERSION", "CHANGELOG.md", "api/openapi.yaml", "web/package.json", "web/package-lock.json",
-		"web/src/api/openapi.json", "scripts/version.sh", "scripts/bump.mjs", "internal/ver/published.go"} {
+		"web/src/api/openapi.json", "scripts/version.sh", "scripts/bump.mjs", "internal/ver/published.go", "internal/ver/agents.go"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", file))
 		if err != nil {
 			t.Fatal(err)
@@ -306,8 +307,12 @@ func TestBumpChangesTheNumberEverywhere(t *testing.T) {
 	}
 	dir, read := repoCopy(t)
 	number := strings.TrimSpace(read("VERSION"))
+	// The fingerprint of the agents' side is taken by a test of this package; here it is given.
+	side := strings.Repeat("ab", 32)
 	bump := func(to string) (string, error) {
-		out, err := exec.Command("node", filepath.Join(dir, "scripts", "bump.mjs"), to).CombinedOutput()
+		cmd := exec.Command("node", filepath.Join(dir, "scripts", "bump.mjs"), to)
+		cmd.Env = append(os.Environ(), "AIPM_AGENTS_SIDE="+side)
+		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
 	before := read("api/openapi.yaml")
@@ -328,6 +333,12 @@ func TestBumpChangesTheNumberEverywhere(t *testing.T) {
 	// What was out before the new one: a build on the way to 99.10.0 tells machines to have that.
 	if !strings.Contains(read("internal/ver/published.go"), "\nconst Published = \""+number+"\"\n") {
 		t.Errorf("internal/ver/published.go should say that %s was published before:\n%s", number, read("internal/ver/published.go"))
+	}
+	// And what it gave agents: since which version its agents' side is the same, as the build said
+	// when it went out, and the fingerprint that the next builds are held against.
+	if was := read("internal/ver/published.go"); !strings.Contains(was, "\nconst PublishedAgentsSince = \""+ver.AgentsSince+"\"\n") ||
+		!strings.Contains(was, "\nconst PublishedAgentsSide = \""+side+"\"\n") {
+		t.Errorf("internal/ver/published.go should say that the agents' side of %s is the same since %s, with its fingerprint:\n%s", number, ver.AgentsSince, was)
 	}
 	if n := strings.Count(read("web/package-lock.json"), `"version": "99.10.0"`); n != 2 {
 		t.Errorf("the lock file names its own package twice, %d were changed", n)

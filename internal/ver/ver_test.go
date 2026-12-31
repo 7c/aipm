@@ -69,6 +69,44 @@ func TestTheVersionToHave(t *testing.T) {
 	}
 }
 
+// A machine is behind only when a newer version would give its agents something. Every build
+// says since which version its agents' side is the same, and that version is enough.
+func TestTheOldestVersionThatIsEnough(t *testing.T) {
+	for _, c := range []struct{ name, server, published, since, publishedSince, want string }{
+		{"a build on the way: what was out before, and since when that one is the same", "0.16.0-dev+1a2b3c4", "0.15.0", "0.16.0", "0.14.0", "0.14.0"},
+		{"the same when the build did not change the agents' side either", "0.16.0-dev+1a2b3c4", "0.15.0", "0.14.0", "0.14.0", "0.14.0"},
+		{"a published version that changed the agents' side", "0.16.0", "0.15.0", "0.16.0", "0.14.0", "0.16.0"},
+		{"a published version that did not", "0.16.0", "0.15.0", "0.14.0", "0.14.0", "0.14.0"},
+		{"with a v before them", "v0.16.0", "v0.15.0", "v0.14.0", "v0.14.0", "0.14.0"},
+		{"what was out before changed it itself", "0.16.0-dev+1a2b3c4", "0.15.0", "0.16.0", "0.15.0", "0.15.0"},
+		{"nothing is known of what was out before", "0.16.0-dev+1a2b3c4", "0.15.0", "0.16.0", "", "0.15.0"},
+		{"what is said of it is no version", "0.16.0-dev+1a2b3c4", "0.15.0", "0.16.0", "soon", "0.15.0"},
+		{"what is said of it is newer than what is out", "0.16.0-dev+1a2b3c4", "0.15.0", "0.16.0", "0.15.1", "0.15.0"},
+		{"a published version whose own is newer than itself", "0.16.0", "0.15.0", "0.17.0", "0.14.0", "0.16.0"},
+		{"a published version that says nothing", "0.16.0", "0.15.0", "", "0.14.0", "0.16.0"},
+		{"a try of a version goes by its own", "0.16.0-rc.1", "0.15.0", "0.14.0", "0.13.0", "0.14.0"},
+		{"a build without a number", "test", "0.15.0", "0.14.0", "0.14.0", ""},
+		{"on the way, and nothing is known to be out", "0.16.0-dev+1a2b3c4", "", "0.16.0", "0.14.0", ""},
+	} {
+		if got := Enough(c.server, c.published, c.since, c.publishedSince); got != c.want {
+			t.Errorf("%s: a server that runs %q (agents' side since %q), with %q out before it (since %q), takes %q as enough, not %q",
+				c.name, c.server, c.since, c.published, c.publishedSince, c.want, got)
+		}
+	}
+	// What this build says of itself and of what was out before it are versions, in their order.
+	for name, v := range map[string]string{"AgentsSince": AgentsSince, "PublishedAgentsSince": PublishedAgentsSince} {
+		if Read(v).Kind != Released {
+			t.Errorf("%s is %q, which is no version", name, v)
+		}
+	}
+	if order := Compare(PublishedAgentsSince, Published); order != Older && order != Same {
+		t.Errorf("the agents' side of %s is said to be the same since %s, which is not older", Published, PublishedAgentsSince)
+	}
+	if len(PublishedAgentsSide) != 64 {
+		t.Errorf("the fingerprint of the agents' side of %s: %q", Published, PublishedAgentsSide)
+	}
+}
+
 // make bump writes down which version was out before the one that is on its way. It is the
 // second one in the list of changes, whose first is the one in VERSION.
 func TestWhatWasPublishedBeforeIsWrittenDown(t *testing.T) {

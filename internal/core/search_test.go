@@ -162,7 +162,7 @@ func TestTheHumanSearchesEverythingOnTheBoard(t *testing.T) {
 	}
 	// What it is asked with.
 	var bad *Error
-	for _, query := range []string{"", "  ", "a", `""`, "one two three four five six seven"} {
+	for _, query := range []string{"", "  ", "a", `""`, "one two three four five six seven eight nine"} {
 		if _, err := s.Search(ctx, SearchFor{Words: query}, asHuman); !errors.As(err, &bad) || bad.Status != 400 {
 			t.Errorf("%q: %v", query, err)
 		}
@@ -215,7 +215,7 @@ func TestTheSearchReadsEveryPartOfAThing(t *testing.T) {
 	}
 	// A security finding: the list is the human's, and so is the search.
 	if _, _, err := s.ReportSecurity(ctx, b.shop.Handle, gen.SecurityReport{Title: "The archive tool writes outside its folder", Severity: gen.SecurityHigh, Kind: gen.SecurityPackage,
-		Name: "tarfish", Version: "2.1.0", Stack: []gen.StackPart{{Name: "go", Version: "1.26"}}, Details: "A crafted archive with ../ in a name is unpacked outside the folder."}, asAgentA); err != nil {
+		Name: "tarfish", Version: "2.1.0", Stack: []gen.StackPart{{Name: "go", Version: "1.26"}}, Details: "A crafted archive with ../ in a name is unpacked outside the folder.\n\n" + itIsNew, Ecosystem: ptr("go")}, asAgentA); err != nil {
 		t.Fatal(err)
 	}
 	// The link opens the finding whatever its state: the list by itself shows only what is open.
@@ -322,7 +322,7 @@ func TestTheSearchFindsWhatHasTheWords(t *testing.T) {
 	// A finding that the human closed with a note: the note is from when it was closed, and the
 	// project is called what it is called now.
 	if _, _, err := s.ReportSecurity(ctx, b.shop.Handle, gen.SecurityReport{Title: "The archive tool writes outside its folder", Severity: gen.SecurityHigh, Kind: gen.SecurityPackage,
-		Name: "tarfish", Version: "2.1.0", Stack: []gen.StackPart{{Name: "go", Version: "1.26"}}, Details: "A crafted archive is unpacked outside the folder."}, asAgentA); err != nil {
+		Name: "tarfish", Version: "2.1.0", Stack: []gen.StackPart{{Name: "go", Version: "1.26"}}, Details: "A crafted archive is unpacked outside the folder.\n\n" + itIsNew, Ecosystem: ptr("go")}, asAgentA); err != nil {
 		t.Fatal(err)
 	}
 	closed := s.now().Add(96 * time.Hour).UTC().Truncate(time.Second)

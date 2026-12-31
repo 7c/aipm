@@ -22,6 +22,7 @@ import {
   useProject,
   useQueueActions,
   useSaidBefore,
+  useSearch,
   useWakeSession,
 } from "../api/queries";
 import { copyToClipboard } from "../lib/clipboard";
@@ -35,6 +36,7 @@ import {
   type PaletteCommand,
 } from "../lib/commands";
 import type { NotifyState, ThemeChoice } from "../lib/prefs";
+import { asksForWords, wordsOf } from "../lib/searchlang";
 import { saidBeforeWords } from "../lib/sendoff";
 import { statusWords } from "../lib/status";
 import { themeScope } from "../lib/themes";
@@ -64,6 +66,9 @@ export interface PalettePrefs {
   setPalette?: (next: string) => void;
   /** How the pages are drawn, when the host lets the palette change it. */
 }
+
+/** How many hits of a search for words the palette lists. The search page has them all. */
+const WORD_HITS = 12;
 
 /** value, once it has stood still for ms; the setter takes one at once, when waiting is wrong. */
 function useDebounced<T>(value: T, ms: number): [T, (now: T) => void] {
@@ -305,8 +310,12 @@ function PaletteBody({
   };
   const keptWords = (sent: string) => `“${sent}” went. What you typed since is still in the field.`;
 
+  // A question mark in front, or a qualifier of the search language, asks for the words and not
+  // for a name: what stands in things, in every project, as the search page finds it.
+  const wantsWords = mode.type === "list" && !typed.startsWith(">") && asksForWords(typed);
+  const words = useSearch(wantsWords && asksForWords(term) ? wordsOf(term) : "", "", "", false, WORD_HITS, wantsWords);
   // Agent shorthand ("M20 P8", "D4") is resolved by the server; a leading ">" asks for actions only.
-  const wantsResolve = mode.type === "list" && term.length > 0 && !term.startsWith(">");
+  const wantsResolve = mode.type === "list" && term.length > 0 && !term.startsWith(">") && !wantsWords;
   const resolved = useQuery({
     queryKey: ["resolve", term],
     queryFn: () => resolveQuery(term),
@@ -388,6 +397,21 @@ function PaletteBody({
       });
       return out;
     }
+    if (wantsWords) {
+      // What the search found, the newest first. A line of the audit log is nowhere to go to.
+      return (words.data?.hits ?? [])
+        .filter((h) => h.url)
+        .map((h, i) => ({
+          key: `hit:${i}:${h.url}`,
+          group: "found",
+          kind: h.kind,
+          title: h.title,
+          address: h.code ?? undefined,
+          context: h.project_name ?? undefined,
+          status: h.snippet,
+          run: { type: "go", url: h.url },
+        }));
+    }
     const local: Entry[] = filterCommands(commands, typed);
     if (!wantsResolve) return local;
     // What is already offered is not repeated by the search: the same place to go to, or the
@@ -398,7 +422,7 @@ function PaletteBody({
       .filter((m) => !seen.has(m.url) && !offered.has(`${m.kind}:${m.address}`))
       .map((m) => ({ ...m, group: "found", run: { type: "go", url: m.url } }));
     return [...local, ...found];
-  }, [mode, typed, commands, wantsResolve, resolved.data, here, said.data, overview.data]);
+  }, [mode, typed, commands, wantsResolve, wantsWords, words.data, resolved.data, here, said.data, overview.data]);
 
   const fail = (what: string) => (err: unknown) => toast.error(what, { description: errorMessage(err) });
 
@@ -533,10 +557,12 @@ function PaletteBody({
   // The palette finds things by their name. What stands in them (the background of a question,
   // the details of a todo, a note) is the search's to find: the way there is offered under
   // whatever is typed, and Enter takes it when no name matches.
-  const everywhere = mode.type === "list" && !typed.startsWith(">") && typed.trim().length >= 2 ? typed.trim() : "";
+  const asked = wantsWords ? wordsOf(typed) : typed.trim();
+  const everywhere = mode.type === "list" && !typed.startsWith(">") && asked.length >= 2 ? asked : "";
   const everywhereUrl = `/search?q=${encodeURIComponent(everywhere)}`;
   // What was typed has been asked of the server, and the server has answered.
-  const namesAreBack = term === typed && !resolved.isFetching && (resolved.isSuccess || resolved.isError);
+  const answered = wantsWords ? words : resolved;
+  const namesAreBack = term === typed && !answered.isFetching && (answered.isSuccess || answered.isError);
   const searchEverything = () => {
     reset();
     onDone();
@@ -567,7 +593,7 @@ function PaletteBody({
     if (earlier?.type === "fill") fill(earlier.text);
   };
 
-  const waiting = wantsResolve && (resolved.isFetching || term !== typed);
+  const waiting = (wantsResolve || (wantsWords && everywhere !== "")) && (answered.isFetching || term !== typed);
   const emptyText =
     mode.type === "act"
       ? "Nothing to do matches."
@@ -577,13 +603,17 @@ function PaletteBody({
           ? "Type the instruction. Enter lines it up."
           : mode.type === "answer"
             ? "Type your answer. Enter sends it."
-            : resolved.isError
-              ? errorMessage(resolved.error)
-              : waiting
-                ? "Searching…"
-                : typed.length > 0
-                  ? `Nothing matches “${typed}”.${everywhere && namesAreBack ? " Enter searches everything for it." : ""}`
-                  : "No projects yet.";
+            : wantsWords && !everywhere
+              ? "Type what to find in every project: words, and in: kind: by: to narrow down."
+              : answered.isError
+                ? errorMessage(answered.error)
+                : waiting
+                  ? "Searching…"
+                  : wantsWords
+                    ? `Nothing on the board has “${everywhere}”. Enter opens the search page.`
+                    : typed.length > 0
+                      ? `Nothing matches “${typed}”.${everywhere && namesAreBack ? " Enter searches everything for it." : ""}`
+                      : "No projects yet.";
 
   const placeholder =
     mode.type === "act"
@@ -596,7 +626,7 @@ function PaletteBody({
             ? mode.decision.options.length > 0
               ? "Pick an option…"
               : "Type your answer…"
-            : "Switch or act: a project, a tab, M20 P8, D4, theme… (> for actions)";
+            : "Switch or act: a project, a tab, M20 P8, D4, theme… (> actions, ? words)";
   const where = target ? `${target.name} (${target.handle})` : "";
   const about = target?.item ? ` about ${targetLabel(target)}` : "";
   const inputLabel =
@@ -775,7 +805,9 @@ function PaletteBody({
           }}
           className="flex items-center gap-2 border-t border-line px-4 py-2 text-sm text-muted hover:bg-neutral-fill hover:text-fg max-md:min-h-11"
         >
-          <span className="min-w-0 truncate">Search everything for “{everywhere}”</span>
+          <span className="min-w-0 truncate">
+            {wantsWords && words.data?.more && namesAreBack ? `All ${Object.values(words.data.counts).reduce((n, c) => n + c, 0)} hits: search` : "Search"} everything for “{everywhere}”
+          </span>
           <span className="ml-auto shrink-0 text-2xs max-md:hidden">{entries.length === 0 ? "↵" : "⌘↵ or ctrl ↵"}</span>
         </Link>
       )}
@@ -788,6 +820,7 @@ function PaletteBody({
               ⇥ act on it
             </span>
             <span>&gt; actions only</span>
+            <span data-testid="palette-words-hint">? search the words</span>
           </>
         ) : (
           <span className="max-md:hidden">⌫ back</span>

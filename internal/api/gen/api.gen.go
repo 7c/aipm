@@ -209,9 +209,10 @@ func (e ItemStatus) Valid() bool {
 
 // Defines values for MeRole.
 const (
-	MeRoleAgent MeRole = "agent"
-	MeRoleHuman MeRole = "human"
-	MeRoleNone  MeRole = "none"
+	MeRoleAgent    MeRole = "agent"
+	MeRoleHuman    MeRole = "human"
+	MeRoleNone     MeRole = "none"
+	MeRoleSecurity MeRole = "security"
 )
 
 // Valid indicates whether the value is a known member of the MeRole enum.
@@ -222,6 +223,8 @@ func (e MeRole) Valid() bool {
 	case MeRoleHuman:
 		return true
 	case MeRoleNone:
+		return true
+	case MeRoleSecurity:
 		return true
 	default:
 		return false
@@ -609,6 +612,24 @@ func (e SecurityKind) Valid() bool {
 	}
 }
 
+// Defines values for SecurityScope.
+const (
+	SecurityScopeRead  SecurityScope = "read"
+	SecurityScopeWrite SecurityScope = "write"
+)
+
+// Valid indicates whether the value is a known member of the SecurityScope enum.
+func (e SecurityScope) Valid() bool {
+	switch e {
+	case SecurityScopeRead:
+		return true
+	case SecurityScopeWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SecuritySeverity.
 const (
 	SecurityCritical SecuritySeverity = "critical"
@@ -641,6 +662,7 @@ const (
 	SecurityAddressed SecurityState = "addressed"
 	SecurityDismissed SecurityState = "dismissed"
 	SecurityOpen      SecurityState = "open"
+	SecurityRemoved   SecurityState = "removed"
 )
 
 // Valid indicates whether the value is a known member of the SecurityState enum.
@@ -651,6 +673,53 @@ func (e SecurityState) Valid() bool {
 	case SecurityDismissed:
 		return true
 	case SecurityOpen:
+		return true
+	case SecurityRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecurityTokenState.
+const (
+	SecurityTokenEnded  SecurityTokenState = "ended"
+	SecurityTokenOff    SecurityTokenState = "off"
+	SecurityTokenUsable SecurityTokenState = "usable"
+)
+
+// Valid indicates whether the value is a known member of the SecurityTokenState enum.
+func (e SecurityTokenState) Valid() bool {
+	switch e {
+	case SecurityTokenEnded:
+		return true
+	case SecurityTokenOff:
+		return true
+	case SecurityTokenUsable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecurityWordKind.
+const (
+	SecurityWordAnswer   SecurityWordKind = "answer"
+	SecurityWordChange   SecurityWordKind = "change"
+	SecurityWordNote     SecurityWordKind = "note"
+	SecurityWordQuestion SecurityWordKind = "question"
+)
+
+// Valid indicates whether the value is a known member of the SecurityWordKind enum.
+func (e SecurityWordKind) Valid() bool {
+	switch e {
+	case SecurityWordAnswer:
+		return true
+	case SecurityWordChange:
+		return true
+	case SecurityWordNote:
+		return true
+	case SecurityWordQuestion:
 		return true
 	default:
 		return false
@@ -1378,6 +1447,9 @@ type Event struct {
 
 // Health defines model for Health.
 type Health struct {
+	// Enough The oldest version of the aipm command that misses nothing for its agents here: since then the command, its tools and the files it installs are the same as in the newest published version. Absent when the server cannot say
+	Enough *string `json:"enough,omitempty"`
+
 	// Level What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
 	// todo list is matched by code and compared with what it said before (`PUT …/todos`).
 	// 3: it has the house rules (`/api/v1/rules`) and knows who uses which server.
@@ -1682,14 +1754,17 @@ type Me struct {
 	// AuthRequired True when this server only answers callers with credentials (remote mode)
 	AuthRequired bool `json:"auth_required"`
 
-	// Name Name of the agent token in use
+	// Name Name of the token in use
 	Name *string `json:"name,omitempty"`
 
-	// Role `human` (the web UI or the admin token), `agent` (an agent token) or `none`
+	// Role `human` (the web UI or the admin token), `agent` (an agent token), `security` (a token for the Security list) or `none`
 	Role MeRole `json:"role"`
+
+	// Scopes With a token for the Security list: what it may do, `read`, `write` or both
+	Scopes *[]string `json:"scopes,omitempty"`
 }
 
-// MeRole `human` (the web UI or the admin token), `agent` (an agent token) or `none`
+// MeRole `human` (the web UI or the admin token), `agent` (an agent token), `security` (a token for the Security list) or `none`
 type MeRole string
 
 // Message defines model for Message.
@@ -2570,6 +2645,14 @@ type SearchHit struct {
 // SearchKind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
 type SearchKind string
 
+// SearchProjectCount A project that has hits, and how many
+type SearchProjectCount struct {
+	Count  int     `json:"count"`
+	Handle string  `json:"handle"`
+	Name   string  `json:"name"`
+	Theme  *string `json:"theme,omitempty"`
+}
+
 // SearchResult defines model for SearchResult.
 type SearchResult struct {
 	// AuditCut With audit: the log was not read to its end, because it took too long or had too many hits
@@ -2578,13 +2661,19 @@ type SearchResult struct {
 	// AuditDays With audit: how many days of the audit log were read
 	AuditDays *int `json:"audit_days,omitempty"`
 
-	// Counts How many hits each kind has, before the limit
+	// Counts How many hits each kind has in the chosen project, before the limit and whatever kinds were chosen
 	Counts map[string]int `json:"counts"`
 	Hits   []SearchHit    `json:"hits"`
 
 	// More Whether there are more hits than the limit let through
-	More  bool   `json:"more"`
-	Query string `json:"query"`
+	More bool `json:"more"`
+
+	// Projects The projects that have hits of the chosen kinds, whatever project was chosen, the one with the most first
+	Projects []SearchProjectCount `json:"projects"`
+	Query    string               `json:"query"`
+
+	// Understood How the search was read beyond plain words, one piece each, in words: `in Shop (0x955)`, `only questions`, `written by you`, `without “staging”`. Empty for plain words
+	Understood []string `json:"understood"`
 
 	// Words The words that were looked for, as the page marks them
 	Words []string `json:"words"`
@@ -2592,17 +2681,23 @@ type SearchResult struct {
 
 // SecurityAnswer defines model for SecurityAnswer.
 type SecurityAnswer struct {
-	// Text At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials
+	// Text In short paragraphs or a list, none over 500 characters; at most 2,000 characters from an agent of the project, 4,000 with a token. No credentials
 	Text string `json:"text"`
 }
 
 // SecurityFinding defines model for SecurityFinding.
 type SecurityFinding struct {
+	// Advisories Addresses of advisories about it, as an agent gave them
+	Advisories []string `json:"advisories"`
+
 	// AgainAt When it was last reported again
 	AgainAt  *time.Time `json:"again_at,omitempty"`
 	ClosedAt *time.Time `json:"closed_at,omitempty"`
 
-	// ClosedNote What the human wrote when they addressed or dismissed it
+	// ClosedBy Who addressed, dismissed or removed it: `human`, or `token:` and the name of the token
+	ClosedBy *string `json:"closed_by,omitempty"`
+
+	// ClosedNote What was written when it was addressed, dismissed or removed
 	ClosedNote *string `json:"closed_note,omitempty"`
 
 	// Code Numbered for the whole board
@@ -2611,19 +2706,28 @@ type SecurityFinding struct {
 
 	// Details Markdown of an agent, shown sanitized
 	Details string `json:"details"`
-	Id      string `json:"id"`
+
+	// Ecosystem For a package, the registry it comes from, as far as it is known
+	Ecosystem *string `json:"ecosystem,omitempty"`
+	Id        string  `json:"id"`
 
 	// Kind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
-	Kind          SecurityKind `json:"kind"`
-	Name          string       `json:"name"`
-	ProjectHandle string       `json:"project_handle"`
+	Kind SecurityKind `json:"kind"`
 
-	// ProjectId The project that reported it; null when that project is gone
+	// Links Public addresses of the thing itself, as an agent gave them
+	Links []string `json:"links"`
+	Name  string   `json:"name"`
+
+	// NameKey What findings about the same thing have in common, whatever the capitals and the spelling its registry counts as the same: to group by
+	NameKey       string `json:"name_key"`
+	ProjectHandle string `json:"project_handle"`
+
+	// ProjectId The project that reported it; null when that project is gone, and when it was reported with a token (`reported_by` says so)
 	ProjectId   *string `json:"project_id,omitempty"`
 	ProjectName string  `json:"project_name"`
 	Reference   *string `json:"reference,omitempty"`
 
-	// ReportedBy The agent session that reported it
+	// ReportedBy The agent session that reported it, or `token:` and the name of the token it was reported with
 	ReportedBy string `json:"reported_by"`
 
 	// SeenAt When the human last looked at it; null: never
@@ -2633,8 +2737,11 @@ type SecurityFinding struct {
 	Severity SecuritySeverity `json:"severity"`
 	Stack    []StackPart      `json:"stack"`
 
-	// State `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+	// State `open` not dealt with; `addressed` it was dealt with; `dismissed` there is nothing to do; `removed` it was taken off the list, which the human can undo. `closed_by` says who did it: the human, or the holder of a token
 	State SecurityState `json:"state"`
+
+	// Tags Its tags, in the order they were set
+	Tags  []SecurityTag `json:"tags"`
 	Theme *string       `json:"theme,omitempty"`
 
 	// Times How often its project reported it
@@ -2646,7 +2753,7 @@ type SecurityFinding struct {
 	// WaitsOn `human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet
 	WaitsOn *SecurityFindingWaitsOn `json:"waits_on,omitempty"`
 
-	// Words The exchange, oldest first
+	// Words Its thread, oldest first: what the human asked, what agents wrote, and the human's notes
 	Words []SecurityWord `json:"words"`
 }
 
@@ -2656,16 +2763,45 @@ type SecurityFindingWaitsOn string
 // SecurityKind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
 type SecurityKind string
 
+// SecurityNote defines model for SecurityNote.
+type SecurityNote struct {
+	// Text The human's own words about a finding, at most 4,000 characters. They go to no agent
+	Text string `json:"text"`
+}
+
 // SecurityPatch defines model for SecurityPatch.
 type SecurityPatch struct {
-	// Note With `addressed` or `dismissed`: what was done, or why nothing. At most 1,000 characters
+	Advisories *[]string `json:"advisories,omitempty"`
+	Details    *string   `json:"details,omitempty"`
+	Ecosystem  *string   `json:"ecosystem,omitempty"`
+
+	// Kind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
+	Kind  *SecurityKind `json:"kind,omitempty"`
+	Links *[]string     `json:"links,omitempty"`
+	Name  *string       `json:"name,omitempty"`
+
+	// Note With `addressed`, `dismissed` or `removed`: what was done, or why. At most 1,000 characters
 	Note *string `json:"note,omitempty"`
 
-	// Seen `true`: the human looked at it, with all that stands in it now
+	// Reference An empty one takes it away
+	Reference *string `json:"reference,omitempty"`
+
+	// Seen `true`: the human looked at it, with all that stands in it now. Only the human says so
 	Seen *bool `json:"seen,omitempty"`
 
-	// State `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+	// Severity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
+	Severity *SecuritySeverity `json:"severity,omitempty"`
+	Stack    *[]StackPart      `json:"stack,omitempty"`
+
+	// State `open` not dealt with; `addressed` it was dealt with; `dismissed` there is nothing to do; `removed` it was taken off the list, which the human can undo. `closed_by` says who did it: the human, or the holder of a token
 	State *SecurityState `json:"state,omitempty"`
+
+	// Tags All its tags at once, at most 12: what is not named is taken off, what is new is set
+	Tags *[]string `json:"tags,omitempty"`
+
+	// Title A part of the report to change, as in a report; so are the ones below. The report is held to its format as a whole
+	Title   *string `json:"title,omitempty"`
+	Version *string `json:"version,omitempty"`
 }
 
 // SecurityQuestion defines model for SecurityQuestion.
@@ -2686,16 +2822,25 @@ type SecurityReceipt struct {
 
 // SecurityReport defines model for SecurityReport.
 type SecurityReport struct {
+	// Advisories If you found any: the public addresses of advisories about it, such as its CVE record, a GitHub advisory or the vendor's notice. At most 8, each an http or https address of at most 300 characters without a login in it
+	Advisories *[]string `json:"advisories,omitempty"`
+
 	// Details Markdown: what it is, how it shows, what it means. At most 4,000 characters, in short paragraphs or a list, none over 500. No credentials
 	Details string `json:"details"`
+
+	// Ecosystem For a package, the registry it comes from: npm, pypi, go, cargo, maven, gem, nuget, composer, deb, rpm, apk, github and the like, or generic for one that has none. It may stand in front of the name instead (`npm:lodash`)
+	Ecosystem *string `json:"ecosystem,omitempty"`
 
 	// Kind What kind of thing of a third party a finding is about: `package` a library or module; `service` something reached over the network; `image` a docker or other container image; `tool` a program that is run; `other`
 	Kind SecurityKind `json:"kind"`
 
-	// Name The name of the package, service, image or tool, at most 100 characters
+	// Links If there are any: the public addresses of the thing itself, such as its page in the registry, its source repository or its site. At most 4, each an http or https address of at most 300 characters without a login in it
+	Links *[]string `json:"links,omitempty"`
+
+	// Name The name of the package, service, image or tool in its standard form, at most 100 characters, and nothing else in it: no version, no tag, no words around it. A package as its registry names it, with the registry in `ecosystem` or in front (`npm:lodash`, `pypi:requests`, `go:github.com/gorilla/mux`); an image as its repository without the tag (`nginx`, `ghcr.io/owner/app`); a service or a tool by the name its maker gives it
 	Name string `json:"name"`
 
-	// Reference An advisory, a CVE or an address where it is described, at most 300 characters
+	// Reference Its number where it has one, such as a CVE or GHSA id, at most 300 characters. Addresses go into `advisories`
 	Reference *string `json:"reference,omitempty"`
 
 	// Severity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
@@ -2711,20 +2856,123 @@ type SecurityReport struct {
 	Version string `json:"version"`
 }
 
+// SecurityScope What a token for the Security list may do: `read` the list, one finding and the tags; `write`: report a finding, change one and how it stands, tag one, remove one, and write on one
+type SecurityScope string
+
 // SecuritySeverity How severe a finding is: `critical` it can be used now and does great harm; `high` serious; `medium`; `low`; `info` worth knowing, no harm seen
 type SecuritySeverity string
 
-// SecurityState `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+// SecurityState `open` not dealt with; `addressed` it was dealt with; `dismissed` there is nothing to do; `removed` it was taken off the list, which the human can undo. `closed_by` says who did it: the human, or the holder of a token
 type SecurityState string
 
-// SecurityWord One turn of a finding's exchange, a question of the human or words of an agent
+// SecurityTag A tag on a finding: a word or two that say how far the checking of it is, or what it belongs to
+type SecurityTag struct {
+	At time.Time `json:"at"`
+
+	// By Who set it: `human`, or `token:` and the name of the token
+	By string `json:"by"`
+
+	// Tag In small letters, at most 40 characters: letters, digits, spaces and - _ . : + #, with a letter or a digit among them
+	Tag string `json:"tag"`
+}
+
+// SecurityTagCount defines model for SecurityTagCount.
+type SecurityTagCount struct {
+	// Count How many findings have it
+	Count int    `json:"count"`
+	Tag   string `json:"tag"`
+}
+
+// SecurityTagRename defines model for SecurityTagRename.
+type SecurityTagRename struct {
+	// Name What the tag is called from now on
+	Name string `json:"name"`
+}
+
+// SecurityToken A token for the Security list, for an agent that checks findings
+type SecurityToken struct {
+	// Addresses The addresses it works from, each an IP address or a range such as 203.0.113.0/24; empty: from anywhere
+	Addresses []string  `json:"addresses"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Enabled Switched off, it is refused until it is switched on again
+	Enabled bool `json:"enabled"`
+
+	// ExpiresAt When it ends; null: it has no end
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	Id         string     `json:"id"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// LastUsedFrom The address it was last used from
+	LastUsedFrom *string `json:"last_used_from,omitempty"`
+
+	// Name What the human calls it, and what stands under what its holder writes
+	Name string `json:"name"`
+
+	// Prompt What to hand to the agent that gets the token: the board's address, the token, where the API is described, what its scopes mean, and the rules
+	Prompt string          `json:"prompt"`
+	Scopes []SecurityScope `json:"scopes"`
+
+	// State `usable`; `off`: switched off; `ended`: its time is over
+	State SecurityTokenState `json:"state"`
+
+	// Token Its value, `aipmsec_…`. A credential: it is in no log
+	Token string `json:"token"`
+
+	// Uses How many requests it has made
+	Uses int `json:"uses"`
+}
+
+// SecurityTokenState `usable`; `off`: switched off; `ended`: its time is over
+type SecurityTokenState string
+
+// SecurityTokenCreate defines model for SecurityTokenCreate.
+type SecurityTokenCreate struct {
+	// Addresses The addresses it works from, at most 16, each an IP address or a range; leave out for anywhere
+	Addresses *[]string `json:"addresses,omitempty"`
+
+	// ExpiresAt When it ends, in the future; leave out for no end
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// Name On one line, at most 80 characters; no two tokens have the same
+	Name string `json:"name"`
+
+	// Scopes At least one
+	Scopes []SecurityScope `json:"scopes"`
+}
+
+// SecurityTokenPatch defines model for SecurityTokenPatch.
+type SecurityTokenPatch struct {
+	// Addresses The addresses it works from; an empty list: from anywhere
+	Addresses *[]string `json:"addresses,omitempty"`
+	Enabled   *bool     `json:"enabled,omitempty"`
+
+	// ExpiresAt A new end, in the future
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Name      *string    `json:"name,omitempty"`
+
+	// NoEnd `true`: it has no end any more
+	NoEnd  *bool            `json:"no_end,omitempty"`
+	Scopes *[]SecurityScope `json:"scopes,omitempty"`
+}
+
+// SecurityWord One turn of a finding's thread, a question of the human, words of an agent or a note of the human
 type SecurityWord struct {
-	// By `human` or the agent session that wrote it
+	// Before With `change`: what the changed part said before, where the line itself does not say it: the details, who had closed the finding and what they wrote then, or the words that the holder of a token wrote and changed or removed. What the human wrote when they closed a finding is not given to a token
+	Before *string `json:"before,omitempty"`
+
+	// By `human`, the agent session that wrote it, or `token:` and the name of the token for the Security list that did
 	By        string    `json:"by"`
 	CreatedAt time.Time `json:"created_at"`
 	Delivery  *Delivery `json:"delivery,omitempty"`
-	Human     bool      `json:"human"`
-	Id        string    `json:"id"`
+
+	// EditedAt When it was last changed: a note by the human, or what a token wrote by that token
+	EditedAt *time.Time `json:"edited_at,omitempty"`
+	Human    bool       `json:"human"`
+	Id       string     `json:"id"`
+
+	// Kind `question`: the human asked the agents of its project; `answer`: an agent or the holder of a token wrote; `note`: the human's own note, which goes to no agent; `change`: somebody changed what the finding says, and `text` says what
+	Kind SecurityWordKind `json:"kind"`
 
 	// MessageId The message that took the human's question to the agents
 	MessageId *string `json:"message_id,omitempty"`
@@ -2735,6 +2983,9 @@ type SecurityWord struct {
 	// Text An agent's words are shown sanitized
 	Text string `json:"text"`
 }
+
+// SecurityWordKind `question`: the human asked the agents of its project; `answer`: an agent or the holder of a token wrote; `note`: the human's own note, which goes to no agent; `change`: somebody changed what the finding says, and `text` says what
+type SecurityWordKind string
 
 // Sendoff defines model for Sendoff.
 type Sendoff struct {
@@ -3408,7 +3659,7 @@ type VersionDay struct {
 	// Before What else it ran that day, as `tools` values, oldest first: it was updated that day
 	Before *[]string `json:"before,omitempty"`
 
-	// Level How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+	// Level How a machine stands to what there is for its agents: `0` it gave no sign; `1` up to date, or nobody can tell: it has all that the newest published version gives agents; `2` the files installed into the agent are older than its `aipm` command and lack something; `3` the command is older than the last version that changed anything for agents; `4` the command says no version, so it is older than 0.12
 	Level  VersionLevel `json:"level"`
 	Plugin *string      `json:"plugin,omitempty"`
 
@@ -3416,7 +3667,7 @@ type VersionDay struct {
 	Tools *string `json:"tools,omitempty"`
 }
 
-// VersionLevel How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+// VersionLevel How a machine stands to what there is for its agents: `0` it gave no sign; `1` up to date, or nobody can tell: it has all that the newest published version gives agents; `2` the files installed into the agent are older than its `aipm` command and lack something; `3` the command is older than the last version that changed anything for agents; `4` the command says no version, so it is older than 0.12
 type VersionLevel int
 
 // VersionMachine One agent on one machine, for one user there
@@ -3434,7 +3685,7 @@ type VersionMachine struct {
 	// LastAt When it last gave a sign
 	LastAt time.Time `json:"last_at"`
 
-	// Level How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+	// Level How a machine stands to what there is for its agents: `0` it gave no sign; `1` up to date, or nobody can tell: it has all that the newest published version gives agents; `2` the files installed into the agent are older than its `aipm` command and lack something; `3` the command is older than the last version that changed anything for agents; `4` the command says no version, so it is older than 0.12
 	Level VersionLevel `json:"level"`
 
 	// Plugin The version of the files that AIPM installed into the agent, as the command said last; empty when it did not say
@@ -3450,13 +3701,16 @@ type VersionMachine struct {
 
 // VersionMap defines model for VersionMap.
 type VersionMap struct {
-	Days int       `json:"days"`
-	From time.Time `json:"from"`
+	Days int `json:"days"`
+
+	// Enough The oldest version that gives agents all that `newest` gives them: since then the aipm command, its tools and the files it installs are the same. What a machine is compared with: one on this version or a newer one is up to date, whatever was published since
+	Enough *string   `json:"enough,omitempty"`
+	From   time.Time `json:"from"`
 
 	// Machines Those that are behind first, then those that gave a sign last
 	Machines []VersionMachine `json:"machines"`
 
-	// Newest The newest published version that this server knows: its own when that is one, else the one before it. What a machine is compared with; absent when the server cannot say
+	// Newest The newest published version that this server knows: its own when that is one, else the one before it. What a machine that is behind is to install; absent when the server cannot say
 	Newest *string `json:"newest,omitempty"`
 
 	// Server The version this server runs
@@ -3801,17 +4055,17 @@ type GetSaidBeforeParams struct {
 
 // SearchParams defines parameters for Search.
 type SearchParams struct {
-	// Q One to six words of at least two characters; what is in double quotes is one word with its spaces
+	// Q The search, in the search language: up to eight words of at least two characters, and qualifiers
 	Q string `form:"q" json:"q"`
 
-	// Project Only this project, by id or handle
+	// Project Of what was found, only this project, by id or handle
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 
-	// Kinds Only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit
+	// Kinds Of what was found, only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit
 	Kinds *string `form:"kinds,omitempty" json:"kinds,omitempty"`
 	Limit *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Audit Also read the audit log of the last 7 days: every request and hook call. Slower
+	// Audit Also read the audit log of the last 7 days: every request and hook call. Slower. The same as `also:audit` in the search
 	Audit *bool `form:"audit,omitempty" json:"audit,omitempty"`
 }
 
@@ -3978,8 +4232,32 @@ type SaveRulesJSONRequestBody = HouseRulesSave
 // TellRulesJSONRequestBody defines body for TellRules for application/json ContentType.
 type TellRulesJSONRequestBody TellRulesJSONBody
 
+// CreateSecurityJSONRequestBody defines body for CreateSecurity for application/json ContentType.
+type CreateSecurityJSONRequestBody = SecurityReport
+
+// RenameSecurityTagJSONRequestBody defines body for RenameSecurityTag for application/json ContentType.
+type RenameSecurityTagJSONRequestBody = SecurityTagRename
+
+// CreateSecurityTokenJSONRequestBody defines body for CreateSecurityToken for application/json ContentType.
+type CreateSecurityTokenJSONRequestBody = SecurityTokenCreate
+
+// UpdateSecurityTokenJSONRequestBody defines body for UpdateSecurityToken for application/json ContentType.
+type UpdateSecurityTokenJSONRequestBody = SecurityTokenPatch
+
 // UpdateSecurityJSONRequestBody defines body for UpdateSecurity for application/json ContentType.
 type UpdateSecurityJSONRequestBody = SecurityPatch
+
+// CommentSecurityJSONRequestBody defines body for CommentSecurity for application/json ContentType.
+type CommentSecurityJSONRequestBody = SecurityAnswer
+
+// UpdateSecurityCommentJSONRequestBody defines body for UpdateSecurityComment for application/json ContentType.
+type UpdateSecurityCommentJSONRequestBody = SecurityAnswer
+
+// AddSecurityNoteJSONRequestBody defines body for AddSecurityNote for application/json ContentType.
+type AddSecurityNoteJSONRequestBody = SecurityNote
+
+// UpdateSecurityNoteJSONRequestBody defines body for UpdateSecurityNote for application/json ContentType.
+type UpdateSecurityNoteJSONRequestBody = SecurityNote
 
 // AskSecurityJSONRequestBody defines body for AskSecurity for application/json ContentType.
 type AskSecurityJSONRequestBody = SecurityQuestion
@@ -4417,15 +4695,85 @@ type ClientInterface interface {
 	// ListSecurity request
 	ListSecurity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateSecurityWithBody request with any body
+	CreateSecurityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateSecurity(ctx context.Context, body CreateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSecurityTags request
+	ListSecurityTags(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteSecurityTag request
+	DeleteSecurityTag(ctx context.Context, tag string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenameSecurityTagWithBody request with any body
+	RenameSecurityTagWithBody(ctx context.Context, tag string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	RenameSecurityTag(ctx context.Context, tag string, body RenameSecurityTagJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSecurityTokens request
+	ListSecurityTokens(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateSecurityTokenWithBody request with any body
+	CreateSecurityTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateSecurityToken(ctx context.Context, body CreateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteSecurityToken request
+	DeleteSecurityToken(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecurityTokenWithBody request with any body
+	UpdateSecurityTokenWithBody(ctx context.Context, token string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateSecurityToken(ctx context.Context, token string, body UpdateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveSecurity request
+	RemoveSecurity(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSecurity request
+	GetSecurity(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// UpdateSecurityWithBody request with any body
 	UpdateSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	UpdateSecurity(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CommentSecurityWithBody request with any body
+	CommentSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CommentSecurity(ctx context.Context, finding string, body CommentSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteSecurityComment request
+	DeleteSecurityComment(ctx context.Context, finding string, comment string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecurityCommentWithBody request with any body
+	UpdateSecurityCommentWithBody(ctx context.Context, finding string, comment string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateSecurityComment(ctx context.Context, finding string, comment string, body UpdateSecurityCommentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddSecurityNoteWithBody request with any body
+	AddSecurityNoteWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	AddSecurityNote(ctx context.Context, finding string, body AddSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteSecurityNote request
+	DeleteSecurityNote(ctx context.Context, finding string, note string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecurityNoteWithBody request with any body
+	UpdateSecurityNoteWithBody(ctx context.Context, finding string, note string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateSecurityNote(ctx context.Context, finding string, note string, body UpdateSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// AskSecurityWithBody request with any body
 	AskSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	AskSecurity(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveSecurityTag request
+	RemoveSecurityTag(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddSecurityTag request
+	AddSecurityTag(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSendoff request
 	GetSendoff(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6028,6 +6376,174 @@ func (c *Client) ListSecurity(ctx context.Context, reqEditors ...RequestEditorFn
 	return c.Client.Do(req)
 }
 
+func (c *Client) CreateSecurityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSecurityRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateSecurity(ctx context.Context, body CreateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSecurityRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListSecurityTags(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSecurityTagsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteSecurityTag(ctx context.Context, tag string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteSecurityTagRequest(c.Server, tag)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RenameSecurityTagWithBody(ctx context.Context, tag string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameSecurityTagRequestWithBody(c.Server, tag, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RenameSecurityTag(ctx context.Context, tag string, body RenameSecurityTagJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameSecurityTagRequest(c.Server, tag, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListSecurityTokens(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSecurityTokensRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateSecurityTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSecurityTokenRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateSecurityToken(ctx context.Context, body CreateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSecurityTokenRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteSecurityToken(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteSecurityTokenRequest(c.Server, token)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityTokenWithBody(ctx context.Context, token string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityTokenRequestWithBody(c.Server, token, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityToken(ctx context.Context, token string, body UpdateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityTokenRequest(c.Server, token, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveSecurity(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveSecurityRequest(c.Server, finding)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetSecurity(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSecurityRequest(c.Server, finding)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) UpdateSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateSecurityRequestWithBody(c.Server, finding, contentType, body)
 	if err != nil {
@@ -6052,6 +6568,126 @@ func (c *Client) UpdateSecurity(ctx context.Context, finding string, body Update
 	return c.Client.Do(req)
 }
 
+func (c *Client) CommentSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommentSecurityRequestWithBody(c.Server, finding, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CommentSecurity(ctx context.Context, finding string, body CommentSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommentSecurityRequest(c.Server, finding, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteSecurityComment(ctx context.Context, finding string, comment string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteSecurityCommentRequest(c.Server, finding, comment)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityCommentWithBody(ctx context.Context, finding string, comment string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityCommentRequestWithBody(c.Server, finding, comment, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityComment(ctx context.Context, finding string, comment string, body UpdateSecurityCommentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityCommentRequest(c.Server, finding, comment, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddSecurityNoteWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSecurityNoteRequestWithBody(c.Server, finding, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddSecurityNote(ctx context.Context, finding string, body AddSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSecurityNoteRequest(c.Server, finding, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteSecurityNote(ctx context.Context, finding string, note string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteSecurityNoteRequest(c.Server, finding, note)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityNoteWithBody(ctx context.Context, finding string, note string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityNoteRequestWithBody(c.Server, finding, note, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecurityNote(ctx context.Context, finding string, note string, body UpdateSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecurityNoteRequest(c.Server, finding, note, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) AskSecurityWithBody(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAskSecurityRequestWithBody(c.Server, finding, contentType, body)
 	if err != nil {
@@ -6066,6 +6702,30 @@ func (c *Client) AskSecurityWithBody(ctx context.Context, finding string, conten
 
 func (c *Client) AskSecurity(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAskSecurityRequest(c.Server, finding, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveSecurityTag(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveSecurityTagRequest(c.Server, finding, tag)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AddSecurityTag(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSecurityTagRequest(c.Server, finding, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -10476,6 +11136,370 @@ func NewListSecurityRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCreateSecurityRequest calls the generic CreateSecurity builder with application/json body
+func NewCreateSecurityRequest(server string, body CreateSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateSecurityRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateSecurityRequestWithBody generates requests for CreateSecurity with any type of body
+func NewCreateSecurityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListSecurityTagsRequest generates requests for ListSecurityTags
+func NewListSecurityTagsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tags")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteSecurityTagRequest generates requests for DeleteSecurityTag
+func NewDeleteSecurityTagRequest(server string, tag string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tags/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRenameSecurityTagRequest calls the generic RenameSecurityTag builder with application/json body
+func NewRenameSecurityTagRequest(server string, tag string, body RenameSecurityTagJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenameSecurityTagRequestWithBody(server, tag, "application/json", bodyReader)
+}
+
+// NewRenameSecurityTagRequestWithBody generates requests for RenameSecurityTag with any type of body
+func NewRenameSecurityTagRequestWithBody(server string, tag string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tags/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListSecurityTokensRequest generates requests for ListSecurityTokens
+func NewListSecurityTokensRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateSecurityTokenRequest calls the generic CreateSecurityToken builder with application/json body
+func NewCreateSecurityTokenRequest(server string, body CreateSecurityTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateSecurityTokenRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateSecurityTokenRequestWithBody generates requests for CreateSecurityToken with any type of body
+func NewCreateSecurityTokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteSecurityTokenRequest generates requests for DeleteSecurityToken
+func NewDeleteSecurityTokenRequest(server string, token string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "token", token, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tokens/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSecurityTokenRequest calls the generic UpdateSecurityToken builder with application/json body
+func NewUpdateSecurityTokenRequest(server string, token string, body UpdateSecurityTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecurityTokenRequestWithBody(server, token, "application/json", bodyReader)
+}
+
+// NewUpdateSecurityTokenRequestWithBody generates requests for UpdateSecurityToken with any type of body
+func NewUpdateSecurityTokenRequestWithBody(server string, token string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "token", token, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security-tokens/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveSecurityRequest generates requests for RemoveSecurity
+func NewRemoveSecurityRequest(server string, finding string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetSecurityRequest generates requests for GetSecurity
+func NewGetSecurityRequest(server string, finding string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewUpdateSecurityRequest calls the generic UpdateSecurity builder with application/json body
 func NewUpdateSecurityRequest(server string, finding string, body UpdateSecurityJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -10504,6 +11528,290 @@ func NewUpdateSecurityRequestWithBody(server string, finding string, contentType
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/security/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCommentSecurityRequest calls the generic CommentSecurity builder with application/json body
+func NewCommentSecurityRequest(server string, finding string, body CommentSecurityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCommentSecurityRequestWithBody(server, finding, "application/json", bodyReader)
+}
+
+// NewCommentSecurityRequestWithBody generates requests for CommentSecurity with any type of body
+func NewCommentSecurityRequestWithBody(server string, finding string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/comments", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteSecurityCommentRequest generates requests for DeleteSecurityComment
+func NewDeleteSecurityCommentRequest(server string, finding string, comment string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "comment", comment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/comments/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSecurityCommentRequest calls the generic UpdateSecurityComment builder with application/json body
+func NewUpdateSecurityCommentRequest(server string, finding string, comment string, body UpdateSecurityCommentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecurityCommentRequestWithBody(server, finding, comment, "application/json", bodyReader)
+}
+
+// NewUpdateSecurityCommentRequestWithBody generates requests for UpdateSecurityComment with any type of body
+func NewUpdateSecurityCommentRequestWithBody(server string, finding string, comment string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "comment", comment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/comments/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAddSecurityNoteRequest calls the generic AddSecurityNote builder with application/json body
+func NewAddSecurityNoteRequest(server string, finding string, body AddSecurityNoteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddSecurityNoteRequestWithBody(server, finding, "application/json", bodyReader)
+}
+
+// NewAddSecurityNoteRequestWithBody generates requests for AddSecurityNote with any type of body
+func NewAddSecurityNoteRequestWithBody(server string, finding string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/notes", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteSecurityNoteRequest generates requests for DeleteSecurityNote
+func NewDeleteSecurityNoteRequest(server string, finding string, note string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "note", note, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/notes/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSecurityNoteRequest calls the generic UpdateSecurityNote builder with application/json body
+func NewUpdateSecurityNoteRequest(server string, finding string, note string, body UpdateSecurityNoteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecurityNoteRequestWithBody(server, finding, note, "application/json", bodyReader)
+}
+
+// NewUpdateSecurityNoteRequestWithBody generates requests for UpdateSecurityNote with any type of body
+func NewUpdateSecurityNoteRequestWithBody(server string, finding string, note string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "note", note, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/notes/%s", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -10566,6 +11874,88 @@ func NewAskSecurityRequestWithBody(server string, finding string, contentType st
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveSecurityTagRequest generates requests for RemoveSecurityTag
+func NewRemoveSecurityTagRequest(server string, finding string, tag string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/tags/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddSecurityTagRequest generates requests for AddSecurityTag
+func NewAddSecurityTagRequest(server string, finding string, tag string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "finding", finding, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/security/%s/tags/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -11687,15 +13077,85 @@ type ClientWithResponsesInterface interface {
 	// ListSecurityWithResponse request
 	ListSecurityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityResponse, error)
 
+	// CreateSecurityWithBodyWithResponse request with any body
+	CreateSecurityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecurityResponse, error)
+
+	CreateSecurityWithResponse(ctx context.Context, body CreateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecurityResponse, error)
+
+	// ListSecurityTagsWithResponse request
+	ListSecurityTagsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityTagsResponse, error)
+
+	// DeleteSecurityTagWithResponse request
+	DeleteSecurityTagWithResponse(ctx context.Context, tag string, reqEditors ...RequestEditorFn) (*DeleteSecurityTagResponse, error)
+
+	// RenameSecurityTagWithBodyWithResponse request with any body
+	RenameSecurityTagWithBodyWithResponse(ctx context.Context, tag string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameSecurityTagResponse, error)
+
+	RenameSecurityTagWithResponse(ctx context.Context, tag string, body RenameSecurityTagJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameSecurityTagResponse, error)
+
+	// ListSecurityTokensWithResponse request
+	ListSecurityTokensWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityTokensResponse, error)
+
+	// CreateSecurityTokenWithBodyWithResponse request with any body
+	CreateSecurityTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecurityTokenResponse, error)
+
+	CreateSecurityTokenWithResponse(ctx context.Context, body CreateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecurityTokenResponse, error)
+
+	// DeleteSecurityTokenWithResponse request
+	DeleteSecurityTokenWithResponse(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*DeleteSecurityTokenResponse, error)
+
+	// UpdateSecurityTokenWithBodyWithResponse request with any body
+	UpdateSecurityTokenWithBodyWithResponse(ctx context.Context, token string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityTokenResponse, error)
+
+	UpdateSecurityTokenWithResponse(ctx context.Context, token string, body UpdateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityTokenResponse, error)
+
+	// RemoveSecurityWithResponse request
+	RemoveSecurityWithResponse(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*RemoveSecurityResponse, error)
+
+	// GetSecurityWithResponse request
+	GetSecurityWithResponse(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*GetSecurityResponse, error)
+
 	// UpdateSecurityWithBodyWithResponse request with any body
 	UpdateSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error)
 
 	UpdateSecurityWithResponse(ctx context.Context, finding string, body UpdateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error)
 
+	// CommentSecurityWithBodyWithResponse request with any body
+	CommentSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommentSecurityResponse, error)
+
+	CommentSecurityWithResponse(ctx context.Context, finding string, body CommentSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*CommentSecurityResponse, error)
+
+	// DeleteSecurityCommentWithResponse request
+	DeleteSecurityCommentWithResponse(ctx context.Context, finding string, comment string, reqEditors ...RequestEditorFn) (*DeleteSecurityCommentResponse, error)
+
+	// UpdateSecurityCommentWithBodyWithResponse request with any body
+	UpdateSecurityCommentWithBodyWithResponse(ctx context.Context, finding string, comment string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityCommentResponse, error)
+
+	UpdateSecurityCommentWithResponse(ctx context.Context, finding string, comment string, body UpdateSecurityCommentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityCommentResponse, error)
+
+	// AddSecurityNoteWithBodyWithResponse request with any body
+	AddSecurityNoteWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSecurityNoteResponse, error)
+
+	AddSecurityNoteWithResponse(ctx context.Context, finding string, body AddSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*AddSecurityNoteResponse, error)
+
+	// DeleteSecurityNoteWithResponse request
+	DeleteSecurityNoteWithResponse(ctx context.Context, finding string, note string, reqEditors ...RequestEditorFn) (*DeleteSecurityNoteResponse, error)
+
+	// UpdateSecurityNoteWithBodyWithResponse request with any body
+	UpdateSecurityNoteWithBodyWithResponse(ctx context.Context, finding string, note string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityNoteResponse, error)
+
+	UpdateSecurityNoteWithResponse(ctx context.Context, finding string, note string, body UpdateSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityNoteResponse, error)
+
 	// AskSecurityWithBodyWithResponse request with any body
 	AskSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error)
 
 	AskSecurityWithResponse(ctx context.Context, finding string, body AskSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error)
+
+	// RemoveSecurityTagWithResponse request
+	RemoveSecurityTagWithResponse(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*RemoveSecurityTagResponse, error)
+
+	// AddSecurityTagWithResponse request
+	AddSecurityTagWithResponse(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*AddSecurityTagResponse, error)
 
 	// GetSendoffWithResponse request
 	GetSendoffWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSendoffResponse, error)
@@ -13875,6 +15335,248 @@ func (r ListSecurityResponse) StatusCode() int {
 	return 0
 }
 
+type CreateSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityReceipt
+	JSON201      *SecurityReceipt
+	JSON400      *Error
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListSecurityTagsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SecurityTagCount
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSecurityTagsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSecurityTagsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteSecurityTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SecurityTagCount
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteSecurityTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteSecurityTagResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RenameSecurityTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SecurityTagCount
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RenameSecurityTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenameSecurityTagResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListSecurityTokensResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SecurityToken
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSecurityTokensResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSecurityTokensResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CreateSecurityTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *SecurityToken
+	JSON400      *Error
+	JSON403      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateSecurityTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateSecurityTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteSecurityTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteSecurityTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteSecurityTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateSecurityTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityToken
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecurityTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecurityTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RemoveSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityReceipt
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type UpdateSecurityResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -13894,6 +15596,155 @@ func (r UpdateSecurityResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r UpdateSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CommentSecurityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *SecurityReceipt
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r CommentSecurityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CommentSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteSecurityCommentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityReceipt
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteSecurityCommentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteSecurityCommentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateSecurityCommentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityReceipt
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecurityCommentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecurityCommentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AddSecurityNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *SecurityFinding
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AddSecurityNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddSecurityNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteSecurityNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteSecurityNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteSecurityNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateSecurityNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecurityNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecurityNoteResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -13920,6 +15771,55 @@ func (r AskSecurityResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r AskSecurityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RemoveSecurityTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveSecurityTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveSecurityTagResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AddSecurityTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *SecurityFinding
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r AddSecurityTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddSecurityTagResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -15460,6 +17360,128 @@ func (c *ClientWithResponses) ListSecurityWithResponse(ctx context.Context, reqE
 	return ParseListSecurityResponse(rsp)
 }
 
+// CreateSecurityWithBodyWithResponse request with arbitrary body returning *CreateSecurityResponse
+func (c *ClientWithResponses) CreateSecurityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecurityResponse, error) {
+	rsp, err := c.CreateSecurityWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreateSecurityWithResponse(ctx context.Context, body CreateSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecurityResponse, error) {
+	rsp, err := c.CreateSecurity(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecurityResponse(rsp)
+}
+
+// ListSecurityTagsWithResponse request returning *ListSecurityTagsResponse
+func (c *ClientWithResponses) ListSecurityTagsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityTagsResponse, error) {
+	rsp, err := c.ListSecurityTags(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecurityTagsResponse(rsp)
+}
+
+// DeleteSecurityTagWithResponse request returning *DeleteSecurityTagResponse
+func (c *ClientWithResponses) DeleteSecurityTagWithResponse(ctx context.Context, tag string, reqEditors ...RequestEditorFn) (*DeleteSecurityTagResponse, error) {
+	rsp, err := c.DeleteSecurityTag(ctx, tag, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecurityTagResponse(rsp)
+}
+
+// RenameSecurityTagWithBodyWithResponse request with arbitrary body returning *RenameSecurityTagResponse
+func (c *ClientWithResponses) RenameSecurityTagWithBodyWithResponse(ctx context.Context, tag string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameSecurityTagResponse, error) {
+	rsp, err := c.RenameSecurityTagWithBody(ctx, tag, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenameSecurityTagResponse(rsp)
+}
+
+func (c *ClientWithResponses) RenameSecurityTagWithResponse(ctx context.Context, tag string, body RenameSecurityTagJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameSecurityTagResponse, error) {
+	rsp, err := c.RenameSecurityTag(ctx, tag, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenameSecurityTagResponse(rsp)
+}
+
+// ListSecurityTokensWithResponse request returning *ListSecurityTokensResponse
+func (c *ClientWithResponses) ListSecurityTokensWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecurityTokensResponse, error) {
+	rsp, err := c.ListSecurityTokens(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecurityTokensResponse(rsp)
+}
+
+// CreateSecurityTokenWithBodyWithResponse request with arbitrary body returning *CreateSecurityTokenResponse
+func (c *ClientWithResponses) CreateSecurityTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecurityTokenResponse, error) {
+	rsp, err := c.CreateSecurityTokenWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecurityTokenResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreateSecurityTokenWithResponse(ctx context.Context, body CreateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecurityTokenResponse, error) {
+	rsp, err := c.CreateSecurityToken(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecurityTokenResponse(rsp)
+}
+
+// DeleteSecurityTokenWithResponse request returning *DeleteSecurityTokenResponse
+func (c *ClientWithResponses) DeleteSecurityTokenWithResponse(ctx context.Context, token string, reqEditors ...RequestEditorFn) (*DeleteSecurityTokenResponse, error) {
+	rsp, err := c.DeleteSecurityToken(ctx, token, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecurityTokenResponse(rsp)
+}
+
+// UpdateSecurityTokenWithBodyWithResponse request with arbitrary body returning *UpdateSecurityTokenResponse
+func (c *ClientWithResponses) UpdateSecurityTokenWithBodyWithResponse(ctx context.Context, token string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityTokenResponse, error) {
+	rsp, err := c.UpdateSecurityTokenWithBody(ctx, token, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityTokenResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateSecurityTokenWithResponse(ctx context.Context, token string, body UpdateSecurityTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityTokenResponse, error) {
+	rsp, err := c.UpdateSecurityToken(ctx, token, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityTokenResponse(rsp)
+}
+
+// RemoveSecurityWithResponse request returning *RemoveSecurityResponse
+func (c *ClientWithResponses) RemoveSecurityWithResponse(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*RemoveSecurityResponse, error) {
+	rsp, err := c.RemoveSecurity(ctx, finding, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveSecurityResponse(rsp)
+}
+
+// GetSecurityWithResponse request returning *GetSecurityResponse
+func (c *ClientWithResponses) GetSecurityWithResponse(ctx context.Context, finding string, reqEditors ...RequestEditorFn) (*GetSecurityResponse, error) {
+	rsp, err := c.GetSecurity(ctx, finding, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSecurityResponse(rsp)
+}
+
 // UpdateSecurityWithBodyWithResponse request with arbitrary body returning *UpdateSecurityResponse
 func (c *ClientWithResponses) UpdateSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityResponse, error) {
 	rsp, err := c.UpdateSecurityWithBody(ctx, finding, contentType, body, reqEditors...)
@@ -15477,6 +17499,92 @@ func (c *ClientWithResponses) UpdateSecurityWithResponse(ctx context.Context, fi
 	return ParseUpdateSecurityResponse(rsp)
 }
 
+// CommentSecurityWithBodyWithResponse request with arbitrary body returning *CommentSecurityResponse
+func (c *ClientWithResponses) CommentSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommentSecurityResponse, error) {
+	rsp, err := c.CommentSecurityWithBody(ctx, finding, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommentSecurityResponse(rsp)
+}
+
+func (c *ClientWithResponses) CommentSecurityWithResponse(ctx context.Context, finding string, body CommentSecurityJSONRequestBody, reqEditors ...RequestEditorFn) (*CommentSecurityResponse, error) {
+	rsp, err := c.CommentSecurity(ctx, finding, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommentSecurityResponse(rsp)
+}
+
+// DeleteSecurityCommentWithResponse request returning *DeleteSecurityCommentResponse
+func (c *ClientWithResponses) DeleteSecurityCommentWithResponse(ctx context.Context, finding string, comment string, reqEditors ...RequestEditorFn) (*DeleteSecurityCommentResponse, error) {
+	rsp, err := c.DeleteSecurityComment(ctx, finding, comment, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecurityCommentResponse(rsp)
+}
+
+// UpdateSecurityCommentWithBodyWithResponse request with arbitrary body returning *UpdateSecurityCommentResponse
+func (c *ClientWithResponses) UpdateSecurityCommentWithBodyWithResponse(ctx context.Context, finding string, comment string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityCommentResponse, error) {
+	rsp, err := c.UpdateSecurityCommentWithBody(ctx, finding, comment, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityCommentResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateSecurityCommentWithResponse(ctx context.Context, finding string, comment string, body UpdateSecurityCommentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityCommentResponse, error) {
+	rsp, err := c.UpdateSecurityComment(ctx, finding, comment, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityCommentResponse(rsp)
+}
+
+// AddSecurityNoteWithBodyWithResponse request with arbitrary body returning *AddSecurityNoteResponse
+func (c *ClientWithResponses) AddSecurityNoteWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSecurityNoteResponse, error) {
+	rsp, err := c.AddSecurityNoteWithBody(ctx, finding, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSecurityNoteResponse(rsp)
+}
+
+func (c *ClientWithResponses) AddSecurityNoteWithResponse(ctx context.Context, finding string, body AddSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*AddSecurityNoteResponse, error) {
+	rsp, err := c.AddSecurityNote(ctx, finding, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSecurityNoteResponse(rsp)
+}
+
+// DeleteSecurityNoteWithResponse request returning *DeleteSecurityNoteResponse
+func (c *ClientWithResponses) DeleteSecurityNoteWithResponse(ctx context.Context, finding string, note string, reqEditors ...RequestEditorFn) (*DeleteSecurityNoteResponse, error) {
+	rsp, err := c.DeleteSecurityNote(ctx, finding, note, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecurityNoteResponse(rsp)
+}
+
+// UpdateSecurityNoteWithBodyWithResponse request with arbitrary body returning *UpdateSecurityNoteResponse
+func (c *ClientWithResponses) UpdateSecurityNoteWithBodyWithResponse(ctx context.Context, finding string, note string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecurityNoteResponse, error) {
+	rsp, err := c.UpdateSecurityNoteWithBody(ctx, finding, note, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityNoteResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateSecurityNoteWithResponse(ctx context.Context, finding string, note string, body UpdateSecurityNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecurityNoteResponse, error) {
+	rsp, err := c.UpdateSecurityNote(ctx, finding, note, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecurityNoteResponse(rsp)
+}
+
 // AskSecurityWithBodyWithResponse request with arbitrary body returning *AskSecurityResponse
 func (c *ClientWithResponses) AskSecurityWithBodyWithResponse(ctx context.Context, finding string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskSecurityResponse, error) {
 	rsp, err := c.AskSecurityWithBody(ctx, finding, contentType, body, reqEditors...)
@@ -15492,6 +17600,24 @@ func (c *ClientWithResponses) AskSecurityWithResponse(ctx context.Context, findi
 		return nil, err
 	}
 	return ParseAskSecurityResponse(rsp)
+}
+
+// RemoveSecurityTagWithResponse request returning *RemoveSecurityTagResponse
+func (c *ClientWithResponses) RemoveSecurityTagWithResponse(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*RemoveSecurityTagResponse, error) {
+	rsp, err := c.RemoveSecurityTag(ctx, finding, tag, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveSecurityTagResponse(rsp)
+}
+
+// AddSecurityTagWithResponse request returning *AddSecurityTagResponse
+func (c *ClientWithResponses) AddSecurityTagWithResponse(ctx context.Context, finding string, tag string, reqEditors ...RequestEditorFn) (*AddSecurityTagResponse, error) {
+	rsp, err := c.AddSecurityTag(ctx, finding, tag, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSecurityTagResponse(rsp)
 }
 
 // GetSendoffWithResponse request returning *GetSendoffResponse
@@ -19074,6 +21200,420 @@ func ParseListSecurityResponse(rsp *http.Response) (*ListSecurityResponse, error
 	return response, nil
 }
 
+// ParseCreateSecurityResponse parses an HTTP response from a CreateSecurityWithResponse call
+func ParseCreateSecurityResponse(rsp *http.Response) (*CreateSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListSecurityTagsResponse parses an HTTP response from a ListSecurityTagsWithResponse call
+func ParseListSecurityTagsResponse(rsp *http.Response) (*ListSecurityTagsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSecurityTagsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SecurityTagCount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteSecurityTagResponse parses an HTTP response from a DeleteSecurityTagWithResponse call
+func ParseDeleteSecurityTagResponse(rsp *http.Response) (*DeleteSecurityTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteSecurityTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SecurityTagCount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRenameSecurityTagResponse parses an HTTP response from a RenameSecurityTagWithResponse call
+func ParseRenameSecurityTagResponse(rsp *http.Response) (*RenameSecurityTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenameSecurityTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SecurityTagCount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListSecurityTokensResponse parses an HTTP response from a ListSecurityTokensWithResponse call
+func ParseListSecurityTokensResponse(rsp *http.Response) (*ListSecurityTokensResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSecurityTokensResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []SecurityToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateSecurityTokenResponse parses an HTTP response from a CreateSecurityTokenWithResponse call
+func ParseCreateSecurityTokenResponse(rsp *http.Response) (*CreateSecurityTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateSecurityTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteSecurityTokenResponse parses an HTTP response from a DeleteSecurityTokenWithResponse call
+func ParseDeleteSecurityTokenResponse(rsp *http.Response) (*DeleteSecurityTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteSecurityTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecurityTokenResponse parses an HTTP response from a UpdateSecurityTokenWithResponse call
+func ParseUpdateSecurityTokenResponse(rsp *http.Response) (*UpdateSecurityTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecurityTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveSecurityResponse parses an HTTP response from a RemoveSecurityWithResponse call
+func ParseRemoveSecurityResponse(rsp *http.Response) (*RemoveSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSecurityResponse parses an HTTP response from a GetSecurityWithResponse call
+func ParseGetSecurityResponse(rsp *http.Response) (*GetSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseUpdateSecurityResponse parses an HTTP response from a UpdateSecurityWithResponse call
 func ParseUpdateSecurityResponse(rsp *http.Response) (*UpdateSecurityResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -19083,6 +21623,281 @@ func ParseUpdateSecurityResponse(rsp *http.Response) (*UpdateSecurityResponse, e
 	}
 
 	response := &UpdateSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCommentSecurityResponse parses an HTTP response from a CommentSecurityWithResponse call
+func ParseCommentSecurityResponse(rsp *http.Response) (*CommentSecurityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CommentSecurityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteSecurityCommentResponse parses an HTTP response from a DeleteSecurityCommentWithResponse call
+func ParseDeleteSecurityCommentResponse(rsp *http.Response) (*DeleteSecurityCommentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteSecurityCommentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecurityCommentResponse parses an HTTP response from a UpdateSecurityCommentWithResponse call
+func ParseUpdateSecurityCommentResponse(rsp *http.Response) (*UpdateSecurityCommentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecurityCommentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddSecurityNoteResponse parses an HTTP response from a AddSecurityNoteWithResponse call
+func ParseAddSecurityNoteResponse(rsp *http.Response) (*AddSecurityNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddSecurityNoteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteSecurityNoteResponse parses an HTTP response from a DeleteSecurityNoteWithResponse call
+func ParseDeleteSecurityNoteResponse(rsp *http.Response) (*DeleteSecurityNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteSecurityNoteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecurityNoteResponse parses an HTTP response from a UpdateSecurityNoteWithResponse call
+func ParseUpdateSecurityNoteResponse(rsp *http.Response) (*UpdateSecurityNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecurityNoteResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -19169,6 +21984,93 @@ func ParseAskSecurityResponse(rsp *http.Response) (*AskSecurityResponse, error) 
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveSecurityTagResponse parses an HTTP response from a RemoveSecurityTagWithResponse call
+func ParseRemoveSecurityTagResponse(rsp *http.Response) (*RemoveSecurityTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveSecurityTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddSecurityTagResponse parses an HTTP response from a AddSecurityTagWithResponse call
+func ParseAddSecurityTagResponse(rsp *http.Response) (*AddSecurityTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddSecurityTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecurityFinding
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -20084,15 +22986,69 @@ type ServerInterface interface {
 	// Everything on the board searched for words, across all projects (human only)
 	// (GET /api/v1/search)
 	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
-	// The Security list, newest first, with the exchange of each finding (human only)
+	// The Security list, newest first, with the thread of each finding (the human, or a token with read)
 	// (GET /api/v1/security)
 	ListSecurity(w http.ResponseWriter, r *http.Request)
-	// Say that a finding was looked at, addressed or dismissed, or open it again (human only)
+	// Report a finding with a token for the Security list (a token with write)
+	// (POST /api/v1/security)
+	CreateSecurity(w http.ResponseWriter, r *http.Request)
+	// The tags that findings have, each with how many findings have it (the human, or a token with read)
+	// (GET /api/v1/security-tags)
+	ListSecurityTags(w http.ResponseWriter, r *http.Request)
+	// Take a tag off every finding that has it (the human, or a token with write)
+	// (DELETE /api/v1/security-tags/{tag})
+	DeleteSecurityTag(w http.ResponseWriter, r *http.Request, tag string)
+	// Call a tag something else, on every finding that has it (the human, or a token with write)
+	// (PATCH /api/v1/security-tags/{tag})
+	RenameSecurityTag(w http.ResponseWriter, r *http.Request, tag string)
+	// The tokens for the Security list, each with its value (human only)
+	// (GET /api/v1/security-tokens)
+	ListSecurityTokens(w http.ResponseWriter, r *http.Request)
+	// Make a token for the Security list (human only)
+	// (POST /api/v1/security-tokens)
+	CreateSecurityToken(w http.ResponseWriter, r *http.Request)
+	// Remove a token for the Security list; it stops working at once (human only)
+	// (DELETE /api/v1/security-tokens/{token})
+	DeleteSecurityToken(w http.ResponseWriter, r *http.Request, token string)
+	// Change a token for the Security list, or switch it off or on (human only)
+	// (PATCH /api/v1/security-tokens/{token})
+	UpdateSecurityToken(w http.ResponseWriter, r *http.Request, token string)
+	// Remove a finding (a token with write, or the human)
+	// (DELETE /api/v1/security/{finding})
+	RemoveSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// One finding with its thread (the human, or a token with read)
+	// (GET /api/v1/security/{finding})
+	GetSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// Change a finding, or how it stands (the human, or a token with write)
 	// (PATCH /api/v1/security/{finding})
 	UpdateSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// Add to a finding what the holder of a token found out about it (a token with write)
+	// (POST /api/v1/security/{finding}/comments)
+	CommentSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// Remove what a token wrote on a finding (the same token, with write)
+	// (DELETE /api/v1/security/{finding}/comments/{comment})
+	DeleteSecurityComment(w http.ResponseWriter, r *http.Request, finding string, comment string)
+	// Change what a token wrote on a finding (the same token, with write)
+	// (PATCH /api/v1/security/{finding}/comments/{comment})
+	UpdateSecurityComment(w http.ResponseWriter, r *http.Request, finding string, comment string)
+	// Write a note of the human's own on a finding (human only)
+	// (POST /api/v1/security/{finding}/notes)
+	AddSecurityNote(w http.ResponseWriter, r *http.Request, finding string)
+	// Remove a note of the human's from a finding (human only)
+	// (DELETE /api/v1/security/{finding}/notes/{note})
+	DeleteSecurityNote(w http.ResponseWriter, r *http.Request, finding string, note string)
+	// Change a note of the human's on a finding (human only)
+	// (PATCH /api/v1/security/{finding}/notes/{note})
+	UpdateSecurityNote(w http.ResponseWriter, r *http.Request, finding string, note string)
 	// Ask the agents of the project that reported a finding about it (human only)
 	// (POST /api/v1/security/{finding}/questions)
 	AskSecurity(w http.ResponseWriter, r *http.Request, finding string)
+	// Take a tag off a finding (the human, or a token with write)
+	// (DELETE /api/v1/security/{finding}/tags/{tag})
+	RemoveSecurityTag(w http.ResponseWriter, r *http.Request, finding string, tag string)
+	// Put a tag on a finding (the human, or a token with write)
+	// (PUT /api/v1/security/{finding}/tags/{tag})
+	AddSecurityTag(w http.ResponseWriter, r *http.Request, finding string, tag string)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(w http.ResponseWriter, r *http.Request)
@@ -22861,6 +25817,212 @@ func (siw *ServerInterfaceWrapper) ListSecurity(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// CreateSecurity operation middleware
+func (siw *ServerInterfaceWrapper) CreateSecurity(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateSecurity(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSecurityTags operation middleware
+func (siw *ServerInterfaceWrapper) ListSecurityTags(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSecurityTags(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSecurityTag operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSecurityTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tag" -------------
+	var tag string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSecurityTag(w, r, tag)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameSecurityTag operation middleware
+func (siw *ServerInterfaceWrapper) RenameSecurityTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tag" -------------
+	var tag string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameSecurityTag(w, r, tag)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSecurityTokens operation middleware
+func (siw *ServerInterfaceWrapper) ListSecurityTokens(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSecurityTokens(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateSecurityToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateSecurityToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSecurityToken operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSecurityToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "token" -------------
+	var token string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "token", r.PathValue("token"), &token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSecurityToken(w, r, token)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSecurityToken operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSecurityToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "token" -------------
+	var token string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "token", r.PathValue("token"), &token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSecurityToken(w, r, token)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveSecurity operation middleware
+func (siw *ServerInterfaceWrapper) RemoveSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSecurity operation middleware
+func (siw *ServerInterfaceWrapper) GetSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UpdateSecurity operation middleware
 func (siw *ServerInterfaceWrapper) UpdateSecurity(w http.ResponseWriter, r *http.Request) {
 
@@ -22886,6 +26048,192 @@ func (siw *ServerInterfaceWrapper) UpdateSecurity(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// CommentSecurity operation middleware
+func (siw *ServerInterfaceWrapper) CommentSecurity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CommentSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSecurityComment operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSecurityComment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "comment" -------------
+	var comment string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "comment", r.PathValue("comment"), &comment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "comment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSecurityComment(w, r, finding, comment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSecurityComment operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSecurityComment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "comment" -------------
+	var comment string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "comment", r.PathValue("comment"), &comment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "comment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSecurityComment(w, r, finding, comment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddSecurityNote operation middleware
+func (siw *ServerInterfaceWrapper) AddSecurityNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddSecurityNote(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSecurityNote operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSecurityNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "note" -------------
+	var note string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "note", r.PathValue("note"), &note, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "note", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSecurityNote(w, r, finding, note)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSecurityNote operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSecurityNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "note" -------------
+	var note string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "note", r.PathValue("note"), &note, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "note", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSecurityNote(w, r, finding, note)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AskSecurity operation middleware
 func (siw *ServerInterfaceWrapper) AskSecurity(w http.ResponseWriter, r *http.Request) {
 
@@ -22902,6 +26250,74 @@ func (siw *ServerInterfaceWrapper) AskSecurity(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AskSecurity(w, r, finding)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveSecurityTag operation middleware
+func (siw *ServerInterfaceWrapper) RemoveSecurityTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tag" -------------
+	var tag string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveSecurityTag(w, r, finding, tag)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddSecurityTag operation middleware
+func (siw *ServerInterfaceWrapper) AddSecurityTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "finding" -------------
+	var finding string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "finding", r.PathValue("finding"), &finding, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "finding", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tag" -------------
+	var tag string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddSecurityTag(w, r, finding, tag)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -23554,8 +26970,26 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/said-before", wrapper.GetSaidBefore)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/search", wrapper.Search)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security", wrapper.ListSecurity)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security", wrapper.CreateSecurity)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security-tags", wrapper.ListSecurityTags)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security-tags/{tag}", wrapper.DeleteSecurityTag)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security-tags/{tag}", wrapper.RenameSecurityTag)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security-tokens", wrapper.ListSecurityTokens)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security-tokens", wrapper.CreateSecurityToken)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security-tokens/{token}", wrapper.DeleteSecurityToken)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security-tokens/{token}", wrapper.UpdateSecurityToken)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security/{finding}", wrapper.RemoveSecurity)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/security/{finding}", wrapper.GetSecurity)
 	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security/{finding}", wrapper.UpdateSecurity)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security/{finding}/comments", wrapper.CommentSecurity)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security/{finding}/comments/{comment}", wrapper.DeleteSecurityComment)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security/{finding}/comments/{comment}", wrapper.UpdateSecurityComment)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security/{finding}/notes", wrapper.AddSecurityNote)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security/{finding}/notes/{note}", wrapper.DeleteSecurityNote)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/security/{finding}/notes/{note}", wrapper.UpdateSecurityNote)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/security/{finding}/questions", wrapper.AskSecurity)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/security/{finding}/tags/{tag}", wrapper.RemoveSecurityTag)
+	m.HandleFunc("PUT "+options.BaseURL+"/api/v1/security/{finding}/tags/{tag}", wrapper.AddSecurityTag)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/sendoff", wrapper.GetSendoff)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/sendoff", wrapper.SendOff)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/servers", wrapper.ListServers)
@@ -26617,6 +30051,382 @@ func (response ListSecurity403JSONResponse) VisitListSecurityResponse(w http.Res
 	return json.NewEncoder(w).Encode(response)
 }
 
+type CreateSecurityRequestObject struct {
+	Body *CreateSecurityJSONRequestBody
+}
+
+type CreateSecurityResponseObject interface {
+	VisitCreateSecurityResponse(w http.ResponseWriter) error
+}
+
+type CreateSecurity200JSONResponse SecurityReceipt
+
+func (response CreateSecurity200JSONResponse) VisitCreateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurity201JSONResponse SecurityReceipt
+
+func (response CreateSecurity201JSONResponse) VisitCreateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateSecurity400JSONResponse) VisitCreateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurity403JSONResponse Error
+
+func (response CreateSecurity403JSONResponse) VisitCreateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurityTagsRequestObject struct {
+}
+
+type ListSecurityTagsResponseObject interface {
+	VisitListSecurityTagsResponse(w http.ResponseWriter) error
+}
+
+type ListSecurityTags200JSONResponse []SecurityTagCount
+
+func (response ListSecurityTags200JSONResponse) VisitListSecurityTagsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurityTags403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListSecurityTags403JSONResponse) VisitListSecurityTagsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityTagRequestObject struct {
+	Tag string `json:"tag"`
+}
+
+type DeleteSecurityTagResponseObject interface {
+	VisitDeleteSecurityTagResponse(w http.ResponseWriter) error
+}
+
+type DeleteSecurityTag200JSONResponse []SecurityTagCount
+
+func (response DeleteSecurityTag200JSONResponse) VisitDeleteSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityTag403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteSecurityTag403JSONResponse) VisitDeleteSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityTag404JSONResponse Error
+
+func (response DeleteSecurityTag404JSONResponse) VisitDeleteSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RenameSecurityTagRequestObject struct {
+	Tag  string `json:"tag"`
+	Body *RenameSecurityTagJSONRequestBody
+}
+
+type RenameSecurityTagResponseObject interface {
+	VisitRenameSecurityTagResponse(w http.ResponseWriter) error
+}
+
+type RenameSecurityTag200JSONResponse []SecurityTagCount
+
+func (response RenameSecurityTag200JSONResponse) VisitRenameSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RenameSecurityTag400JSONResponse struct{ ErrorJSONResponse }
+
+func (response RenameSecurityTag400JSONResponse) VisitRenameSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RenameSecurityTag403JSONResponse Error
+
+func (response RenameSecurityTag403JSONResponse) VisitRenameSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RenameSecurityTag404JSONResponse Error
+
+func (response RenameSecurityTag404JSONResponse) VisitRenameSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurityTokensRequestObject struct {
+}
+
+type ListSecurityTokensResponseObject interface {
+	VisitListSecurityTokensResponse(w http.ResponseWriter) error
+}
+
+type ListSecurityTokens200JSONResponse []SecurityToken
+
+func (response ListSecurityTokens200JSONResponse) VisitListSecurityTokensResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListSecurityTokens403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListSecurityTokens403JSONResponse) VisitListSecurityTokensResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurityTokenRequestObject struct {
+	Body *CreateSecurityTokenJSONRequestBody
+}
+
+type CreateSecurityTokenResponseObject interface {
+	VisitCreateSecurityTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateSecurityToken201JSONResponse SecurityToken
+
+func (response CreateSecurityToken201JSONResponse) VisitCreateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurityToken400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateSecurityToken400JSONResponse) VisitCreateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurityToken403JSONResponse Error
+
+func (response CreateSecurityToken403JSONResponse) VisitCreateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateSecurityToken409JSONResponse Error
+
+func (response CreateSecurityToken409JSONResponse) VisitCreateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityTokenRequestObject struct {
+	Token string `json:"token"`
+}
+
+type DeleteSecurityTokenResponseObject interface {
+	VisitDeleteSecurityTokenResponse(w http.ResponseWriter) error
+}
+
+type DeleteSecurityToken204Response struct {
+}
+
+func (response DeleteSecurityToken204Response) VisitDeleteSecurityTokenResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteSecurityToken403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteSecurityToken403JSONResponse) VisitDeleteSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityToken404JSONResponse Error
+
+func (response DeleteSecurityToken404JSONResponse) VisitDeleteSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityTokenRequestObject struct {
+	Token string `json:"token"`
+	Body  *UpdateSecurityTokenJSONRequestBody
+}
+
+type UpdateSecurityTokenResponseObject interface {
+	VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error
+}
+
+type UpdateSecurityToken200JSONResponse SecurityToken
+
+func (response UpdateSecurityToken200JSONResponse) VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityToken400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateSecurityToken400JSONResponse) VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityToken403JSONResponse Error
+
+func (response UpdateSecurityToken403JSONResponse) VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityToken404JSONResponse Error
+
+func (response UpdateSecurityToken404JSONResponse) VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityToken409JSONResponse Error
+
+func (response UpdateSecurityToken409JSONResponse) VisitUpdateSecurityTokenResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurityRequestObject struct {
+	Finding string `json:"finding"`
+}
+
+type RemoveSecurityResponseObject interface {
+	VisitRemoveSecurityResponse(w http.ResponseWriter) error
+}
+
+type RemoveSecurity200JSONResponse SecurityReceipt
+
+func (response RemoveSecurity200JSONResponse) VisitRemoveSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurity403JSONResponse struct{ ErrorJSONResponse }
+
+func (response RemoveSecurity403JSONResponse) VisitRemoveSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurity404JSONResponse Error
+
+func (response RemoveSecurity404JSONResponse) VisitRemoveSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetSecurityRequestObject struct {
+	Finding string `json:"finding"`
+}
+
+type GetSecurityResponseObject interface {
+	VisitGetSecurityResponse(w http.ResponseWriter) error
+}
+
+type GetSecurity200JSONResponse SecurityFinding
+
+func (response GetSecurity200JSONResponse) VisitGetSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetSecurity403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetSecurity403JSONResponse) VisitGetSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetSecurity404JSONResponse Error
+
+func (response GetSecurity404JSONResponse) VisitGetSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type UpdateSecurityRequestObject struct {
 	Finding string `json:"finding"`
 	Body    *UpdateSecurityJSONRequestBody
@@ -26656,6 +30466,269 @@ func (response UpdateSecurity403JSONResponse) VisitUpdateSecurityResponse(w http
 type UpdateSecurity404JSONResponse Error
 
 func (response UpdateSecurity404JSONResponse) VisitUpdateSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CommentSecurityRequestObject struct {
+	Finding string `json:"finding"`
+	Body    *CommentSecurityJSONRequestBody
+}
+
+type CommentSecurityResponseObject interface {
+	VisitCommentSecurityResponse(w http.ResponseWriter) error
+}
+
+type CommentSecurity201JSONResponse SecurityReceipt
+
+func (response CommentSecurity201JSONResponse) VisitCommentSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CommentSecurity400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CommentSecurity400JSONResponse) VisitCommentSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CommentSecurity403JSONResponse Error
+
+func (response CommentSecurity403JSONResponse) VisitCommentSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CommentSecurity404JSONResponse Error
+
+func (response CommentSecurity404JSONResponse) VisitCommentSecurityResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityCommentRequestObject struct {
+	Finding string `json:"finding"`
+	Comment string `json:"comment"`
+}
+
+type DeleteSecurityCommentResponseObject interface {
+	VisitDeleteSecurityCommentResponse(w http.ResponseWriter) error
+}
+
+type DeleteSecurityComment200JSONResponse SecurityReceipt
+
+func (response DeleteSecurityComment200JSONResponse) VisitDeleteSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityComment403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteSecurityComment403JSONResponse) VisitDeleteSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityComment404JSONResponse Error
+
+func (response DeleteSecurityComment404JSONResponse) VisitDeleteSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityCommentRequestObject struct {
+	Finding string `json:"finding"`
+	Comment string `json:"comment"`
+	Body    *UpdateSecurityCommentJSONRequestBody
+}
+
+type UpdateSecurityCommentResponseObject interface {
+	VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error
+}
+
+type UpdateSecurityComment200JSONResponse SecurityReceipt
+
+func (response UpdateSecurityComment200JSONResponse) VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityComment400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateSecurityComment400JSONResponse) VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityComment403JSONResponse Error
+
+func (response UpdateSecurityComment403JSONResponse) VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityComment404JSONResponse Error
+
+func (response UpdateSecurityComment404JSONResponse) VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityComment409JSONResponse Error
+
+func (response UpdateSecurityComment409JSONResponse) VisitUpdateSecurityCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityNoteRequestObject struct {
+	Finding string `json:"finding"`
+	Body    *AddSecurityNoteJSONRequestBody
+}
+
+type AddSecurityNoteResponseObject interface {
+	VisitAddSecurityNoteResponse(w http.ResponseWriter) error
+}
+
+type AddSecurityNote201JSONResponse SecurityFinding
+
+func (response AddSecurityNote201JSONResponse) VisitAddSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityNote400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddSecurityNote400JSONResponse) VisitAddSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityNote403JSONResponse Error
+
+func (response AddSecurityNote403JSONResponse) VisitAddSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityNote404JSONResponse Error
+
+func (response AddSecurityNote404JSONResponse) VisitAddSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityNoteRequestObject struct {
+	Finding string `json:"finding"`
+	Note    string `json:"note"`
+}
+
+type DeleteSecurityNoteResponseObject interface {
+	VisitDeleteSecurityNoteResponse(w http.ResponseWriter) error
+}
+
+type DeleteSecurityNote200JSONResponse SecurityFinding
+
+func (response DeleteSecurityNote200JSONResponse) VisitDeleteSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityNote403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteSecurityNote403JSONResponse) VisitDeleteSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteSecurityNote404JSONResponse Error
+
+func (response DeleteSecurityNote404JSONResponse) VisitDeleteSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityNoteRequestObject struct {
+	Finding string `json:"finding"`
+	Note    string `json:"note"`
+	Body    *UpdateSecurityNoteJSONRequestBody
+}
+
+type UpdateSecurityNoteResponseObject interface {
+	VisitUpdateSecurityNoteResponse(w http.ResponseWriter) error
+}
+
+type UpdateSecurityNote200JSONResponse SecurityFinding
+
+func (response UpdateSecurityNote200JSONResponse) VisitUpdateSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityNote400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateSecurityNote400JSONResponse) VisitUpdateSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityNote403JSONResponse Error
+
+func (response UpdateSecurityNote403JSONResponse) VisitUpdateSecurityNoteResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateSecurityNote404JSONResponse Error
+
+func (response UpdateSecurityNote404JSONResponse) VisitUpdateSecurityNoteResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
 
@@ -26712,6 +30785,87 @@ type AskSecurity409JSONResponse Error
 func (response AskSecurity409JSONResponse) VisitAskSecurityResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurityTagRequestObject struct {
+	Finding string `json:"finding"`
+	Tag     string `json:"tag"`
+}
+
+type RemoveSecurityTagResponseObject interface {
+	VisitRemoveSecurityTagResponse(w http.ResponseWriter) error
+}
+
+type RemoveSecurityTag200JSONResponse SecurityFinding
+
+func (response RemoveSecurityTag200JSONResponse) VisitRemoveSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurityTag403JSONResponse struct{ ErrorJSONResponse }
+
+func (response RemoveSecurityTag403JSONResponse) VisitRemoveSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RemoveSecurityTag404JSONResponse Error
+
+func (response RemoveSecurityTag404JSONResponse) VisitRemoveSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityTagRequestObject struct {
+	Finding string `json:"finding"`
+	Tag     string `json:"tag"`
+}
+
+type AddSecurityTagResponseObject interface {
+	VisitAddSecurityTagResponse(w http.ResponseWriter) error
+}
+
+type AddSecurityTag200JSONResponse SecurityFinding
+
+func (response AddSecurityTag200JSONResponse) VisitAddSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityTag400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddSecurityTag400JSONResponse) VisitAddSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityTag403JSONResponse Error
+
+func (response AddSecurityTag403JSONResponse) VisitAddSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddSecurityTag404JSONResponse Error
+
+func (response AddSecurityTag404JSONResponse) VisitAddSecurityTagResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -27527,15 +31681,69 @@ type StrictServerInterface interface {
 	// Everything on the board searched for words, across all projects (human only)
 	// (GET /api/v1/search)
 	Search(ctx context.Context, request SearchRequestObject) (SearchResponseObject, error)
-	// The Security list, newest first, with the exchange of each finding (human only)
+	// The Security list, newest first, with the thread of each finding (the human, or a token with read)
 	// (GET /api/v1/security)
 	ListSecurity(ctx context.Context, request ListSecurityRequestObject) (ListSecurityResponseObject, error)
-	// Say that a finding was looked at, addressed or dismissed, or open it again (human only)
+	// Report a finding with a token for the Security list (a token with write)
+	// (POST /api/v1/security)
+	CreateSecurity(ctx context.Context, request CreateSecurityRequestObject) (CreateSecurityResponseObject, error)
+	// The tags that findings have, each with how many findings have it (the human, or a token with read)
+	// (GET /api/v1/security-tags)
+	ListSecurityTags(ctx context.Context, request ListSecurityTagsRequestObject) (ListSecurityTagsResponseObject, error)
+	// Take a tag off every finding that has it (the human, or a token with write)
+	// (DELETE /api/v1/security-tags/{tag})
+	DeleteSecurityTag(ctx context.Context, request DeleteSecurityTagRequestObject) (DeleteSecurityTagResponseObject, error)
+	// Call a tag something else, on every finding that has it (the human, or a token with write)
+	// (PATCH /api/v1/security-tags/{tag})
+	RenameSecurityTag(ctx context.Context, request RenameSecurityTagRequestObject) (RenameSecurityTagResponseObject, error)
+	// The tokens for the Security list, each with its value (human only)
+	// (GET /api/v1/security-tokens)
+	ListSecurityTokens(ctx context.Context, request ListSecurityTokensRequestObject) (ListSecurityTokensResponseObject, error)
+	// Make a token for the Security list (human only)
+	// (POST /api/v1/security-tokens)
+	CreateSecurityToken(ctx context.Context, request CreateSecurityTokenRequestObject) (CreateSecurityTokenResponseObject, error)
+	// Remove a token for the Security list; it stops working at once (human only)
+	// (DELETE /api/v1/security-tokens/{token})
+	DeleteSecurityToken(ctx context.Context, request DeleteSecurityTokenRequestObject) (DeleteSecurityTokenResponseObject, error)
+	// Change a token for the Security list, or switch it off or on (human only)
+	// (PATCH /api/v1/security-tokens/{token})
+	UpdateSecurityToken(ctx context.Context, request UpdateSecurityTokenRequestObject) (UpdateSecurityTokenResponseObject, error)
+	// Remove a finding (a token with write, or the human)
+	// (DELETE /api/v1/security/{finding})
+	RemoveSecurity(ctx context.Context, request RemoveSecurityRequestObject) (RemoveSecurityResponseObject, error)
+	// One finding with its thread (the human, or a token with read)
+	// (GET /api/v1/security/{finding})
+	GetSecurity(ctx context.Context, request GetSecurityRequestObject) (GetSecurityResponseObject, error)
+	// Change a finding, or how it stands (the human, or a token with write)
 	// (PATCH /api/v1/security/{finding})
 	UpdateSecurity(ctx context.Context, request UpdateSecurityRequestObject) (UpdateSecurityResponseObject, error)
+	// Add to a finding what the holder of a token found out about it (a token with write)
+	// (POST /api/v1/security/{finding}/comments)
+	CommentSecurity(ctx context.Context, request CommentSecurityRequestObject) (CommentSecurityResponseObject, error)
+	// Remove what a token wrote on a finding (the same token, with write)
+	// (DELETE /api/v1/security/{finding}/comments/{comment})
+	DeleteSecurityComment(ctx context.Context, request DeleteSecurityCommentRequestObject) (DeleteSecurityCommentResponseObject, error)
+	// Change what a token wrote on a finding (the same token, with write)
+	// (PATCH /api/v1/security/{finding}/comments/{comment})
+	UpdateSecurityComment(ctx context.Context, request UpdateSecurityCommentRequestObject) (UpdateSecurityCommentResponseObject, error)
+	// Write a note of the human's own on a finding (human only)
+	// (POST /api/v1/security/{finding}/notes)
+	AddSecurityNote(ctx context.Context, request AddSecurityNoteRequestObject) (AddSecurityNoteResponseObject, error)
+	// Remove a note of the human's from a finding (human only)
+	// (DELETE /api/v1/security/{finding}/notes/{note})
+	DeleteSecurityNote(ctx context.Context, request DeleteSecurityNoteRequestObject) (DeleteSecurityNoteResponseObject, error)
+	// Change a note of the human's on a finding (human only)
+	// (PATCH /api/v1/security/{finding}/notes/{note})
+	UpdateSecurityNote(ctx context.Context, request UpdateSecurityNoteRequestObject) (UpdateSecurityNoteResponseObject, error)
 	// Ask the agents of the project that reported a finding about it (human only)
 	// (POST /api/v1/security/{finding}/questions)
 	AskSecurity(ctx context.Context, request AskSecurityRequestObject) (AskSecurityResponseObject, error)
+	// Take a tag off a finding (the human, or a token with write)
+	// (DELETE /api/v1/security/{finding}/tags/{tag})
+	RemoveSecurityTag(ctx context.Context, request RemoveSecurityTagRequestObject) (RemoveSecurityTagResponseObject, error)
+	// Put a tag on a finding (the human, or a token with write)
+	// (PUT /api/v1/security/{finding}/tags/{tag})
+	AddSecurityTag(ctx context.Context, request AddSecurityTagRequestObject) (AddSecurityTagResponseObject, error)
 	// Before the human leaves, what will stop each project's agent, and their earlier instructions
 	// (GET /api/v1/sendoff)
 	GetSendoff(ctx context.Context, request GetSendoffRequestObject) (GetSendoffResponseObject, error)
@@ -30198,6 +34406,286 @@ func (sh *strictHandler) ListSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// CreateSecurity operation middleware
+func (sh *strictHandler) CreateSecurity(w http.ResponseWriter, r *http.Request) {
+	var request CreateSecurityRequestObject
+
+	var body CreateSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateSecurity(ctx, request.(CreateSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateSecurityResponseObject); ok {
+		if err := validResponse.VisitCreateSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSecurityTags operation middleware
+func (sh *strictHandler) ListSecurityTags(w http.ResponseWriter, r *http.Request) {
+	var request ListSecurityTagsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSecurityTags(ctx, request.(ListSecurityTagsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSecurityTags")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSecurityTagsResponseObject); ok {
+		if err := validResponse.VisitListSecurityTagsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSecurityTag operation middleware
+func (sh *strictHandler) DeleteSecurityTag(w http.ResponseWriter, r *http.Request, tag string) {
+	var request DeleteSecurityTagRequestObject
+
+	request.Tag = tag
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteSecurityTag(ctx, request.(DeleteSecurityTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSecurityTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSecurityTagResponseObject); ok {
+		if err := validResponse.VisitDeleteSecurityTagResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameSecurityTag operation middleware
+func (sh *strictHandler) RenameSecurityTag(w http.ResponseWriter, r *http.Request, tag string) {
+	var request RenameSecurityTagRequestObject
+
+	request.Tag = tag
+
+	var body RenameSecurityTagJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenameSecurityTag(ctx, request.(RenameSecurityTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameSecurityTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameSecurityTagResponseObject); ok {
+		if err := validResponse.VisitRenameSecurityTagResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSecurityTokens operation middleware
+func (sh *strictHandler) ListSecurityTokens(w http.ResponseWriter, r *http.Request) {
+	var request ListSecurityTokensRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSecurityTokens(ctx, request.(ListSecurityTokensRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSecurityTokens")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSecurityTokensResponseObject); ok {
+		if err := validResponse.VisitListSecurityTokensResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateSecurityToken operation middleware
+func (sh *strictHandler) CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
+	var request CreateSecurityTokenRequestObject
+
+	var body CreateSecurityTokenJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateSecurityToken(ctx, request.(CreateSecurityTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateSecurityToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateSecurityTokenResponseObject); ok {
+		if err := validResponse.VisitCreateSecurityTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSecurityToken operation middleware
+func (sh *strictHandler) DeleteSecurityToken(w http.ResponseWriter, r *http.Request, token string) {
+	var request DeleteSecurityTokenRequestObject
+
+	request.Token = token
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteSecurityToken(ctx, request.(DeleteSecurityTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSecurityToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSecurityTokenResponseObject); ok {
+		if err := validResponse.VisitDeleteSecurityTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSecurityToken operation middleware
+func (sh *strictHandler) UpdateSecurityToken(w http.ResponseWriter, r *http.Request, token string) {
+	var request UpdateSecurityTokenRequestObject
+
+	request.Token = token
+
+	var body UpdateSecurityTokenJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateSecurityToken(ctx, request.(UpdateSecurityTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSecurityToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSecurityTokenResponseObject); ok {
+		if err := validResponse.VisitUpdateSecurityTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveSecurity operation middleware
+func (sh *strictHandler) RemoveSecurity(w http.ResponseWriter, r *http.Request, finding string) {
+	var request RemoveSecurityRequestObject
+
+	request.Finding = finding
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveSecurity(ctx, request.(RemoveSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveSecurityResponseObject); ok {
+		if err := validResponse.VisitRemoveSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSecurity operation middleware
+func (sh *strictHandler) GetSecurity(w http.ResponseWriter, r *http.Request, finding string) {
+	var request GetSecurityRequestObject
+
+	request.Finding = finding
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSecurity(ctx, request.(GetSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSecurityResponseObject); ok {
+		if err := validResponse.VisitGetSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UpdateSecurity operation middleware
 func (sh *strictHandler) UpdateSecurity(w http.ResponseWriter, r *http.Request, finding string) {
 	var request UpdateSecurityRequestObject
@@ -30231,6 +34719,194 @@ func (sh *strictHandler) UpdateSecurity(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// CommentSecurity operation middleware
+func (sh *strictHandler) CommentSecurity(w http.ResponseWriter, r *http.Request, finding string) {
+	var request CommentSecurityRequestObject
+
+	request.Finding = finding
+
+	var body CommentSecurityJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CommentSecurity(ctx, request.(CommentSecurityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CommentSecurity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CommentSecurityResponseObject); ok {
+		if err := validResponse.VisitCommentSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSecurityComment operation middleware
+func (sh *strictHandler) DeleteSecurityComment(w http.ResponseWriter, r *http.Request, finding string, comment string) {
+	var request DeleteSecurityCommentRequestObject
+
+	request.Finding = finding
+	request.Comment = comment
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteSecurityComment(ctx, request.(DeleteSecurityCommentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSecurityComment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSecurityCommentResponseObject); ok {
+		if err := validResponse.VisitDeleteSecurityCommentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSecurityComment operation middleware
+func (sh *strictHandler) UpdateSecurityComment(w http.ResponseWriter, r *http.Request, finding string, comment string) {
+	var request UpdateSecurityCommentRequestObject
+
+	request.Finding = finding
+	request.Comment = comment
+
+	var body UpdateSecurityCommentJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateSecurityComment(ctx, request.(UpdateSecurityCommentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSecurityComment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSecurityCommentResponseObject); ok {
+		if err := validResponse.VisitUpdateSecurityCommentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddSecurityNote operation middleware
+func (sh *strictHandler) AddSecurityNote(w http.ResponseWriter, r *http.Request, finding string) {
+	var request AddSecurityNoteRequestObject
+
+	request.Finding = finding
+
+	var body AddSecurityNoteJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddSecurityNote(ctx, request.(AddSecurityNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddSecurityNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddSecurityNoteResponseObject); ok {
+		if err := validResponse.VisitAddSecurityNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSecurityNote operation middleware
+func (sh *strictHandler) DeleteSecurityNote(w http.ResponseWriter, r *http.Request, finding string, note string) {
+	var request DeleteSecurityNoteRequestObject
+
+	request.Finding = finding
+	request.Note = note
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteSecurityNote(ctx, request.(DeleteSecurityNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSecurityNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSecurityNoteResponseObject); ok {
+		if err := validResponse.VisitDeleteSecurityNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSecurityNote operation middleware
+func (sh *strictHandler) UpdateSecurityNote(w http.ResponseWriter, r *http.Request, finding string, note string) {
+	var request UpdateSecurityNoteRequestObject
+
+	request.Finding = finding
+	request.Note = note
+
+	var body UpdateSecurityNoteJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateSecurityNote(ctx, request.(UpdateSecurityNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSecurityNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSecurityNoteResponseObject); ok {
+		if err := validResponse.VisitUpdateSecurityNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // AskSecurity operation middleware
 func (sh *strictHandler) AskSecurity(w http.ResponseWriter, r *http.Request, finding string) {
 	var request AskSecurityRequestObject
@@ -30257,6 +34933,60 @@ func (sh *strictHandler) AskSecurity(w http.ResponseWriter, r *http.Request, fin
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AskSecurityResponseObject); ok {
 		if err := validResponse.VisitAskSecurityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveSecurityTag operation middleware
+func (sh *strictHandler) RemoveSecurityTag(w http.ResponseWriter, r *http.Request, finding string, tag string) {
+	var request RemoveSecurityTagRequestObject
+
+	request.Finding = finding
+	request.Tag = tag
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveSecurityTag(ctx, request.(RemoveSecurityTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveSecurityTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveSecurityTagResponseObject); ok {
+		if err := validResponse.VisitRemoveSecurityTagResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddSecurityTag operation middleware
+func (sh *strictHandler) AddSecurityTag(w http.ResponseWriter, r *http.Request, finding string, tag string) {
+	var request AddSecurityTagRequestObject
+
+	request.Finding = finding
+	request.Tag = tag
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddSecurityTag(ctx, request.(AddSecurityTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddSecurityTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddSecurityTagResponseObject); ok {
+		if err := validResponse.VisitAddSecurityTagResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -40,7 +40,7 @@ Rules:
 - Report honestly: mark an item blocked or waiting_decision when that is true, done only when it is finished.
 - One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
 - Todos and questions have a format; what does not fit is refused: a todo's title at most 140 characters, its notes 1,200; a question 200, its background 2,000; short paragraphs or a list. More goes into a file of the project, which you name. A todo for the human says why: its notes begin with "Why:", why it is theirs to do and what waits on it.
-- A security problem in something of a third party (a package, service or image) goes to security_report; only the human reads that list.
+- A security problem new to the makers of a third party's package, service or image goes to security_report; only the human reads that list.
 - The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: the board mirrors it. Write what is to be done later there, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and, in brackets, its rhythm or due date ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it mirrors the file, writes each new todo's code behind it ("(T5)": leave it there), adds what changed on the board, and says what is left to you.
 - Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit it with your work. What the human ticked off, only they reopen.`
 
@@ -409,15 +409,18 @@ type stackPartIn struct {
 }
 
 type securityReportIn struct {
-	Title     string        `json:"title" jsonschema:"The finding in words, at most 140 characters"`
-	Severity  string        `json:"severity" jsonschema:"critical (it can be used now and does great harm), high, medium, low, or info (worth knowing, no harm seen)"`
-	Kind      string        `json:"kind" jsonschema:"What kind of thing it is about: package, service, image, tool or other"`
-	Name      string        `json:"name" jsonschema:"The name of the package, service, image or tool"`
-	Version   string        `json:"version" jsonschema:"Its version, tag or digest, as exact as you know it; for a service without one, the day you saw it"`
-	Stack     []stackPartIn `json:"stack" jsonschema:"The versions of what you saw it with, 1 to 12 parts, such as the runtime, the system and the library it came in through"`
-	Details   string        `json:"details" jsonschema:"Markdown: what it is, how it shows, what it means. Short paragraphs or a list"`
-	Reference string        `json:"reference,omitempty" jsonschema:"An advisory, a CVE or an address where it is described"`
-	Project   string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+	Title      string        `json:"title" jsonschema:"The finding in words, at most 140 characters"`
+	Severity   string        `json:"severity" jsonschema:"critical (it can be used now and does great harm), high, medium, low, or info (worth knowing, no harm seen)"`
+	Kind       string        `json:"kind" jsonschema:"What kind of thing it is about: package, service, image, tool or other"`
+	Name       string        `json:"name" jsonschema:"Its name in its standard form, and nothing else: no version, no tag, no words around it. A package as its registry names it (lodash, @angular/core, github.com/gorilla/mux), an image as its repository without the tag (nginx, ghcr.io/owner/app), a service or a tool by the name its maker gives it"`
+	Ecosystem  string        `json:"ecosystem,omitempty" jsonschema:"For a package, the registry it comes from: npm, pypi, go, cargo, maven, gem, nuget, composer, deb, rpm, apk, brew, github and the like, or generic for one that has no registry"`
+	Version    string        `json:"version" jsonschema:"Its version, tag or digest, as exact as you know it; for a service without one, the day you saw it"`
+	Stack      []stackPartIn `json:"stack" jsonschema:"The versions of what you saw it with, 1 to 12 parts, such as the runtime, the system and the library it came in through"`
+	Details    string        `json:"details" jsonschema:"Markdown: what it is, how it shows, what it means. Short paragraphs or a list. One paragraph begins with New: and says where you looked and that its makers do not know it yet (their advisories and CVE records, their issues, their commits and builds that are not published yet), in 40 to 500 characters"`
+	Advisories []string      `json:"advisories,omitempty" jsonschema:"If you found any: public addresses of advisories about something related that this finding goes beyond, such as a fix that does not hold. At most 8. A finding that an advisory already covers is not reported at all"`
+	Links      []string      `json:"links,omitempty" jsonschema:"If there are any: public addresses of the thing itself, such as its page in the registry, its source repository or its site. At most 4"`
+	Reference  string        `json:"reference,omitempty" jsonschema:"The number of a related advisory, such as a CVE or GHSA id. Addresses go into advisories"`
+	Project    string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
 type securityAnswerIn struct {
@@ -755,6 +758,7 @@ func NewMCPServer(env Env) *mcp.Server {
 		Description: "Report a security problem that you met in something of a third party while you worked or tested: a package, a service, a docker image, a tool, " +
 			"anything this project cannot fix itself, and not for a weakness in the project's own code (that is the project's work). It goes to the human's Security list and gets a code such as S3. " +
 			"Only the human reads that list: you cannot look a report up again. When they ask about it, the question reaches you with the report. The same finding from this project is counted, not added twice. " +
+			core.LookFirst + ". " +
 			"The format, and what does not fit is refused: " + core.SecurityFormat() + "." + noPrivate},
 		func(ctx context.Context, req *mcp.CallToolRequest, in securityReportIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
@@ -764,6 +768,15 @@ func NewMCPServer(env Env) *mcp.Server {
 				}
 				if ref := strings.TrimSpace(in.Reference); ref != "" {
 					report.Reference = &ref
+				}
+				if eco := strings.TrimSpace(in.Ecosystem); eco != "" {
+					report.Ecosystem = &eco
+				}
+				if len(in.Advisories) > 0 {
+					report.Advisories = &in.Advisories
+				}
+				if len(in.Links) > 0 {
+					report.Links = &in.Links
 				}
 				flags, _ := parse(flagArgs(in.Project), "project")
 				return a.reportSecurity(flags, report)

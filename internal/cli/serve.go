@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -20,52 +18,7 @@ import (
 	"github.com/7c/aipm/internal/webui"
 )
 
-// AuditRetentionDays is how long audit files are kept.
-const AuditRetentionDays = 7
-
 const serveUsage = "aipm serve [--addr HOST:PORT] [--data DIR] [--logs DIR] [--tls-cert C.pem --tls-key K.pem] [--auth] [--plain-http] [--public-url URL]"
-
-func (a *app) home(flags map[string][]string) string {
-	if v := first(flags, "data"); v != "" {
-		return v
-	}
-	if v := a.Getenv("AIPM_HOME"); v != "" {
-		return v
-	}
-	dir := a.userHome()
-	if dir == "" {
-		dir = a.Cwd
-	}
-	return filepath.Join(dir, ".aipm")
-}
-
-// userHome is the home folder of whoever runs the command, empty when there is none.
-func (a *app) userHome() string {
-	for _, name := range []string{"HOME", "USERPROFILE"} {
-		if dir := a.Getenv(name); dir != "" {
-			return dir
-		}
-	}
-	dir, _ := os.UserHomeDir()
-	return dir
-}
-
-// adminToken reads the admin token, creating it on first use.
-func adminToken(dataDir string) (string, error) {
-	path := filepath.Join(dataDir, "token")
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
-		return strings.TrimSpace(string(b)), nil
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return "", err
-	}
-	var raw [24]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	token := hex.EncodeToString(raw[:])
-	return token, os.WriteFile(path, []byte(token+"\n"), 0o600)
-}
 
 // standingAnswerTick is how often the server looks for standing answers that are due.
 const standingAnswerTick = 15 * time.Second

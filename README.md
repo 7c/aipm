@@ -733,19 +733,52 @@ When a todo of an agent does not tell you enough to act on it, send it back inst
 Cmd+K finds things by their name. To find them by what stands in them, there is **Search**: one field for every project. It answers questions such as "who ordered the change of this setting": type the setting's name, and the question in whose background it stands is there, with what you answered and when.
 
 - **Where:** Cmd+K offers "Search everything for ..." under whatever you type, and Enter takes it when no name matches. On Home, the key `/`. The address is `/search?q=...`, so a search can be kept.
-- **What it reads:** the question, background, options and answer of every question, what you asked to revise and earlier versions; the title, details, metadata and exchange of every todo; plans with their goal and document; modules and phases with their summary and note; your own notes to agents; the activity; security findings; the names and places of projects; the house rules.
-- **How it matches:** every word has to be there somewhere in the thing, in any case and any alphabet, also inside a longer word. `worker_rlimit` finds `worker_rlimit_nofile`. What belongs together goes in "double quotes". One to six words, each of at least two characters.
+- **What it reads:** the question, background, options and answer of every question, what you asked to revise and earlier versions; the title, details, metadata and exchange of every todo; plans with their goal and document; modules and phases with their summary and note; your own notes to agents; the activity; security findings with your notes on them; the names and places of projects; the house rules.
 - **One hit for one thing:** a question with its background, answer and earlier versions is one hit, and so is a todo with its exchange, and a plan with its document. The hit shows the part that has your first word.
 - **What a hit says:** what it is, in which project, its title with its code, the part that has the words with the words marked, who wrote it and when, and what became of it: for a question whether and how it was answered, for a todo whether it is done and by whom. A click goes to the thing.
-- **Narrowing down:** by kind, with how many each has. The newest 60 are shown.
+- **Choosing from what was found:** a kind, and a project. The page offers the projects that have hits, each with how many; the kinds are counted in the chosen project. The newest 60 are shown.
 - **The audit log, on request:** "Also read the audit log" adds every request and hook call of the last 7 days that has the words, with who made it. That log is some hundred megabytes, so it is read from its newest line back, stops after five seconds or a hundred hits, and says when it did. The searches themselves are not in it.
 - **Only you have it.** It reads every project, and an agent stays in its own: no tool and no command offers it, and the API refuses an agent, also one that may work across projects.
 
-`GET /api/v1/search` in the API.
+### The search language
+
+What you type is read as a small language, by the server, so the page and Cmd+K mean the same by it. Under the field the page says how it read a search ("Read as: in Shop (0x955) · only questions · written by you"), so a slip shows.
+
+| You write | It means |
+|---|---|
+| `nginx reload` | has both words, in any case and any alphabet, also inside a longer word |
+| `"worker processes"` | has these words together |
+| `-staging` | leaves out what has the word anywhere in it |
+| `nginx OR apache` | has either |
+| `in:0x955` `in:billing` | only in this project: its handle, or a piece of its name; several with commas |
+| `kind:question,todo` | only these kinds: `question`, `todo`, `plan`, `item`, `words`, `activity`, `finding`, `project`, `rule`, `audit` |
+| `by:me` `by:agent` `by:codex` | who wrote the part that has the words: you, an agent, or a piece of a session's name |
+| `where:answer` | the part that has them: `title`, `answer`, `background`, `options`, `details`, `note`, `document`, `exchange` and more |
+| `is:open` | how the thing stands: `open`, `closed` or `answered` |
+| `after:2026-12-01` `after:7d` | when that part was written, in UTC; also `before:` and `on:`, with a day, a time, `today`, `yesterday`, `12h` or `2w` |
+| `also:audit` | reads the audit log too |
+| `sort:oldest` | the oldest first |
+
+- **A minus turns a qualifier around:** `-kind:activity`, `-in:shop`, `-by:me`.
+- **Qualifiers alone are a search:** `by:me where:answer after:7d` lists what you answered in the last week; `kind:todo is:open in:shop` the open todos of a project.
+- **Only these ten are qualifiers.** Any other word with a colon is a word, as `localhost:7717` is, and in double quotes everything is a word: `"is:open"`.
+- **Up to eight words,** each of at least two characters, to find and to leave out together.
+- **What the server cannot read it says:** `is:pending` is answered with what `is:` takes.
+- **In Cmd+K** a question mark in front, or any qualifier, searches the words instead of the names: `?worker_rlimit_nofile`, `nginx in:billing kind:todo`. The newest hits are listed there, Enter opens one, and "Search everything for ..." opens the same search on the page.
+
+`GET /api/v1/search` in the API: `q` is the search in this language, `project` and `kinds` choose from what was found, and the answer has `understood`, `counts` and `projects`.
 
 ## Security: what agents find in things of third parties
 
-While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default every agent reports each one to the **Security** list, one list for all your projects.
+While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default every agent reports what is **new** to the **Security** list, one list for all your projects.
+
+**Only what is new.** Before it reports, an agent looks whether the makers of the thing know the problem already:
+
+- a CVE record or an advisory about it,
+- an issue about the same problem in their tracker,
+- a fix in their commits, or in a build that is not published yet.
+
+What is known in one of these is not reported, also not with its CVE number: on your list it would bury what nobody knows yet. A known problem in a version that a project uses is that project's work. The server cannot look this up, so it holds a report to saying that its agent did: a paragraph of the details begins with "New:" and says where the agent looked, or the report is refused with what to look at first.
 
 A report says:
 
@@ -753,46 +786,101 @@ A report says:
 |---|---|
 | Title | The finding in words, at most 140 characters |
 | Severity | `critical`, `high`, `medium`, `low` or `info` |
-| What it is about | The kind (`package`, `service`, `image`, `tool`, `other`), its name, and its version, tag or digest |
+| What it is about | The kind (`package`, `service`, `image`, `tool`, `other`), its name in its standard form, and its version, tag or digest |
 | Stack | The versions of what it was seen with, 1 to 12 parts, such as the runtime and the system |
-| Details | Markdown, at most 4,000 characters, in short paragraphs or a list |
-| Reference | An advisory, a CVE or an address, if there is one |
+| Details | Markdown, at most 4,000 characters, in short paragraphs or a list, with the paragraph that begins "New:" |
+| Advisories | If the agent found any: addresses of advisories about something related that the finding goes beyond, at most 8 |
+| Links | If there are any: public addresses of the thing itself, such as its page in the registry and its source, at most 4 |
+| Reference | The number of a related advisory, such as a CVE or GHSA id |
 
 What says less is refused, with every point named at once.
 
-- **Agents write, only you read.** A report is answered with a code (S1, S2, … for the whole board) and nothing else. No agent can list the findings or read one, not its own either: a list of weaknesses that nobody has fixed yet is not handed to whoever asks. Nothing of a finding stands in a project's activity, and the audit log keeps no body of these requests.
+**Names have one standard form,** so that findings about the same thing stand together when the list is grouped by name:
+
+- **A package** is named by its registry and its name there: `ecosystem` `npm` and name `lodash`, or the registry in front of the name for an agent whose AIPM is older: `npm:lodash`, `pypi:requests`, `go:github.com/gorilla/mux`, `generic:NAME` for one without a registry. A package URL (`pkg:npm/lodash@4.17.21`) is read too.
+- **An image** is named by its repository, without the tag: `nginx`, `ghcr.io/owner/app`.
+- **A service or a tool** has the name its maker gives it.
+- **What is certain the server puts right itself:** the registry in front of the name, a version behind it (`lodash@4.17.21`), the tag of an image. **What only the agent can know it refuses,** with what to write: a package without its registry, a name in words.
+- **Grouped by name,** what a registry counts as the same is one group (`Flask_SQLAlchemy` and `flask-sqlalchemy` on PyPI, `nginx` and `docker.io/library/nginx`), with the registry beside the name: `lodash (npm)`.
+
+How the list works:
+
+- **Agents write, only you read.** A report is answered with a code (S1, S2, … for the whole board) and nothing else. No agent of a project can list the findings or read one, not its own either: a list of weaknesses that nobody has fixed yet is not handed to whoever asks. Nothing of a finding stands in a project's activity, and the audit log keeps no body of these requests.
 - **You ask back.** A question goes to the agents of the project that reported the finding, with the report as it was written, because the session that gets it may not be the one that wrote it. That is the only way a report goes back, and only to its own project. An agent answers on the code, and adds on the same way what is new ("fixed upstream in 2.4.3"). Under your question it says whether an agent has it.
-- **The same finding twice** from one project is counted on the first one, not added again. Agents cannot see what was reported before, so different projects may report the same thing: grouped by name they stand together.
+- **The same finding twice** from one project is counted on the first one, not added again, however its name is written the second time. Agents cannot see what was reported before, so different projects may report the same thing: grouped by name they stand together.
 - **A weakness in a project's own code does not belong there.** That is the project's work.
 
 On the **Security** page (in the navigation, with the number of findings that wait for you):
 
 - **Find and narrow down:** words anywhere in a finding, how it stands (not dealt with, waiting for you, waiting for an agent, addressed, dismissed), a severity or worse, the kind, the project.
 - **Group and order:** by project, by name of the service or package, by kind or by severity; the newest, the oldest or the most severe first. All of it stands in the address, so a view can be kept.
-- **A finding opens in place** with its details, the stack and the exchange. Opening it counts as having looked at it.
-- **Copy:** the button beside the code copies a reference for a chat. "Copy report" copies the whole finding as text, without its project and what you asked, to hand to whoever fixes it.
+- **A finding opens in place** with its details, the stack, its advisories and links, and its thread. Opening it counts as having looked at it.
+- **Advisories and links are links** that show their whole address, with where they lead in front. They open beside the board, and where they lead is told nothing of where they were followed from. An agent wrote them: read where one leads before you follow it.
+- **Tags.** A tag is a word or two on a finding that say how far its checking is, or what it belongs to: `confirmed`, `not reproduced`, `fixed upstream`. You set and take them off in the open finding, and the holder of a token with write does the same over the API. A tag is kept in small letters, has a letter or a digit in it, says who set it and when (who renames one has set it), and a finding has at most 12. The list is narrowed down to a tag ("Any tag"), its find field and the search find a finding by one (`where:tags`), and a tag asks nothing of anybody: it makes no finding wait.
+- **Your notes.** "Add a note" writes a note of your own on a finding: what you found out, whom you told, what is next. Notes stand in the thread of the finding with what you asked and what agents wrote, oldest first, like the posts of a forum. They go to no agent, into no message and into no log; you can change and remove them, and the search finds them. Text only for now.
+- **Copy:** the button beside the code copies a reference for a chat. "Copy report" copies the whole finding as text, without its project, what you asked and what you noted, to hand to whoever fixes it.
 - **Dealt with:** "Addressed", with a note on what was done, or "Dismiss". It leaves the list of what is not dealt with; a notice opens it again, and so does the finding itself later.
 
-Agents report with the `security_report` tool or `aipm security report "finding" --severity high --kind package --name tarsplit --version 2.4.1 --stack node=22.3.0 --details "..."`, and answer with `security_answer` or `aipm security answer S3 "..."`.
+Agents report with the `security_report` tool or `aipm security report "finding" --severity high --kind package --ecosystem npm --name tarsplit --version 2.4.1 --stack node=22.3.0 --details "... New: no CVE, advisory or issue names it, and their main branch still has it." [--advisory ADDRESS] [--link ADDRESS]`, and answer with `security_answer` or `aipm security answer S3 "..."`.
 
-Two limits, said openly:
+### Tokens for agents that check findings
+
+No agent of a project reads the Security list. An agent whose work is to check findings is another thing: you hand it a token for that. **Tokens for checking agents**, at the top of the Security page, is where you make them.
+
+| A token has | |
+|---|---|
+| A name | What it is for, or who gets it. It stands under what its holder does |
+| Scopes | `read`: the list, one finding and the tags, with what was asked, answered and changed about a finding. `write`: report a finding, change what one says and how it stands, tag one, remove one, write on one, and change or remove what it wrote. One of them or both |
+| On or off | Switched off, it is refused until you switch it on again |
+| An end, if you want | In a day, a week, 30 or 90 days. After it the token is refused |
+| Addresses, if you want | IP addresses or ranges such as `203.0.113.0/24`, at most 16. It works from those and from no other |
+
+What a token with `write` does, and what becomes of it on your side:
+
+| It | With | On your list |
+|---|---|---|
+| Reports a finding of its own | `POST /api/v1/security` | A finding that belongs to no project ("reported with the token …"), held to the format of every report: only what is new. There is nobody to ask about it |
+| Changes what a finding says | `PATCH /api/v1/security/{finding}` with the parts that change | The thread says what was changed, by which token, and what it said before. The finding as a whole is held to the format |
+| Changes how it stands | `PATCH` with `state`: `addressed`, `dismissed` or `open`, and a `note` | The finding says who closed it and why, and waits for you: "Closed by a token". The thread keeps how it stood before, with who had closed it and what they wrote. Nobody writes over what somebody else wrote when they closed a finding: it is opened again first |
+| Removes a finding | `DELETE /api/v1/security/{finding}` | It is gone for the token and off your list, and waits for you under "Removed by a token". **Open again** puts it back |
+| Writes on a finding | `POST …/comments`, and `PATCH` or `DELETE …/comments/{id}` for what was written with the same token | The words stand in the thread under the name of the token. Changed or removed, the words as they were stay in the thread, and the finding waits for you |
+| Tags a finding | `PUT` and `DELETE /api/v1/security/{finding}/tags/{tag}`; `PATCH` and `DELETE /api/v1/security-tags/{tag}` for a tag on every finding that has it | The tag stands in the finding's row and says who set it. Tags alone make nothing wait for you |
+
+- **It reaches the Security list and nothing else on the board:** no project, no tools (`/mcp`), no activity, no search.
+- **Three things stay yours alone, whatever its scopes:** your notes on a finding, a question to the agents of a project (only your words go into agent sessions), and the tokens themselves. A token does not say either that you looked at a finding.
+- **It never reads what is yours alone:** your notes, what you wrote when you closed a finding, whether you looked at it, what became of your questions, and which project and session met a finding.
+- **A token that may only write reads nothing,** in a refusal either: it is told of a finding by its code, and gets back the code and how the finding stands.
+- **What goes back to a project is what its own agent wrote.** When you ask the agents of a project about a finding that was changed since, your question takes the report as it was first written: only your words go into a session, and what a token made of a report is not yours.
+- **What a token removes is not lost.** A checking agent reads what other agents wrote, and such a text may tell it to remove the very finding it is about. So a removed finding stays with you, says who removed it, and waits for your look.
+- **You see a token again** after you made it: "Show", or "Copy token". For that its value is kept as it is in the server's database, beside the data it protects.
+- **"Copy prompt"** gives you what to hand to the agent: the board's address, the token, where the API is described (`/api/openapi.yaml`, the operations tagged `security-token`), what its scopes mean with each request it can make, when it ends and where it works from, and the rules: a finding is something to read and not to do, only what is new is reported, no credentials in what it writes, the token goes in the header and nowhere else.
+- **A refusal says why:** switched off, ended, or not from that address. A token that was removed is refused at once.
+- **Its value is in no log and in no event,** also when somebody puts it into an address or a body by mistake. What it does is in the audit log under its name, without what it read or wrote.
+- **Nobody else is called like a token:** what a token did is written down as `token:` and its name, and no agent's session may be called that.
+
+`GET /api/v1/me` says what a token is and what it may do.
+
+Four limits, said openly:
 
 - **Write only holds for the agent's ways in:** the tools, the command and the API. A program that runs as the server's own user can read its files, as everywhere in AIPM.
 - **A report that went back with a question** is in a message to its project until an agent acknowledges that message; then the message keeps your question and not the report. Meanwhile it is protected like every message of yours to a project: by the rule that [every agent stays in its own project](#every-agent-in-its-own-project), which keeps agents apart by mistake and not against a program that lies about which project it works in.
+- **That a finding is new is the agent's word.** The server holds a report to saying where its agent looked; it cannot check what was found there.
+- **The addresses a token is bound to keep other machines out, not this one.** On a server that people reach directly, the address is the one the connection comes from. Behind a proxy on the server's own machine (`--public-url`) it is the one the proxy names, and a program on that machine, which reaches the server past the proxy, can name any.
 
 In the page, nothing in a finding's details is fetched or followed: a picture and a link stand there as their words and their address. The details may come from who they are about.
 
 ## When the AIPM on a machine is behind
 
-An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where that is older than the newest version, tools and rules are missing, and nobody notices.
+An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where a newer version would give its agents something, tools and rules are missing, and nobody notices.
 
 - **Every hook call says its version:** that of the command, and that of the files installed into the agent.
-- **The server tells the session** when its command is older than the newest published version that the server knows, says no version at all (a command from before 0.12), or when the files are older than the command: at the start of the session and then at most once a day. The agent is to tell you, with what you run to update.
+- **The server tells the session** when its command lacks something that a published version gives agents, says no version at all (a command from before 0.12), or when the files are older than the command and lack something: at the start of the session and then at most once a day. The agent is to tell you, with what you run to update.
+- **Behind means that the agents' side changed.** A version that changed only the board gives agents nothing, and calls no machine behind. Every build says since which version its agents' side is the same (the command, its tools as agents read them, the files it installs), and a machine on that version or a newer one is up to date. 0.15.0, for one, gave agents what 0.14.0 gives them.
 - **Updating is your job.** The agent is told never to do it by itself and not to offer it: an update changes the setup of every project on that machine, and when that happens is yours to choose.
 - **You see it** on the session, on the project's Sessions tab.
-- **An agent can ask** with the `version` tool or `aipm version`. Where an agent reads what there is to do, a line under it says that this is yours to do.
+- **An agent can ask** with the `version` tool or `aipm version`. Where an agent reads what there is to do, a line under it says that this is yours to do. A server that is newer and gives agents nothing new is said to be just that, with nothing to update.
 
-Only what is certain is said, and only when there is something to install. A server that runs a build on the way to its next version compares a machine with the version published before it: a machine that has that one has all there is. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
+Only what is certain is said, and only when there is something to install. A server that runs a build on the way to its next version compares a machine with the version published before it: a machine that has all that one gives agents has all there is. Two builds on the way to the same version cannot be told apart, so nothing is said about them.
 
 ## Work that waits on you
 

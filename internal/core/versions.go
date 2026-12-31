@@ -55,8 +55,8 @@ func (s *Service) VersionMap(ctx context.Context, until time.Time, days int) (ge
 	}
 	until = until.UTC()
 	from := until.Add(-day * time.Duration(days))
-	have := s.toHave()
-	out = gen.VersionMap{From: from, Until: until, Days: days, Server: s.Version, Newest: emptyPtr(have), Machines: []gen.VersionMachine{}}
+	have := s.wanted()
+	out = gen.VersionMap{From: from, Until: until, Days: days, Server: s.Version, Newest: emptyPtr(have.have), Enough: emptyPtr(have.enough), Machines: []gen.VersionMachine{}}
 
 	type machine struct{ host, user, agent string }
 	// A line of a day in UTC may reach into the day before or after of whoever asks.
@@ -129,7 +129,7 @@ func (s *Service) VersionMap(ctx context.Context, until time.Time, days int) (ge
 
 // dayOf is what a machine ran on one day, from start up to end: what it said last on that day,
 // and what else before when it was updated that day.
-func dayOf(signs []versionSign, start, end time.Time, have string) gen.VersionDay {
+func dayOf(signs []versionSign, start, end time.Time, have wanted) gen.VersionDay {
 	var there []versionSign
 	for _, sign := range signs {
 		if sign.first.Before(end) && !sign.last.Before(start) {

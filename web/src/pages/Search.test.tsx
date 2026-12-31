@@ -27,7 +27,13 @@ const mine: Hit = { kind: "message", project_handle: "0x2b2", project_name: "blo
 const logged: Hit = { kind: "audit", project_handle: "0x2b2", project_name: "blog", title: "POST /api/v1/projects/0x2b2/todos", where: "request",
   snippet: '{"title":"More open files","notes":"worker_rlimit_nofile 65535;"}', by: "claude:5b6c7d8e-0000", at: "2026-11-18T08:48:00Z", url: "" };
 
-const found = (over: Partial<Result> = {}): Result => ({ query: "worker_rlimit_nofile", words: ["worker_rlimit_nofile"], hits: [question, mine, todo], counts: { decision: 1, todo: 1, message: 1 }, more: false, ...over });
+const inBoth = [
+  { handle: "0x2b2", name: "blog", count: 2 },
+  { handle: "0x1a1", name: "shop", count: 1 },
+];
+const found = (over: Partial<Result> = {}): Result => ({
+  query: "worker_rlimit_nofile", words: ["worker_rlimit_nofile"], understood: [], hits: [question, mine, todo], counts: { decision: 1, todo: 1, message: 1 }, projects: inBoth, more: false, ...over,
+});
 
 function open(route: string, answer: (call: Call) => Result = () => found()) {
   const overview: Overview = { projects: [makeProject({ attention: "idle", now: null })], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 };
@@ -96,7 +102,7 @@ describe("the search for the human", () => {
   });
 
   it("looks for what is typed, and keeps it in the address", async () => {
-    const { user, router, calls } = open("/search");
+    const { user, router, calls } = open("/search", (call) => found({ query: call.search.get("q") ?? "" }));
     await user.type(await screen.findByTestId("search-field"), "worker_rlimit{Enter}");
     await waitFor(() => expect(searches(calls).at(-1)?.search.get("q")).toBe("worker_rlimit"));
     expect(router.state.location.search).toBe("?q=worker_rlimit");
@@ -180,10 +186,108 @@ describe("the search for the human", () => {
     expect(searches(calls).at(-1)?.search.get("audit")).toBe("true");
   });
 
+  it("narrows down to a project that has hits, with how many each has, and keeps that in the address", async () => {
+    const { user, router, calls } = open("/search?q=worker_rlimit_nofile", (call) =>
+      call.search.get("project") === "0x2b2" ? found({ hits: [mine, todo], counts: { todo: 1, message: 1 } }) : found(),
+    );
+    await waitFor(() => expect(hits()).toHaveLength(3));
+    const picker = screen.getByTestId("search-project-filter");
+    expect(picker.textContent).toContain("Any project");
+    await user.click(picker);
+    // The project with the most first, by its name with the handle beside it.
+    const blog = await screen.findByTestId("search-project-filter-option-0x2b2");
+    expect(blog.textContent).toContain("blog (0x2b2)");
+    expect(blog.textContent).toContain("2 hits");
+    expect(screen.getByTestId("search-project-filter-option-0x1a1").textContent).toContain("1 hit");
+    await user.click(blog);
+    await waitFor(() => expect(searches(calls).at(-1)?.search.get("project")).toBe("0x2b2"));
+    expect(router.state.location.search).toBe("?q=worker_rlimit_nofile&in=0x2b2");
+    await waitFor(() => expect(hits()).toHaveLength(2));
+    // The kinds are counted in that project, and every project stays to choose from.
+    expect(screen.getByTestId("search-kind-all").textContent).toBe("All 2");
+    expect(screen.queryByTestId("search-kind-decision")).toBeNull();
+    expect(screen.getByTestId("search-project-filter").textContent).toContain("blog (0x2b2)");
+    // A kind beside it keeps the project; new words start with every project again.
+    await user.click(screen.getByTestId("search-kind-todo"));
+    expect(router.state.location.search).toBe("?q=worker_rlimit_nofile&kinds=todo&in=0x2b2");
+    await user.clear(screen.getByTestId("search-field"));
+    await user.type(screen.getByTestId("search-field"), "worker_processes{Enter}");
+    expect(router.state.location.search).toBe("?q=worker_processes");
+  });
+
+  it("offers no project to choose when everything found is in one", async () => {
+    open("/search?q=worker_rlimit_nofile", () => found({ hits: [question], counts: { decision: 1 }, projects: [inBoth[1]!] }));
+    await waitFor(() => expect(hits()).toHaveLength(1));
+    expect(screen.queryByTestId("search-project-filter")).toBeNull();
+  });
+
+  it("keeps the chosen project to be seen and left when it has nothing of the chosen kind", async () => {
+    const { user, router } = open("/search?q=worker_rlimit_nofile&kinds=decision&in=0x2b2", () => found({ hits: [], counts: { todo: 1, message: 1 }, projects: [inBoth[1]!] }));
+    const none = await screen.findByTestId("search-none");
+    expect(none.textContent).toContain("in this kind of thing of this project");
+    await user.click(screen.getByTestId("search-project-filter"));
+    await user.click(await screen.findByTestId("search-project-filter-option-@any"));
+    expect(router.state.location.search).toBe("?q=worker_rlimit_nofile&kinds=decision");
+  });
+
+  it("says how a search in the search language was read", async () => {
+    const asked = "worker_rlimit_nofile in:shop kind:question -staging";
+    const { calls } = open(`/search?q=${encodeURIComponent(asked)}`, () =>
+      found({ query: asked, understood: ["without “staging”", "in shop (0x1a1)", "only questions"], hits: [question], counts: { decision: 1 }, projects: [inBoth[1]!] }),
+    );
+    await waitFor(() => expect(hits()).toHaveLength(1));
+    // The server reads the language: it gets what was typed, as it was typed.
+    expect(searches(calls)[0]!.search.get("q")).toBe(asked);
+    expect(screen.getByTestId("search-understood").textContent).toBe("Read as: without “staging” · in shop (0x1a1) · only questions");
+    expect(screen.getByTestId("search-field")).toHaveProperty("value", asked);
+  });
+
+  it("says nothing of how plain words were read", async () => {
+    open("/search?q=worker_rlimit_nofile");
+    await waitFor(() => expect(hits()).toHaveLength(3));
+    expect(screen.queryByTestId("search-understood")).toBeNull();
+  });
+
+  it("explains the search language where a search begins, and beside what was found", async () => {
+    const { user } = open("/search");
+    const table = within(await screen.findByTestId("search-start")).getByTestId("search-language");
+    for (const written of ["in:0x955", "kind:question,todo", "by:me", "where:answer", "is:open", "after:2026-12-01", "also:audit", "sort:oldest", "-staging", "nginx OR apache"]) {
+      expect(table.textContent).toContain(written);
+    }
+    await user.type(screen.getByTestId("search-field"), "worker_rlimit_nofile{Enter}");
+    await waitFor(() => expect(hits()).toHaveLength(3));
+    const help = screen.getByTestId("search-help");
+    expect(help.querySelector("summary")!.textContent).toBe("How to narrow a search down");
+    expect(within(help).getByTestId("search-language").textContent).toContain("by:me");
+  });
+
+  it("says that the oldest come first when the search asks for that", async () => {
+    const asked = "worker_rlimit_nofile sort:oldest";
+    open(`/search?q=${encodeURIComponent(asked)}`, () => found({ query: asked, understood: ["the oldest first"] }));
+    await waitFor(() => expect(hits()).toHaveLength(3));
+    expect(screen.getByTestId("search-count").textContent).toBe("3 hits, oldest first");
+  });
+
+  it("shows what the server says about a search that it cannot read", async () => {
+    const calls = mockApi({
+      "GET /api/v1/overview": { json: { projects: [], decisions: [], waiting: [], vault_asks: [], untracked_sessions: [], last_seq: 3 } },
+      "GET /api/v1/search": { status: 400, json: { error: { code: "bad_request", message: "is: takes open, closed or answered, not \"pending\"" } } },
+    });
+    const router = createMemoryRouter(routes, { initialEntries: ["/search?q=nginx%20is%3Apending"] });
+    render(
+      <QueryClientProvider client={newQueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByText(/is: takes open, closed or answered/)).textContent).toContain("pending");
+    expect(searches(calls)).toHaveLength(1);
+    expect(screen.queryByTestId("search-hit")).toBeNull();
+  });
+
   it("says when there is more than it shows", async () => {
     open("/search?q=worker_rlimit_nofile", () => found({ more: true, counts: { decision: 40, todo: 31, message: 12 } }));
     await waitFor(() => expect(hits()).toHaveLength(3));
     expect(screen.getByTestId("search-count").textContent).toBe("The newest 3 of 83 hits");
-    expect(screen.getByTestId("search-more").textContent).toContain("Add a word, or choose a kind");
+    expect(screen.getByTestId("search-more").textContent).toContain("Add a word, or choose a kind or a project");
   });
 });

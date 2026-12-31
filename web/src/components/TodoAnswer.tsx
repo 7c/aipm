@@ -120,7 +120,9 @@ export function AnswerBox({ todo, mode, actions, onClose }: { todo: Todo; mode: 
 function speaker(reply: Todo["replies"][number]): string {
   if (reply.human) return "You";
   const i = reply.by.indexOf(":");
-  return i < 0 ? "An agent" : sessionIdLabel(reply.by);
+  if (i < 0) return "An agent";
+  const name = sessionIdLabel(reply.by);
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 type Reply = Todo["replies"][number];
@@ -172,44 +174,42 @@ function Became({ delivery }: { delivery: NonNullable<Reply["delivery"]> }) {
 export function Exchange({ replies }: { replies: Todo["replies"] }) {
   return (
     <ol className="space-y-1.5 pt-0.5" aria-label="Replies" data-testid="todo-exchange">
-      {replies.map((r) => {
-        // Shown as text, never as markup: an agent's words are only to be read.
-        const words =
-          r.text || (r.kind === "not_needed" ? "closed it as not needed" : r.kind === "revised" ? "reworded the todo" : r.kind === "revise" ? "asked for a revised version" : "ticked it off");
-        const lead = !r.text ? "" : r.kind === "not_needed" ? "Not needed: " : r.kind === "done" ? "Done: " : r.kind === "revise" ? "Revise: " : "";
-        return (
-          <li
-            key={r.id}
-            data-testid="todo-reply-bubble"
-            data-human={r.human ? "true" : "false"}
-            data-kind={r.kind}
-            className={cx("flex flex-col gap-0.5", r.human ? "items-end" : "items-start")}
-          >
-            <div className={cx("bubble max-w-[85%] px-3 py-1.5 text-sm", r.human ? "bg-info-soft" : "control")}>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 text-2xs text-muted">
-                <span className="font-semibold text-fg">{speaker(r)}</span>
-                <Ago iso={r.created_at} />
-              </div>
-              <p className={cx("break-words whitespace-pre-wrap", !r.text && "text-muted italic")}>
-                {lead}
-                {words}
-              </p>
-              {r.human && <SentPictures pictures={r.pictures} className="pt-1" />}
-              {/* A todo keeps its code when it is reworded: what it said before tells the two apart. */}
-              {r.kind === "revised" && r.before && <p className="text-xs break-words text-muted">Before: {r.before}</p>}
-              {/* The notes before can be long: behind a click, as text. */}
-              {r.kind === "revised" && r.before_notes && (
-                <details data-testid="todo-reply-before" className="text-xs text-muted">
-                  <summary className="cursor-pointer py-1 max-md:min-h-11 max-md:content-center">What it said before</summary>
-                  <p className="break-words whitespace-pre-wrap">{r.before_notes}</p>
-                </details>
-              )}
-            </div>
-            {r.human && r.delivery && <Became delivery={r.delivery} />}
-          </li>
-        );
-      })}
+      {replies.map((r) => (
+        <ExchangeItem key={r.id} reply={r} />
+      ))}
     </ol>
+  );
+}
+
+/** One turn of such an exchange: a bubble, on the human's side or on the agent's. */
+export function ExchangeItem({ reply: r }: { reply: Reply }) {
+  // Shown as text, never as markup: an agent's words are only to be read.
+  const words = r.text || (r.kind === "not_needed" ? "closed it as not needed" : r.kind === "revised" ? "reworded the todo" : r.kind === "revise" ? "asked for a revised version" : "ticked it off");
+  const lead = !r.text ? "" : r.kind === "not_needed" ? "Not needed: " : r.kind === "done" ? "Done: " : r.kind === "revise" ? "Revise: " : "";
+  return (
+    <li data-testid="todo-reply-bubble" data-human={r.human ? "true" : "false"} data-kind={r.kind} className={cx("flex flex-col gap-0.5", r.human ? "items-end" : "items-start")}>
+      <div className={cx("bubble max-w-[85%] px-3 py-1.5 text-sm", r.human ? "bg-info-soft" : "control")}>
+        <div className="flex flex-wrap items-baseline gap-x-1.5 text-2xs text-muted">
+          <span className="font-semibold text-fg">{speaker(r)}</span>
+          <Ago iso={r.created_at} />
+        </div>
+        <p className={cx("break-words whitespace-pre-wrap", !r.text && "text-muted italic")}>
+          {lead}
+          {words}
+        </p>
+        {r.human && <SentPictures pictures={r.pictures} className="pt-1" />}
+        {/* A todo keeps its code when it is reworded: what it said before tells the two apart. */}
+        {r.kind === "revised" && r.before && <p className="text-xs break-words text-muted">Before: {r.before}</p>}
+        {/* The notes before can be long: behind a click, as text. */}
+        {r.kind === "revised" && r.before_notes && (
+          <details data-testid="todo-reply-before" className="text-xs text-muted">
+            <summary className="cursor-pointer py-1 max-md:min-h-11 max-md:content-center">What it said before</summary>
+            <p className="break-words whitespace-pre-wrap">{r.before_notes}</p>
+          </details>
+        )}
+      </div>
+      {r.human && r.delivery && <Became delivery={r.delivery} />}
+    </li>
   );
 }
 

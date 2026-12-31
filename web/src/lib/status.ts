@@ -74,6 +74,8 @@ export function sessionIdLabel(id: string | null | undefined): string {
   if (!id) return "";
   if (id === "human") return "you";
   if (id === "system") return "AIPM";
+  // A token for the Security list wrote it: by its whole name, which the human gave it.
+  if (id.startsWith("token:")) return `the token ${id.slice(6)}`;
   const i = id.indexOf(":");
   if (i < 0) return id;
   return `${agentLabel(id.slice(0, i))} ${id.slice(i + 1, i + 9)}`;

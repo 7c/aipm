@@ -17,7 +17,11 @@ import (
 
 const (
 	securityReportUsage = `aipm security report "the finding in words" --severity critical|high|medium|low|info --kind package|service|image|tool|other
-    --name NAME --version VERSION --stack name=version... (--details TEXT | --details-file FILE) [--reference CVE-or-address] [--json]`
+    --name NAME [--ecosystem npm|pypi|go|...] --version VERSION --stack name=version... (--details TEXT | --details-file FILE)
+    [--advisory ADDRESS]... [--link ADDRESS]... [--reference CVE-or-GHSA-number] [--json]
+  Only what is new: look first whether its makers know it already (a CVE record or an advisory, an issue about the same problem, a fix in their
+  commits or in a build that is not published yet). What is known is not reported. The details say where you looked, in a paragraph that begins "New:".
+  A package is named as its registry names it, with the registry as --ecosystem; an image as its repository, without the tag.`
 	securityAnswerUsage = `aipm security answer S3 "your answer, or what is new" [--json]`
 	securityWriteOnly   = "Only the human reads the Security list: there is nothing of it to list or show here. Report with\n  " +
 		securityReportUsage + "\nand answer what the human asks about a finding, or add to one, with\n  " + securityAnswerUsage
@@ -53,7 +57,7 @@ func stackParts(given []string) ([]gen.StackPart, error) {
 }
 
 func (a *app) securityReport(args []string) error {
-	flags, pos := parse(args, "project", "severity", "kind", "name", "version", "stack", "details", "details-file", "reference")
+	flags, pos := parse(args, "project", "severity", "kind", "name", "ecosystem", "version", "stack", "details", "details-file", "reference", "advisory", "link")
 	if len(pos) != 1 {
 		return usageError(securityReportUsage)
 	}
@@ -76,6 +80,15 @@ func (a *app) securityReport(args []string) error {
 		Name: first(flags, "name"), Version: first(flags, "version"), Stack: stack, Details: details}
 	if ref := first(flags, "reference"); ref != "" {
 		in.Reference = &ref
+	}
+	if eco := first(flags, "ecosystem"); eco != "" {
+		in.Ecosystem = &eco
+	}
+	if given := flags["advisory"]; len(given) > 0 {
+		in.Advisories = &given
+	}
+	if given := flags["link"]; len(given) > 0 {
+		in.Links = &given
 	}
 	return a.reportSecurity(flags, in)
 }

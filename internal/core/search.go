@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
@@ -23,19 +22,18 @@ import (
 // It reads every project, so only the human has it: an agent stays in its own.
 
 const (
-	searchWords    = 6   // words of one search, at most
-	searchShortest = 2   // characters of a word, at least
-	searchLongest  = 200 // characters of the whole search
-	searchDefault  = 60  // hits, unless asked otherwise
-	searchMost     = 200 // hits, at most
+	searchDefault = 60  // hits, unless asked otherwise
+	searchMost    = 200 // hits, at most
 )
 
 // SearchFor is what the human looks for.
 type SearchFor struct {
-	Words   string
-	Project string   // only this project, by id or handle
-	Kinds   []string // only these kinds; none: all
-	Limit   *int     // hits at most; nil: searchDefault
+	Words string // the search, in the search language
+	// Of what was found, what is shown: a project by id or handle, and kinds. Both leave the
+	// search as it is: every kind is still counted, and every project.
+	Project string
+	Kinds   []string
+	Limit   *int // hits at most; nil: searchDefault
 }
 
 // Snippet is the text around the first of the words that stands in it, on one line.
@@ -44,50 +42,14 @@ func Snippet(text string, words []string) string { return snippet(text, words) }
 var searchKinds = []gen.SearchKind{gen.SearchProject, gen.SearchPlan, gen.SearchItem, gen.SearchDecision, gen.SearchTodo, gen.SearchMessage,
 	gen.SearchEvent, gen.SearchFinding, gen.SearchRule, gen.SearchAudit}
 
-// SearchWords are the words of a search: split at spaces of any kind, what is in double quotes as
-// one word with its spaces, all in small letters.
+// SearchWords are the words that a search looks for: split at spaces of any kind, what is in
+// double quotes as one word with its spaces, all in small letters.
 func SearchWords(query string) ([]string, error) {
-	query = strings.TrimSpace(query)
-	if utf8.RuneCountInString(query) > searchLongest {
-		return nil, errBad("a search has at most %d characters", searchLongest)
+	q, err := ParseSearch(query, time.Now())
+	if err != nil {
+		return nil, err
 	}
-	var words []string
-	add := func(w string) {
-		if w = strings.ToLower(strings.Join(strings.Fields(w), " ")); w != "" && !containsString(words, w) {
-			words = append(words, w)
-		}
-	}
-	for query != "" {
-		if rest, ok := strings.CutPrefix(query, `"`); ok {
-			phrase, after, closed := strings.Cut(rest, `"`)
-			if !closed {
-				after = ""
-			}
-			add(phrase)
-			query = strings.TrimSpace(after)
-			continue
-		}
-		// Up to the next space of any kind, a tab and a space that does not break included. A
-		// quote in the middle of a word opens no phrase: it is looked for as it is.
-		end := strings.IndexFunc(query, unicode.IsSpace)
-		if end < 0 {
-			end = len(query)
-		}
-		add(query[:end])
-		query = strings.TrimSpace(query[end:])
-	}
-	switch {
-	case len(words) == 0:
-		return nil, errBad("say what to look for: one to %d words", searchWords)
-	case len(words) > searchWords:
-		return nil, errBad("a search has at most %d words, not %d: put words that belong together in double quotes", searchWords, len(words))
-	}
-	for _, w := range words {
-		if utf8.RuneCountInString(w) < searchShortest {
-			return nil, errBad("%q is too short to look for: a word has at least %d characters", w, searchShortest)
-		}
-	}
-	return words, nil
+	return q.Words(), nil
 }
 
 func containsString(all []string, one string) bool {
@@ -107,8 +69,10 @@ type part struct {
 
 // searching is one search while it runs.
 type searching struct {
-	words   []string
-	project string // id; empty: every project
+	q       *SearchQuery
+	words   []string          // the words to find, for the snippets
+	project string            // id, when the search is in one project: asked of the database
+	ids     map[string]string // the id of each project, by its handle
 	hits    []gen.SearchHit
 }
 
@@ -122,7 +86,7 @@ type searching struct {
 // spaces or line ends, so that words in quotes are found over a line end.
 func plain(text string) string { return strings.Join(strings.Fields(strings.ToLower(text)), " ") }
 
-// in is the condition that narrows a question to the project that was asked for, with its value.
+// in is the condition that narrows a question to the one project of the search, with its value.
 func (q *searching) in(col string) (string, []any) {
 	if q.project == "" {
 		return "", nil
@@ -130,28 +94,49 @@ func (q *searching) in(col string) (string, []any) {
 	return " WHERE " + col + " = ?", []any{q.project}
 }
 
-// pick gives the part of a thing that the hit shows, if the thing has every word in its parts
-// taken together: the first part that has the first word, or else the first that has any.
+// wants says whether a thing is one that the search reads at all, before its words are looked
+// at: by its project and by how it stands.
+func (q *searching) wants(h gen.SearchHit, state string) bool {
+	return q.q.ProjectPasses(q.ids[deref(h.ProjectHandle, "")]) && q.q.StatePasses(state)
+}
+
+// pick gives the part of a thing that the hit shows, if the thing has the words. Of its parts
+// only those count that the search reads: by who wrote them, what part they are and when they
+// were written. Together they have to have every word, and the first of them that has the first
+// word is shown, or else the first that has any. A word to leave out may stand nowhere in the
+// thing. Without words to find, the newest part that the search reads is shown.
 func (q *searching) pick(parts []part) (part, bool) {
-	texts := make([]string, len(parts))
-	for i, p := range parts {
-		texts[i] = plain(p.text)
-	}
-	all := strings.Join(texts, "\n")
-	for _, w := range q.words {
-		if !strings.Contains(all, w) {
+	var read []part
+	var texts []string
+	for _, p := range parts {
+		text := plain(p.text)
+		if q.q.leftOut(text) {
 			return part{}, false
 		}
+		if text != "" && q.q.PartPasses(p.where, p.by, p.at) {
+			read, texts = append(read, p), append(texts, text)
+		}
 	}
-	for _, w := range q.words {
-		for i, text := range texts {
-			if strings.Contains(text, w) {
-				return parts[i], true
+	if len(read) == 0 || !q.q.found(strings.Join(texts, "\n")) {
+		return part{}, false
+	}
+	for _, group := range q.q.Groups {
+		for _, w := range group {
+			for i, text := range texts {
+				if strings.Contains(text, w) {
+					return read[i], true
+				}
 			}
 		}
 	}
 	// Words in quotes that only the parts together have do not happen: a line end parts them.
-	return parts[0], true
+	newest := read[0]
+	for _, p := range read[1:] {
+		if p.at.After(newest.at) {
+			newest = p
+		}
+	}
+	return newest, true
 }
 
 // take puts a thing among the hits, with the part of it that is shown.
@@ -166,8 +151,12 @@ func (q *searching) take(h gen.SearchHit, p part) {
 	q.hits = append(q.hits, h)
 }
 
-// add takes a thing as a hit if its parts have every word.
-func (q *searching) add(h gen.SearchHit, parts []part) {
+// add takes a thing as a hit if the search reads it and its parts have the words. state is how
+// it stands: "open", "closed", "closed answered", or "" for what has no state.
+func (q *searching) add(h gen.SearchHit, state string, parts []part) {
+	if !q.wants(h, state) {
+		return
+	}
 	if p, ok := q.pick(parts); ok {
 		q.take(h, p)
 	}
@@ -199,18 +188,94 @@ func snippet(text string, words []string) string {
 	return out
 }
 
-// Search finds what has every one of the words, in every project or in one, newest first.
+// Found is what a search found, before it is counted, put in order and cut to what is shown.
+type Found struct {
+	Query *SearchQuery
+
+	asked   string
+	hits    []gen.SearchHit
+	ids     map[string]string // the id of each project, by its handle
+	project string            // of what was found, only this project (id)
+	kinds   map[gen.SearchKind]bool
+	limit   int
+}
+
+// Add puts hits from elsewhere among what was found: lines of the audit log.
+func (f *Found) Add(hits []gen.SearchHit) { f.hits = append(f.hits, hits...) }
+
+// ProjectOf gives the id of a project by its handle, as the search knows the projects.
+func (f *Found) ProjectOf(handle string) string { return f.ids[handle] }
+
+// Result is what was found as it is answered: the hits of the chosen project and kinds in their
+// order, up to the limit; how many each kind has in the chosen project, and each project in the
+// chosen kinds.
+func (f *Found) Result() gen.SearchResult {
+	out := gen.SearchResult{Query: f.asked, Words: f.Query.Words(), Understood: f.Query.Understood(), Hits: []gen.SearchHit{}, Counts: map[string]int{},
+		Projects: []gen.SearchProjectCount{}}
+	at := map[string]int{}
+	var shown []gen.SearchHit
+	for _, h := range f.hits {
+		handle := deref(h.ProjectHandle, "")
+		inProject := f.project == "" || handle != "" && f.ids[handle] == f.project
+		inKinds := len(f.kinds) == 0 || f.kinds[h.Kind]
+		if inProject {
+			out.Counts[string(h.Kind)]++
+		}
+		if inKinds && handle != "" {
+			i, known := at[handle]
+			if !known {
+				i, at[handle] = len(out.Projects), len(out.Projects)
+				out.Projects = append(out.Projects, gen.SearchProjectCount{Handle: handle, Name: deref(h.ProjectName, ""), Theme: h.Theme})
+			}
+			out.Projects[i].Count++
+		}
+		if inProject && inKinds {
+			shown = append(shown, h)
+		}
+	}
+	sort.SliceStable(out.Projects, func(i, j int) bool {
+		a, b := out.Projects[i], out.Projects[j]
+		if a.Count != b.Count {
+			return a.Count > b.Count
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+	// Newest first, or the oldest; what has no time at the end.
+	sort.SliceStable(shown, func(i, j int) bool {
+		a, b := shown[i].At, shown[j].At
+		switch {
+		case a == nil || b == nil:
+			return a != nil && b == nil
+		case f.Query.Oldest:
+			return a.Before(*b)
+		}
+		return a.After(*b)
+	})
+	out.More = len(shown) > f.limit
+	// A list also when it is empty: the answer says "hits": [], which the page counts.
+	out.Hits = append(out.Hits, shown[:min(f.limit, len(shown))]...)
+	return out
+}
+
+// Search finds what a search in the search language asks for, newest first.
 func (s *Service) Search(ctx context.Context, in SearchFor, who Caller) (gen.SearchResult, error) {
-	out := gen.SearchResult{Query: strings.TrimSpace(in.Words), Hits: []gen.SearchHit{}, Counts: map[string]int{}}
-	if !who.Human {
-		return out, Forbidden("the search reads every project, and every agent stays in its own: only the human has it. In your own project: status, resolve and todo_list")
-	}
-	words, err := SearchWords(in.Words)
+	found, err := s.SearchAll(ctx, in, who)
 	if err != nil {
-		return out, err
+		return gen.SearchResult{Query: strings.TrimSpace(in.Words), Hits: []gen.SearchHit{}, Counts: map[string]int{}, Understood: []string{}, Projects: []gen.SearchProjectCount{}}, err
 	}
-	out.Words = words
-	want := map[gen.SearchKind]bool{}
+	return found.Result(), nil
+}
+
+// SearchAll reads the board for a search and gives everything that it found.
+func (s *Service) SearchAll(ctx context.Context, in SearchFor, who Caller) (*Found, error) {
+	if !who.Human {
+		return nil, Forbidden("the search reads every project, and every agent stays in its own: only the human has it. In your own project: status, resolve and todo_list")
+	}
+	query, err := ParseSearch(in.Words, s.now())
+	if err != nil {
+		return nil, err
+	}
+	found := &Found{Query: query, asked: strings.TrimSpace(in.Words), ids: map[string]string{}, kinds: map[gen.SearchKind]bool{}, limit: searchDefault}
 	for _, k := range in.Kinds {
 		if k = strings.TrimSpace(k); k == "" {
 			continue
@@ -220,53 +285,48 @@ func (s *Service) Search(ctx context.Context, in SearchFor, who Caller) (gen.Sea
 			known = known || string(kind) == k
 		}
 		if !known {
-			return out, errBad("%q is no kind of thing to search: project, plan, item, decision, todo, message, event, finding, rule or audit", k)
+			return nil, errBad("%q is no kind of thing to search: project, plan, item, decision, todo, message, event, finding, rule or audit", k)
 		}
-		want[gen.SearchKind(k)] = true
+		found.kinds[gen.SearchKind(k)] = true
 	}
-	limit := searchDefault
 	if in.Limit != nil {
-		if limit = *in.Limit; limit < 1 || limit > searchMost {
-			return out, errBad("1 to %d hits, not %d", searchMost, limit)
+		if found.limit = *in.Limit; found.limit < 1 || found.limit > searchMost {
+			return nil, errBad("1 to %d hits, not %d", searchMost, found.limit)
 		}
 	}
-	q := &searching{words: words}
+	projects, err := s.everyProject(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range projects {
+		found.ids[p.Handle] = id
+	}
+	if err := query.lookUpProjects(projects); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(in.Project) != "" {
 		proj, err := s.projectByRef(ctx, s.db, in.Project)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
-		q.project = proj.ID
+		found.project = proj.ID
 	}
+	q := &searching{q: query, words: query.Words(), project: query.oneProject(), ids: found.ids}
 	for _, source := range []struct {
 		kind gen.SearchKind
 		read func(context.Context, *searching) error
 	}{{gen.SearchProject, s.searchProjects}, {gen.SearchPlan, s.searchPlans}, {gen.SearchItem, s.searchItems}, {gen.SearchDecision, s.searchDecisions},
 		{gen.SearchTodo, s.searchTodos}, {gen.SearchMessage, s.searchMessages}, {gen.SearchEvent, s.searchEvents}, {gen.SearchFinding, s.searchFindings},
 		{gen.SearchRule, s.searchRules}} {
-		if len(want) > 0 && !want[source.kind] {
+		if !query.KindPasses(source.kind) {
 			continue
 		}
 		if err := source.read(ctx, q); err != nil {
-			return out, err
+			return nil, err
 		}
 	}
-	// Newest first; what has no time at the end.
-	sort.SliceStable(q.hits, func(i, j int) bool {
-		a, b := q.hits[i].At, q.hits[j].At
-		switch {
-		case a == nil || b == nil:
-			return a != nil
-		}
-		return a.After(*b)
-	})
-	for _, h := range q.hits {
-		out.Counts[string(h.Kind)]++
-	}
-	out.More = len(q.hits) > limit
-	// A list also when it is empty: the answer says "hits": [], which the page counts.
-	out.Hits = append([]gen.SearchHit{}, q.hits[:min(limit, len(q.hits))]...)
-	return out, nil
+	found.hits = q.hits
+	return found, nil
 }
 
 // of is a hit of a project, before its parts are looked at.
@@ -317,7 +377,7 @@ func (s *Service) searchProjects(ctx context.Context, q *searching) error {
 		if host != "" {
 			place = strings.TrimPrefix(user+"@", "@") + host + ":" + path
 		}
-		q.add(of(gen.SearchProject, handle, name, theme, name, handle, "/p/"+handle),
+		q.add(of(gen.SearchProject, handle, name, theme, name, handle, "/p/"+handle), "",
 			[]part{{where: "project", text: name + " (" + handle + ") " + place + " " + description, at: parseTS(created)}})
 	}
 	return rows.Err()
@@ -339,15 +399,22 @@ func (s *Service) searchPlans(ctx context.Context, q *searching) error {
 			return err
 		}
 		at := parseTS(created)
+		h := of(gen.SearchPlan, handle, name, theme, title, code, "/p/"+handle+"?plan="+code)
+		// A plan that is worked on or still to come is open; one that is done or given up is not.
+		state := "open"
+		if status == string(gen.Done) || status == string(gen.Abandoned) {
+			state = "closed"
+		}
+		if !q.wants(h, state) {
+			continue
+		}
 		p, ok := q.pick([]part{{"title", title, by, at}, {"goal", goal, by, at}, {"document", document, by, parseTS(written)}})
 		if !ok {
 			continue
 		}
-		to := "/p/" + handle + "?plan=" + code
 		if p.where == "document" {
-			to = "/p/" + handle + "/document?plan=" + code
+			h.Url = "/p/" + handle + "/document?plan=" + code
 		}
-		h := of(gen.SearchPlan, handle, name, theme, title, code, to)
 		h.Fact = fact("%s", strings.ReplaceAll(status, "_", " "))
 		q.take(h, p)
 	}
@@ -370,7 +437,11 @@ func (s *Service) searchItems(ctx context.Context, q *searching) error {
 		h := of(gen.SearchItem, handle, name, theme, title, path, "/p/"+handle+"?plan="+plan+"&item="+url.QueryEscape(path))
 		h.Fact = fact("%s, in the plan %s (%s)", strings.ReplaceAll(status, "_", " "), planTitle, plan)
 		at := parseTS(updated)
-		q.add(h, []part{{where: "note", text: note, at: at}, {where: "title", text: title, at: at}, {where: "summary", text: summary, at: at}})
+		state := "open"
+		if status == string(gen.ItemStatusDone) || status == string(gen.ItemStatusSkipped) {
+			state = "closed"
+		}
+		q.add(h, state, []part{{where: "note", text: note, at: at}, {where: "title", text: title, at: at}, {where: "summary", text: summary, at: at}})
 	}
 	return rows.Err()
 }
@@ -462,7 +533,14 @@ func (s *Service) searchDecisions(ctx context.Context, q *searching) error {
 		parts := []part{{"question", question, by, at}, {"background", background, by, at}, {"options", choices, by, at},
 			{"answer", strings.TrimSpace(label + " " + text), answerer, parseTS(answeredAt)},
 			{"revision", revision, ownerHuman, parseTS(revisionAt)}, {"what changed", changed, by, parseTS(revisedAt)}}
-		q.add(decisionHit(handle, name, theme, code, question, label, status, text, answeredAt, answeredBy, dismissedAs, revisionAt, revisionAnswered), append(parts, earlier[id]...))
+		state := "open"
+		switch gen.DecisionStatus(status) {
+		case gen.Answered:
+			state = "closed answered"
+		case gen.Withdrawn, gen.Dismissed:
+			state = "closed"
+		}
+		q.add(decisionHit(handle, name, theme, code, question, label, status, text, answeredAt, answeredBy, dismissedAs, revisionAt, revisionAnswered), state, append(parts, earlier[id]...))
 	}
 	return rows.Err()
 }
@@ -524,8 +602,12 @@ func (s *Service) searchTodos(ctx context.Context, q *searching) error {
 	}
 	for _, td := range todos {
 		p := projects[td.ProjectId]
-		if p == nil || q.project != "" && p.ID != q.project {
+		if p == nil {
 			continue
+		}
+		state := "closed"
+		if td.State == gen.TodoStateOpen {
+			state = "open"
 		}
 		h := of(gen.SearchTodo, p.Handle, p.Name, p.Theme, td.Title, td.Code, "/p/"+p.Handle+"/todos?q="+td.Code+"&list=all")
 		switch {
@@ -553,7 +635,7 @@ func (s *Service) searchTodos(ctx context.Context, q *searching) error {
 		for _, r := range td.Replies {
 			parts = append(parts, part{"exchange", r.Text + "\n" + deref(r.Before, "") + "\n" + deref(r.BeforeNotes, ""), r.By, r.CreatedAt})
 		}
-		q.add(h, parts)
+		q.add(h, state, parts)
 	}
 	return nil
 }
@@ -589,7 +671,7 @@ func (s *Service) searchMessages(ctx context.Context, q *searching) error {
 		default:
 			h.Fact = fact("%s", status)
 		}
-		q.add(h, []part{{"your words", body, ownerHuman, parseTS(created)}})
+		q.add(h, "", []part{{"your words", body, ownerHuman, parseTS(created)}})
 	}
 	return rows.Err()
 }
@@ -609,7 +691,7 @@ func (s *Service) searchEvents(ctx context.Context, q *searching) error {
 		if err := rows.Scan(&handle, &name, &theme, &summary, &actor, &ts); err != nil {
 			return err
 		}
-		q.add(of(gen.SearchEvent, handle, name, theme, clip(summary, 140), "", "/p/"+handle+"/activity"), []part{{"activity", summary, actor, parseTS(ts)}})
+		q.add(of(gen.SearchEvent, handle, name, theme, clip(summary, 140), "", "/p/"+handle+"/activity"), "", []part{{"activity", summary, actor, parseTS(ts)}})
 	}
 	return rows.Err()
 }
@@ -621,38 +703,64 @@ func (s *Service) searchFindings(ctx context.Context, q *searching) error {
 		return err
 	}
 	said := map[string][]part{}
-	words, err := s.db.QueryContext(ctx, `SELECT finding_id, author, human, body, created_at FROM security_words ORDER BY rowid`)
+	words, err := s.db.QueryContext(ctx, `SELECT finding_id, author, human, body, created_at, kind = 'note' FROM security_words ORDER BY rowid`)
 	if err != nil {
 		return err
 	}
 	for words.Next() {
 		var id, author, body, created string
-		var human bool
-		if err := words.Scan(&id, &author, &human, &body, &created); err != nil {
+		var human, note bool
+		if err := words.Scan(&id, &author, &human, &body, &created, &note); err != nil {
 			words.Close()
 			return err
 		}
 		if human {
 			author = ownerHuman
 		}
-		said[id] = append(said[id], part{"exchange", body, author, parseTS(created)})
+		where := "exchange"
+		if note {
+			where = "your note"
+		}
+		said[id] = append(said[id], part{where, body, author, parseTS(created)})
 	}
 	words.Close()
 	if err := words.Err(); err != nil {
 		return err
 	}
+	// Its tags, as one part: a finding is found by a word that somebody put on it.
+	tags := map[string]part{}
+	tagged, err := s.db.QueryContext(ctx, `SELECT finding_id, tag, created_at FROM security_tags ORDER BY rowid`)
+	if err != nil {
+		return err
+	}
+	for tagged.Next() {
+		var id, tag, set string
+		if err := tagged.Scan(&id, &tag, &set); err != nil {
+			tagged.Close()
+			return err
+		}
+		it := tags[id]
+		it.where, it.text, it.at = "tags", strings.TrimSpace(it.text+"\n"+tag), parseTS(set)
+		tags[id] = it
+	}
+	tagged.Close()
+	if err := tagged.Err(); err != nil {
+		return err
+	}
 	where, args := q.in("f.project_id")
 	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.seq, COALESCE(f.project_id,''), COALESCE(f.project_name,''), f.title, f.name, COALESCE(f.version,''), COALESCE(f.stack,''),
-		f.details, COALESCE(f.reference,''), COALESCE(f.closed_note,''), COALESCE(f.closed_at,''), f.severity, f.state, COALESCE(f.reported_by,''), f.created_at
+		f.details, COALESCE(f.reference,''), COALESCE(f.closed_note,''), COALESCE(f.closed_at,''), f.severity, f.state, COALESCE(f.reported_by,''), f.created_at,
+		f.ecosystem, f.advisories, f.links
 		FROM security_findings f`+where, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, projectID, name, title, thing, version, stack, details, reference, note, closed, severity, state, by, created string
+		var id, projectID, name, title, thing, version, stack, details, reference, note, closed, severity, state, by, created, ecosystem, advisories, links string
 		var seq int
-		if err := rows.Scan(&id, &seq, &projectID, &name, &title, &thing, &version, &stack, &details, &reference, &note, &closed, &severity, &state, &by, &created); err != nil {
+		if err := rows.Scan(&id, &seq, &projectID, &name, &title, &thing, &version, &stack, &details, &reference, &note, &closed, &severity, &state, &by, &created,
+			&ecosystem, &advisories, &links); err != nil {
 			return err
 		}
 		code := fmt.Sprintf("S%d", seq)
@@ -666,21 +774,28 @@ func (s *Service) searchFindings(ctx context.Context, q *searching) error {
 		h.Fact = fact("%s, %s", severity, strings.ReplaceAll(state, "_", " "))
 		var with []gen.StackPart
 		_ = json.Unmarshal([]byte(stack), &with)
-		about := thing + " " + version
+		about := strings.TrimSpace(ecosystem+" "+thing) + " " + version
 		for _, p := range with {
 			about += ", " + p.Name + " " + p.Version
 		}
+		// The addresses that came with it, as they read.
+		for _, list := range []string{advisories, links} {
+			var all []string
+			_ = json.Unmarshal([]byte(list), &all)
+			about += " " + strings.Join(all, " ")
+		}
 		at := parseTS(created)
-		q.add(h, append([]part{{"details", details, by, at}, {"title", title, by, at}, {"what it is about", about + " " + reference, by, at}, {"note", note, ownerHuman, parseTS(closed)}}, said[id]...))
+		standing := "closed"
+		if state == string(gen.SecurityOpen) {
+			standing = "open"
+		}
+		q.add(h, standing, append([]part{{"details", details, by, at}, {"title", title, by, at}, {"what it is about", about + " " + reference, by, at}, {"note", note, ownerHuman, parseTS(closed)}, tags[id]}, said[id]...))
 	}
 	return rows.Err()
 }
 
 // searchRules reads the house rules as they stand now. They are for every project.
 func (s *Service) searchRules(ctx context.Context, q *searching) error {
-	if q.project != "" {
-		return nil
-	}
 	book, err := s.rulesNow(ctx, s.db)
 	if err != nil {
 		return err
@@ -692,7 +807,7 @@ func (s *Service) searchRules(ctx context.Context, q *searching) error {
 		if book.SavedAt != nil {
 			at = *book.SavedAt
 		}
-		q.add(h, []part{{"rule", r.Text, ownerHuman, at}})
+		q.add(h, "", []part{{"rule", r.Text, ownerHuman, at}})
 	}
 	return nil
 }

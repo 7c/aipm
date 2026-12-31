@@ -209,6 +209,43 @@ var migrations = []string{
 	   PRIMARY KEY (host, user, agent, day, tools, plugin));`,
 	// What the notes of the human's todo said before an agent reworded them.
 	`ALTER TABLE todo_replies ADD COLUMN before_notes TEXT;`,
+	// What a finding is about in its standard form: the registry of a package beside its name; the
+	// addresses of advisories and of the thing itself. The human's own notes on a finding, which
+	// stand in its thread and go to no agent. And the tokens for the Security list: the human
+	// sees a token again after it was made, so its value is kept, beside the hash it is found by.
+	`ALTER TABLE security_findings ADD COLUMN ecosystem TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE security_findings ADD COLUMN advisories TEXT NOT NULL DEFAULT '[]';
+	 ALTER TABLE security_findings ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
+	 ALTER TABLE security_words ADD COLUMN note INTEGER NOT NULL DEFAULT 0;
+	 ALTER TABLE security_words ADD COLUMN edited_at TEXT;
+	 CREATE TABLE IF NOT EXISTS security_tokens (
+	   id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+	   can_read INTEGER NOT NULL DEFAULT 0, can_write INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+	   expires_at TEXT, addresses TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL,
+	   last_used_at TEXT, last_used_from TEXT, uses INTEGER NOT NULL DEFAULT 0);
+	 CREATE UNIQUE INDEX IF NOT EXISTS idx_security_tokens_name ON security_tokens (name COLLATE NOCASE);`,
+	// What a token with write does to the list. A line of a finding's thread says what kind it is:
+	// a note of the human's (which the entry before marked by a column of its own: a board that
+	// ran a build on the way has such notes, and they are brought along), or what was changed in
+	// the finding (kind 'change', with what the changed part said before). Who closed a finding,
+	// by name and, where it was a token, by the token itself; which token wrote something; and
+	// the report as it was first written, once somebody changed it (what a token wrote on a board
+	// on the way is its own by the name it has). And the tags on findings: a word or two each,
+	// with who set it.
+	`ALTER TABLE security_findings ADD COLUMN closed_by TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE security_findings ADD COLUMN closed_token TEXT;
+	 ALTER TABLE security_findings ADD COLUMN first_report TEXT;
+	 ALTER TABLE security_words ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+	 UPDATE security_words SET kind = 'note' WHERE note = 1;
+	 ALTER TABLE security_words DROP COLUMN note;
+	 ALTER TABLE security_words ADD COLUMN before TEXT;
+	 ALTER TABLE security_words ADD COLUMN token_id TEXT;
+	 UPDATE security_words SET token_id = (SELECT t.id FROM security_tokens t WHERE 'token:' || t.name = security_words.author) WHERE author LIKE 'token:%';
+	 CREATE TABLE IF NOT EXISTS security_tags (
+	   finding_id TEXT NOT NULL REFERENCES security_findings(id) ON DELETE CASCADE,
+	   tag TEXT NOT NULL, by TEXT NOT NULL, created_at TEXT NOT NULL,
+	   PRIMARY KEY (finding_id, tag));
+	 CREATE INDEX IF NOT EXISTS idx_security_tags_tag ON security_tags (tag);`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

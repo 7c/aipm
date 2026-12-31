@@ -60,8 +60,11 @@ type Service struct {
 	// Published is the newest version that was out before this one. A server on the way to its
 	// next version asks machines to have this one, since that is what there is to install.
 	Published string
-	DataDir   string
-	Host      string // name of the machine the server runs on
+	// AgentsSince is the oldest version that gives agents what this build gives them, and
+	// PublishedAgentsSince the same for Published: a machine on that version misses nothing.
+	AgentsSince, PublishedAgentsSince string
+	DataDir                           string
+	Host                              string // name of the machine the server runs on
 
 	db  *sql.DB
 	bus *Bus
@@ -133,8 +136,9 @@ func Open(opts Options) (*Service, error) {
 	}
 	host, _ := os.Hostname()
 	s := &Service{
-		Version:      opts.Version,
-		Published:    ver.Published,
+		Version:     opts.Version,
+		Published:   ver.Published,
+		AgentsSince: ver.AgentsSince, PublishedAgentsSince: ver.PublishedAgentsSince,
 		DataDir:      opts.DataDir,
 		Host:         normalizeHost(host),
 		db:           db,

@@ -35,23 +35,71 @@ const behindAgain = 24 * time.Hour
 
 var agentNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
 
-// toHave is the version that machines should have, as this server knows it: its own when that is
-// one anybody can install, else the newest one published before it. Empty when it cannot say.
-func (s *Service) toHave() string { return ver.ToHave(s.Version, s.Published) }
+// wanted is what a machine is held against: the version to install when it is behind, and the
+// oldest version that is enough.
+type wanted struct {
+	// have is the version that machines should have, as this server knows it: its own when that is
+	// one anybody can install, else the newest one published before it. Empty when it cannot say.
+	have string
+	// enough is the oldest version that gives agents all that have gives them: since then the
+	// command, its tools and the files it installs are the same (the human, 2026-12-31: a machine
+	// counts as behind only when the agents' side changed). A machine on it misses nothing.
+	enough string
+	// own is the server's own build, and ownSince the oldest version that gives agents what that
+	// build gives them: a command of the same build has files that are held against it.
+	own, ownSince string
+}
 
-// versionLevel says how a machine stands to the version to have, from what its hooks said.
-func versionLevel(have, tools, plugin string) gen.VersionLevel {
+func (s *Service) wanted() wanted {
+	return wanted{have: ver.ToHave(s.Version, s.Published), enough: ver.Enough(s.Version, s.Published, s.AgentsSince, s.PublishedAgentsSince),
+		own: s.Version, ownSince: s.AgentsSince}
+}
+
+// Enough is the oldest version that a machine may have and be up to date, as this server holds
+// machines against it, or "" when the server cannot say.
+func (s *Service) Enough() string { return s.wanted().enough }
+
+// EnoughForCommands is what the server tells a command that asks: the oldest version of the aipm
+// command that misses nothing of what this server's own build gives agents. It is "" where no
+// published version is that: a build on the way whose agents' side changed already gives agents
+// something that nothing out there has, and a command must not be told that it lacks nothing.
+func (s *Service) EnoughForCommands() string {
+	w := s.wanted()
+	if w.enough == "" || ver.Read(w.ownSince).Kind != ver.Released {
+		return ""
+	}
+	if order := ver.Compare(w.ownSince, w.have); order == ver.Newer || order == ver.Different || order == ver.Unclear {
+		return ""
+	}
+	return w.enough
+}
+
+// versionLevel says how a machine stands to what there is for its agents, from what its hooks said.
+func versionLevel(w wanted, tools, plugin string) gen.VersionLevel {
 	switch {
-	case have == "":
+	case w.have == "":
 		return gen.VersionUpToDate // nobody can tell
 	case tools == "":
 		return gen.VersionNotSaid
-	case ver.Compare(tools, have) == ver.Older:
+	case ver.Compare(tools, w.enough) == ver.Older:
 		return gen.VersionOlder
-	case plugin != "" && ver.Compare(plugin, tools) == ver.Older:
+	case plugin != "" && ver.Compare(plugin, tools) == ver.Older && filesLack(w, tools, plugin):
 		return gen.VersionFilesOlder
 	}
 	return gen.VersionUpToDate
+}
+
+// filesLack says whether files that are older than their command lack something. Files from a
+// version that is enough are the files of the command. A command newer than anything the server
+// knows is held against itself, unless it is the server's own build, whose "since" the server knows.
+func filesLack(w wanted, tools, plugin string) bool {
+	if ver.Compare(tools, w.have) != ver.Newer {
+		return ver.Compare(plugin, w.enough) == ver.Older
+	}
+	if ver.Compare(tools, w.own) == ver.Same && ver.Read(w.ownSince).Kind == ver.Released {
+		return ver.Compare(plugin, w.ownSince) == ver.Older
+	}
+	return true
 }
 
 // behindWords says whether the AIPM of a session is behind, from the versions that its hooks
@@ -59,7 +107,7 @@ func versionLevel(have, tools, plugin string) gen.VersionLevel {
 // behind, or when nobody can tell. have is the version to have. hooked says that a hook spoke for
 // the session at all: one that is known from the tools alone has no command that could say a
 // version.
-func behindWords(have, agent, tools, plugin string, hooked bool) (told, shown string) {
+func behindWords(w wanted, agent, tools, plugin string, hooked bool) (told, shown string) {
 	if !hooked {
 		return "", ""
 	}
@@ -72,7 +120,8 @@ func behindWords(have, agent, tools, plugin string, hooked bool) (told, shown st
 	const theirs = "Updating is the human's job: never do it by yourself, and do not offer to do it."
 	const look = "To look again: the version tool, or aipm version."
 	command := ""
-	switch versionLevel(have, tools, plugin) {
+	have := w.have
+	switch versionLevel(w, tools, plugin) {
 	case gen.VersionNotSaid:
 		command = "does not say its version, so it is older than " + firstToSay
 		shown = fmt.Sprintf("an aipm that says no version, older than the newest version (%s)", have)
@@ -106,7 +155,7 @@ func (s *Service) toolsSaid(ctx context.Context, t *txn, sess *sessionRow, hc ge
 	if err := t.versionSaid(ctx, sess.Host, sess.User, agent, tools, plugin, s.now()); err != nil {
 		return "", err
 	}
-	told, _ := behindWords(s.toHave(), agent, tools, plugin, true)
+	told, _ := behindWords(s.wanted(), agent, tools, plugin, true)
 	if told == "" || event != "SessionStart" && event != "UserPromptSubmit" {
 		return "", nil
 	}

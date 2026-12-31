@@ -27,6 +27,9 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
     { name: "Debian", version: "12.8" },
   ],
   details: "Unpacking an archive with a **long path** writes outside the folder.\n\n- seen while the import tests ran",
+  advisories: [],
+  links: [],
+  tags: [],
   state: "open",
   waits_on: "human",
   times: 1,
@@ -35,11 +38,13 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
   updated_at: "2026-12-01T10:00:00Z",
   words: [],
   ...over,
+  // What names have in common, as the server says it: here whatever the capitals.
+  name_key: over.name_key ?? `${over.ecosystem ? `${over.ecosystem}:` : ""}${(over.name ?? "tarsplit").toLowerCase()}`,
 });
 
 const mail = finding({ id: "sec_2", code: "S2", title: "The admin page answers without a login", severity: "critical", kind: "service", name: "Acme Mail", version: "seen 2026-12-02",
   project_id: "p2", project_handle: "0x222", project_name: "blog", details: "Anybody reaches the admin page.", created_at: "2026-12-02T10:00:00Z", waits_on: "agent", seen_at: "2026-12-02T11:00:00Z",
-  words: [{ id: "w1", by: "human", human: true, text: "Since when?", created_at: "2026-12-02T11:00:00Z", message_id: "msg_1", delivery: { message_id: "msg_1", status: "delivered", session: "claude:s9", at: "2026-12-02T11:01:00Z" } }] });
+  words: [{ id: "w1", kind: "question", by: "human", human: true, text: "Since when?", created_at: "2026-12-02T11:00:00Z", message_id: "msg_1", delivery: { message_id: "msg_1", status: "delivered", session: "claude:s9", at: "2026-12-02T11:01:00Z" } }] });
 const tls = finding({ id: "sec_3", code: "S3", title: "An old TLS version is still offered", severity: "low", kind: "service", name: "acme mail", version: "seen 2026-12-03", details: "TLS 1.0 is accepted.",
   created_at: "2026-12-03T10:00:00Z", waits_on: null, seen_at: "2026-12-03T11:00:00Z", state: "addressed", closed_at: "2026-12-04T10:00:00Z", closed_note: "Told their support." });
 const all = [tls, mail, finding()];
@@ -221,7 +226,7 @@ describe("a finding of the Security list", () => {
     // An agent writes on it while it stands open, perhaps in a tab that nobody looks at.
     act(() => {
       client.setQueryData(["security"], (old: Finding[] | undefined) =>
-        old?.map((x) => (x.id === "sec_1" ? { ...x, waits_on: "human" as const, seen_at: "2026-12-05T10:00:00Z", words: [{ id: "w9", by: "claude:s1", human: false, text: "Fixed upstream in 2.4.3.", created_at: "2026-12-06T10:00:00Z" }] } : x)),
+        old?.map((x) => (x.id === "sec_1" ? { ...x, waits_on: "human" as const, seen_at: "2026-12-05T10:00:00Z", words: [{ id: "w9", kind: "answer" as const, by: "claude:s1", human: false, text: "Fixed upstream in 2.4.3.", created_at: "2026-12-06T10:00:00Z" }] } : x)),
       );
     });
     const now = await screen.findByTestId("finding-S1");
@@ -282,6 +287,278 @@ describe("a finding of the Security list", () => {
     await user.click(within(row).getByTestId("finding-question-send"));
     await waitFor(() => expect(sent(calls, "POST").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1/questions", { text: "Does it need a login to reach?" }]]));
     await waitFor(() => expect(within(row).queryByTestId("finding-question")).toBeNull());
+  });
+
+  // The human asked for "a flow where i can add notes like a forum to the findings" (2026-12-31).
+  it("takes a note of the human's own, which stands in the thread and goes to no agent", async () => {
+    const note = { id: "sew_n1", kind: "note" as const, by: "human", human: true, text: "Told the **maintainers** by mail.", created_at: "2026-12-06T10:00:00Z" };
+    const { user, calls } = open("/security?open=S1", all, {
+      "POST /api/v1/security/sec_1/notes": { status: 201, json: finding({ waits_on: null, seen_at: "2026-12-06T10:00:00Z", words: [note] }) },
+    });
+    const row = await screen.findByTestId("finding-S1");
+    expect(within(row).queryByTestId("finding-notes-count")).toBeNull();
+    await user.click(await within(row).findByTestId("finding-note-add"));
+    const box = within(row).getByTestId("finding-note-box");
+    expect(text(box)).toContain("Only you see it. It goes to no agent.");
+    // Nothing to save until there are words.
+    expect(within(box).getByTestId("finding-own-note-save")).toHaveProperty("disabled", true);
+    await user.type(within(box).getByTestId("finding-own-note"), "Told the **maintainers** by mail.");
+    await user.click(within(box).getByTestId("finding-own-note-save"));
+    await waitFor(() => expect(sent(calls, "POST").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1/notes", { text: "Told the **maintainers** by mail." }]]));
+    // No question went anywhere.
+    expect(calls.some((c) => c.path.endsWith("/questions"))).toBe(false);
+    const written = await within(row).findByTestId("finding-note-row");
+    expect(text(written)).toContain("Your note");
+    expect(text(written)).toContain("only you see it");
+    // The human's own words are shown as they wrote them.
+    expect(within(written).getByText("maintainers").tagName).toBe("STRONG");
+    expect(within(row).queryByTestId("finding-note-box")).toBeNull();
+    expect(text(within(row).getByTestId("finding-notes-count"))).toBe("1 note of yours");
+  });
+
+  it("shows questions, answers and notes in one thread, oldest first, each as what it is", async () => {
+    const thread = finding({
+      waits_on: null, seen_at: "2026-12-06T10:00:00Z",
+      words: [
+        { id: "n1", kind: "note", by: "human", human: true, text: "Looks real to me.", created_at: "2026-12-02T10:00:00Z" },
+        { id: "q1", kind: "question", by: "human", human: true, text: "Does 2.4.2 have it too?", created_at: "2026-12-03T10:00:00Z", message_id: "msg_1", delivery: { message_id: "msg_1", status: "acked", session: "claude:s1", at: "2026-12-03T11:00:00Z" } },
+        { id: "a1", kind: "answer", by: "claude:s1", human: false, text: "Yes, 2.4.2 as well.", created_at: "2026-12-04T10:00:00Z" },
+        { id: "n2", kind: "note", by: "human", human: true, text: "Fixed in 2.4.3, they say.", created_at: "2026-12-05T10:00:00Z", edited_at: "2026-12-05T12:00:00Z" },
+      ],
+    });
+    open("/security?open=S1", [thread]);
+    const row = await screen.findByTestId("finding-S1");
+    const items = [...(await within(row).findByTestId("finding-thread")).children];
+    expect(items.map((li) => li.getAttribute("data-testid"))).toEqual(["finding-note-row", "todo-reply-bubble", "todo-reply-bubble", "finding-note-row"]);
+    expect(items.map((li) => li.getAttribute("data-human"))).toEqual([null, "true", "false", null]);
+    expect(text(items[1]!)).toContain("Does 2.4.2 have it too?");
+    expect(text(within(row).getByTestId("todo-reply-delivery"))).toContain("Acknowledged");
+    // A note that was changed says so; one that was not does not.
+    expect(within(items[0] as HTMLElement).queryByTestId("finding-note-edited")).toBeNull();
+    expect(text(within(items[3] as HTMLElement).getByTestId("finding-note-edited"))).toContain("changed");
+    expect(text(within(row).getByTestId("finding-notes-count"))).toBe("2 notes of yours");
+    // Nothing of it waits on the human: no amber in the thread.
+    expect(amberIn(within(row).getByTestId("finding-thread"))).toEqual([]);
+  });
+
+  it("shows what the holder of a token wrote, under the whole name of the token", async () => {
+    open("/security?open=S1", [finding({ waits_on: null, seen_at: "2026-12-07T10:00:00Z",
+      words: [{ id: "c1", kind: "answer", by: "token:The night checker", human: false, text: "Confirmed with 2.4.1.", created_at: "2026-12-06T10:00:00Z" }] })]);
+    const row = await screen.findByTestId("finding-S1");
+    const bubble = await within(row).findByTestId("todo-reply-bubble");
+    expect(bubble.getAttribute("data-human")).toBe("false");
+    expect(text(bubble)).toContain("The token The night checker");
+    expect(text(bubble)).toContain("Confirmed with 2.4.1.");
+  });
+
+  // The human, on what the write scope of a token allows (2026-12-31): "it shuold be able to CRUD
+  // whole security part". What a token did is said with its name, and waits for the human.
+  it("says that a token removed a finding, shows it where it waits, and opens it again", async () => {
+    const removed = finding({ state: "removed", closed_by: "token:Night checker", closed_at: "2026-12-06T10:00:00Z", waits_on: "human", seen_at: "2026-12-02T10:00:00Z" });
+    const { user, calls } = open("/security?show=all", [removed, mail], {
+      "PATCH /api/v1/security/sec_1": (call) => {
+        const sent = (call.body ?? {}) as Schemas["SecurityPatch"];
+        return { json: sent.state === "open" ? finding({ waits_on: null, seen_at: "2026-12-07T10:00:00Z" }) : { ...removed, waits_on: null } };
+      },
+    });
+    const row = await screen.findByTestId("finding-S1");
+    expect(row.getAttribute("data-state")).toBe("removed");
+    expect(text(within(row).getByTestId("finding-waits"))).toBe("Removed by a token");
+    await user.click(within(row).getByTestId("finding-open"));
+    expect(text(await within(row).findByTestId("finding-closed"))).toContain("The token Night checker removed it");
+    await user.click(within(row).getByTestId("finding-reopen"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => c.body)).toContainEqual({ state: "open" }));
+    await waitFor(() => expect(screen.getByTestId("finding-S1").getAttribute("data-state")).toBe("open"));
+  });
+
+  it("keeps what was removed off the list of what is not dealt with, and has a view of its own for it", async () => {
+    const { user, router } = open("/security", [finding({ state: "removed", closed_by: "token:Checker", closed_at: "2026-12-06T10:00:00Z", waits_on: null, seen_at: "2026-12-07T10:00:00Z" }), mail]);
+    await waitFor(() => expect(rows()).toEqual(["S2"]));
+    await user.click(screen.getByTestId("security-filter-show"));
+    await user.click(await screen.findByTestId("security-filter-show-option-removed"));
+    await waitFor(() => expect(rows()).toEqual(["S1"]));
+    expect(router.state.location.search).toBe("?show=removed");
+    expect(text(within(screen.getByTestId("finding-S1")).getByTestId("finding-waits"))).toBe("Removed");
+  });
+
+  it("says who did the last thing on a finding that waits: an agent wrote, a token wrote, a token changed it", async () => {
+    const seen = "2026-12-02T10:00:00Z";
+    const word = (over: Partial<Finding["words"][number]>): Finding["words"][number] => ({ id: "w", kind: "answer", by: "claude:s1", human: false, text: "Words.", created_at: "2026-12-06T10:00:00Z", ...over });
+    open("/security?show=all", [
+      finding({ id: "sec_1", code: "S1", waits_on: "human", seen_at: seen, words: [word({})] }),
+      finding({ id: "sec_4", code: "S4", waits_on: "human", seen_at: seen, words: [word({ by: "token:Checker" })] }),
+      finding({ id: "sec_5", code: "S5", waits_on: "human", seen_at: seen, words: [word({}), word({ id: "c", kind: "change", by: "token:Checker", text: "Changed how it stands from dismissed to open." })] }),
+      finding({ id: "sec_6", code: "S6", waits_on: "human", seen_at: seen, words: [] }),
+      finding({ id: "sec_7", code: "S7", waits_on: "human" }),
+    ]);
+    const says = async (code: string) => text(within(await screen.findByTestId(`finding-${code}`)).getByTestId("finding-waits"));
+    expect(await says("S1")).toBe("An agent wrote");
+    expect(await says("S4")).toBe("A token wrote");
+    expect(await says("S5")).toBe("Changed by a token");
+    expect(await says("S6")).toBe("To look at again");
+    expect(await says("S7")).toBe("New");
+  });
+
+  it("says in the thread what somebody changed in a finding, with what the details said before", async () => {
+    open("/security?open=S1", [finding({ waits_on: null, seen_at: "2026-12-07T10:00:00Z", severity: "critical",
+      words: [
+        { id: "c1", kind: "change", by: "token:Night checker", human: false, text: "Changed the severity from high to critical and the details.", before: "What the details said at first.", created_at: "2026-12-06T10:00:00Z" },
+        { id: "c2", kind: "change", by: "human", human: true, text: 'Changed the title, which was "Something else".', created_at: "2026-12-06T11:00:00Z" },
+      ] })]);
+    const row = await screen.findByTestId("finding-S1");
+    const changes = await within(row).findAllByTestId("finding-change-row");
+    expect(text(changes[0]!)).toContain("The token Night checker");
+    expect(text(changes[0]!)).toContain("changed the severity from high to critical and the details.");
+    expect(text(within(changes[0]!).getByTestId("finding-change-before"))).toContain("What the details said at first.");
+    expect(text(changes[1]!)).toMatch(/^You/);
+    expect(within(changes[1]!).queryByTestId("finding-change-before")).toBeNull();
+    // A line of the record is no bubble: nobody said it to anybody.
+    expect(within(row).queryByTestId("todo-reply-bubble")).toBeNull();
+  });
+
+  it("says that a finding was reported with a token, which has no project to ask", async () => {
+    open("/security?open=S1", [finding({ project_id: null, project_handle: "", project_name: "", reported_by: "token:Night checker", waits_on: null, seen_at: "2026-12-07T10:00:00Z" })]);
+    const row = await screen.findByTestId("finding-S1");
+    expect(text(within(row).getByTestId("finding-reporter"))).toBe("reported with the token Night checker");
+    await within(row).findByTestId("finding-details");
+    expect(within(row).queryByTestId("finding-ask")).toBeNull();
+    expect(text(row)).toContain("It was reported with a token and belongs to no project, so there is nobody to ask.");
+    expect(text(row)).toContain("with the token Night checker");
+    // It takes notes like every finding.
+    expect(within(row).getByTestId("finding-note-add")).toBeTruthy();
+  });
+
+  // The human, 2026-12-31: "in /security - we will introduce tagging from tokens".
+  it("shows the tags of a finding in its row, and narrows the list down to one", async () => {
+    const at = "2026-12-06T10:00:00Z";
+    const { user, router } = open("/security?show=all", [
+      finding({ waits_on: null, seen_at: at, tags: [{ tag: "confirmed", by: "token:Night checker", at }, { tag: "needs retest", by: "human", at }] }),
+      { ...mail, tags: [{ tag: "confirmed", by: "token:Night checker", at }] },
+      tls,
+    ]);
+    const row = await screen.findByTestId("finding-S1");
+    expect(text(within(row).getByTestId("finding-tags"))).toBe("confirmedneeds retest");
+    expect(within(screen.getByTestId("finding-S3")).queryByTestId("finding-tags")).toBeNull();
+    // A tag asks nothing of anybody: no amber.
+    expect(amberIn(within(row).getByTestId("finding-tags"))).toEqual([]);
+    await user.click(screen.getByTestId("security-filter-tag"));
+    expect(text(await screen.findByTestId("security-filter-tag-option-confirmed"))).toContain("2 findings");
+    await user.click(screen.getByTestId("security-filter-tag-option-needs retest"));
+    await waitFor(() => expect(rows()).toEqual(["S1"]));
+    expect(router.state.location.search).toBe("?tag=needs+retest&show=all");
+    await user.click(screen.getByTestId("security-clear"));
+    await waitFor(() => expect(rows().length).toBe(2));
+  });
+
+  it("offers no choice of a tag while no finding has one", async () => {
+    open("/security");
+    await screen.findByTestId("finding-S1");
+    expect(screen.queryByTestId("security-filter-tag")).toBeNull();
+  });
+
+  it("sets a tag on a finding and takes one off", async () => {
+    const at = "2026-12-06T10:00:00Z";
+    const one = finding({ waits_on: null, seen_at: at, tags: [{ tag: "confirmed", by: "token:Night checker", at }] });
+    const { user, calls } = open("/security?open=S1", [one], {
+      "PUT /api/v1/security/sec_1/tags/needs retest": { json: { ...one, tags: [...one.tags, { tag: "needs retest", by: "human", at }] } },
+      "DELETE /api/v1/security/sec_1/tags/confirmed": { json: { ...one, tags: [] } },
+    });
+    const row = await screen.findByTestId("finding-S1");
+    const edit = await within(row).findByTestId("finding-tags-edit");
+    const set = within(edit).getAllByTestId("finding-tag-set");
+    expect(set.map(text)).toEqual(["confirmed×"]);
+    // A tag says who set it.
+    expect(set[0]!.getAttribute("title")).toContain("Set by the token Night checker");
+    // Nothing to set until there is a word.
+    expect(within(edit).getByTestId("finding-tag-add")).toHaveProperty("disabled", true);
+    await user.type(within(edit).getByTestId("finding-tag-new"), "needs retest{Enter}");
+    await waitFor(() => expect(sent(calls, "PUT").map((c) => c.path)).toEqual(["/api/v1/security/sec_1/tags/needs retest"]));
+    await waitFor(() => expect(within(edit).getAllByTestId("finding-tag-set")).toHaveLength(2));
+    expect(within(edit).getByTestId("finding-tag-new")).toHaveProperty("value", "");
+    await user.click(within(edit).getByRole("button", { name: "Take the tag confirmed off" }));
+    await waitFor(() => expect(sent(calls, "DELETE").map((c) => c.path)).toEqual(["/api/v1/security/sec_1/tags/confirmed"]));
+    await waitFor(() => expect(within(edit).queryAllByTestId("finding-tag-set")).toHaveLength(0));
+  });
+
+  it("says what the server says of a tag that is none", async () => {
+    const { user } = open("/security?open=S1", [finding({ waits_on: null, seen_at: "2026-12-06T10:00:00Z" })], {
+      "PUT /api/v1/security/sec_1/tags/a,b": { status: 400, json: { error: { code: "bad_request", message: 'a tag is made of letters, digits, spaces and - _ . : + #, not ","' } } },
+    });
+    const edit = await within(await screen.findByTestId("finding-S1")).findByTestId("finding-tags-edit");
+    await user.type(within(edit).getByTestId("finding-tag-new"), "a,b{Enter}");
+    expect(await within(edit).findByText(/a tag is made of letters/)).toBeTruthy();
+    expect(within(edit).getByTestId("finding-tag-new")).toHaveProperty("value", "a,b");
+  });
+
+  it("changes a note and removes one, after asking", async () => {
+    const first = { id: "sew_n1", kind: "note" as const, by: "human", human: true, text: "Told the maintainers.", created_at: "2026-12-06T10:00:00Z" };
+    const noted = finding({ waits_on: null, seen_at: "2026-12-06T10:00:00Z", words: [first] });
+    const { user, calls } = open("/security?open=S1", [noted], {
+      "PATCH /api/v1/security/sec_1/notes/sew_n1": { json: { ...noted, words: [{ ...first, text: "Told the maintainers. They answered.", edited_at: "2026-12-07T10:00:00Z" }] } },
+      "DELETE /api/v1/security/sec_1/notes/sew_n1": { json: { ...noted, words: [] } },
+    });
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-note-edit"));
+    const field = within(row).getByTestId("finding-own-note");
+    expect(field).toHaveProperty("value", "Told the maintainers.");
+    await user.type(field, " They answered.");
+    await user.click(within(row).getByTestId("finding-own-note-save"));
+    await waitFor(() => expect(sent(calls, "PATCH").map((c) => [c.path, c.body])).toEqual([["/api/v1/security/sec_1/notes/sew_n1", { text: "Told the maintainers. They answered." }]]));
+    await waitFor(() => expect(text(within(row).getByTestId("finding-note-row"))).toContain("They answered."));
+    expect(within(row).getByTestId("finding-note-edited")).toBeTruthy();
+
+    // Removing asks first: a note is gone for good.
+    await user.click(within(row).getByTestId("finding-note-remove"));
+    const sure = await screen.findByRole("alertdialog");
+    expect(text(sure)).toContain("Remove this note?");
+    expect(sent(calls, "DELETE")).toHaveLength(0);
+    await user.click(within(sure).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(sent(calls, "DELETE").map((c) => c.path)).toEqual(["/api/v1/security/sec_1/notes/sew_n1"]));
+    await waitFor(() => expect(within(row).queryByTestId("finding-note-row")).toBeNull());
+  });
+
+  it("takes notes on a finding whose project is gone, where there is nobody to ask", async () => {
+    open("/security?open=S1", [finding({ project_id: null, waits_on: null, seen_at: "2026-12-02T10:00:00Z" })]);
+    const row = await screen.findByTestId("finding-S1");
+    expect(await within(row).findByTestId("finding-note-add")).toBeTruthy();
+    expect(within(row).queryByTestId("finding-ask")).toBeNull();
+  });
+
+  // The human asked that agents add advisories and public links, and name packages in one form.
+  it("says the registry of a package, and shows advisories and links with where they lead in front", async () => {
+    const withAddresses = finding({
+      ecosystem: "npm", waits_on: null, seen_at: "2026-12-02T10:00:00Z", reference: "CVE-2026-0001",
+      advisories: ["https://advisories.example.com/tarsplit-9", "javascript:alert(1)"],
+      links: ["https://registry.example.org/package/tarsplit"],
+    });
+    open("/security?open=S1", [withAddresses]);
+    const row = await screen.findByTestId("finding-S1");
+    expect(text(within(row).getByTestId("finding-about"))).toMatch(/package\s+tarsplit\s+\(npm\)\s+2\.4\.1/);
+    const advisories = await within(row).findByTestId("finding-advisories");
+    const links = within(advisories).getAllByTestId("finding-link");
+    // Only an address of the web is a link, and it opens beside the board, telling nothing of where from.
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute("href")).toBe("https://advisories.example.com/tarsplit-9");
+    expect(links[0]!.getAttribute("target")).toBe("_blank");
+    expect(links[0]!.getAttribute("rel")).toBe("noopener noreferrer nofollow");
+    expect(links[0]!.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(text(links[0]!)).toBe("advisories.example.comhttps://advisories.example.com/tarsplit-9");
+    expect(text(advisories)).toContain("javascript:alert(1)");
+    expect(advisories.querySelector('a[href^="javascript"]')).toBeNull();
+    expect(within(within(row).getByTestId("finding-links")).getByTestId("finding-link").getAttribute("href")).toBe("https://registry.example.org/package/tarsplit");
+    // The reference is a number: text.
+    expect(within(row).getByTestId("finding-reference").querySelector("a")).toBeNull();
+  });
+
+  it("groups findings about the same package together, however its name was written", async () => {
+    const { user } = open("/security?show=all", [
+      finding({ id: "sec_5", code: "S5", ecosystem: "pypi", name: "flask-sqlalchemy", name_key: "pypi:flask-sqlalchemy", created_at: "2026-12-05T10:00:00Z" }),
+      finding({ id: "sec_4", code: "S4", ecosystem: "pypi", name: "Flask_SQLAlchemy", name_key: "pypi:flask-sqlalchemy", created_at: "2026-12-04T10:00:00Z" }),
+      finding({ id: "sec_6", code: "S6", ecosystem: "npm", name: "flask-sqlalchemy", name_key: "npm:flask-sqlalchemy", created_at: "2026-12-06T10:00:00Z" }),
+    ]);
+    await user.click(await screen.findByTestId("security-filter-group"));
+    await user.click(await screen.findByTestId("security-filter-group-option-name"));
+    await waitFor(() => expect(screen.getAllByTestId("security-group").map((g) => text(within(g).getByRole("heading")))).toEqual(["Flask_SQLAlchemy (pypi)2", "flask-sqlalchemy (npm)1"]));
   });
 
   it("has nobody to ask when its project is gone", async () => {

@@ -191,7 +191,11 @@ var whyLine = regexp.MustCompile(`(?i)^[*_]{0,2}why[*_]{0,2}[ \t]*:[*_]{0,2}[ \t
 // notes without it, which keep their lines as they are. The paragraph begins at a line that
 // begins with "Why:" and ends before an empty line, and before a list, a heading, a quote or a
 // block of code: agents write the steps right below it. What is code is no why.
-func whyOf(notes string) (why, how string, found bool) {
+func whyOf(notes string) (why, how string, found bool) { return paragraphOf(notes, whyLine) }
+
+// paragraphOf finds the paragraph of a text that begins with a word and a colon, as begins reads
+// it: what it says, without the word, and the text without it.
+func paragraphOf(notes string, begins *regexp.Regexp) (said, rest string, found bool) {
 	lines := strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n")
 	fence := func(line string) bool { return strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") }
 	from, fenced := -1, "" // fenced: the three marks that opened the block of code a line is in
@@ -205,7 +209,7 @@ func whyOf(notes string) (why, how string, found bool) {
 		case fence(trimmed):
 			fenced = trimmed[:3]
 		case strings.HasPrefix(line, "    "), strings.HasPrefix(line, "\t"):
-		case whyLine.MatchString(trimmed):
+		case begins.MatchString(trimmed):
 			from = i
 		}
 		if from >= 0 {
@@ -222,16 +226,16 @@ func whyOf(notes string) (why, how string, found bool) {
 		}
 	}
 	first := strings.TrimSpace(lines[from])
-	said := []string{first[whyLine.FindStringIndex(first)[1]:]}
+	words := []string{first[begins.FindStringIndex(first)[1]:]}
 	for _, line := range lines[from+1 : to] {
-		said = append(said, strings.TrimSpace(line))
+		words = append(words, strings.TrimSpace(line))
 	}
 	before, after := withoutEmptyEnds(lines[:from]), withoutEmptyEnds(lines[to:])
-	how = strings.Join(before, "\n")
+	rest = strings.Join(before, "\n")
 	if len(before) > 0 && len(after) > 0 {
-		how += "\n\n"
+		rest += "\n\n"
 	}
-	return strings.TrimSpace(strings.Join(said, "\n")), how + strings.Join(after, "\n"), true
+	return strings.TrimSpace(strings.Join(words, "\n")), rest + strings.Join(after, "\n"), true
 }
 
 // SaysWhy says whether the notes of a todo have a paragraph that says why.

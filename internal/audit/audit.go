@@ -34,6 +34,12 @@ type Logger struct {
 // up elsewhere, such as the output of a command in a hook payload.
 var secretRe = regexp.MustCompile(`aipm_(?:ask_)?[0-9a-f]{32,}`)
 
+// securityTokenRe matches a token for the Security list, wherever it turns up: in a record of a
+// request it is taken out before, and this catches one in a line of the activity, such as the
+// name of a project that somebody made from a path with a token in it. Also with its underscore
+// written as it is in an address (%5F).
+var securityTokenRe = regexp.MustCompile(`aipmsec(?:_|%5[Ff])[0-9A-Za-z_-]{6,}`)
+
 var fileRe = regexp.MustCompile(`^audit-(\d{8})\.jsonl$`)
 
 // New creates the directory if needed and removes files older than retentionDays.
@@ -67,7 +73,8 @@ func (l *Logger) Write(kind string, fields map[string]any) {
 	if err != nil {
 		line, _ = json.Marshal(map[string]any{"ts": rec["ts"], "kind": kind, "error": "unencodable audit record: " + err.Error()})
 	}
-	line = append(secretRe.ReplaceAll(line, []byte("(secret)")), '\n')
+	line = securityTokenRe.ReplaceAll(secretRe.ReplaceAll(line, []byte("(secret)")), []byte("aipmsec_(not logged)"))
+	line = append(line, '\n')
 
 	l.mu.Lock()
 	defer l.mu.Unlock()

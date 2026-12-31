@@ -38,14 +38,16 @@ export interface SecurityFilter {
   kind: "" | Kind;
   /** The handle of the project that reported it. */
   project: string;
+  /** A tag that it has. */
+  tag: string;
   /** "": what is not dealt with. */
-  show: "" | "needs" | "asked" | "addressed" | "dismissed" | "all";
+  show: "" | "needs" | "asked" | "addressed" | "dismissed" | "removed" | "all";
   group: "" | "project" | "name" | "kind" | "severity";
   /** "": the newest first. */
   order: "" | "severe" | "oldest";
 }
 
-export const NO_FILTER: SecurityFilter = { q: "", severity: "", kind: "", project: "", show: "", group: "", order: "" };
+export const NO_FILTER: SecurityFilter = { q: "", severity: "", kind: "", project: "", tag: "", show: "", group: "", order: "" };
 
 export const SEVERITY_OPTIONS: { value: SecurityFilter["severity"]; label: string }[] = [
   { value: "", label: "Any severity" },
@@ -61,6 +63,7 @@ export const SHOWS: { value: SecurityFilter["show"]; label: string }[] = [
   { value: "asked", label: "Waiting for an agent" },
   { value: "addressed", label: "Addressed" },
   { value: "dismissed", label: "Dismissed" },
+  { value: "removed", label: "Removed" },
   { value: "all", label: "Everything" },
 ];
 
@@ -78,7 +81,7 @@ export const ORDERS: { value: SecurityFilter["order"]; label: string }[] = [
   { value: "oldest", label: "Oldest first" },
 ];
 
-const PARAMS = ["q", "sev", "kind", "in", "show", "by", "order"] as const;
+const PARAMS = ["q", "sev", "kind", "in", "tag", "show", "by", "order"] as const;
 
 const oneOf = <T extends string>(known: { value: T }[], given: string | null): T | "" => known.find((k) => k.value !== "" && k.value === given)?.value ?? "";
 
@@ -89,6 +92,7 @@ export function filterOf(params: URLSearchParams): SecurityFilter {
     severity: oneOf(SEVERITY_OPTIONS, params.get("sev")),
     kind: oneOf(KINDS, params.get("kind")),
     project: params.get("in") ?? "",
+    tag: params.get("tag") ?? "",
     show: oneOf(SHOWS, params.get("show")),
     group: oneOf(GROUPS, params.get("by")),
     order: oneOf(ORDERS, params.get("order")),
@@ -104,6 +108,7 @@ export function filterParams(f: SecurityFilter, before?: URLSearchParams): URLSe
   set("sev", f.severity);
   set("kind", f.kind);
   set("in", f.project);
+  set("tag", f.tag);
   set("show", f.show);
   set("by", f.group);
   set("order", f.order);
@@ -112,14 +117,47 @@ export function filterParams(f: SecurityFilter, before?: URLSearchParams): URLSe
 
 /** Whether it shows another part of the list than the page does by itself. Groups and an order do not. */
 export function isFiltering(f: SecurityFilter): boolean {
-  return f.q.trim() !== "" || f.severity !== "" || f.kind !== "" || f.project !== "" || f.show !== "";
+  return f.q.trim() !== "" || f.severity !== "" || f.kind !== "" || f.project !== "" || f.tag !== "" || f.show !== "";
 }
 
 function textOf(x: Finding): string {
-  return [x.title, x.name, x.version, x.kind, x.severity, x.details, x.reference ?? "", x.project_name, x.project_handle, x.closed_note ?? "", ...x.stack.flatMap((p) => [p.name, p.version]), ...x.words.map((w) => w.text)]
+  return [
+    x.title, x.name, x.ecosystem ?? "", x.version, x.kind, x.severity, x.details, x.reference ?? "", x.project_name, x.project_handle, x.closed_note ?? "",
+    ...x.advisories, ...x.links, ...x.tags.map((t) => t.tag), ...x.stack.flatMap((p) => [p.name, p.version]), ...x.words.map((w) => w.text),
+  ]
     .join("\n")
     .toLowerCase();
 }
+
+/** The tags that the findings of a list have, each with how many have it: the most used first. */
+export function tagsIn(list: Finding[]): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const x of list) for (const t of x.tags) counts.set(t.tag, (counts.get(t.tag) ?? 0) + 1);
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+/** Who set a tag, in words: "you", "the token Checker". */
+export const tagSetBy = (by: string): string => (by === "human" ? "you" : tokenName(by) ? `the token ${tokenName(by)}` : by);
+
+/** The name of the token that did something, when a token did it: "token:Checker" is "Checker". */
+export const tokenName = (by: string | null | undefined): string => (by?.startsWith("token:") ? by.slice(6) : "");
+
+/** Who reported a finding that belongs to no project, in words. */
+export const reporterWords = (x: Pick<Finding, "reported_by" | "project_name">): string =>
+  tokenName(x.reported_by) ? `Reported with the token ${tokenName(x.reported_by)}` : x.project_name || "No project";
+
+/** What became of a finding that is not open, with who did it: "You addressed it", "The token Checker removed it". */
+export function closedWords(x: Pick<Finding, "state" | "closed_by">): string {
+  if (x.state === "open") return "";
+  const who = tokenName(x.closed_by) ? `The token ${tokenName(x.closed_by)}` : "You";
+  return `${who} ${x.state} it`;
+}
+
+/** What a finding is about by its name, with the registry of a package beside it: "lodash (npm)". */
+export const nameWords = (x: Finding): string => (x.ecosystem ? `${x.name} (${x.ecosystem})` : x.name);
+
+/** The human's own notes on a finding. */
+export const notesOf = (x: Finding) => x.words.filter((w) => w.kind === "note");
 
 export function matchesFilter(x: Finding, f: SecurityFilter): boolean {
   switch (f.show) {
@@ -134,12 +172,18 @@ export function matchesFilter(x: Finding, f: SecurityFilter): boolean {
       break;
     case "addressed":
     case "dismissed":
+    case "removed":
       if (x.state !== f.show) return false;
+      break;
+    case "all":
+      // What was removed is off the list: it shows where it is asked for, and while it waits.
+      if (x.state === "removed" && x.waits_on !== "human") return false;
       break;
   }
   if (f.severity && rank(x.severity) > rank(f.severity)) return false;
   if (f.kind && x.kind !== f.kind) return false;
   if (f.project && x.project_handle !== f.project) return false;
+  if (f.tag && !x.tags.some((t) => t.tag === f.tag)) return false;
   const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const text = textOf(x);
@@ -173,10 +217,11 @@ export function groupFindings(list: Finding[], group: SecurityFilter["group"]): 
   const keyOf = (x: Finding): [string, string] => {
     switch (group) {
       case "project":
-        return [x.project_handle, x.project_name];
+        // What was reported with a token belongs to no project: by the token, then.
+        return x.project_handle ? [x.project_handle, x.project_name] : [x.reported_by, reporterWords(x)];
       case "name":
-        // The same service, whatever the capitals.
-        return [x.name.trim().toLowerCase(), x.name.trim()];
+        // The same thing, however its name was written: the server says what names have in common.
+        return [x.name_key, nameWords(x)];
       case "kind":
         return [x.kind, KINDS.find((k) => k.value === x.kind)?.many ?? x.kind];
     }
@@ -199,7 +244,7 @@ export function waitingCount(list: Finding[] | undefined): number {
 }
 
 /** What it is about, in words: "the package tarsplit 2.4.1". */
-export const aboutWords = (x: Finding): string => `the ${kindWord(x.kind)} ${x.name} ${x.version}`;
+export const aboutWords = (x: Finding): string => `the ${kindWord(x.kind)} ${nameWords(x)} ${x.version}`;
 
 /** A reference to a finding, for the human to name it in a chat. */
 export function referenceText(x: Finding): string {
@@ -208,8 +253,8 @@ export function referenceText(x: Finding): string {
 
 /**
  * The whole finding as text, to hand to whoever fixes it: the maintainers, a vendor, an agent.
- * Without what is only ours: the project that met it, its code on this board, and what the human
- * asked. What agents added later belongs to the finding.
+ * Without what is only ours: the project that met it, its code on this board, what the human
+ * asked and what they noted for themselves. What agents added later belongs to the finding.
  */
 export function reportText(x: Finding): string {
   const day = (iso: string) => iso.slice(0, 10);
@@ -217,9 +262,11 @@ export function reportText(x: Finding): string {
     `# ${x.title}`,
     "",
     `- Severity: ${x.severity}`,
-    `- About: the ${kindWord(x.kind)} ${x.name}, version ${x.version}`,
+    `- About: the ${kindWord(x.kind)} ${nameWords(x)}, version ${x.version}`,
     `- Seen with: ${x.stack.map((p) => `${p.name} ${p.version}`).join(", ")}`,
     ...(x.reference ? [`- Reference: ${x.reference}`] : []),
+    ...(x.advisories.length > 0 ? [`- Advisories: ${x.advisories.join(", ")}`] : []),
+    ...(x.links.length > 0 ? [`- Links: ${x.links.join(", ")}`] : []),
     `- Found: ${day(x.created_at)}`,
     "",
     x.details.trim(),

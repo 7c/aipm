@@ -31,6 +31,11 @@ const apiLevel = 3
 func (a *api) GetHealth(ctx context.Context, _ gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {
 	level := apiLevel
 	out := gen.GetHealth200JSONResponse{Status: "ok", Version: a.s.svc.Version, Time: time.Now().UTC(), Level: &level}
+	// Which command has all there is for its agents: one that asks does not call itself behind for
+	// a version that changed only the board.
+	if enough := a.s.svc.EnoughForCommands(); enough != "" {
+		out.Enough = &enough
+	}
 	if a.s.build != "" {
 		out.UiBuild = &a.s.build
 	}
@@ -402,6 +407,16 @@ func (a *api) PatchSettings(ctx context.Context, r gen.PatchSettingsRequestObjec
 
 func (a *api) me(c caller) gen.Me {
 	me := gen.Me{Role: c.role, AuthRequired: a.s.opts.Auth}
+	if c.security != nil {
+		scopes := []string{}
+		if c.security.Read {
+			scopes = append(scopes, string(gen.SecurityScopeRead))
+		}
+		if c.security.Write {
+			scopes = append(scopes, string(gen.SecurityScopeWrite))
+		}
+		me.Scopes = &scopes
+	}
 	if c.name != "" {
 		me.Name = &c.name
 	}
@@ -780,4 +795,174 @@ func (a *api) AnswerSecurity(ctx context.Context, r gen.AnswerSecurityRequestObj
 		return nil, err
 	}
 	return gen.AnswerSecurity201JSONResponse(out), nil
+}
+
+func (a *api) AddSecurityNote(ctx context.Context, r gen.AddSecurityNoteRequestObject) (gen.AddSecurityNoteResponseObject, error) {
+	out, err := a.s.svc.AddSecurityNote(ctx, r.Finding, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AddSecurityNote201JSONResponse(out), nil
+}
+
+func (a *api) UpdateSecurityNote(ctx context.Context, r gen.UpdateSecurityNoteRequestObject) (gen.UpdateSecurityNoteResponseObject, error) {
+	out, err := a.s.svc.UpdateSecurityNote(ctx, r.Finding, r.Note, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateSecurityNote200JSONResponse(out), nil
+}
+
+func (a *api) DeleteSecurityNote(ctx context.Context, r gen.DeleteSecurityNoteRequestObject) (gen.DeleteSecurityNoteResponseObject, error) {
+	out, err := a.s.svc.DeleteSecurityNote(ctx, r.Finding, r.Note, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteSecurityNote200JSONResponse(out), nil
+}
+
+// ---- one finding and the tokens for the Security list ----
+
+func (a *api) GetSecurity(ctx context.Context, r gen.GetSecurityRequestObject) (gen.GetSecurityResponseObject, error) {
+	out, err := a.s.svc.GetSecurity(ctx, r.Finding, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetSecurity200JSONResponse(out), nil
+}
+
+func (a *api) CommentSecurity(ctx context.Context, r gen.CommentSecurityRequestObject) (gen.CommentSecurityResponseObject, error) {
+	out, err := a.s.svc.CommentSecurity(ctx, r.Finding, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.CommentSecurity201JSONResponse(out), nil
+}
+
+func (a *api) CreateSecurity(ctx context.Context, r gen.CreateSecurityRequestObject) (gen.CreateSecurityResponseObject, error) {
+	out, created, err := a.s.svc.CreateSecurity(ctx, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return gen.CreateSecurity200JSONResponse(out), nil
+	}
+	return gen.CreateSecurity201JSONResponse(out), nil
+}
+
+func (a *api) RemoveSecurity(ctx context.Context, r gen.RemoveSecurityRequestObject) (gen.RemoveSecurityResponseObject, error) {
+	out, err := a.s.svc.RemoveSecurity(ctx, r.Finding, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.RemoveSecurity200JSONResponse(out), nil
+}
+
+func (a *api) UpdateSecurityComment(ctx context.Context, r gen.UpdateSecurityCommentRequestObject) (gen.UpdateSecurityCommentResponseObject, error) {
+	out, err := a.s.svc.UpdateSecurityComment(ctx, r.Finding, r.Comment, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateSecurityComment200JSONResponse(out), nil
+}
+
+func (a *api) DeleteSecurityComment(ctx context.Context, r gen.DeleteSecurityCommentRequestObject) (gen.DeleteSecurityCommentResponseObject, error) {
+	out, err := a.s.svc.DeleteSecurityComment(ctx, r.Finding, r.Comment, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteSecurityComment200JSONResponse(out), nil
+}
+
+func (a *api) AddSecurityTag(ctx context.Context, r gen.AddSecurityTagRequestObject) (gen.AddSecurityTagResponseObject, error) {
+	out, err := a.s.svc.AddSecurityTag(ctx, r.Finding, r.Tag, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AddSecurityTag200JSONResponse(out), nil
+}
+
+func (a *api) RemoveSecurityTag(ctx context.Context, r gen.RemoveSecurityTagRequestObject) (gen.RemoveSecurityTagResponseObject, error) {
+	out, err := a.s.svc.RemoveSecurityTag(ctx, r.Finding, r.Tag, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.RemoveSecurityTag200JSONResponse(out), nil
+}
+
+func (a *api) ListSecurityTags(ctx context.Context, _ gen.ListSecurityTagsRequestObject) (gen.ListSecurityTagsResponseObject, error) {
+	out, err := a.s.svc.ListSecurityTags(ctx, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListSecurityTags200JSONResponse(out), nil
+}
+
+func (a *api) RenameSecurityTag(ctx context.Context, r gen.RenameSecurityTagRequestObject) (gen.RenameSecurityTagResponseObject, error) {
+	out, err := a.s.svc.RenameSecurityTag(ctx, r.Tag, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.RenameSecurityTag200JSONResponse(out), nil
+}
+
+func (a *api) DeleteSecurityTag(ctx context.Context, r gen.DeleteSecurityTagRequestObject) (gen.DeleteSecurityTagResponseObject, error) {
+	out, err := a.s.svc.DeleteSecurityTag(ctx, r.Tag, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteSecurityTag200JSONResponse(out), nil
+}
+
+// boardAddress is the address the board is reached by: the one it was told people use, or else
+// the one this request came to.
+func (a *api) boardAddress(ctx context.Context) string {
+	base := a.s.opts.PublicURL
+	if r := requestOf(ctx); base == "" && r != nil {
+		base = "http://" + r.Host
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			base = "https://" + r.Host
+		}
+	}
+	return base
+}
+
+// withPrompt gives a token what the human hands to the agent that gets it.
+func (a *api) withPrompt(ctx context.Context, t gen.SecurityToken) gen.SecurityToken {
+	t.Prompt = core.SecurityTokenPrompt(t, a.boardAddress(ctx))
+	return t
+}
+
+func (a *api) ListSecurityTokens(ctx context.Context, _ gen.ListSecurityTokensRequestObject) (gen.ListSecurityTokensResponseObject, error) {
+	out, err := a.s.svc.ListSecurityTokens(ctx, coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i] = a.withPrompt(ctx, out[i])
+	}
+	return gen.ListSecurityTokens200JSONResponse(out), nil
+}
+
+func (a *api) CreateSecurityToken(ctx context.Context, r gen.CreateSecurityTokenRequestObject) (gen.CreateSecurityTokenResponseObject, error) {
+	out, err := a.s.svc.CreateSecurityToken(ctx, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateSecurityToken201JSONResponse(a.withPrompt(ctx, out)), nil
+}
+
+func (a *api) UpdateSecurityToken(ctx context.Context, r gen.UpdateSecurityTokenRequestObject) (gen.UpdateSecurityTokenResponseObject, error) {
+	out, err := a.s.svc.UpdateSecurityToken(ctx, r.Token, val(r.Body), coreCaller(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateSecurityToken200JSONResponse(a.withPrompt(ctx, out)), nil
+}
+
+func (a *api) DeleteSecurityToken(ctx context.Context, r gen.DeleteSecurityTokenRequestObject) (gen.DeleteSecurityTokenResponseObject, error) {
+	if err := a.s.svc.DeleteSecurityToken(ctx, r.Token, coreCaller(ctx)); err != nil {
+		return nil, err
+	}
+	return gen.DeleteSecurityToken204Response{}, nil
 }

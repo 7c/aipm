@@ -6,15 +6,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
+
+// itIsNew is what a report says of being new: where its agent looked.
+const itIsNew = "New: no CVE, advisory or issue names it, and their main branch still has it."
 
 func aReport() obj {
 	return obj{
 		"title": "The parser runs code from a crafted archive", "severity": "high", "kind": "package", "name": "tarsplit", "version": "2.4.1",
 		"stack":   []obj{{"name": "node", "version": "22.3.0"}, {"name": "Debian", "version": "12.8"}},
-		"details": "Unpacking an archive with a long path writes outside the folder.\n\n- seen while the import tests ran",
+		"details": "Unpacking an archive with a long path writes outside the folder.\n\n- seen while the import tests ran\n\n" + itIsNew,
+		// The registry of the package, as a report says it since names have a standard form.
+		"ecosystem": "npm",
 	}
 }
 
@@ -143,8 +149,9 @@ func TestTheSecurityListIsWriteOnlyForAgents(t *testing.T) {
 		t.Fatalf("the answer gets a receipt and nothing of the finding: %d %v", code, receipt)
 	}
 	var done obj
+	// The thread has the question, the answer, and a line that says how the finding stands now.
 	if code := e.do("PATCH", "/api/v1/security/S1", obj{"state": "addressed", "note": "Told the maintainers."}, &done, asHuman); code != 200 || done["state"] != "addressed" ||
-		len(done["words"].([]any)) != 2 {
+		len(done["words"].([]any)) != 3 || done["words"].([]any)[2].(obj)["kind"] != "change" || done["words"].([]any)[2].(obj)["text"] != "Changed how it stands from open to addressed." {
 		t.Fatalf("the human deals with it: %d %v", code, done)
 	}
 
@@ -310,5 +317,112 @@ func TestTheVersionMapOverREST(t *testing.T) {
 	e.do("PATCH", "/api/v1/settings", obj{"cross_project": true}, nil, asHuman)
 	if code := e.do("GET", "/api/v1/versions", nil, &out, agent); code != 200 {
 		t.Fatalf("an agent that may work across projects: %d %v", code, out)
+	}
+}
+
+// The human's own notes on a finding, and what a report carries since names have a standard form,
+// over the API: no agent reaches a note, and the audit log has none of its words.
+func TestTheHumansNotesOnAFindingOverREST(t *testing.T) {
+	e := newEnv(t)
+	var ens obj
+	e.do("POST", "/api/v1/projects/ensure", obj{"location": "/opt/shop"}, &ens, session("claude:in-shop"))
+	shop := ens["project"].(obj)["handle"].(string)
+	shopAgent := func(r *http.Request) { session("claude:in-shop")(r); home(shop)(r) }
+
+	report := aReport()
+	delete(report, "ecosystem")
+	report["name"] = "npm:tarsplit@2.4.1"
+	report["advisories"], report["links"] = []string{"https://advisories.example.com/tarsplit-9"}, []string{"https://registry.example.org/package/tarsplit"}
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/security", report, nil, shopAgent); code != 201 {
+		t.Fatalf("a report: %d", code)
+	}
+	var list []obj
+	if code := e.do("GET", "/api/v1/security", nil, &list, asHuman); code != 200 || len(list) != 1 {
+		t.Fatalf("the human's list: %d %v", code, list)
+	}
+	if f := list[0]; f["name"] != "tarsplit" || f["ecosystem"] != "npm" || f["name_key"] != "npm:tarsplit" || len(f["advisories"].([]any)) != 1 || len(f["links"].([]any)) != 1 || len(f["words"].([]any)) != 0 {
+		t.Fatalf("the finding as the list has it: %v", f)
+	}
+	// A report that says nothing of being new is refused over the API too.
+	old := aReport()
+	old["title"], old["details"] = "Another one", "It is off."
+	var refused obj
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/security", old, &refused, shopAgent); code != 400 || !strings.Contains(refused["error"].(obj)["message"].(string), "do not say that it is new") {
+		t.Fatalf("a report that does not say it is new: %d %v", code, refused)
+	}
+
+	var noted obj
+	if code := e.do("POST", "/api/v1/security/S1/notes", obj{"text": "Told the maintainers by mail, wombat."}, &noted, asHuman); code != 201 {
+		t.Fatalf("a note: %d %v", code, noted)
+	}
+	words := noted["words"].([]any)
+	if len(words) != 1 || words[0].(obj)["kind"] != "note" || words[0].(obj)["text"] != "Told the maintainers by mail, wombat." || noted["waits_on"] != nil {
+		t.Fatalf("the finding after a note: %v", noted)
+	}
+	id := words[0].(obj)["id"].(string)
+	if code := e.do("PATCH", "/api/v1/security/S1/notes/"+id, obj{"text": "Told the maintainers by mail, quokka. They answered."}, &noted, asHuman); code != 200 ||
+		noted["words"].([]any)[0].(obj)["edited_at"] == nil {
+		t.Fatalf("a note changed: %d %v", code, noted)
+	}
+
+	// No agent reaches a note: not in its project, not with work across projects allowed.
+	e.do("PATCH", "/api/v1/settings", obj{"cross_project": true}, nil, asHuman)
+	for name, call := range map[string]func() int{
+		"writes": func() int {
+			return e.do("POST", "/api/v1/security/S1/notes", obj{"text": "From an agent."}, nil, shopAgent)
+		},
+		"changes": func() int {
+			return e.do("PATCH", "/api/v1/security/S1/notes/"+id, obj{"text": "From an agent."}, nil, shopAgent)
+		},
+		"removes": func() int { return e.do("DELETE", "/api/v1/security/S1/notes/"+id, nil, nil, shopAgent) },
+	} {
+		if code := call(); code != 403 {
+			t.Errorf("an agent %s a note: %d", name, code)
+		}
+	}
+	e.do("PATCH", "/api/v1/settings", obj{"cross_project": false}, nil, asHuman)
+	// What it is asked with.
+	if code := e.do("POST", "/api/v1/security/S1/notes", obj{"text": "  "}, nil, asHuman); code != 400 {
+		t.Errorf("a note without words: %d", code)
+	}
+	if code := e.do("PATCH", "/api/v1/security/S1/notes/sew_nosuchnote", obj{"text": "Nowhere."}, nil, asHuman); code != 404 {
+		t.Errorf("a note that is not there: %d", code)
+	}
+
+	// The search finds it, as the human's note.
+	var found obj
+	if code := e.do("GET", "/api/v1/search?q="+url.QueryEscape("quokka where:note"), nil, &found, asHuman); code != 200 || len(found["hits"].([]any)) != 1 ||
+		found["hits"].([]any)[0].(obj)["where"] != "your note" {
+		t.Errorf("a note in the search: %d %v", code, found["hits"])
+	}
+
+	if code := e.do("DELETE", "/api/v1/security/S1/notes/"+id, nil, &noted, asHuman); code != 200 || len(noted["words"].([]any)) != 0 {
+		t.Fatalf("a note removed: %d %v", code, noted)
+	}
+
+	// The audit log says that these requests came, and no word of a note or of the addresses.
+	recs := e.auditRecords(func(rec obj) bool {
+		return rec["type"] == "security.noted" && strings.Contains(rec["summary"].(string), "removed")
+	})
+	seen := 0
+	for _, rec := range recs {
+		raw, _ := json.Marshal(rec)
+		line := strings.ToLower(string(raw))
+		path, _ := rec["path"].(string)
+		if strings.Contains(path, "/security/S1/notes") {
+			seen++
+		}
+		// What the human looked for is in the log as their search, like every request of theirs.
+		if path == "/api/v1/search" {
+			continue
+		}
+		for _, kept := range []string{"maintainers", "wombat", "quokka", "tarsplit", "advisories.example.com", "registry.example.org"} {
+			if strings.Contains(line, kept) {
+				t.Errorf("the audit log says %q of a finding or a note: %s", kept, line)
+			}
+		}
+	}
+	if seen < 6 {
+		t.Errorf("the requests about notes are in the audit log themselves: %d of them", seen)
 	}
 }

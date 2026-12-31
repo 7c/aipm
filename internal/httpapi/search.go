@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -34,44 +34,20 @@ func (a *api) Search(ctx context.Context, r gen.SearchRequestObject) (gen.Search
 			in.Kinds = append(in.Kinds, k)
 		}
 	}
-	// Everything, to count it; the limit is applied when the log has been read too.
-	limit, most := 60, 200
-	if in.Limit != nil {
-		limit = *in.Limit
-	}
-	whole := in
-	if limit >= 1 && limit <= most {
-		whole.Limit = &most
-	}
-	out, err := a.s.svc.Search(ctx, whole, coreCaller(ctx))
+	found, err := a.s.svc.SearchAll(ctx, in, coreCaller(ctx))
 	if err != nil {
 		return nil, err
 	}
-	if val(r.Params.Audit) && (len(in.Kinds) == 0 || slices.Contains(in.Kinds, string(gen.SearchAudit))) {
-		project := ""
-		if in.Project != "" {
-			p, err := a.s.svc.GetProject(ctx, in.Project)
-			if err != nil {
-				return nil, err
-			}
-			project = p.Project.Id
-		}
-		hits, days, cut := a.s.searchAudit(ctx, out.Words, project)
-		out.Hits = append(out.Hits, hits...)
-		sort.SliceStable(out.Hits, func(i, j int) bool {
-			x, y := out.Hits[i].At, out.Hits[j].At
-			if x == nil || y == nil {
-				return x != nil
-			}
-			return x.After(*y)
-		})
-		if len(hits) > 0 {
-			out.Counts[string(gen.SearchAudit)] = len(hits)
-		}
-		out.AuditDays, out.AuditCut = &days, &cut
+	// The log is read whatever kind is chosen of what was found: its lines are counted with the rest.
+	var days *int
+	var cut *bool
+	if found.Query.WantsAudit(val(r.Params.Audit)) {
+		hits, read, short := a.s.searchAudit(ctx, found.Query)
+		found.Add(hits)
+		days, cut = &read, &short
 	}
-	out.More = out.More || len(out.Hits) > limit
-	out.Hits = out.Hits[:min(limit, len(out.Hits))]
+	out := found.Result()
+	out.AuditDays, out.AuditCut = days, cut
 	return gen.Search200JSONResponse(out), nil
 }
 
@@ -135,11 +111,12 @@ func linesFromEnd(f *os.File, each func(line []byte) (goOn bool)) error {
 	return nil
 }
 
-// searchAudit reads the audit log for lines that have every word, newest first: how many days of
-// it were read, and whether it was cut short by its limit in time or in hits.
-func (s *Server) searchAudit(ctx context.Context, words []string, project string) (hits []gen.SearchHit, days int, cut bool) {
+// searchAudit reads the audit log for the lines that a search asks for, newest first: how many
+// days of it were read, and whether it was cut short by its limit in time or in hits.
+func (s *Server) searchAudit(ctx context.Context, q *core.SearchQuery) (hits []gen.SearchHit, days int, cut bool) {
 	hits = []gen.SearchHit{}
-	if s.audit == nil || len(words) == 0 {
+	// A line of the log is no thing that is open or closed.
+	if s.audit == nil || !q.StatePasses("") {
 		return hits, 0, false
 	}
 	// Whose line it is: the log names a project by its id or its handle. One that was archived since
@@ -156,10 +133,14 @@ func (s *Server) searchAudit(ctx context.Context, words []string, project string
 		}
 	}
 	// A first look at the line as it is written, to pass over most of them fast: by the longest
-	// piece of each word that a line has as it is. The line is then read as it reads.
+	// piece that a line has as it is, of each word that has to be there. The line is then read as
+	// it reads.
 	var needles [][]byte
-	for _, w := range words {
-		if piece := asWritten(w); len(piece) >= 2 {
+	for _, group := range q.Groups {
+		if len(group) != 1 {
+			continue
+		}
+		if piece := asWritten(group[0]); len(piece) >= 2 {
 			needles = append(needles, []byte(piece))
 		}
 	}
@@ -172,7 +153,7 @@ func (s *Server) searchAudit(ctx context.Context, words []string, project string
 		days++
 		n := 0
 		_ = linesFromEnd(f, func(line []byte) bool {
-			if hit, ok := auditHit(line, needles, words, project, projects); ok {
+			if hit, ok := auditHit(line, needles, q, projects); ok {
 				hits = append(hits, hit)
 			}
 			if n++; len(hits) >= auditSearchHits || n%200 == 0 && (time.Since(began) > auditSearchTime || ctx.Err() != nil) {
@@ -190,9 +171,10 @@ func (s *Server) searchAudit(ctx context.Context, words []string, project string
 
 type auditProject struct{ id, handle, name, theme string }
 
-// auditHit is a line of the audit log as a hit, if what it says has every word. A search and a
-// look-up of the quick find are none: they would be found by what they look for.
-func auditHit(line []byte, needles [][]byte, words []string, project string, projects map[string]auditProject) (gen.SearchHit, bool) {
+// auditHit is a line of the audit log as a hit, if it is one that the search asks for: by what it
+// says, whose it is, who made it and when. A search and a look-up of the quick find are none:
+// they would be found by what they look for.
+func auditHit(line []byte, needles [][]byte, q *core.SearchQuery, projects map[string]auditProject) (gen.SearchHit, bool) {
 	low := bytes.ToLower(line)
 	for _, n := range needles {
 		if !bytes.Contains(low, n) {
@@ -221,10 +203,10 @@ func auditHit(line []byte, needles [][]byte, words []string, project string, pro
 		said.WriteString(rec.Session)
 	}
 	text := said.String()
-	if !hasAll(text, words) {
+	if !q.HasWords(text) {
 		return gen.SearchHit{}, false
 	}
-	hit.Snippet = core.Snippet(text, words)
+	hit.Snippet = core.Snippet(text, q.Words())
 	// Which project: where the caller said it works, or else the one that the address names.
 	named := ""
 	if _, after, ok := strings.Cut(rec.Path, "/api/v1/projects/"); ok {
@@ -237,7 +219,7 @@ func auditHit(line []byte, needles [][]byte, words []string, project string, pro
 			break
 		}
 	}
-	if project != "" && whose.id != project {
+	if !q.ProjectPasses(whose.id) {
 		return gen.SearchHit{}, false
 	}
 	if whose.id != "" {
@@ -246,34 +228,31 @@ func auditHit(line []byte, needles [][]byte, words []string, project string, pro
 			hit.Theme = &whose.theme
 		}
 	}
-	if by := rec.Session; by != "" {
-		hit.By = &by
-	} else if rec.Actor != "" {
-		hit.By = &rec.Actor
+	by := rec.Session
+	if by == "" {
+		by = rec.Actor
 	}
-	if at, err := time.Parse(time.RFC3339Nano, rec.Ts); err == nil {
-		hit.At = &at
+	if by != "" {
+		hit.By = &by
+	}
+	var at time.Time
+	if read, err := time.Parse(time.RFC3339Nano, rec.Ts); err == nil {
+		at, hit.At = read, &read
+	}
+	if !q.PartPasses(hit.Where, by, at) {
+		return gen.SearchHit{}, false
 	}
 	return hit, true
 }
 
-func hasAll(text string, words []string) bool {
-	text = strings.Join(strings.Fields(strings.ToLower(text)), " ")
-	for _, w := range words {
-		if !strings.Contains(text, w) {
-			return false
-		}
-	}
-	return true
-}
-
 // asWritten is the longest piece of a word that a line of the log has as it is. The log writes
 // some signs another way (&, <, > and quotes as escapes), and a space in the words may be a line
-// end there.
+// end there. A colon parts a piece too: what reads "notes: Why" is written "notes":"Why", with a
+// quote between the name and the colon.
 func asWritten(word string) string {
 	longest := ""
 	for _, piece := range strings.FieldsFunc(word, func(r rune) bool {
-		return r == '&' || r == '<' || r == '>' || r == '"' || r == '\\' || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) || unicode.IsControl(r)
+		return r == '&' || r == '<' || r == '>' || r == '"' || r == '\\' || r == ':' || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) || unicode.IsControl(r)
 	}) {
 		if len(piece) > len(longest) {
 			longest = piece
@@ -288,7 +267,10 @@ func spoken(v any, b *strings.Builder) {
 	switch x := v.(type) {
 	case string:
 		b.WriteString(x + " ")
-	case float64, bool:
+	case float64:
+		// With all its digits, as it reads: not as a power of ten.
+		b.WriteString(strconv.FormatFloat(x, 'f', -1, 64) + " ")
+	case bool:
 		fmt.Fprint(b, x, " ")
 	case []any:
 		for _, e := range x {

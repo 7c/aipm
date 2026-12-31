@@ -23,14 +23,18 @@ func securityList(t *testing.T, f *fixture) []gen.SecurityFinding {
 	return list
 }
 
+// itIsNew is what a report says of being new: where its agent looked.
+const itIsNew = "New: no CVE, advisory or issue names it, and their main branch still has it."
+
 // An agent reports with the command, gets a code, and has nothing to read back.
 func TestTheCommandReportsAFinding(t *testing.T) {
 	f := newFixture(t)
 	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
 		t.Fatal(errOut)
 	}
-	report := []string{"security", "report", "The parser runs code from a crafted archive", "--severity", "high", "--kind", "package", "--name", "tarsplit",
-		"--version", "2.4.1", "--stack", "node=22.3.0", "--stack", "Debian=12.8", "--details", "Unpacking an archive with a long path writes outside the folder."}
+	report := []string{"security", "report", "The parser runs code from a crafted archive", "--severity", "high", "--kind", "package", "--ecosystem", "npm", "--name", "tarsplit",
+		"--version", "2.4.1", "--stack", "node=22.3.0", "--stack", "Debian=12.8", "--details", "Unpacking an archive with a long path writes outside the folder.\n\n" + itIsNew,
+		"--advisory", "https://advisories.example.com/tarsplit-9", "--advisory", "https://nvd.example.org/vuln/detail/CVE-2026-0001", "--link", "https://registry.example.org/package/tarsplit"}
 	code, out, errOut := f.run("", report...)
 	if code != 0 {
 		t.Fatalf("a report: %d %s", code, errOut)
@@ -47,9 +51,9 @@ func TestTheCommandReportsAFinding(t *testing.T) {
 	}
 
 	// Long details come from a file.
-	f.write(t, "finding.md", "The admin page answers without a login.\n\n- seen on the test host\n")
+	f.write(t, "finding.md", "The admin page answers without a login.\n\n- seen on the test host\n\n"+itIsNew+"\n")
 	code, out, errOut = f.run("", "security", "report", "The admin page answers without a login", "--severity", "critical", "--kind", "service", "--name", "Acme Mail",
-		"--version", "seen 2026-11-19", "--stack", "curl=8.5.0", "--details-file", "finding.md", "--reference", "https://advisories.example.com/acme-mail-17")
+		"--version", "seen 2026-11-19", "--stack", "curl=8.5.0", "--details-file", "finding.md", "--reference", "ACME-SA-17")
 	if code != 0 {
 		t.Fatalf("a report with its details in a file: %d %s", code, errOut)
 	}
@@ -83,6 +87,14 @@ func TestTheCommandReportsAFinding(t *testing.T) {
 	if s2 := list[0]; s2.Kind != gen.SecurityService || !strings.Contains(s2.Details, "- seen on the test host") || s2.Reference == nil || s2.ReportedBy == "" {
 		t.Fatalf("the report with its details from a file: %+v", s2)
 	}
+	// The registry, the advisories and the links that the command was given.
+	if s1 := list[1]; deref(s1.Ecosystem) != "npm" || s1.NameKey != "npm:tarsplit" || len(s1.Advisories) != 2 || s1.Advisories[1] != "https://nvd.example.org/vuln/detail/CVE-2026-0001" ||
+		len(s1.Links) != 1 || s1.Links[0] != "https://registry.example.org/package/tarsplit" {
+		t.Fatalf("what the report is about, and its addresses: %+v", s1)
+	}
+	// The command says what a report is: only what is new, and how a package is named.
+	_, _, usage := f.run("", "security")
+	want(t, "what the command says of itself", usage, "--ecosystem", "--advisory", "--link", "Only what is new", `a paragraph that begins "New:"`, "What is known is not reported")
 
 	// The human asks back, the agent gets the question and answers on the code.
 	if _, err := f.svc.AskSecurity(context.Background(), "S1", gen.SecurityQuestion{Text: "Does it need a login to reach?"}, theHuman); err != nil {
@@ -153,9 +165,19 @@ func TestMCPReportsAFinding(t *testing.T) {
 	report := map[string]any{"title": "The parser runs code from a crafted archive", "severity": "high", "kind": "package", "name": "tarsplit", "version": "2.4.1",
 		"stack":   []map[string]any{{"name": "node", "version": "22.3.0"}, {"name": "glibc", "version": "2.36=deb12"}},
 		"details": "Unpacking an archive with a long path writes outside the folder."}
+	// The tool holds a report to being new and to a name in its standard form, and says how.
 	text, isErr := call(t, cs, "security_report", report)
+	if !isErr || !strings.Contains(text, "do not say that it is new") || !strings.Contains(text, "does not say which registry") || strings.Contains(text, "aipm ") {
+		t.Fatalf("a report that does not say it is new, about a package without its registry: %v %q", isErr, text)
+	}
+	report["details"] = report["details"].(string) + "\n\n" + itIsNew
+	report["ecosystem"], report["advisories"], report["links"] = "npm", []string{"https://advisories.example.com/tarsplit-9"}, []string{"https://registry.example.org/package/tarsplit"}
+	text, isErr = call(t, cs, "security_report", report)
 	if isErr || !strings.Contains(text, "(S1)") || !strings.Contains(text, "security_answer") || strings.Contains(text, "aipm ") {
 		t.Fatalf("a report through the tools: %v %q", isErr, text)
+	}
+	if got := securityList(t, f)[0]; deref(got.Ecosystem) != "npm" || len(got.Advisories) != 1 || len(got.Links) != 1 {
+		t.Fatalf("what the tool passed on: %+v", got)
 	}
 	report["stack"], report["severity"] = []map[string]any{}, "urgent"
 	text, isErr = call(t, cs, "security_report", report)

@@ -80,6 +80,19 @@ type theServer struct {
 	Answers  bool   `json:"answers"`
 	Version  string `json:"version,omitempty"`
 	Compared string `json:"compared,omitempty"`
+	// Enough is the oldest command that misses nothing for its agents there, as the server says it.
+	Enough string `json:"enough,omitempty"`
+}
+
+// hasAll says that this command has all that the server gives agents, though the server is newer:
+// the server says since which version the agents' side is the same, and this command is that
+// version or a newer one. A server from before it said so says nothing, and then nobody can tell.
+func (a *app) hasAll(server theServer) bool {
+	if server.Enough == "" {
+		return false
+	}
+	c := compareVersions(a.Version, server.Enough)
+	return c == same || c == newer
 }
 
 func (a *app) askServer() theServer {
@@ -88,6 +101,7 @@ func (a *app) askServer() theServer {
 	c := client.Client{Base: a.c.Base, Via: "cli", HTTP: a.httpc(3 * time.Second)}
 	if err := c.Do(context.Background(), "GET", "/api/v1/health", nil, &health); err == nil && health.Version != "" {
 		server.Answers, server.Version, server.Compared = true, health.Version, compareVersions(health.Version, a.Version).String()
+		server.Enough = deref(health.Enough)
 	}
 	return server
 }
@@ -239,8 +253,11 @@ func (a *app) serverRow(server theServer) versionRow {
 	if !server.Answers {
 		return versionRow{name: "server", version: "not answering", details: []string{st.ref(server.URL)}}
 	}
-	return versionRow{name: "server", version: server.Version, remark: a.compared(server.Version),
-		details: []string{st.dim(readVersion(server.Version).Words()), st.ref(server.URL)}}
+	details := []string{st.dim(readVersion(server.Version).Words()), st.ref(server.URL)}
+	if compareVersions(server.Version, a.Version) == newer && a.hasAll(server) {
+		details = append(details, "It gives agents nothing that this command lacks: for them nothing changed since "+strings.TrimPrefix(server.Enough, "v")+". Nothing to update here.")
+	}
+	return versionRow{name: "server", version: server.Version, remark: a.compared(server.Version), details: details}
 }
 
 // serverAdvice says what to do about a server that is out of step, if anything can be done.
@@ -256,6 +273,9 @@ func (a *app) serverAdvice(server theServer) string {
 		return ""
 	}
 	switch c := compareVersions(server.Version, a.Version); {
+	case c == newer && a.hasAll(server):
+		// A newer server that changed only the board: there is nothing to get for it.
+		return ""
 	case c == newer:
 		v, at := readVersion(server.Version), ""
 		switch v.Kind {

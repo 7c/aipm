@@ -83,7 +83,22 @@ var humanOnly = map[string]bool{
 	"ListRuleSuggestions": true, "DismissRuleSuggestion": true,
 	"ConnectVault": true, "DisconnectVault": true,
 	"ListSecurity": true, "UpdateSecurity": true, "AskSecurity": true,
+	// One finding, and what the holder of a token does with the list: for the human and for such a
+	// token (withSecurityToken), never for an agent of a project.
+	"GetSecurity": true, "CommentSecurity": true, "CreateSecurity": true, "RemoveSecurity": true, "UpdateSecurityComment": true, "DeleteSecurityComment": true,
+	// The tags on findings: set and taken off by whoever changes the list, read by whoever reads it.
+	"AddSecurityTag": true, "RemoveSecurityTag": true, "ListSecurityTags": true, "RenameSecurityTag": true, "DeleteSecurityTag": true,
+	// The tokens for the Security list are the human's to make, see, change and remove.
+	"ListSecurityTokens": true, "CreateSecurityToken": true, "UpdateSecurityToken": true, "DeleteSecurityToken": true,
+	// The human's own notes on a finding: no agent writes, reads or changes one.
+	"AddSecurityNote": true, "UpdateSecurityNote": true, "DeleteSecurityNote": true,
 }
+
+// withSecurityToken are the operations that the holder of a token for the Security list reaches
+// beside the human. Which of them a token may do, the rules decide by its scopes.
+var withSecurityToken = map[string]bool{"ListSecurity": true, "GetSecurity": true, "CommentSecurity": true,
+	"CreateSecurity": true, "UpdateSecurity": true, "RemoveSecurity": true, "UpdateSecurityComment": true, "DeleteSecurityComment": true,
+	"AddSecurityTag": true, "RemoveSecurityTag": true, "ListSecurityTags": true, "RenameSecurityTag": true, "DeleteSecurityTag": true}
 
 type ctxKey int
 
@@ -104,6 +119,10 @@ const SessionCookie = "aipm_session"
 type caller struct {
 	role gen.MeRole
 	name string // name of the agent token in use
+	// security is the token for the Security list that the request came with, and what it may do.
+	security *core.SecurityAccess
+	// refused is why such a token was not taken: switched off, ended, or not from that address.
+	refused error
 }
 
 // Handler returns the complete HTTP handler.
@@ -134,7 +153,7 @@ func (s *Server) Handler() http.Handler {
 		s.opts.Extra(mux)
 	}
 	mux.HandleFunc("/", s.static)
-	h := s.guard(s.identified(s.audited(s.credentialGate(s.sessionGate(mux)))))
+	h := s.guard(s.identified(s.audited(s.securityTokenGate(s.credentialGate(s.sessionGate(mux))))))
 	if !s.opts.Auth {
 		return h
 	}
@@ -226,6 +245,15 @@ func (s *Server) identify(r *http.Request) caller {
 		if name, ok := s.svc.AgentTokenName(ctx, token); ok {
 			return caller{role: gen.MeRoleAgent, name: name}
 		}
+		// A token for the Security list is that and nothing else: with one, a request is never
+		// taken for the human's or for an agent's, also where the server asks for no credentials.
+		if strings.HasPrefix(token, core.SecurityTokenPrefix) {
+			who, err := s.svc.SecurityTokenAccess(ctx, token, s.tokenAddress(r))
+			if err != nil || who == nil {
+				return caller{role: gen.MeRoleNone, refused: err}
+			}
+			return caller{role: gen.MeRoleSecurity, name: who.Name, security: who}
+		}
 	}
 	if s.signedIn(r) != "" {
 		return caller{role: gen.MeRoleHuman}
@@ -295,6 +323,63 @@ func (s *Server) credentialGate(next http.Handler) http.Handler {
 	})
 }
 
+// securityTokenReach is what a token for the Security list reaches: the findings and what its
+// holder wrote on them, and what says who the caller is and how the API is to be used. What it
+// may do there, its scopes decide. The human's notes, their questions to a project's agents and
+// the tokens themselves are not among it.
+func securityTokenReach(method, path string) bool {
+	switch method + " " + path {
+	case "GET /api/v1/security", "POST /api/v1/security", "GET /api/v1/security-tags", "GET /api/v1/me", "GET /api/v1/health", "GET /api/openapi.yaml", "GET /api/docs":
+		return true
+	}
+	// A tag, on every finding that has it: one name behind the list of tags.
+	if tag, ok := strings.CutPrefix(path, "/api/v1/security-tags/"); ok {
+		return tag != "" && !strings.Contains(tag, "/") && (method == http.MethodPatch || method == http.MethodDelete)
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/security/")
+	if !ok || rest == "" {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+	}
+	switch {
+	case len(parts) == 1:
+		return method == http.MethodGet || method == http.MethodPatch || method == http.MethodDelete
+	case parts[1] == "tags":
+		return len(parts) == 3 && (method == http.MethodPut || method == http.MethodDelete)
+	case parts[1] != "comments":
+		return false
+	case len(parts) == 2:
+		return method == http.MethodPost
+	case len(parts) == 3:
+		return method == http.MethodPatch || method == http.MethodDelete
+	}
+	return false
+}
+
+// securityTokenGate keeps a token for the Security list to that list, whatever the server
+// otherwise lets through: no tools, no stream of events, no project. A token that was not taken
+// is told why, so that its holder can tell the human.
+func (s *Server) securityTokenGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := callerOf(r.Context())
+		api := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp")
+		switch {
+		case api && c.refused != nil:
+			writeErr(w, c.refused)
+		case c.security != nil && !(api && securityTokenReach(r.Method, r.URL.Path)):
+			writeError(w, 403, "forbidden", "a token for the Security list reaches the findings, their tags and what its holder wrote on them, as its scopes allow, and nothing else on the board: "+
+				"/api/v1/security, /api/v1/security/{finding}, its /comments and /tags, and /api/v1/security-tags. The contract says how: /api/openapi.yaml, tagged security-token")
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
 func refuseNoCredentials(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="aipm"`)
 	writeError(w, 401, "unauthorized",
@@ -305,7 +390,9 @@ func (s *Server) isHuman(r *http.Request) bool { return callerOf(r.Context()).ro
 
 func (s *Server) humanGate(f gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		if humanOnly[operationID] && !s.isHuman(r) {
+		// What the human shares with the holder of a token for the Security list is theirs to refuse
+		// by its scope: the rules below say which.
+		if humanOnly[operationID] && !s.isHuman(r) && !(withSecurityToken[operationID] && callerOf(ctx).security != nil) {
 			return nil, core.Forbidden("only the human can do this, from the AIPM web UI")
 		}
 		return f(ctx, w, r, request)
@@ -334,7 +421,7 @@ func (s *Server) sessionGate(next http.Handler) http.Handler {
 // session the caller names. Authority comes from the first part only.
 func coreCaller(ctx context.Context) core.Caller {
 	c := callerOf(ctx)
-	out := core.Caller{Human: c.role == gen.MeRoleHuman, From: c.name}
+	out := core.Caller{Human: c.role == gen.MeRoleHuman, From: c.name, Token: c.security}
 	if r := requestOf(ctx); r != nil {
 		if out.From == "" {
 			out.From = clientAddress(r)
@@ -354,7 +441,7 @@ func coreCaller(ctx context.Context) core.Caller {
 // actor is who the audit log says made a request: "human" only for an authenticated human,
 // otherwise the agent session when the caller named a real one.
 func (s *Server) actor(r *http.Request) string {
-	return core.Caller{Human: s.isHuman(r), Session: r.Header.Get(sessionHeader)}.Name()
+	return core.Caller{Human: s.isHuman(r), Session: r.Header.Get(sessionHeader), Token: callerOf(r.Context()).security}.Name()
 }
 
 // recorder captures the status and the start of the response body for the audit log.
@@ -433,7 +520,14 @@ func forTheHumanOnly(path string) bool {
 		_, rest, _ = strings.Cut(rest, "/")
 		return rest == "security" || strings.HasPrefix(rest, "security/")
 	}
-	return path == "/api/v1/security" || strings.HasPrefix(path, "/api/v1/security/")
+	// The tokens for that list are kept out the same way: a request about one carries its value.
+	// And so are its tags, which are words about findings.
+	for _, list := range []string{"/api/v1/security", "/api/v1/security-tokens", "/api/v1/security-tags"} {
+		if path == list || strings.HasPrefix(path, list+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 const notLoggedForHuman = "(not logged: for the human only)"
@@ -474,18 +568,49 @@ func toolForTheHuman(path string, body []byte) string {
 // findingInPath is what may stand where a path names a finding: its code or its id.
 var findingInPath = regexp.MustCompile(`^(?:[Ss][0-9]{1,9}|sec_[a-z0-9]{1,40})$`)
 
-// pathForLog is the path of a request as the audit log keeps it. Where a finding of the Security
-// list is named, only a code or an id is kept: words that somebody put there, such as the title of
-// a finding, are part of the finding and not of the address.
+// idInPath is what else an address under the Security list may name: a note or what somebody
+// wrote, and a token, each by its id.
+var idInPath = regexp.MustCompile(`^(?:sew|stk)_[a-z0-9]{1,40}$`)
+
+// partsOfTheList are the words an address under the Security list is made of.
+var partsOfTheList = map[string]bool{"questions": true, "notes": true, "comments": true, "answers": true, "tags": true}
+
+// pathForLog is the path of a request as the audit log keeps it. Under the Security list only
+// what an address is made of is kept: the names of its parts, a code or an id. Words that
+// somebody put there, such as the title of a finding where its code belongs, or a tag, are part
+// of the finding and not of the address. It is given the path as the router reads it.
 func pathForLog(path string) string {
-	if !forTheHumanOnly(path) {
+	if !forTheHumanOnly(strings.ToLower(path)) {
 		return path
 	}
 	parts := strings.Split(path, "/")
+	list := -1
 	for i, part := range parts {
-		if part == "security" && i >= 3 && i+1 < len(parts) && parts[i+1] != "" && !findingInPath.MatchString(parts[i+1]) {
-			parts[i+1] = "(not a code)"
+		if low := strings.ToLower(part); i >= 3 && (low == "security" || low == "security-tags" || low == "security-tokens") {
+			list = i
 			break
+		}
+	}
+	if list < 0 {
+		return path
+	}
+	tag := strings.ToLower(parts[list]) == "security-tags"
+	for i := list + 1; i < len(parts); i++ {
+		low := strings.ToLower(parts[i])
+		switch {
+		case parts[i] == "":
+		case tag:
+			// A tag, and whatever follows it: a slash in a tag makes more parts of it.
+			parts[i] = "(a tag)"
+		case i == list+1 && strings.ToLower(parts[list]) == "security":
+			if !findingInPath.MatchString(parts[i]) {
+				parts[i] = "(not a code)"
+			}
+		case partsOfTheList[low]:
+			tag = low == "tags"
+		case idInPath.MatchString(parts[i]):
+		default:
+			parts[i] = "(not logged)"
 		}
 	}
 	return strings.Join(parts, "/")
@@ -537,6 +662,69 @@ func clientAddress(r *http.Request) string {
 	return host
 }
 
+// tokenAddress is the address a token for the Security list is used from, which the token may be
+// bound to. What a proxy says of it counts only where the server was told that one stands in
+// front of it (PublicURL): on a server that people reach directly, a caller on its machine would
+// otherwise name any address it likes. Behind a proxy that still holds for a program on the
+// server's own machine, which reaches the server past the proxy.
+func (s *Server) tokenAddress(r *http.Request) string {
+	if s.opts.PublicURL != "" {
+		return clientAddress(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// A token for the Security list is a credential wherever it stands. It belongs in the header
+// that says who calls, which is never logged; put into an address, a query or a body by mistake,
+// it would be in the log, which agents read.
+var tokenInLog = regexp.MustCompile(strings.TrimSuffix(core.SecurityTokenPrefix, "_") + `(?:_|%5[Ff])[0-9A-Za-z_-]{6,}`)
+
+const tokenNotLogged = core.SecurityTokenPrefix + "(not logged)"
+
+// withoutTokens gives what goes into the audit log without the value of any token for the
+// Security list, wherever in it one stands.
+func withoutTokens(v any) any {
+	switch x := v.(type) {
+	case string:
+		return tokenInLog.ReplaceAllString(x, tokenNotLogged)
+	case []byte:
+		return tokenInLog.ReplaceAll(x, []byte(tokenNotLogged))
+	case json.RawMessage:
+		return json.RawMessage(tokenInLog.ReplaceAll(x, []byte(tokenNotLogged)))
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[tokenInLog.ReplaceAllString(k, tokenNotLogged)] = withoutTokens(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = withoutTokens(e)
+		}
+		return out
+	}
+	return v
+}
+
+// asRouted is the path of a request as the router reads it: without doubled slashes and dots as
+// it was sent, and then each part of it by itself with what was written in signs put back. A
+// slash that was written in signs is part of a name there and parts nothing, so it stays written
+// in signs.
+func asRouted(u *url.URL) string {
+	parts := strings.Split(path.Clean("/"+u.EscapedPath()), "/")
+	for i, part := range parts {
+		if plain, err := url.PathUnescape(part); err == nil {
+			parts[i] = strings.ReplaceAll(plain, "/", "%2F")
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // audited writes one audit record per API or MCP request, including request bodies and,
 // for changes and failures, the response.
 func (s *Server) audited(next http.Handler) http.Handler {
@@ -552,8 +740,26 @@ func (s *Server) audited(next http.Handler) http.Handler {
 				r.Body = http.MaxBytesReader(w, r.Body, maxNobodyBody)
 			}
 		}
+		// What is kept of a request is decided by its address, read in both ways that it can be
+		// read, and whatever its capitals: as the router reads it, and with all that is written
+		// in signs put back first. A request to /api/v1//login is sent on to /api/v1/login, and
+		// its body is no less a secret on the way there. One to an address that does not exist
+		// carries what it carries all the same. If either reading says that something is a
+		// secret, or the human's alone, it is.
+		routed, plain := asRouted(r.URL), path.Clean(r.URL.Path)
+		where, also := strings.ToLower(routed), strings.ToLower(plain)
+		either := func(is func(string) bool) bool { return is(where) || is(also) }
+		// The log says where a request went as it was asked. Under the Security list it keeps only
+		// what an address is made of.
+		asked := r.URL.Path
+		switch {
+		case forTheHumanOnly(where):
+			asked = pathForLog(routed)
+		case forTheHumanOnly(also):
+			asked = pathForLog(plain)
+		}
 		fields := map[string]any{
-			"method": audit.Clip([]byte(r.Method), 80), "path": audit.Clip([]byte(pathForLog(r.URL.Path)), room), "actor": s.actor(r), "remote": r.RemoteAddr,
+			"method": audit.Clip([]byte(r.Method), 80), "path": audit.Clip([]byte(asked), room), "actor": s.actor(r), "remote": r.RemoteAddr,
 			"client": clientAddress(r),
 		}
 		if r.URL.RawQuery != "" {
@@ -577,11 +783,11 @@ func (s *Server) audited(next http.Handler) http.Handler {
 		}
 		// Secrets stay out of the log: what one signs in or asks to be let in with, and what one
 		// gets for it.
-		secretRequest := holdsSecrets(r.Method, r.URL.Path)
-		secretResponse := secretRequest || (r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/tokens"))
+		secretRequest := either(func(p string) bool { return holdsSecrets(r.Method, p) })
+		secretResponse := secretRequest || (r.Method == http.MethodPost && either(func(p string) bool { return strings.HasPrefix(p, "/api/v1/tokens") }))
 		if r.URL.Path == "/api/v1/events/stream" {
 			fields["stream"] = "open"
-			s.audit.Write("http", fields)
+			s.audit.Write("http", withoutTokens(fields).(map[string]any))
 			end := &streamEnd{}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), streamEndKey, end)))
 			closed := map[string]any{}
@@ -592,26 +798,28 @@ func (s *Server) audited(next http.Handler) http.Handler {
 			if end.reason != "" {
 				closed["reason"] = end.reason
 			}
-			s.audit.Write("http", closed)
+			s.audit.Write("http", withoutTokens(closed).(map[string]any))
 			return
 		}
 		// What agents report to the Security list is for the human and for no agent, and agents read
 		// this log: by the path, or by the tool that a request to /mcp calls.
-		forHuman := forTheHumanOnly(r.URL.Path)
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pictures") {
+		forHuman := either(forTheHumanOnly)
+		if r.Method == http.MethodPost && either(func(p string) bool { return strings.HasSuffix(p, "/pictures") }) {
 			// A picture is megabytes of what nobody reads in a log, and may show what is nobody else's business.
 			fields["request"] = "a picture"
 		} else if r.Body != nil && r.Method != http.MethodGet {
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
-			if tool := toolForTheHuman(r.URL.Path, body); tool != "" {
+			if tool := toolForTheHuman(where, body); tool != "" {
+				forHuman, fields["tool"] = true, tool
+			} else if tool := toolForTheHuman(also, body); tool != "" {
 				forHuman, fields["tool"] = true, tool
 			}
 			if secretRequest && len(body) > 0 {
 				fields["request"] = notLogged
 			} else if forHuman && len(body) > 0 {
 				fields["request"] = notLoggedForHuman
-			} else if strings.HasPrefix(r.URL.Path, "/api/v1/hooks/") && len(body) > 0 {
+			} else if either(func(p string) bool { return strings.HasPrefix(p+"/", "/api/v1/hooks/") }) && len(body) > 0 {
 				fields["request"] = hookForLog(body, room)
 			} else if req := audit.Body(body, room); req != nil {
 				fields["request"] = req
@@ -634,7 +842,7 @@ func (s *Server) audited(next http.Handler) http.Handler {
 				fields["response"] = res
 			}
 		}
-		s.audit.Write("http", fields)
+		s.audit.Write("http", withoutTokens(fields).(map[string]any))
 	})
 }
 

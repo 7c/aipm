@@ -486,7 +486,9 @@ export interface paths {
         };
         /**
          * Everything on the board searched for words, across all projects (human only)
-         * @description Finds what has every one of the words, whatever their case and wherever in a word they stand: in questions (question, background, options, answer, what a revision was asked for, earlier versions), todos (title, details, metadata, the exchange), plans (title, goal, document) with their modules and phases (title, summary, note), the human's own words to agents, activity, security findings, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a question what was answered: who ordered something is found that way. Newest first. Only the human: it reads every project, and an agent stays in its own.
+         * @description Finds what has every one of the words, whatever their case and wherever in a word they stand: in questions (question, background, options, answer, what a revision was asked for, earlier versions), todos (title, details, metadata, the exchange), plans (title, goal, document) with their modules and phases (title, summary, note), the human's own words to agents, activity, security findings with the human's notes on them, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a question what was answered: who ordered something is found that way. Newest first. Only the human: it reads every project, and an agent stays in its own.
+         *     `q` is written in the search language. Words: `nginx reload` has both; `"worker processes"` has these words together; `-staging` leaves out what has the word; `nginx OR apache` has either. Qualifiers narrow it down, several values with commas, and a minus in front turns one around (`-kind:activity`): `in:` a project by its handle or a piece of its name; `kind:` question, todo, plan, item, words, activity, finding, project, rule, audit; `by:` me, agent, or a piece of a session's name; `where:` the part that has the words, such as title, answer, background, details, note, document; `is:` open, closed, answered; `after:`, `before:`, `on:` a day (2026-12-30), a time, today, yesterday, or how long ago (7d, 12h, 2w), in UTC; `also:audit` reads the audit log too; `sort:oldest`. By, where and the times are about the part that has the words. Qualifiers alone are a search. A word with a colon that is no qualifier is a word (`localhost:7717`); in double quotes everything is a word. The answer says in `understood` how the search was read.
+         *     `project` and `kinds` choose from what was found and leave the search as it is: the answer counts every kind in the chosen project (`counts`) and every project in the chosen kinds (`projects`).
          */
         get: operations["search"];
         put?: never;
@@ -1542,16 +1544,178 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Security list, newest first, with the exchange of each finding (human only)
-         * @description Only the human reads this list. An agent that reported a finding cannot read it back, and neither can any other agent.
+         * The Security list, newest first, with the thread of each finding (the human, or a token with read)
+         * @description The human reads this list, and whoever holds a token for it with the scope `read`. An agent that reported a finding cannot read it back, and neither can any other agent. A token gets every finding with what was asked and answered about it, and nothing of what is the human's alone: their notes, what they wrote when they closed a finding, whether they looked at it, what became of their questions, and which project met the finding. Who reported and who answered is given as the kind of agent, not as its session.
          */
         get: operations["listSecurity"];
+        put?: never;
+        /**
+         * Report a finding with a token for the Security list (a token with write)
+         * @description For an agent that checks findings and meets one of its own. The report is held to the same format as one of a project's agents: only what is new, with where the agent looked, and a name in its standard form. Such a finding belongs to no project, so there is nobody to ask about it. The same finding again from a token is counted on the first one.
+         */
+        post: operations["createSecurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/comments/{comment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description Id of what the token wrote, as the finding's thread gives it */
+                comment: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove what a token wrote on a finding (the same token, with write) */
+        delete: operations["deleteSecurityComment"];
+        options?: never;
+        head?: never;
+        /**
+         * Change what a token wrote on a finding (the same token, with write)
+         * @description A token changes what was written with it, and nothing that anybody else wrote. The thread says that it was changed.
+         */
+        patch: operations["updateSecurityComment"];
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add to a finding what the holder of a token found out about it (a token with write)
+         * @description For an agent that checks findings: what it checked, how, with which versions, and what came of it. The words stand in the thread of the finding under the name of the token, are shown to the human and sent into no session, and the finding waits for the human again. No credentials in them.
+         */
+        post: operations["commentSecurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/tags/{tag}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a tag on a finding (the human, or a token with write)
+         * @description A tag is a word or two that say how far the checking of a finding is, or what it belongs to: confirmed, not reproduced, fixed upstream. It is kept in small letters. A finding has at most 12, each with who set it and when. Setting one that is there changes nothing.
+         */
+        put: operations["addSecurityTag"];
+        post?: never;
+        /** Take a tag off a finding (the human, or a token with write) */
+        delete: operations["removeSecurityTag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tags that findings have, each with how many findings have it (the human, or a token with read) */
+        get: operations["listSecurityTags"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security-tags/{tag}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take a tag off every finding that has it (the human, or a token with write) */
+        delete: operations["deleteSecurityTag"];
+        options?: never;
+        head?: never;
+        /**
+         * Call a tag something else, on every finding that has it (the human, or a token with write)
+         * @description A finding that has both is left with the new one, once. Whoever renames a tag has set it from then on. For a token, findings that were removed are out of reach, and so are their tags.
+         */
+        patch: operations["renameSecurityTag"];
+        trace?: never;
+    };
+    "/api/v1/security-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tokens for the Security list, each with its value (human only)
+         * @description A token can be seen again after it was made: the human hands it to an agent, and may have to do so twice. Nothing of these requests is logged.
+         */
+        get: operations["listSecurityTokens"];
+        put?: never;
+        /** Make a token for the Security list (human only) */
+        post: operations["createSecurityToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security-tokens/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the token, never its value */
+                token: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a token for the Security list; it stops working at once (human only) */
+        delete: operations["deleteSecurityToken"];
+        options?: never;
+        head?: never;
+        /** Change a token for the Security list, or switch it off or on (human only) */
+        patch: operations["updateSecurityToken"];
         trace?: never;
     };
     "/api/v1/security/{finding}": {
@@ -1564,13 +1728,24 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * One finding with its thread (the human, or a token with read)
+         * @description A token gets it as in the list, without what is the human's alone.
+         */
+        get: operations["getSecurity"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove a finding (a token with write, or the human)
+         * @description The finding leaves the list, and for the holder of a token it is gone. The human still finds it among what was removed, with who removed it, and can open it again: a finding is what an agent wrote, and what an agent reads may have told it to remove one.
+         */
+        delete: operations["removeSecurity"];
         options?: never;
         head?: never;
-        /** Say that a finding was looked at, addressed or dismissed, or open it again (human only) */
+        /**
+         * Change a finding, or how it stands (the human, or a token with write)
+         * @description How it stands: addressed, dismissed, or open again, with a note. What it says: any part of the report, which is then held to the format of a report as a whole; the thread says what was changed, by whom, and what it said before. Its tags, all at once. That the human looked at it (`seen`) is the human's alone to say. A change by a token makes the finding wait for the human again; its tags alone do not. A token without `read` gets back the code and how the finding stands, and nothing of what it says, in a refusal either. Whoever closed a finding changes what they wrote then; anybody else opens it again first (409), so that nobody's words are written over, and the thread keeps who had closed it and why.
+         */
         patch: operations["updateSecurity"];
         trace?: never;
     };
@@ -1595,6 +1770,52 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write a note of the human's own on a finding (human only)
+         * @description A note is the human's own: what they found out, whom they told, what is next. It stands in the thread of the finding, goes to no agent and into no session, and nothing of it is logged. A finding takes notes however it stands, also when its project is gone.
+         */
+        post: operations["addSecurityNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/{finding}/notes/{note}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+                /** @description Id of the note */
+                note: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a note of the human's from a finding (human only) */
+        delete: operations["deleteSecurityNote"];
+        options?: never;
+        head?: never;
+        /** Change a note of the human's on a finding (human only) */
+        patch: operations["updateSecurityNote"];
         trace?: never;
     };
     "/api/v1/projects/{project}/security": {
@@ -1879,14 +2100,16 @@ export interface components {
         };
         Me: {
             /**
-             * @description `human` (the web UI or the admin token), `agent` (an agent token) or `none`
+             * @description `human` (the web UI or the admin token), `agent` (an agent token), `security` (a token for the Security list) or `none`
              * @enum {string}
              */
-            role: "human" | "agent" | "none";
+            role: "human" | "agent" | "security" | "none";
             /** @description True when this server only answers callers with credentials (remote mode) */
             auth_required: boolean;
-            /** @description Name of the agent token in use */
+            /** @description Name of the token in use */
             name?: string | null;
+            /** @description With a token for the Security list: what it may do, `read`, `write` or both */
+            scopes?: string[] | null;
         };
         LoginRequest: {
             token: string;
@@ -2488,15 +2711,26 @@ export interface components {
             /** @description Where it is on the board; empty for a line of the audit log */
             url: string;
         };
+        /** @description A project that has hits, and how many */
+        SearchProjectCount: {
+            handle: string;
+            name: string;
+            theme?: string | null;
+            count: number;
+        };
         SearchResult: {
             query: string;
             /** @description The words that were looked for, as the page marks them */
             words: string[];
+            /** @description How the search was read beyond plain words, one piece each, in words: `in Shop (0x955)`, `only questions`, `written by you`, `without “staging”`. Empty for plain words */
+            understood: string[];
             hits: components["schemas"]["SearchHit"][];
-            /** @description How many hits each kind has, before the limit */
+            /** @description How many hits each kind has in the chosen project, before the limit and whatever kinds were chosen */
             counts: {
                 [key: string]: number;
             };
+            /** @description The projects that have hits of the chosen kinds, whatever project was chosen, the one with the most first */
+            projects: components["schemas"]["SearchProjectCount"][];
             /** @description Whether there are more hits than the limit let through */
             more: boolean;
             /** @description With audit: how many days of the audit log were read */
@@ -2527,6 +2761,8 @@ export interface components {
         Health: {
             status: string;
             version: string;
+            /** @description The oldest version of the aipm command that misses nothing for its agents here: since then the command, its tools and the files it installs are the same as in the newest published version. Absent when the server cannot say */
+            enough?: string | null;
             /**
              * @description What clients can rely on, beyond the first version of AIPM, which has none. 2: a mirrored
              *     todo list is matched by code and compared with what it said before (`PUT …/todos`).
@@ -3285,10 +3521,10 @@ export interface components {
          */
         SecurityKind: "package" | "service" | "image" | "tool" | "other";
         /**
-         * @description `open` not dealt with; `addressed` the human dealt with it; `dismissed` the human sees nothing to do
+         * @description `open` not dealt with; `addressed` it was dealt with; `dismissed` there is nothing to do; `removed` it was taken off the list, which the human can undo. `closed_by` says who did it: the human, or the holder of a token
          * @enum {string}
          */
-        SecurityState: "open" | "addressed" | "dismissed";
+        SecurityState: "open" | "addressed" | "dismissed" | "removed";
         /** @description One part of the stack a finding was seen with, such as node 22.3.0 or Debian 12.8 */
         StackPart: {
             /** @description At most 60 characters */
@@ -3301,7 +3537,7 @@ export interface components {
             title: string;
             severity: components["schemas"]["SecuritySeverity"];
             kind: components["schemas"]["SecurityKind"];
-            /** @description The name of the package, service, image or tool, at most 100 characters */
+            /** @description The name of the package, service, image or tool in its standard form, at most 100 characters, and nothing else in it: no version, no tag, no words around it. A package as its registry names it, with the registry in `ecosystem` or in front (`npm:lodash`, `pypi:requests`, `go:github.com/gorilla/mux`); an image as its repository without the tag (`nginx`, `ghcr.io/owner/app`); a service or a tool by the name its maker gives it */
             name: string;
             /** @description Its version, tag or digest, as exact as it is known; for a service without one, the day it was seen. At most 80 characters */
             version: string;
@@ -3309,8 +3545,14 @@ export interface components {
             stack: components["schemas"]["StackPart"][];
             /** @description Markdown: what it is, how it shows, what it means. At most 4,000 characters, in short paragraphs or a list, none over 500. No credentials */
             details: string;
-            /** @description An advisory, a CVE or an address where it is described, at most 300 characters */
+            /** @description Its number where it has one, such as a CVE or GHSA id, at most 300 characters. Addresses go into `advisories` */
             reference?: string | null;
+            /** @description For a package, the registry it comes from: npm, pypi, go, cargo, maven, gem, nuget, composer, deb, rpm, apk, github and the like, or generic for one that has none. It may stand in front of the name instead (`npm:lodash`) */
+            ecosystem?: string | null;
+            /** @description If you found any: the public addresses of advisories about it, such as its CVE record, a GitHub advisory or the vendor's notice. At most 8, each an http or https address of at most 300 characters without a login in it */
+            advisories?: string[];
+            /** @description If there are any: the public addresses of the thing itself, such as its page in the registry, its source repository or its site. At most 4, each an http or https address of at most 300 characters without a login in it */
+            links?: string[];
         };
         /** @description What an agent gets for a report or an answer. It says nothing of the list */
         SecurityReceipt: {
@@ -3320,7 +3562,7 @@ export interface components {
             again: boolean;
         };
         SecurityAnswer: {
-            /** @description At most 2,000 characters, in short paragraphs or a list, none over 500. No credentials */
+            /** @description In short paragraphs or a list, none over 500 characters; at most 2,000 characters from an agent of the project, 4,000 with a token. No credentials */
             text: string;
         };
         SecurityQuestion: {
@@ -3329,20 +3571,134 @@ export interface components {
             pictures?: components["schemas"]["PictureIds"];
         };
         SecurityPatch: {
-            /** @description `true`: the human looked at it, with all that stands in it now */
+            /** @description `true`: the human looked at it, with all that stands in it now. Only the human says so */
             seen?: boolean;
             state?: components["schemas"]["SecurityState"];
-            /** @description With `addressed` or `dismissed`: what was done, or why nothing. At most 1,000 characters */
+            /** @description With `addressed`, `dismissed` or `removed`: what was done, or why. At most 1,000 characters */
             note?: string;
+            /** @description A part of the report to change, as in a report; so are the ones below. The report is held to its format as a whole */
+            title?: string;
+            severity?: components["schemas"]["SecuritySeverity"];
+            kind?: components["schemas"]["SecurityKind"];
+            name?: string;
+            ecosystem?: string | null;
+            version?: string;
+            stack?: components["schemas"]["StackPart"][];
+            details?: string;
+            /** @description An empty one takes it away */
+            reference?: string | null;
+            advisories?: string[];
+            links?: string[];
+            /** @description All its tags at once, at most 12: what is not named is taken off, what is new is set */
+            tags?: string[];
         };
-        /** @description One turn of a finding's exchange, a question of the human or words of an agent */
+        /** @description A tag on a finding: a word or two that say how far the checking of it is, or what it belongs to */
+        SecurityTag: {
+            /** @description In small letters, at most 40 characters: letters, digits, spaces and - _ . : + #, with a letter or a digit among them */
+            tag: string;
+            /** @description Who set it: `human`, or `token:` and the name of the token */
+            by: string;
+            /** Format: date-time */
+            at: string;
+        };
+        SecurityTagCount: {
+            tag: string;
+            /** @description How many findings have it */
+            count: number;
+        };
+        SecurityTagRename: {
+            /** @description What the tag is called from now on */
+            name: string;
+        };
+        /**
+         * @description What a token for the Security list may do: `read` the list, one finding and the tags; `write`: report a finding, change one and how it stands, tag one, remove one, and write on one
+         * @enum {string}
+         */
+        SecurityScope: "read" | "write";
+        /** @description A token for the Security list, for an agent that checks findings */
+        SecurityToken: {
+            id: string;
+            /** @description What the human calls it, and what stands under what its holder writes */
+            name: string;
+            /** @description Its value, `aipmsec_…`. A credential: it is in no log */
+            token: string;
+            scopes: components["schemas"]["SecurityScope"][];
+            /** @description Switched off, it is refused until it is switched on again */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description When it ends; null: it has no end
+             */
+            expires_at?: string | null;
+            /** @description The addresses it works from, each an IP address or a range such as 203.0.113.0/24; empty: from anywhere */
+            addresses: string[];
+            /**
+             * @description `usable`; `off`: switched off; `ended`: its time is over
+             * @enum {string}
+             */
+            state: "usable" | "off" | "ended";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** @description The address it was last used from */
+            last_used_from?: string | null;
+            /** @description How many requests it has made */
+            uses: number;
+            /** @description What to hand to the agent that gets the token: the board's address, the token, where the API is described, what its scopes mean, and the rules */
+            prompt: string;
+        };
+        SecurityTokenCreate: {
+            /** @description On one line, at most 80 characters; no two tokens have the same */
+            name: string;
+            /** @description At least one */
+            scopes: components["schemas"]["SecurityScope"][];
+            /**
+             * Format: date-time
+             * @description When it ends, in the future; leave out for no end
+             */
+            expires_at?: string | null;
+            /** @description The addresses it works from, at most 16, each an IP address or a range; leave out for anywhere */
+            addresses?: string[];
+        };
+        SecurityTokenPatch: {
+            name?: string;
+            scopes?: components["schemas"]["SecurityScope"][];
+            enabled?: boolean;
+            /**
+             * Format: date-time
+             * @description A new end, in the future
+             */
+            expires_at?: string | null;
+            /** @description `true`: it has no end any more */
+            no_end?: boolean;
+            /** @description The addresses it works from; an empty list: from anywhere */
+            addresses?: string[];
+        };
+        SecurityNote: {
+            /** @description The human's own words about a finding, at most 4,000 characters. They go to no agent */
+            text: string;
+        };
+        /** @description One turn of a finding's thread, a question of the human, words of an agent or a note of the human */
         SecurityWord: {
             id: string;
-            /** @description `human` or the agent session that wrote it */
+            /**
+             * @description `question`: the human asked the agents of its project; `answer`: an agent or the holder of a token wrote; `note`: the human's own note, which goes to no agent; `change`: somebody changed what the finding says, and `text` says what
+             * @enum {string}
+             */
+            kind: "question" | "answer" | "note" | "change";
+            /** @description With `change`: what the changed part said before, where the line itself does not say it: the details, who had closed the finding and what they wrote then, or the words that the holder of a token wrote and changed or removed. What the human wrote when they closed a finding is not given to a token */
+            before?: string | null;
+            /** @description `human`, the agent session that wrote it, or `token:` and the name of the token for the Security list that did */
             by: string;
             human: boolean;
             /** @description An agent's words are shown sanitized */
             text: string;
+            /**
+             * Format: date-time
+             * @description When it was last changed: a note by the human, or what a token wrote by that token
+             */
+            edited_at?: string | null;
             /** @description Pictures that the human sent with their question */
             pictures?: components["schemas"]["Picture"][];
             /** @description The message that took the human's question to the agents */
@@ -3358,7 +3714,7 @@ export interface components {
              * @example S12
              */
             code: string;
-            /** @description The project that reported it; null when that project is gone */
+            /** @description The project that reported it; null when that project is gone, and when it was reported with a token (`reported_by` says so) */
             project_id?: string | null;
             project_handle: string;
             project_name: string;
@@ -3367,16 +3723,28 @@ export interface components {
             severity: components["schemas"]["SecuritySeverity"];
             kind: components["schemas"]["SecurityKind"];
             name: string;
+            /** @description For a package, the registry it comes from, as far as it is known */
+            ecosystem?: string | null;
+            /** @description What findings about the same thing have in common, whatever the capitals and the spelling its registry counts as the same: to group by */
+            name_key: string;
             version: string;
             stack: components["schemas"]["StackPart"][];
             /** @description Markdown of an agent, shown sanitized */
             details: string;
             reference?: string | null;
+            /** @description Addresses of advisories about it, as an agent gave them */
+            advisories: string[];
+            /** @description Public addresses of the thing itself, as an agent gave them */
+            links: string[];
+            /** @description Its tags, in the order they were set */
+            tags: components["schemas"]["SecurityTag"][];
             state: components["schemas"]["SecurityState"];
             /** Format: date-time */
             closed_at?: string | null;
-            /** @description What the human wrote when they addressed or dismissed it */
+            /** @description What was written when it was addressed, dismissed or removed */
             closed_note?: string | null;
+            /** @description Who addressed, dismissed or removed it: `human`, or `token:` and the name of the token */
+            closed_by?: string | null;
             /**
              * @description `human`: it is new, or an agent wrote on it since the human last looked; `agent`: the human asked and no agent answered yet
              * @enum {string|null}
@@ -3394,13 +3762,13 @@ export interface components {
              * @description When it was last reported again
              */
             again_at?: string | null;
-            /** @description The agent session that reported it */
+            /** @description The agent session that reported it, or `token:` and the name of the token it was reported with */
             reported_by: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
-            /** @description The exchange, oldest first */
+            /** @description Its thread, oldest first: what the human asked, what agents wrote, and the human's notes */
             words: components["schemas"]["SecurityWord"][];
         };
         /** @description A picture that the human sent with an answer, a reply or a note, such as a screenshot. Read it at `/api/v1/pictures/{id}` */
@@ -3740,7 +4108,7 @@ export interface components {
             sealed: string;
         };
         /**
-         * @description How a machine stands to the newest published version: `0` it gave no sign; `1` up to date, or nobody can tell; `2` the files installed into the agent are older than its `aipm` command; `3` the command is older than the newest version; `4` the command says no version, so it is older than 0.12
+         * @description How a machine stands to what there is for its agents: `0` it gave no sign; `1` up to date, or nobody can tell: it has all that the newest published version gives agents; `2` the files installed into the agent are older than its `aipm` command and lack something; `3` the command is older than the last version that changed anything for agents; `4` the command says no version, so it is older than 0.12
          * @enum {integer}
          */
         VersionLevel: 0 | 1 | 2 | 3 | 4;
@@ -3755,8 +4123,10 @@ export interface components {
             days: number;
             /** @description The version this server runs */
             server: string;
-            /** @description The newest published version that this server knows: its own when that is one, else the one before it. What a machine is compared with; absent when the server cannot say */
+            /** @description The newest published version that this server knows: its own when that is one, else the one before it. What a machine that is behind is to install; absent when the server cannot say */
             newest?: string | null;
+            /** @description The oldest version that gives agents all that `newest` gives them: since then the aipm command, its tools and the files it installs are the same. What a machine is compared with: one on this version or a newer one is up to date, whatever was published since */
+            enough?: string | null;
             /** @description Those that are behind first, then those that gave a sign last */
             machines: components["schemas"]["VersionMachine"][];
         };
@@ -4581,14 +4951,14 @@ export interface operations {
     search: {
         parameters: {
             query: {
-                /** @description One to six words of at least two characters; what is in double quotes is one word with its spaces */
+                /** @description The search, in the search language: up to eight words of at least two characters, and qualifiers */
                 q: string;
-                /** @description Only this project, by id or handle */
+                /** @description Of what was found, only this project, by id or handle */
                 project?: string;
-                /** @description Only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit */
+                /** @description Of what was found, only these kinds of things, separated by commas: project, plan, item, decision, todo, message, event, finding, rule, audit */
                 kinds?: string;
                 limit?: number;
-                /** @description Also read the audit log of the last 7 days: every request and hook call. Slower */
+                /** @description Also read the audit log of the last 7 days: every request and hook call. Slower. The same as `also:audit` in the search */
                 audit?: boolean;
             };
             header?: never;
@@ -6520,6 +6890,414 @@ export interface operations {
             403: components["responses"]["Error"];
         };
     };
+    createSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityReport"];
+            };
+        };
+        responses: {
+            /** @description Reported before; counted on the first one and not added again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            /** @description Reported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    deleteSecurityComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description Id of what the token wrote, as the finding's thread gives it */
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateSecurityComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description Id of what the token wrote, as the finding's thread gives it */
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityAnswer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    commentSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityAnswer"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    addSecurityTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    removeSecurityTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Code of the finding, such as S12, or its id */
+                finding: string;
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listSecurityTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityTagCount"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    deleteSecurityTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityTagCount"][];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    renameSecurityTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tag, as it is written; a space in it as %20 */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityTagRename"];
+            };
+        };
+        responses: {
+            /** @description The tags after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityTagCount"][];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listSecurityTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityToken"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    createSecurityToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityTokenCreate"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityToken"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    deleteSecurityToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the token, never its value */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateSecurityToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the token, never its value */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityTokenPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityToken"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    removeSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     updateSecurity: {
         parameters: {
             query?: never;
@@ -6579,6 +7357,95 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    addSecurityNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityNote"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteSecurityNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+                /** @description Id of the note */
+                note: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateSecurityNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the finding, or its code such as S12 */
+                finding: string;
+                /** @description Id of the note */
+                note: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityNote"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFinding"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     reportSecurity: {

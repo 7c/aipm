@@ -66,7 +66,7 @@ const text = (e: Element): string => {
     .map((p) => p.trim())
     .filter(Boolean)
     .join(" ")
-    .replace(/ ([.;,])/g, "$1");
+    .replace(/ ([.;,:])/g, "$1");
 };
 const asked = (calls: Call[]) => calls.filter((c) => c.path === "/api/v1/versions");
 
@@ -112,6 +112,21 @@ describe("the version map", () => {
     const one = map().machines[2]!;
     open("/heatmap/versions", map({ server: "0.12.0", machines: [one] }));
     expect(text(await screen.findByTestId("versions-now"))).toBe("AIPM is set up in 1 agent on 1 machine. It is up to date. The newest version is 0.12.0.");
+  });
+
+  // The human, 2026-12-31: a machine counts as behind only when the agents' side changed.
+  it("says since when nothing changed for agents, when a version changed only the board", async () => {
+    open("/heatmap/versions", map({ newest: "0.12.0", enough: "0.11.0", machines: [{ ...map().machines[0]!, tools: "0.11.0", plugin: "0.11.0", level: 1, behind: null }] }));
+    expect(text(await screen.findByTestId("versions-now"))).toBe(
+      "AIPM is set up in 1 agent on 1 machine. It is up to date. The newest version is 0.12.0; this board runs 0.13.0-dev+1a2b3c4. For agents nothing changed since 0.11.0: a machine on that version or a newer one is up to date.",
+    );
+    expect(text(screen.getByTestId("version-legend"))).toContain("older than 0.11.0");
+  });
+
+  it("says nothing of that when the newest version is the one that changed things for agents", async () => {
+    open("/heatmap/versions", map({ newest: "0.12.0", enough: "0.12.0" }));
+    await screen.findByTestId("versions-now");
+    expect(screen.queryByTestId("versions-enough")).toBeNull();
   });
 
   it("calls nobody behind when the server cannot say which version is the newest", async () => {

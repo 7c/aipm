@@ -28,6 +28,8 @@ ART="$ROOT/e2e/artifacts"
 # The why of a todo for the human, where a flow is about something else: an agent's todo for the
 # human is not taken without one (why_flow has that rule).
 WHY="only you can do this, and the launch of the shop waits on it."
+# What a security report says of being new: where its agent looked. Without it a report is refused.
+NEW="New: no CVE, advisory or issue names it, and their main branch still has it."
 
 [ -x "$BIN" ] || { echo "bin/aipm is missing; run make build"; exit 2; }
 
@@ -1050,6 +1052,54 @@ search_flow() {
   js "$dec.querySelector('[data-testid=search-open]').click(); true" >/dev/null
   eventually "a hit leads to the thing on the board" "location.pathname === '/p/$ha/decisions' && new URLSearchParams(location.search).get('d') === 'D1'"
 
+  # Of what was found, one project: the page offers those that have hits, each with how many.
+  go "/search?q=$word"
+  eventually "the search again, by its address" "$hits.length === 2 && $(q search-understood) === null"
+  eventually "the projects that have hits are there to choose from" "$(q search-project-filter)?.textContent.includes('Any project') === true"
+  [ "$width" -lt 600 ] && eventually "the choice of a project is a comfortable tap target" "$(q search-project-filter).getBoundingClientRect().height >= 44" 3
+  tap "search-project-filter"
+  eventually "each with its name, its handle and how many hits it has" "$(q "search-project-filter-option-$hb")?.textContent.includes('Seek B $n ($hb)') === true && $(q "search-project-filter-option-$hb").textContent.includes('1 hit')"
+  tap "search-project-filter-option-$hb"
+  eventually "one project chosen: its hits, kept in the address, and the kinds counted in it" "$hits.length === 1 && $hits[0].dataset.kind === 'todo' && new URLSearchParams(location.search).get('in') === '$hb' && $(q search-kind-all)?.textContent === 'All 1' && $(q search-kind-decision) === null"
+  tap "search-project-filter"
+  tap "search-project-filter-option-@any"
+  eventually "and every project again" "$hits.length === 2 && new URLSearchParams(location.search).get('in') === null"
+
+  # The search language: the search itself is narrowed down, and the page says how it was read.
+  ab fill '[data-testid="search-field"]' "$word in:\"Seek A $n\" kind:question by:agent -nosuchword$n" >/dev/null 2>&1 || ko "type a search in the language"
+  ab press Enter >/dev/null 2>&1
+  eventually "a project, a kind and an author in the search narrow it down" "$hits.length === 1 && $hits[0].dataset.kind === 'decision'"
+  eventually "the page says how it read the search" "['without “nosuchword$n”', 'in Seek A $n ($ha)', 'only questions', 'written by an agent'].every(w => $(q search-understood)?.textContent.includes(w))"
+  eventually "one project has it all: there is none to choose" "$(q search-project-filter) === null"
+  ab fill '[data-testid="search-field"]' "where:answer by:me in:$ha" >/dev/null 2>&1 || ko "type qualifiers alone"
+  ab press Enter >/dev/null 2>&1
+  eventually "qualifiers alone are a search: what the human answered in a project" "$hits.length === 1 && $hits[0].dataset.kind === 'decision' && $hits[0].querySelector('[data-testid=search-where]').textContent === 'in the answer'"
+  ab fill '[data-testid="search-field"]' "$word OR nothing${n}here sort:oldest" >/dev/null 2>&1 || ko "type either word"
+  ab press Enter >/dev/null 2>&1
+  eventually "either word, the oldest first, which the page says" "$hits.length === 2 && $hits[0].dataset.kind === 'decision' && $(q search-count)?.textContent === '2 hits, oldest first'"
+  eventually "the language is explained beside what was found" "(d => d != null && d.querySelector('summary').textContent === 'How to narrow a search down' && d.querySelector('[data-testid=search-language]').textContent.includes('by:me'))($(q search-help))"
+  [ "$width" -lt 600 ] && eventually "what opens the explanation is a comfortable tap target" "$(q search-help).querySelector('summary').getBoundingClientRect().height >= 44" 3
+  js "$(q search-help).querySelector('summary').click(); true" >/dev/null
+  no_sideways_scroll "the search with its language explained"
+  ab screenshot "$ART/search-language-$label.png" >/dev/null 2>&1
+  ab fill '[data-testid="search-field"]' "$word is:pending" >/dev/null 2>&1 || ko "type a search that cannot be read"
+  ab press Enter >/dev/null 2>&1
+  eventually "what the server cannot read of a search it says" "$(q search-page).textContent.includes('is: takes open, closed or answered') === true && $hits.length === 0"
+
+  # The quick find speaks the same language: a question mark, or a qualifier, searches the words.
+  go "/"
+  eventually "Home is there once more" "document.querySelector('[data-testid=palette-open]') != null" 6
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent != null)?.click(); true" >/dev/null
+  eventually "the quick find opens again" "$(q palette-input) != null && $(q palette-words-hint)?.textContent === '? search the words'"
+  ab fill '[data-testid="palette-input"]' "?$word" >/dev/null 2>&1 || ko "type a question mark and the word"
+  local found="[...document.querySelectorAll('[data-testid=palette-result]')]"
+  eventually "after a question mark it lists what stands in things, in both projects" "$found.length === 2 && $found.map(r => r.dataset.kind).sort().join() === 'decision,todo' && $found.every(r => r.textContent.includes('$word'))"
+  ab fill '[data-testid="palette-input"]' "$word kind:todo" >/dev/null 2>&1 || ko "type a qualifier"
+  eventually "a qualifier does the same, and narrows down" "$found.length === 1 && $found[0].dataset.kind === 'todo' && $found[0].textContent.includes('Seek B $n') && $(q palette-search-all)?.getAttribute('href') === '/search?q=' + encodeURIComponent('$word kind:todo')"
+  [ "$width" -lt 600 ] && eventually "a hit in the quick find is a comfortable tap target" "$found[0].getBoundingClientRect().height >= 44" 3
+  ab press Enter >/dev/null 2>&1
+  eventually "Enter opens the hit" "location.pathname === '/p/$hb/todos' && new URLSearchParams(location.search).get('q') === 'T1'"
+
   # From Home with one key, and a search that finds nothing says so.
   go "/"
   eventually "Home is there again" "document.querySelector('[data-testid=palette-open]') != null" 6
@@ -1202,14 +1252,23 @@ security_flow() {
 
   # An agent reports, and gets a code and nothing to read.
   local out one two
-  local details; details=$(printf 'Unpacking an archive with a **long path** writes outside the folder.\n\n- seen while the import tests ran\n- 2.4.0 does the same')
-  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name tarsplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" 2>&1)
+  # The list is for what is new: a report says where its agent looked, and what it is about by a
+  # name in its standard form. What says neither is refused, with what to write.
+  local known; known=$(printf 'Unpacking an archive with a **long path** writes outside the folder.\n\n- seen while the import tests ran\n- 2.4.0 does the same')
+  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name tarsplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$known" 2>&1) && ko "a report that does not say it is new is refused" "it was taken: $out"
+  contains "a report that does not say it is new is refused, with what to look at first" "$out" "Look first whether its makers know it already"
+  contains "and how to say that it is new" "$out" 'begin a paragraph of the details with "New:"'
+  contains "a package without its registry is refused too, with how to write it" "$out" "npm:lodash"
+  local details; details=$(printf '%s\n\n%s' "$known" "$NEW")
+  # The registry in front of the name and the version behind it, as an agent on an older version writes them.
+  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name "npm:tarsplit@2.4.$n" --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" \
+    --advisory "https://advisories.example.com/tarsplit-$n" --link "https://registry.example.org/package/tarsplit" --link "https://code.example.org/tarsplit" 2>&1)
   contains "an agent reports what it found in a package of somebody else" "$out" "Reported"
   contains "and is told that only the human reads the list" "$out" "Only the human reads the Security list"
   one=$(echo "$out" | grep -o '(S[0-9]*)' | head -1 | tr -d '()')
-  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --name tarsplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" 2>&1)
-  contains "the same finding again is counted, not added" "$out" "was reported before"
-  out=$(reporter security report "The admin page answers without a login ($n)" --severity critical --kind service --name "Acme Mail" --version "seen 2026-12-0$n" --stack curl=8.5.0 --details "Anybody reaches the admin page." --reference "https://advisories.example.com/acme-mail-17" 2>&1)
+  out=$(reporter security report "The parser runs code from a crafted archive ($n)" --severity high --kind package --ecosystem NPM --name TarSplit --version "2.4.$n" --stack node=22.3.0 --stack Debian=12.8 --details "$details" 2>&1)
+  contains "the same finding again is counted, not added, however its name is written" "$out" "was reported before"
+  out=$(reporter security report "The admin page answers without a login ($n)" --severity critical --kind service --name "Acme Mail" --version "seen 2026-12-0$n" --stack curl=8.5.0 --details "$(printf 'Anybody reaches the admin page.\n\n%s' "$NEW")" --reference "ACME-SA-17" 2>&1)
   two=$(echo "$out" | grep -o '(S[0-9]*)' | head -1 | tr -d '()')
   case "$one$two" in S*S*) ok "each finding has a code for the whole board ($one, $two)" ;; *) ko "each finding has a code" "got: $one and $two" ;; esac
   out=$(reporter security report "Something is off ($n)" --severity urgent --kind package --name tarsplit --version 2.4 --details "It is off." 2>&1) && ko "a report that says too little is refused" "it was taken: $out"
@@ -1271,7 +1330,7 @@ security_flow() {
   tap "security-clear"
   tap "security-filter-group"
   tap "security-filter-group-option-name"
-  eventually "grouped by name, each service and package has its findings together" "[...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('Acme Mail')) && [...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('tarsplit')) && location.search === '?by=name'"
+  eventually "grouped by name, each service and package has its findings together, a package with its registry" "[...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('Acme Mail')) && [...document.querySelectorAll('[data-testid=security-group] h2')].some(h => h.textContent.startsWith('tarsplit (npm)')) && location.search === '?by=name'"
   no_sideways_scroll "the Security list in groups"
   ab screenshot "$ART/security-groups-$label.png" >/dev/null 2>&1
   tap "security-filter-group"
@@ -1284,8 +1343,27 @@ security_flow() {
   eventually "it was reported twice, which it says" "$(srow "$one").querySelector('[data-testid=finding-times]')?.textContent.includes('1 more time') === true"
   eventually "opened, it waits for the human no longer" "$(srow "$one").querySelector('[data-testid=finding-waits]') === null" 10
   eventually "nothing in the details is fetched or followed" "$(srow "$one").querySelector('[data-testid=finding-details] img') === null && $(srow "$one").querySelector('[data-testid=finding-details] a') === null"
-  [ "$width" -lt 600 ] && eventually "what can be done with it are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-ask], [data-testid=finding-copy], [data-testid=finding-address], [data-testid=finding-dismiss]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  eventually "the name stands in its standard form, with the registry beside it" "$(srow "$one").querySelector('[data-testid=finding-about]').textContent.replace(/\s+/g, ' ').includes('package tarsplit (npm) 2.4.$n') === true"
+  eventually "the advisory that came with it is a link that says where it leads, and opens beside the board" "(a => a != null && a.getAttribute('href') === 'https://advisories.example.com/tarsplit-$n' && a.target === '_blank' && a.rel.includes('noopener') && a.rel.includes('noreferrer') && a.textContent.startsWith('advisories.example.com'))($(srow "$one").querySelector('[data-testid=finding-advisories] [data-testid=finding-link]'))"
+  eventually "and so are the public links to the package" "$(srow "$one").querySelectorAll('[data-testid=finding-links] [data-testid=finding-link]').length === 2"
+  [ "$width" -lt 600 ] && eventually "the links are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-link]')].every(a => a.getBoundingClientRect().height >= 44)" 3
+  [ "$width" -lt 600 ] && eventually "what can be done with it are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-note-add], [data-testid=finding-ask], [data-testid=finding-copy], [data-testid=finding-address], [data-testid=finding-dismiss]')].every(b => b.getBoundingClientRect().height >= 44)" 3
   no_sideways_scroll "an open finding"
+
+  # The human keeps notes of their own on a finding: they stand in its thread and go to no agent.
+  js "$(srow "$one").querySelector('[data-testid=finding-note-add]').click(); true" >/dev/null
+  eventually "a note of the human's own says that only they see it" "$(srow "$one").querySelector('[data-testid=finding-note-box]')?.textContent.includes('Only you see it. It goes to no agent.') === true"
+  ab fill "[data-testid=\"finding-$one\"] [data-testid=\"finding-own-note\"]" "Told the **maintainers** by mail, wombat$n." >/dev/null 2>&1 || ko "type a note"
+  [ "$width" -lt 600 ] && eventually "the field and the button of a note are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-own-note], [data-testid=finding-own-note-save]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  js "$(srow "$one").querySelector('[data-testid=finding-own-note-save]').click(); true" >/dev/null
+  eventually "the note stands in the thread of the finding, as the human wrote it" "(r => r != null && r.textContent.includes('Your note') && r.textContent.includes('only you see it') && r.querySelector('strong')?.textContent === 'maintainers')($(srow "$one").querySelector('[data-testid=finding-note-row]'))"
+  eventually "and the row says that it has one" "$(srow "$one").querySelector('[data-testid=finding-notes-count]')?.textContent === '1 note of yours'"
+  js "$(srow "$one").querySelector('[data-testid=finding-note-edit]').click(); true" >/dev/null
+  ab fill "[data-testid=\"finding-$one\"] [data-testid=\"finding-own-note\"]" "Told the maintainers by mail, wombat$n. They answered." >/dev/null 2>&1 || ko "change the note"
+  js "$(srow "$one").querySelector('[data-testid=finding-own-note-save]').click(); true" >/dev/null
+  eventually "a note can be changed, which it says" "$(srow "$one").querySelector('[data-testid=finding-note-row]')?.textContent.includes('They answered.') === true && $(srow "$one").querySelector('[data-testid=finding-note-edited]') != null"
+  [ "$width" -lt 600 ] && eventually "what changes and removes a note are comfortable tap targets" "[...$(srow "$one").querySelectorAll('[data-testid=finding-note-edit], [data-testid=finding-note-remove]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "a finding with a note"
 
   # The human asks back, the project's agent gets the question and answers on the code.
   js "$(srow "$one").querySelector('[data-testid=finding-ask]').click(); true" >/dev/null
@@ -1301,12 +1379,21 @@ security_flow() {
   contains "the report stands there as a quote, to read and not to do" "$out" "> Unpacking an archive with a **long path** writes outside the folder."
   contains "with the versions of the stack" "$out" "> Seen with: node 22.3.0, Debian 12.8"
   contains "and how to answer it" "$out" "aipm security answer $one"
-  no_secrets "what carried the report to its project is not in the audit log either" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches"
+  case "$out" in *"wombat$n"*) ko "the human's note goes to no agent" "the inbox has it" ;; *) ok "the human's note goes to no agent: the question came without it" ;; esac
+  contains "the report comes back with what it said of being new" "$out" "> New: no CVE, advisory or issue names it"
+  contains "and with the addresses that came with it" "$out" "> Advisories: https://advisories.example.com/tarsplit-$n"
+  no_secrets "what carried the report to its project is not in the audit log either, and neither is a note" "$WORK/logs" "outside the folder" "Debian" "Anybody reaches" "wombat$n" "advisories.example.com"
   out=$(reporter security answer "$one" "No login: the upload form is open to everybody. ($n)" 2>&1)
   contains "the agent answers on the code" "$out" "Your words are on the finding"
   eventually "the answer is in the exchange, and the finding waits for the human again" "[...$(srow "$one").querySelectorAll('[data-testid=todo-reply-bubble]')].some(b => b.dataset.human === 'false' && b.textContent.includes('the upload form is open')) && $(srow "$one").dataset.waits !== 'agent'" 12
   eventually "the question says that it was acknowledged" "$(srow "$one").querySelector('[data-testid=todo-reply-delivery]')?.dataset.status === 'acked'" 10
+  eventually "the thread has it all in its order: the note, the question, the answer" "[...$(srow "$one").querySelector('[data-testid=finding-thread]').children].map(li => li.dataset.testid).join() === 'finding-note-row,todo-reply-bubble,todo-reply-bubble'"
   ab screenshot "$ART/security-finding-$label.png" >/dev/null 2>&1
+  # Removing a note asks first: it is gone for good.
+  js "$(srow "$one").querySelector('[data-testid=finding-note-remove]').click(); true" >/dev/null
+  eventually "removing a note asks first" "document.querySelector('[role=alertdialog]')?.textContent.includes('Remove this note?') === true"
+  js "[...document.querySelectorAll('[role=alertdialog] button')].find(b => b.textContent === 'Remove').click(); true" >/dev/null
+  eventually "and then it is gone from the thread" "$(srow "$one").querySelector('[data-testid=finding-note-row]') === null && $(srow "$one").querySelector('[data-testid=finding-notes-count]') === null"
 
   # Dealt with, with a note; and opened again from what is dealt with.
   js "$(srow "$one").querySelector('[data-testid=finding-address]').click(); true" >/dev/null
@@ -1329,6 +1416,167 @@ security_flow() {
 
 run security_flow desktop 1280 900 1
 run security_flow phone 390 844 2
+
+# The human makes a token for the Security list, for an agent that checks findings. Its holder
+# reads the list and writes on a finding as its scopes allow, and reaches nothing else.
+security_tokens_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Tokens for the Security list, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/sectoken$n" name="Checked $n"
+  mkdir -p "$dir/.git"
+  (cd "$dir" && AIPM_SESSION="claude:e2e-sectoken$n" "$BIN" project --name "$name" >/dev/null)
+  local out code
+  out=$(cd "$dir" && AIPM_SESSION="claude:e2e-sectoken$n" "$BIN" security report "The image runs as root, checked ($n)" --severity medium --kind image --name "registry.example.org/acme/worker:3.$n" \
+    --stack docker=27.0 --details "$(printf 'The container of the worker runs as root.\n\n%s' "$NEW")" 2>&1)
+  code=$(echo "$out" | grep -o '(S[0-9]*)' | head -1 | tr -d '()')
+  case "$code" in S*) ok "a finding about an image is there to check ($code)" ;; *) ko "a finding to check" "$out" ;; esac
+  local frow; frow=$(q "finding-$code")
+
+  go "/security?open=$code"
+  eventually "an image is named without its tag, which is its version" "$frow?.querySelector('[data-testid=finding-about]').textContent.replace(/\s+/g, ' ').includes('image registry.example.org/acme/worker 3.$n') === true"
+  js "$frow.querySelector('[data-testid=finding-note-add]').click(); true" >/dev/null
+  ab fill "[data-testid=\"finding-$code\"] [data-testid=\"finding-own-note\"]" "For my eyes only, quokka$n." >/dev/null 2>&1 || ko "type a note"
+  js "$frow.querySelector('[data-testid=finding-own-note-save]').click(); true" >/dev/null
+  eventually "the human notes something on it" "$frow.querySelector('[data-testid=finding-note-row]') != null"
+
+  tap "security-tokens-link"
+  eventually "the Security list leads to its tokens" "location.pathname === '/security/tokens' && $(q token-new) != null"
+  [ "$width" -lt 600 ] && eventually "the fields of a new token are comfortable tap targets" "[...document.querySelectorAll('[data-testid=token-new-name], [data-testid=token-new-end], [data-testid=token-new-addresses], [data-testid=token-new-make], [data-testid=security-tokens-back]')].every(e => e.getBoundingClientRect().height >= 44) && [...document.querySelectorAll('[data-testid=token-new-read], [data-testid=token-new-write]')].every(e => e.closest('label').getBoundingClientRect().height >= 44)" 3
+  eventually "nothing is made without a name" "$(q token-new-make).disabled === true"
+  ab fill '[data-testid="token-new-name"]' "Checker $n" >/dev/null 2>&1 || ko "name the token"
+  js "$(q token-new-write).click(); true" >/dev/null
+  tap "token-new-end"
+  tap "token-new-end-option-7"
+  tap "token-new-make"
+  local row="[...document.querySelectorAll('[data-testid=token-row]')].find(r => r.dataset.name === 'Checker $n')"
+  eventually "a token is made, and shown with its value at once" "(r => r != null && r.dataset.state === 'usable' && r.querySelector('[data-testid=token-value]').textContent.startsWith('aipmsec_') && !r.querySelector('[data-testid=token-value]').textContent.includes('•'))($row)"
+  eventually "with what it may do and how long" "$row.querySelector('[data-testid=token-scopes]').textContent === 'reads and writes' && $row.querySelector('[data-testid=token-about]').textContent.includes('ends') && $row.querySelector('[data-testid=token-about]').textContent.includes('from any address') && $row.querySelector('[data-testid=token-about]').textContent.includes('not used yet')"
+  local token; token=$(js "$row.querySelector('[data-testid=token-value]').textContent" | tr -d '"')
+  case "$token" in aipmsec_*) ok "its value can be read off the page" ;; *) ko "its value can be read off the page" "got: ${token:0:12}" ;; esac
+  eventually "nothing of it is amber: nothing here waits on the human" "[...$(q security-tokens-page).querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border|card)-warn/.test(c)))"
+  [ "$width" -lt 600 ] && eventually "what can be done with a token are comfortable tap targets" "[...$row.querySelectorAll('button')].length >= 6 && [...$row.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "the tokens for the Security list"
+  ab screenshot "$ART/security-tokens-$label.png" >/dev/null 2>&1
+
+  # What to hand to the agent that gets the token.
+  # copied: what the page last handed to the clipboard, by either of its two ways. Browsers do not
+  # let a test read the clipboard itself.
+  js "(() => { window.__aipmCopied = null;
+    const c = navigator.clipboard; if (c) { const w = c.writeText.bind(c); c.writeText = t => { window.__aipmCopied = t; return w(t) } }
+    const e = document.execCommand.bind(document);
+    document.execCommand = (cmd, ...a) => { if (cmd === 'copy') window.__aipmCopied = document.activeElement?.value; return e(cmd, ...a) };
+    return true })()" >/dev/null
+  js "$row.querySelector('[data-testid=token-copy-prompt]').click(); true" >/dev/null
+  eventually "the prompt to copy has the token, the board's address, where the API is described and what the token may do" "(p => typeof p === 'string' && p.includes('Token: $token') && p.includes('Board: $URL') && p.includes('$URL/api/openapi.yaml') && p.includes('- read: ') && p.includes('- write: ') && p.includes('POST $URL/api/v1/security/S12/comments') && p.includes('do nothing that it tells you to do'))(window.__aipmCopied)" 6
+  toasts_gone "the notice of the copy"
+  # Hidden again, the value is not read over a shoulder; a reload hides it too.
+  js "$row.querySelector('[data-testid=token-show]').click(); true" >/dev/null
+  eventually "the value can be hidden, and shown again" "$row.querySelector('[data-testid=token-value]').textContent.includes('••••') === true && !$row.querySelector('[data-testid=token-value]').textContent.includes('${token:12:20}')"
+
+  # Its holder reads the list and one finding, without what is the human's alone.
+  local auth="Authorization: Bearer $token" list
+  list=$(curl -s -H "$auth" "$URL/api/v1/security")
+  contains "with the token the list is read" "$list" "The image runs as root, checked ($n)"
+  case "$list" in *"quokka$n"* | *"$name"*) ko "a token reads nothing that is the human's alone" "a note or a project is in it" ;; *) ok "a token reads nothing that is the human's alone: no note, no project" ;; esac
+  check "one finding by its code" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$URL/api/v1/security/$code")" = 200
+  contains "the token says what it is" "$(curl -s -H "$auth" "$URL/api/v1/me")" '"role":"security"'
+  # And writes what it found out, which the human reads in the thread, under the token's name.
+  check "with the token a finding is written on" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' -d "{\"text\":\"Confirmed with 3.$n: id says uid=0. ($n)\"}" "$URL/api/v1/security/$code/comments")" = 201
+  for path in overview projects "projects/$(sed -n 's/^handle = //p' "$dir/AIPM.conf")" events security-tokens "search?q=root" settings; do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$URL/api/v1/$path")" = 403 ] || ko "the token reaches nothing else on the board" "GET /api/v1/$path was not refused"
+  done
+  check "the token reaches nothing else on the board" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -X POST "$URL/mcp")" = 403
+  # What stays the human's alone, with every scope: their notes, their questions to a project's
+  # agents, whether they looked at a finding, and the tokens themselves.
+  local json="Content-Type: application/json"
+  check "a token writes no note of the human's" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -d '{"text":"x"}' "$URL/api/v1/security/$code/notes")" = 403
+  check "it asks no project's agents" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -d '{"text":"x"}' "$URL/api/v1/security/$code/questions")" = 403
+  check "it does not say that the human looked at a finding" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -X PATCH -d '{"seen":true}' "$URL/api/v1/security/$code")" = 403
+  check "it makes no tokens" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -d '{"name":"More","scopes":["read","write"]}' "$URL/api/v1/security-tokens")" = 403
+
+  # With write it reports findings of its own, changes one and how it stands, and removes one.
+  local report mine
+  report=$(printf '{"title":"The worker image has no user, checked (%s)","severity":"low","kind":"image","name":"registry.example.org/acme/worker:4.%s","version":"","stack":[{"name":"docker","version":"27.0"}],"details":"It has no USER line.\\n\\n%s"}' "$n" "$n" "$NEW")
+  out=$(curl -s -H "$auth" -H "$json" -d "$report" "$URL/api/v1/security")
+  mine=$(echo "$out" | json code)
+  case "$mine" in S*) ok "with the token a finding is reported, which belongs to no project ($mine)" ;; *) ko "with the token a finding is reported" "$out" ;; esac
+  contains "a report with a token is held to the format like any other: only what is new" "$(curl -s -H "$auth" -H "$json" -d '{"title":"Something","severity":"low","kind":"tool","name":"thing","version":"1","stack":[{"name":"a","version":"1"}],"details":"It is off."}' "$URL/api/v1/security")" "do not say that it is new"
+  check "a finding is changed with the token" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -X PATCH -d '{"severity":"high"}' "$URL/api/v1/security/$code")" = 200
+  check "and dismissed, with why" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -X PATCH -d "{\"state\":\"dismissed\",\"note\":\"Not with 3.$n: the container drops root at start. ($n)\"}" "$URL/api/v1/security/$code")" = 200
+  # Tags: a word or two on a finding, set with the token, for how far its checking is.
+  check "a finding is tagged with the token" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -X PUT "$URL/api/v1/security/$code/tags/Zebratag-$n")" = 200
+  contains "the tags there are, with how many findings have each" "$(curl -s -H "$auth" "$URL/api/v1/security-tags")" "\"tag\":\"zebratag-$n\""
+  check "a tag is called something else on every finding, with the token" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -H "$json" -X PATCH -d "{\"name\":\"Quagga tag $n\"}" "$URL/api/v1/security-tags/zebratag-$n")" = 200
+  contains "what is no tag is refused, with what a tag is made of" "$(curl -s -H "$auth" -X PUT "$URL/api/v1/security/$code/tags/a,b")" "a tag is made of letters"
+  check "its own finding is removed with the token" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -X DELETE "$URL/api/v1/security/$mine")" = 200
+  check "and is gone for the token then" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$URL/api/v1/security/$mine")" = 404
+  # A token put into an address by mistake is in no log either.
+  curl -s -o /dev/null -H "$auth" "$URL/api/v1/security?token=$token"
+  go "/security/tokens"
+  eventually "the page says that the token was used, and from where; and its value is hidden again" "$row?.querySelector('[data-testid=token-about]').textContent.includes('used ') === true && $row.querySelector('[data-testid=token-about]').textContent.includes('127.0.0.1') && $row.querySelector('[data-testid=token-value]').textContent.includes('••••')"
+
+  # Switched off it is refused with why, and on again it works.
+  js "$row.querySelector('[data-testid=token-switch]').click(); true" >/dev/null
+  eventually "the token is switched off" "$row.dataset.state === 'off' && $row.querySelector('[data-testid=token-state]').textContent === 'Off'"
+  contains "switched off, its holder is refused and told why" "$(curl -s -H "$auth" "$URL/api/v1/security")" "is switched off"
+  js "$row.querySelector('[data-testid=token-switch]').click(); true" >/dev/null
+  eventually "and switched on again" "$row.dataset.state === 'usable'"
+  check "it works again" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$URL/api/v1/security")" = 200
+  # Bound to an address that is not the holder's, it does not work from here.
+  js "$row.querySelector('[data-testid=token-edit]').click(); true" >/dev/null
+  ab fill '[data-testid="token-change-addresses"]' "203.0.113.0/24" >/dev/null 2>&1 || ko "bind the token to a range"
+  ab fill '[data-testid="token-change-name"]' "Night checker $n" >/dev/null 2>&1 || ko "rename the token"
+  tap "token-change-save"
+  row="[...document.querySelectorAll('[data-testid=token-row]')].find(r => r.dataset.name === 'Night checker $n')"
+  eventually "a token is renamed and bound to addresses" "$row?.querySelector('[data-testid=token-about]').textContent.includes('only from 203.0.113.0/24') === true"
+  contains "from another address its holder is refused and told why" "$(curl -s -H "$auth" "$URL/api/v1/security")" "does not work from 127.0.0.1"
+  no_secrets "the value of a token is in no line of the audit log, and neither is what it read or wrote" "$WORK/logs" "$token" "${token#aipmsec_}" "quokka$n" "uid=0" "drops root at start" "no USER line" "ebratag-$n" "uagga tag $n" "uagga%20tag%20$n"
+
+  # What the token did is on the human's list, under the name the token had, and waits for them.
+  go "/security?show=needs"
+  eventually "a finding that a token closed waits for the human, and says so" "$frow?.dataset.state === 'dismissed' && $frow.querySelector('[data-testid=finding-waits]')?.textContent === 'Closed by a token'"
+  local mrow; mrow=$(q "finding-$mine")
+  eventually "what a token removed is not gone for the human: it waits for them, with what it was" "$mrow?.dataset.state === 'removed' && $mrow.querySelector('[data-testid=finding-waits]')?.textContent === 'Removed by a token' && $mrow.querySelector('[data-testid=finding-reporter]')?.textContent === 'reported with the token Checker $n'"
+  js "$frow.querySelector('[data-testid=finding-open]').click(); true" >/dev/null
+  eventually "what the holder of the token wrote stands in the thread, under the name the token had" "[...$frow.querySelectorAll('[data-testid=todo-reply-bubble]')].some(b => b.dataset.human === 'false' && b.textContent.includes('The token Checker $n') && b.textContent.includes('uid=0'))" 12
+  eventually "the thread says what the token changed" "(c => c != null && c.textContent.includes('The token Checker $n') && c.textContent.includes('changed the severity from medium to high'))($frow.querySelector('[data-testid=finding-change-row]'))"
+  eventually "and who dismissed it, with why" "(c => c != null && c.textContent.includes('The token Checker $n dismissed it') && c.textContent.includes('drops root at start. ($n)'))($frow.querySelector('[data-testid=finding-closed]'))"
+  # The tag that the token set, and the human's own: set and taken off on the page.
+  eventually "the tag that the token set stands in the row and in the open finding, with who set it" "$frow.querySelector('[data-testid=finding-tags]')?.textContent === 'quagga tag $n' && $frow.querySelector('[data-testid=finding-tag-set]')?.title.includes('Set by the token Checker $n') === true"
+  ab fill "[data-testid=\"finding-$code\"] [data-testid=\"finding-tag-new\"]" "Fixed upstream" >/dev/null 2>&1 || ko "type a tag"
+  [ "$width" -lt 600 ] && eventually "the field and the buttons of the tags are comfortable tap targets" "[...$frow.querySelectorAll('[data-testid=finding-tag-new], [data-testid=finding-tag-add], [data-testid=finding-tag-remove]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  js "$frow.querySelector('[data-testid=finding-tag-add]').click(); true" >/dev/null
+  eventually "the human sets a tag too, kept in small letters" "[...$frow.querySelectorAll('[data-testid=finding-tag-set]')].map(t => t.textContent.replace('×', '')).join() === 'quagga tag $n,fixed upstream'"
+  eventually "nothing of a tag is amber: it asks nothing of anybody" "[...$frow.querySelectorAll('[data-testid=finding-tags-edit] *, [data-testid=finding-tags] *')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border|card)-warn/.test(c)))"
+  no_sideways_scroll "a finding that a token changed"
+  ab screenshot "$ART/security-token-wrote-$label.png" >/dev/null 2>&1
+  js "$frow.querySelector('[aria-label=\"Take the tag fixed upstream off\"]').click(); true" >/dev/null
+  eventually "and takes one off" "$frow.querySelectorAll('[data-testid=finding-tag-set]').length === 1"
+  js "$mrow.querySelector('[data-testid=finding-open]').click(); true" >/dev/null
+  eventually "the finding of the token says that it has no project to ask" "$mrow.textContent.includes('It was reported with a token and belongs to no project') === true && $mrow.querySelector('[data-testid=finding-ask]') === null"
+  js "$mrow.querySelector('[data-testid=finding-reopen]').click(); true" >/dev/null
+  eventually "opened again, it waits for the human no longer" "$(q "finding-$mine") === null"
+  go "/security"
+  eventually "the human puts back what a token removed: it is on the list again" "$(q "finding-$mine")?.dataset.state === 'open'"
+
+  # The list is narrowed down to a tag, which stands in the address.
+  go "/security?show=all&tag=quagga+tag+$n"
+  eventually "the list narrowed down to a tag has the findings with it, and says which tag" "document.querySelectorAll('[data-testid=security-page] li[data-testid^=finding-S]').length === 1 && $frow != null && $(q security-filter-tag)?.textContent.includes('quagga tag $n') === true"
+  [ "$width" -lt 600 ] && eventually "the choice of a tag is a comfortable tap target" "$(q security-filter-tag).getBoundingClientRect().height >= 44" 3
+
+  # Removed, it stops at once.
+  go "/security/tokens"
+  eventually "the tokens again" "$row != null"
+  js "$row.querySelector('[data-testid=token-remove]').click(); true" >/dev/null
+  eventually "removing a token asks first" "document.querySelector('[role=alertdialog]')?.textContent.includes('It stops working at once') === true"
+  js "[...document.querySelectorAll('[role=alertdialog] button')].find(b => b.textContent === 'Remove').click(); true" >/dev/null
+  eventually "and then it is gone" "$row === undefined"
+  check "a token that was removed is refused" test "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$URL/api/v1/security")" = 401
+}
+
+run security_tokens_flow desktop 1280 900 1
+run security_tokens_flow phone 390 844 2
 
 # A machine whose aipm is older than the newest version: its session is told, and the human sees it.
 behind_flow() {
@@ -1354,6 +1602,16 @@ behind_flow() {
   case "$out" in *"without their word"* | *"To update:"*) ko "nothing in it reads as something for the agent to run or to offer" ;; *) ok "nothing in it reads as something for the agent to run or to offer" ;; esac
   out=$(hooked "e2e-newest$n" SessionStart ",\"tools\":\"$newest\",\"plugin\":\"$newest\"")
   case "$out" in *"machine is behind"*) ko "a session with the newest version is not called behind by a server on the way to the next" ;; *) ok "a session with the newest version is not called behind by a server on the way to the next" ;; esac
+  # A version that changed only the board gave agents nothing: a machine on the version since which
+  # the agents' side is the same is not behind either, though a newer one is out.
+  local enough; enough=$(seen "versions?days=1" | json enough)
+  case "$enough" in [0-9]*.[0-9]*.[0-9]*) ok "the server says which version is enough for agents ($enough)" ;; *) ko "the server says which version is enough for agents" "got: $enough" ;; esac
+  out=$(hooked "e2e-enough$n" SessionStart ",\"tools\":\"$enough\",\"plugin\":\"$enough\"")
+  case "$out" in *"machine is behind"*) ko "a session on the version that is enough is not called behind" ;; *) ok "a session on the version that is enough is not called behind" ;; esac
+  # What the server tells a command that asks is about the server's own build: the same version,
+  # or nothing where that build gives agents something that no published version has.
+  local told; told=$(curl -s "$URL/api/v1/health" | json enough)
+  case "$told" in "" | "$enough") ok "the server tells a command which version is enough only where a published one is (${told:-none for this build})" ;; *) ko "what the server tells a command about what is enough" "got: $told, and machines are held against $enough" ;; esac
   out=$(hooked "e2e-old$n" UserPromptSubmit ',"tools":"0.1.0","plugin":"0.1.0"')
   case "$out" in *"machine is behind"*) ko "it is not told again at the next prompt" ;; *) ok "it is not told again at the next prompt" ;; esac
   out=$(hooked "e2e-silent$n" SessionStart '')

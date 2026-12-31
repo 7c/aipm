@@ -10,7 +10,7 @@ import { copyToClipboard } from "../lib/clipboard";
 import { cx } from "../lib/cx";
 import { heatRange, stepWords, ticks, untilFor } from "../lib/heat";
 import { Ago, useNow } from "../lib/time";
-import { behindCount, dayWords, levelWords, machineName, ranWords, toRun, type Machine } from "../lib/versions";
+import { behindCount, dayWords, levelWords, machineName, olderIsEnough, ranWords, toRun, type Machine } from "../lib/versions";
 
 /** Four weeks, a day each: the same steps as the widest view of when agents were at work. */
 const RANGE = heatRange("month");
@@ -67,6 +67,13 @@ const Rows = memo(function Rows({ until }: { until: string }) {
               </>
             )}
             .
+            {/* A version that changed only the board gives agents nothing: nobody is behind for it. */}
+            {olderIsEnough(data.newest, data.enough) && (
+              <span data-testid="versions-enough">
+                {" "}
+                For agents nothing changed since <Code>{data.enough}</Code>: a machine on that version or a newer one is up to date.
+              </span>
+            )}
           </>
         ) : (
           <>
@@ -76,7 +83,7 @@ const Rows = memo(function Rows({ until }: { until: string }) {
       </p>
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" data-testid="version-legend">
         <span>What it ran that day:</span>
-        {levelWords(data.newest).map((words, level) => (
+        {levelWords(data.newest, data.enough).map((words, level) => (
           <span key={words} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span aria-hidden className={cx("size-3 rounded-[3px]", LEVEL[level])} />
             {words}

@@ -485,7 +485,7 @@ func mustJSON(t *testing.T, text string, out any) {
 // server names them.
 func humanOperations(t *testing.T) []string {
 	t.Helper()
-	found := regexp.MustCompile(`tags: \[[a-z, ]*human\]\n\s+operationId: (\w+)`).FindAllStringSubmatch(string(apispec.YAML), -1)
+	found := regexp.MustCompile(`tags: \[[a-z, -]*human\]\n\s+operationId: (\w+)`).FindAllStringSubmatch(string(apispec.YAML), -1)
 	if len(found) < 15 {
 		t.Fatalf("only %d human operations found in the contract", len(found))
 	}

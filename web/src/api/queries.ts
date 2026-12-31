@@ -39,6 +39,7 @@ export const keys = {
   projectRules: (handle: string) => ["rules", "project", handle] as const,
   // All about the vault is below "vault", so that one event refreshes it.
   security: ["security"] as const,
+  securityTokens: ["security-tokens"] as const,
   versions: ["versions"] as const,
   search: ["search"] as const,
   vault: ["vault"] as const,
@@ -253,12 +254,16 @@ export function useVersionMap(days: number, until: string) {
   });
 }
 
-/** The human's search of everything on the board. Nothing is asked for less than two characters. */
-export function useSearch(q: string, kinds: string, audit: boolean) {
+/**
+ * The human's search of everything on the board, in the search language. kinds and project choose
+ * from what was found. Nothing is asked for less than two characters.
+ */
+export function useSearch(q: string, kinds: string, project: string, audit: boolean, limit?: number, enabled = true) {
   return useQuery({
-    queryKey: [...keys.search, q, kinds, audit],
-    queryFn: () => unwrap(api.GET("/api/v1/search", { params: { query: { q, ...(kinds ? { kinds } : {}), ...(audit ? { audit: true } : {}) } } })),
-    enabled: q.trim().length >= 2,
+    queryKey: [...keys.search, q, kinds, project, audit, limit ?? 0],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/search", { params: { query: { q, ...(kinds ? { kinds } : {}), ...(project ? { project } : {}), ...(audit ? { audit: true } : {}), ...(limit ? { limit } : {}) } } })),
+    enabled: enabled && q.trim().length >= 2,
     // The hits of the search before stay while the next one runs, so the page does not blink.
     placeholderData: (was) => was,
     staleTime: 10_000,
@@ -499,6 +504,60 @@ export function useSecurityActions() {
         return unwrap(api.POST("/api/v1/security/{finding}/questions", { params: { path: { finding: id } }, body }));
       },
       onSuccess: put,
+    }),
+    // Tags: a word or two on a finding, for how far its checking is.
+    tag: useMutation({
+      mutationFn: (v: { id: string; tag: string }) => unwrap(api.PUT("/api/v1/security/{finding}/tags/{tag}", { params: { path: { finding: v.id, tag: v.tag } } })),
+      onSuccess: put,
+    }),
+    untag: useMutation({
+      mutationFn: (v: { id: string; tag: string }) => unwrap(api.DELETE("/api/v1/security/{finding}/tags/{tag}", { params: { path: { finding: v.id, tag: v.tag } } })),
+      onSuccess: put,
+    }),
+    // The human's own notes on a finding. They go to no agent.
+    note: useMutation({
+      mutationFn: (v: { id: string; text: string }) => unwrap(api.POST("/api/v1/security/{finding}/notes", { params: { path: { finding: v.id } }, body: { text: v.text } })),
+      onSuccess: put,
+    }),
+    changeNote: useMutation({
+      mutationFn: (v: { id: string; note: string; text: string }) =>
+        unwrap(api.PATCH("/api/v1/security/{finding}/notes/{note}", { params: { path: { finding: v.id, note: v.note } }, body: { text: v.text } })),
+      onSuccess: put,
+    }),
+    removeNote: useMutation({
+      mutationFn: (v: { id: string; note: string }) => unwrap(api.DELETE("/api/v1/security/{finding}/notes/{note}", { params: { path: { finding: v.id, note: v.note } } })),
+      onSuccess: put,
+    }),
+  };
+}
+
+/** The tokens for the Security list, each with its value: the human sees one again after it was made. */
+export function useSecurityTokens() {
+  // Not kept longer than the page that shows them: they are credentials.
+  return useQuery({ queryKey: keys.securityTokens, queryFn: () => unwrap(api.GET("/api/v1/security-tokens")), gcTime: 0, refetchInterval: 60_000 });
+}
+
+/** What the human does with the tokens for the Security list: make, change, switch off and on, remove. */
+export function useSecurityTokenActions() {
+  const qc = useQueryClient();
+  type Token = Schemas["SecurityToken"];
+  const put = (token: Token) =>
+    qc.setQueryData(keys.securityTokens, (old: Token[] | undefined) => (old?.some((x) => x.id === token.id) ? old.map((x) => (x.id === token.id ? token : x)) : [token, ...(old ?? [])]));
+  return {
+    create: useMutation({ mutationFn: (body: Schemas["SecurityTokenCreate"]) => unwrap(api.POST("/api/v1/security-tokens", { body })), onSuccess: put }),
+    change: useMutation({
+      mutationFn: (v: { id: string } & Schemas["SecurityTokenPatch"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.PATCH("/api/v1/security-tokens/{token}", { params: { path: { token: id } }, body }));
+      },
+      onSuccess: put,
+    }),
+    remove: useMutation({
+      mutationFn: async (id: string) => {
+        await unwrap(api.DELETE("/api/v1/security-tokens/{token}", { params: { path: { token: id } } }));
+        return id;
+      },
+      onSuccess: (id) => qc.setQueryData(keys.securityTokens, (old: Token[] | undefined) => old?.filter((x) => x.id !== id)),
     }),
   };
 }

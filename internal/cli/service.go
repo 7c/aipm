@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -316,12 +315,4 @@ func (a *app) healthy(url string) (version string, ok bool) {
 		}
 		time.Sleep(wait / 10)
 	}
-}
-
-// goos is the system this runs on, as Go names it.
-func (a *app) goos() string {
-	if a.GOOS != "" {
-		return a.GOOS
-	}
-	return runtime.GOOS
 }

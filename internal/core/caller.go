@@ -25,6 +25,9 @@ type Caller struct {
 	From string
 	// Older is an aipm command from before agents had to say where they work.
 	Older bool
+	// Token is the token for the Security list that the caller holds, with what it may do. Such a
+	// caller is neither the human nor an agent of a project: it reaches that list and nothing else.
+	Token *SecurityAccess
 }
 
 // Name is how the caller is written down: as the actor of events, and as who created or
@@ -33,6 +36,8 @@ func (c Caller) Name() string {
 	switch {
 	case c.Human:
 		return ownerHuman
+	case c.Token != nil:
+		return tokenAuthor + c.Token.Name
 	case ValidSessionID(c.Session):
 		return c.Session
 	}
@@ -47,13 +52,15 @@ var (
 	sessionNativeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
-// reservedActors are the names events use for who acted when it was not an agent: the human
-// and the server itself. No session may be called that.
-var reservedActors = map[string]bool{ownerHuman: true, ownerSystem: true}
+// reservedActors are the names events use for who acted when it was not an agent: the human,
+// the server itself, and the holder of a token for the Security list, who is written down as
+// "token:" and the name of the token. No session may be called that: an agent that named its
+// session token:checker would write under the name of a token.
+var reservedActors = map[string]bool{ownerHuman: true, ownerSystem: true, strings.TrimSuffix(tokenAuthor, ":"): true}
 
 // SessionIDRule says in words what a session id looks like, for error messages.
 const SessionIDRule = "a session id looks like <agent>:<native id>, for example claude:3f2a9c1e-5b7d: " +
-	"the agent is a short lower-case word (never human or system), and the native id is made of letters, digits, " +
+	"the agent is a short lower-case word (never human, system or token), and the native id is made of letters, digits, " +
 	"dots, dashes and underscores and starts with a letter or a digit"
 
 // ValidNativeID reports whether v can be the id an agent gave its own session. Such an id

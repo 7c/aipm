@@ -12,9 +12,18 @@ export type Day = Schemas["VersionDay"];
 /** What `go install` gets the command from. */
 const SOURCE = "github.com/7c/aipm/cmd/aipm";
 
-/** What each step of colour stands for, by level. newest is the version that machines are compared with. */
-export function levelWords(newest: string | null | undefined): string[] {
-  return ["no sign", "up to date", "files older than the command", newest ? `older than ${newest}` : "older than the newest version", "says no version"];
+/**
+ * What each step of colour stands for, by level. A machine is compared with the oldest version
+ * that is enough for its agents, which is the newest one unless a version changed only the board.
+ */
+export function levelWords(newest: string | null | undefined, enough?: string | null): string[] {
+  const than = enough || newest;
+  return ["no sign", "up to date", "files older than the command", than ? `older than ${than}` : "older than the newest version", "says no version"];
+}
+
+/** Whether versions went out that gave agents nothing: then an older one is enough. */
+export function olderIsEnough(newest: string | null | undefined, enough: string | null | undefined): boolean {
+  return !!newest && !!enough && enough !== newest;
 }
 
 /** "Claude on mac", and with the user where a host has more than one. */

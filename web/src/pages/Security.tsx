@@ -3,15 +3,16 @@ import { Link, useSearchParams } from "react-router-dom";
 import { errorMessage } from "../api/client";
 import { useSecurity, useSecurityActions } from "../api/queries";
 import { CopyRef } from "../components/CopyRef";
-import { Chevron, Picker, toast } from "../components/kit";
+import { askConfirm, Chevron, Picker, toast } from "../components/kit";
 import { Markdown } from "../components/Markdown";
 import { PictureTray } from "../components/Pictures";
-import { Exchange } from "../components/TodoAnswer";
+import { ExchangeItem } from "../components/TodoAnswer";
 import { Button, Empty, ErrorNote, Loading, Pill, Ref, Rows, Titled } from "../components/ui";
 import { copyToClipboard } from "../lib/clipboard";
 import { cx } from "../lib/cx";
 import { usePictures, wordsFor } from "../lib/pictures";
 import {
+  closedWords,
   filterOf,
   filterParams,
   groupFindings,
@@ -21,13 +22,18 @@ import {
   kindWord,
   matchesFilter,
   NO_FILTER,
+  notesOf,
   ORDERS,
   referenceText,
+  reporterWords,
   reportText,
   SEVERITY_OPTIONS,
   severityLabel,
   SHOWS,
   sortFindings,
+  tagsIn,
+  tagSetBy,
+  tokenName,
   waitingCount,
   type Finding,
   type SecurityFilter,
@@ -61,17 +67,23 @@ function Severity({ severity }: { severity: Finding["severity"] }) {
 
 /** Who a finding waits for, or what became of it. Only what waits for the human is amber. */
 function Waits({ finding }: { finding: Finding }) {
-  const said = finding.words.some((w) => !w.human);
+  // What somebody else did last: an agent of its project wrote, or the holder of a token wrote or
+  // changed something. That is for the human to look at, and it says which.
+  const last = finding.words.filter((w) => !w.human).at(-1);
+  const said = !last ? "" : last.kind === "change" ? "Changed by a token" : tokenName(last.by) ? "A token wrote" : "An agent wrote";
+  const byToken = finding.state !== "open" && tokenName(finding.closed_by) !== "";
   const [tone, words]: [Tone, string] =
     finding.waits_on === "human"
-      ? ["warn", finding.seen_at ? (said ? "An agent wrote" : "To look at again") : "New"]
+      ? ["warn", byToken ? (finding.state === "removed" ? "Removed by a token" : "Closed by a token") : finding.seen_at ? said || "To look at again" : "New"]
       : finding.state === "addressed"
         ? ["ok", "Addressed"]
         : finding.state === "dismissed"
           ? ["faint", "Dismissed"]
-          : finding.waits_on === "agent"
-            ? ["neutral", "Waiting for an agent"]
-            : ["faint", ""];
+          : finding.state === "removed"
+            ? ["faint", "Removed"]
+            : finding.waits_on === "agent"
+              ? ["neutral", "Waiting for an agent"]
+              : ["faint", ""];
   if (!words) return null;
   return (
     <Pill tone={tone} data-testid="finding-waits">
@@ -192,10 +204,228 @@ function CloseBox({ finding, as, actions, onClose }: { finding: Finding; as: "ad
   );
 }
 
-/** A finding opened: all an agent wrote of it, the exchange, and what the human can do with it. */
+/**
+ * An address that an agent gave with a finding: an advisory, or the thing's own page. It is
+ * shown whole, with where it leads in front, so that it is read before it is followed. It opens
+ * beside the board, and where it leads is told nothing of where it was followed from. What is no
+ * address of the web stays text.
+ */
+function Address({ address }: { address: string }) {
+  let host = "";
+  try {
+    const url = new URL(address);
+    if (url.protocol === "http:" || url.protocol === "https:") host = url.host;
+  } catch {
+    // No address: shown as it is.
+  }
+  const whole = <span className="font-mono text-[0.92em] break-all text-muted">{address}</span>;
+  if (!host) return whole;
+  return (
+    <a
+      href={address}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      referrerPolicy="no-referrer"
+      data-testid="finding-link"
+      className="group inline-flex flex-wrap items-baseline gap-x-1.5 max-md:min-h-11 max-md:items-center"
+    >
+      <span className="font-medium text-fg group-hover:underline">{host}</span>
+      {whole}
+    </a>
+  );
+}
+
+function Addresses({ addresses, testId }: { addresses: string[]; testId: string }) {
+  return (
+    <dd data-testid={testId}>
+      <ul className="space-y-0.5">
+        {addresses.map((a) => (
+          <li key={a}>
+            <Address address={a} />
+          </li>
+        ))}
+      </ul>
+    </dd>
+  );
+}
+
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** A note of the human's own on a finding: to write, or to change. It goes to no agent. */
+function NoteBox({ finding, actions, note, onClose }: { finding: Finding; actions: Actions; note?: Finding["words"][number]; onClose: () => void }) {
+  const [words, setWords] = useState(note?.text ?? "");
+  const doing = note ? actions.changeNote : actions.note;
+  const trimmed = words.trim();
+  const send = () => {
+    if (doing.isPending || !trimmed) return;
+    if (note) actions.changeNote.mutate({ id: finding.id, note: note.id, text: trimmed }, { onSuccess: onClose });
+    else actions.note.mutate({ id: finding.id, text: trimmed }, { onSuccess: onClose });
+  };
+  return (
+    <div className="space-y-2" data-testid="finding-note-box">
+      <textarea
+        value={words}
+        autoFocus
+        onChange={(e) => setWords(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            send();
+          } else if (e.key === "Escape") {
+            onClose();
+          }
+        }}
+        rows={3}
+        maxLength={4000}
+        placeholder="What you found out, whom you told, what is next…"
+        aria-label={note ? `Change your note on ${finding.title}` : `A note of your own on ${finding.title}`}
+        data-testid="finding-own-note"
+        className={cx(FIELD, "resize-y")}
+      />
+      {!note && <p className="text-xs text-muted">Only you see it. It goes to no agent.</p>}
+      {doing.isError && <ErrorNote>{errorMessage(doing.error)}</ErrorNote>}
+      <div className="flex flex-wrap gap-2">
+        <Button small kind="primary" data-testid="finding-own-note-save" className={SMALL} disabled={doing.isPending || !trimmed} onClick={send}>
+          {note ? "Save" : "Add note"}
+        </Button>
+        <Button small kind="ghost" className={SMALL} onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The tags of a finding: a word or two each, for how far its checking is. The human sets and
+ * takes them off here; the holder of a token with write does the same over the API. A tag says
+ * who set it. None of it is amber: a tag asks nothing of anybody.
+ */
+function Tags({ finding, actions }: { finding: Finding; actions: Actions }) {
+  const [typed, setTyped] = useState("");
+  const tag = typed.trim();
+  const add = () => {
+    if (!tag || actions.tag.isPending) return;
+    actions.tag.mutate({ id: finding.id, tag }, { onSuccess: () => setTyped("") });
+  };
+  return (
+    <div className="space-y-1.5" data-testid="finding-tags-edit">
+      {finding.tags.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Tags">
+          {finding.tags.map((t) => (
+            <li key={t.tag} data-testid="finding-tag-set" className="inline-flex items-center rounded-pill bg-neutral-fill text-xs text-fg" title={`Set by ${tagSetBy(t.by)}, ${new Date(t.at).toLocaleString()}`}>
+              <span className="py-0.5 pl-2.5">{t.tag}</span>
+              <button
+                type="button"
+                data-testid="finding-tag-remove"
+                aria-label={`Take the tag ${t.tag} off`}
+                disabled={actions.untag.isPending}
+                onClick={() => actions.untag.mutate({ id: finding.id, tag: t.tag }, { onError: (err) => toast.error("The tag was not taken off", { description: errorMessage(err) }) })}
+                className="grid size-6 place-items-center rounded-pill text-muted hover:text-fg max-md:size-11"
+              >
+                <span aria-hidden>×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex max-w-sm gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <input
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          maxLength={40}
+          placeholder="Add a tag: confirmed, fixed upstream…"
+          aria-label={`A tag for ${finding.title}`}
+          spellCheck={false}
+          autoCapitalize="none"
+          data-testid="finding-tag-new"
+          className={cx(FIELD, "max-md:min-h-11")}
+        />
+        <Button small type="submit" data-testid="finding-tag-add" className={cx(SMALL, "shrink-0")} disabled={!tag || actions.tag.isPending}>
+          Tag
+        </Button>
+      </form>
+      {actions.tag.isError && <ErrorNote>{errorMessage(actions.tag.error)}</ErrorNote>}
+    </div>
+  );
+}
+
+/**
+ * The thread of a finding, oldest first: what the human asked its agents, what agents wrote,
+ * and the human's own notes between them. A question went out and an answer came in, so they
+ * are bubbles on two sides. A note went nowhere: it stands across, marked as the human's alone.
+ */
+function Thread({ finding, actions }: { finding: Finding; actions: Actions }) {
+  const [editing, setEditing] = useState("");
+  const remove = async (note: Finding["words"][number]) => {
+    if (!(await askConfirm({ title: "Remove this note?", description: note.text.length > 140 ? `${note.text.slice(0, 140)}…` : note.text, confirmLabel: "Remove" }))) return;
+    actions.removeNote.mutate({ id: finding.id, note: note.id }, { onError: (err) => toast.error("The note was not removed", { description: errorMessage(err) }) });
+  };
+  return (
+    <ol className="max-w-2xl space-y-2 pt-0.5" aria-label="Thread" data-testid="finding-thread">
+      {finding.words.map((w) =>
+        w.kind === "change" ? (
+          // What somebody changed in the finding: a line of the record, with what the details said before.
+          <li key={w.id} data-testid="finding-change-row" data-human={w.human ? "true" : "false"} className="text-xs text-muted">
+            <span className="font-semibold text-fg">{w.human ? "You" : capital(sessionIdLabel(w.by) || "an agent")}</span> <Ago iso={w.created_at} />:{" "}
+            <span className="break-words">{w.text.charAt(0).toLowerCase() + w.text.slice(1)}</span>
+            {w.before && (
+              <details data-testid="finding-change-before">
+                <summary className="cursor-pointer py-1 max-md:min-h-11 max-md:content-center">What it said before</summary>
+                <p className="break-words whitespace-pre-wrap">{w.before}</p>
+              </details>
+            )}
+          </li>
+        ) : w.kind !== "note" ? (
+          <ExchangeItem key={w.id} reply={{ ...w, kind: "reply" as const }} />
+        ) : (
+          <li key={w.id} data-testid="finding-note-row" className="border-l-2 border-ink py-0.5 pl-3">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 text-2xs text-muted">
+              <span className="font-semibold text-fg">Your note</span>
+              <Ago iso={w.created_at} />
+              {w.edited_at && (
+                <span data-testid="finding-note-edited">
+                  · changed <Ago iso={w.edited_at} />
+                </span>
+              )}
+              <span>· only you see it</span>
+            </div>
+            {editing === w.id ? (
+              <div className="pt-1">
+                <NoteBox finding={finding} actions={actions} note={w} onClose={() => setEditing("")} />
+              </div>
+            ) : (
+              <>
+                {/* The human's own words: as they wrote them, with their links. */}
+                <Markdown className="max-w-[75ch] text-sm">{w.text}</Markdown>
+                <div className="-ml-3 flex flex-wrap">
+                  <Button small kind="ghost" data-testid="finding-note-edit" className={SMALL} aria-label={`Change your note of ${new Date(w.created_at).toLocaleString()}`} onClick={() => setEditing(w.id)}>
+                    Change
+                  </Button>
+                  <Button small kind="ghost" data-testid="finding-note-remove" className={SMALL} aria-label={`Remove your note of ${new Date(w.created_at).toLocaleString()}`} disabled={actions.removeNote.isPending} onClick={() => void remove(w)}>
+                    Remove
+                  </Button>
+                </div>
+              </>
+            )}
+          </li>
+        ),
+      )}
+    </ol>
+  );
+}
+
+/** A finding opened: all an agent wrote of it, its thread, and what the human can do with it. */
 function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
-  const [doing, setDoing] = useState<"" | "ask" | "addressed" | "dismissed">("");
+  const [doing, setDoing] = useState<"" | "ask" | "note" | "addressed" | "dismissed">("");
   const gone = !finding.project_id;
+  const withToken = tokenName(finding.reported_by) !== "";
   const copy = async () => {
     const ok = await copyToClipboard(reportText(finding));
     if (ok) toast.success("Report copied", { description: "The finding as text, without its project and what you asked." });
@@ -221,15 +451,31 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
         {finding.reference && (
           <>
             <dt className="text-muted">Reference</dt>
-            {/* Shown as text: an address an agent wrote is not a link to follow at a tap. */}
+            {/* Shown as text: a number, or whatever an agent wrote there. */}
             <dd data-testid="finding-reference" className="font-mono text-[0.92em] break-all">
               {finding.reference}
             </dd>
           </>
         )}
+        {finding.advisories.length > 0 && (
+          <>
+            <dt className="text-muted">Advisories</dt>
+            <Addresses addresses={finding.advisories} testId="finding-advisories" />
+          </>
+        )}
+        {finding.links.length > 0 && (
+          <>
+            <dt className="text-muted">Links</dt>
+            <Addresses addresses={finding.links} testId="finding-links" />
+          </>
+        )}
+        <dt className="text-muted max-md:pt-2.5">Tags</dt>
+        <dd>
+          <Tags finding={finding} actions={actions} />
+        </dd>
         <dt className="text-muted">Reported</dt>
         <dd>
-          <Ago iso={finding.created_at} /> by {sessionIdLabel(finding.reported_by) || "an agent"}
+          <Ago iso={finding.created_at} /> {withToken ? "with" : "by"} {sessionIdLabel(finding.reported_by) || "an agent"}
           {finding.times > 1 && finding.again_at && (
             <span data-testid="finding-times">
               , and {finding.times - 1} more {finding.times === 2 ? "time" : "times"}, last <Ago iso={finding.again_at} />
@@ -239,7 +485,7 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
       </dl>
       {finding.state !== "open" && (
         <p data-testid="finding-closed" className="text-sm text-muted">
-          You {finding.state === "addressed" ? "addressed" : "dismissed"} it
+          {closedWords(finding)}
           {finding.closed_at && (
             <>
               {" "}
@@ -253,12 +499,8 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
           )}
         </p>
       )}
-      {finding.words.length > 0 && (
-        <div className="max-w-2xl">
-          <Exchange replies={finding.words.map((w) => ({ ...w, kind: "reply" as const }))} />
-        </div>
-      )}
-      {gone && <p className="text-sm text-muted">Its project is gone, so there is nobody to ask.</p>}
+      {finding.words.length > 0 && <Thread finding={finding} actions={actions} />}
+      {gone && <p className="text-sm text-muted">{withToken ? "It was reported with a token and belongs to no project, so there is nobody to ask." : "Its project is gone, so there is nobody to ask."}</p>}
       {/* Something arrived while it stood open. Whether the human read it, only they can say. */}
       {finding.waits_on === "human" && !actions.change.isPending && (
         <Button small data-testid="finding-seen" className={SMALL} onClick={() => actions.change.mutate({ id: finding.id, seen: true })}>
@@ -266,12 +508,16 @@ function Opened({ finding, actions }: { finding: Finding; actions: Actions }) {
         </Button>
       )}
       {doing === "ask" && <AskBox finding={finding} actions={actions} onClose={() => setDoing("")} />}
+      {doing === "note" && <NoteBox finding={finding} actions={actions} onClose={() => setDoing("")} />}
       {(doing === "addressed" || doing === "dismissed") && <CloseBox finding={finding} as={doing} actions={actions} onClose={() => setDoing("")} />}
       {doing === "" && (
         <div className="-ml-3 flex flex-wrap">
+          <Button small kind="ghost" data-testid="finding-note-add" className={SMALL} title="A note of your own on this finding. It goes to no agent" onClick={() => setDoing("note")}>
+            Add a note
+          </Button>
           {!gone && (
-            <Button small kind="ghost" data-testid="finding-ask" className={SMALL} onClick={() => setDoing("ask")}>
-              Ask about it
+            <Button small kind="ghost" data-testid="finding-ask" className={SMALL} title="A question for the agents of its project" onClick={() => setDoing("ask")}>
+              Ask its agents
             </Button>
           )}
           <Button small kind="ghost" data-testid="finding-copy" className={SMALL} title="Copy the finding as text, to hand to whoever fixes it" onClick={() => void copy()}>
@@ -303,6 +549,7 @@ function FindingRow({ finding, actions, open, toggle, named }: { finding: Findin
     if (named) row.current?.scrollIntoView?.({ block: "center" });
   }, [named]);
   const closed = finding.state !== "open";
+  const notes = notesOf(finding).length;
   return (
     <li ref={row} data-testid={`finding-${finding.code}`} data-state={finding.state} data-waits={finding.waits_on ?? ""} className="py-3">
       <div className="flex items-start gap-1">
@@ -334,12 +581,20 @@ function FindingRow({ finding, actions, open, toggle, named }: { finding: Findin
           </div>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted">
             <span data-testid="finding-about" className="min-w-0 break-all">
-              {kindWord(finding.kind)} <span className="font-mono text-[0.92em] text-fg">{finding.name}</span> <span className="font-mono text-[0.92em]">{finding.version}</span>
+              {kindWord(finding.kind)} <span className="font-mono text-[0.92em] text-fg">{finding.name}</span>{" "}
+              {finding.ecosystem && (
+                <>
+                  <span data-testid="finding-ecosystem">({finding.ecosystem})</span>{" "}
+                </>
+              )}
+              <span className="font-mono text-[0.92em]">{finding.version}</span>
             </span>
             {finding.project_id ? (
               <Link to={`/p/${finding.project_handle}`} className="inline-flex items-baseline gap-1.5 hover:underline max-md:min-h-11 max-md:items-center">
                 {finding.project_name} <Ref>{finding.project_handle}</Ref>
               </Link>
+            ) : !finding.project_handle ? (
+              <span data-testid="finding-reporter">{reporterWords(finding).replace(/^Reported/, "reported")}</span>
             ) : (
               <span>
                 {finding.project_name} <Ref>{finding.project_handle}</Ref> (gone)
@@ -347,6 +602,20 @@ function FindingRow({ finding, actions, open, toggle, named }: { finding: Findin
             )}
             <Ago iso={finding.created_at} />
             {finding.times > 1 && <span>reported {finding.times} times</span>}
+            {finding.tags.length > 0 && (
+              <span data-testid="finding-tags" className="inline-flex flex-wrap gap-1">
+                {finding.tags.map((t) => (
+                  <span key={t.tag} className="rounded-pill bg-neutral-fill px-2 py-px text-fg">
+                    {t.tag}
+                  </span>
+                ))}
+              </span>
+            )}
+            {notes > 0 && (
+              <span data-testid="finding-notes-count">
+                {notes} {notes === 1 ? "note" : "notes"} of yours
+              </span>
+            )}
           </div>
           {open && <Opened finding={finding} actions={actions} />}
         </div>
@@ -355,9 +624,9 @@ function FindingRow({ finding, actions, open, toggle, named }: { finding: Findin
   );
 }
 
-function Filters({ f, change, projects }: { f: SecurityFilter; change: (next: Partial<SecurityFilter>) => void; projects: { handle: string; name: string }[] }) {
+function Filters({ f, change, projects, tags }: { f: SecurityFilter; change: (next: Partial<SecurityFilter>) => void; projects: { handle: string; name: string }[]; tags: { tag: string; count: number }[] }) {
   const pick =
-    <K extends "severity" | "kind" | "project" | "show" | "group" | "order">(key: K) =>
+    <K extends "severity" | "kind" | "project" | "tag" | "show" | "group" | "order">(key: K) =>
     (value: string) =>
       change({ [key]: value === ANY ? "" : value } as Partial<SecurityFilter>);
   const options = (some: { value: string; label: string }[]) => some.map((o) => ({ value: o.value || ANY, label: o.label }));
@@ -372,8 +641,8 @@ function Filters({ f, change, projects }: { f: SecurityFilter; change: (next: Pa
           type="search"
           value={f.q}
           onChange={(e) => change({ q: e.target.value })}
-          placeholder="Find by words, name, version or code…"
-          aria-label="Find findings by words in their title, name, version, details, stack or exchange"
+          placeholder="Find by words, name, version, tag or code…"
+          aria-label="Find findings by words in their title, name, version, details, stack, tags, thread or your notes"
           data-testid="security-search"
           className="w-full rounded-xl border border-ink bg-panel py-1.5 pr-2.5 pl-8 text-sm text-fg placeholder:text-faint max-md:min-h-11 max-md:text-[1rem]"
         />
@@ -389,6 +658,20 @@ function Filters({ f, change, projects }: { f: SecurityFilter; change: (next: Pa
             value={f.project || ANY}
             onChange={pick("project")}
             options={[{ value: ANY, label: "Any project" }, ...projects.map((p) => ({ value: p.handle, label: p.name }))]}
+          />
+        )}
+        {(tags.length > 0 || f.tag) && (
+          <Picker
+            label="With which tag"
+            testId="security-filter-tag"
+            value={f.tag || ANY}
+            onChange={pick("tag")}
+            options={[
+              { value: ANY, label: "Any tag" },
+              ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: t.count === 1 ? "1 finding" : `${t.count} findings` })),
+              // One that the address names and no finding has any more is still there to leave.
+              ...(f.tag && !tags.some((t) => t.tag === f.tag) ? [{ value: f.tag, label: f.tag, hint: "no finding" }] : []),
+            ]}
           />
         )}
         <Picker label="In which groups" testId="security-filter-group" value={f.group || ANY} onChange={pick("group")} options={options(GROUPS)} />
@@ -481,9 +764,10 @@ export function Security() {
 
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const x of list) seen.set(x.project_handle, x.project_name);
+    for (const x of list) if (x.project_handle) seen.set(x.project_handle, x.project_name);
     return [...seen].map(([handle, name]) => ({ handle, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [list]);
+  const tags = useMemo(() => tagsIn(list), [list]);
   const groups = useMemo(() => {
     const shown = sortFindings(
       list.filter((x) => matchesFilter(x, f) || kept.get(x.code) === ANY || kept.get(x.code) === x.state),
@@ -498,9 +782,15 @@ export function Security() {
   return (
     <div className="space-y-5" data-testid="security-page">
       <header className="space-y-1.5">
-        <h1 className="text-2xl font-bold">Security</h1>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <h1 className="text-2xl font-bold">Security</h1>
+          <Link to="/security/tokens" data-testid="security-tokens-link" title="Tokens for agents that check findings" className="inline-flex items-center text-sm text-muted hover:text-fg hover:underline max-md:min-h-11">
+            Tokens for checking agents ›
+          </Link>
+        </div>
         <p className="max-w-prose text-sm text-muted">
-          What agents found in things of third parties while they worked: packages, services, images, tools. They report here and cannot read it back. This list is yours.
+          What agents found in things of third parties while they worked, and what the makers of those things do not know yet: packages, services, images, tools. They report here
+          and cannot read it back. This list is yours, and so are the notes you write on a finding.
         </p>
       </header>
       {list.length === 0 ? (
@@ -511,7 +801,7 @@ export function Security() {
         </div>
       ) : (
         <>
-          <Filters f={f} change={change} projects={projects} />
+          <Filters f={f} change={change} projects={projects} tags={tags} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
             <span data-testid="security-count" aria-live="polite" className="tabular-nums">
               Showing {groups.count} of {list.length}

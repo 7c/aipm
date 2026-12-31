@@ -91,7 +91,7 @@ func (s *Service) buildSession(r *sessionRow, proj *projectRow) gen.Session {
 	}
 	out.Tools, out.Plugin = emptyPtr(r.Tools), emptyPtr(r.Plugin)
 	if r.State != sessEnded {
-		_, shown := behindWords(s.toHave(), r.Agent, r.Tools, r.Plugin, r.Hooked)
+		_, shown := behindWords(s.wanted(), r.Agent, r.Tools, r.Plugin, r.Hooked)
 		out.Behind = emptyPtr(shown)
 	}
 	return out
