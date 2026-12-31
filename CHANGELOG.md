@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.16.0
+
+Nothing yet.
+
 ## 0.15.0
 
 - **Search: every word on the board, across all projects.** Cmd+K finds things by their name; the new Search finds them by what stands in them: the background of a question and its answer, the details of a todo and its exchange, plans with their documents, modules and notes, your own notes, the activity, security findings and the house rules. Every word has to be there, in any case, also inside a longer word. A hit says where the words stand, who wrote it and when, and what became of it, so "who ordered this change" is answered by the question that was asked and what you said. Narrow down by kind; on request it also reads the audit log of the last 7 days. Cmd+K offers "Search everything for ..." under whatever is typed, and `/` on Home opens it. Only the human has it: `GET /api/v1/search` refuses every agent.
