@@ -401,6 +401,7 @@ func TestAnUpdateListsNoOldMessages(t *testing.T) {
 		`ALTER TABLE security_findings DROP COLUMN ecosystem`, `ALTER TABLE security_findings DROP COLUMN advisories`, `ALTER TABLE security_findings DROP COLUMN links`,
 		`ALTER TABLE security_findings DROP COLUMN closed_by`, `ALTER TABLE security_findings DROP COLUMN closed_token`, `ALTER TABLE security_findings DROP COLUMN first_report`, `ALTER TABLE security_words DROP COLUMN kind`, `ALTER TABLE security_words DROP COLUMN edited_at`,
 		`ALTER TABLE security_words DROP COLUMN before`, `ALTER TABLE security_words DROP COLUMN token_id`,
+		`ALTER TABLE feedback DROP COLUMN labels_human`,
 		`PRAGMA user_version = 19`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(q, err)

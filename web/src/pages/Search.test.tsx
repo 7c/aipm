@@ -92,6 +92,20 @@ describe("the search for the human", () => {
     expect(amberIn(screen.getByTestId("search-page"))).toEqual([]);
   });
 
+  it("finds feedback that an agent handed in, names it as such, and leads to it on the Feedback page", async () => {
+    const feedback: Hit = { kind: "feedback", project_handle: "0x2b2", project_name: "blog", title: "The web server's reload says nothing when the setting is wrong", code: "F3", where: "body",
+      snippet: "…with `worker_rlimit_nofile` misspelled the reload prints nothing and keeps the old value…", by: "claude:5b6c7d8e-0000", at: "2026-11-20T08:00:00Z", fact: "bug, accepted", url: "/feedback?open=F3" };
+    open("/search?q=worker_rlimit_nofile", () => found({ hits: [feedback], counts: { feedback: 1 } }));
+    await waitFor(() => expect(hits()).toHaveLength(1));
+    const hit = hits()[0]!;
+    expect(hit.textContent).toContain("Feedback");
+    expect(hit.textContent).toContain("F3");
+    expect(hit.textContent).toContain("bug, accepted");
+    expect(within(hit).getAllByRole("link").map((l) => l.getAttribute("href"))).toContain("/feedback?open=F3");
+    expect(screen.getByTestId("search-kind-feedback").textContent).toBe("Feedback 1");
+    expect(amberIn(hit)).toEqual([]);
+  });
+
   it("shows what agents wrote as text, never as markup", async () => {
     open("/search?q=worker_rlimit_nofile");
     await waitFor(() => expect(hits()).toHaveLength(3));

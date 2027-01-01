@@ -1,7 +1,10 @@
 package core
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -526,8 +529,11 @@ func TestTheHumanAsksTheAgentsOfItsProject(t *testing.T) {
 
 	clock.advance(time.Minute)
 	replied, err := s.ReplyFeedback(ctx, shop.Handle, f.Code, gen.FeedbackReply{Text: "It was **3.2.0**, on node 22."}, asAgentA)
-	if err != nil || len(replied.Words) != 3 || replied.Words[2].Kind != gen.FeedbackWordSaid || replied.Words[2].Human || replied.Words[2].By != agentA || feedbackWaits(replied) != "human" {
+	if err != nil || len(replied.Words) != 3 || replied.Words[2].Kind != gen.FeedbackWordSaid || replied.Words[2].Human || replied.Words[2].By != agentA || feedbackWaits(replied) != "" {
 		t.Fatalf("the reply: %+v, %v", replied, err)
+	}
+	if got := oneFeedback(t, s, f.Code); feedbackWaits(got) != "human" {
+		t.Fatalf("what an agent wrote is new to the human: %q", feedbackWaits(got))
 	}
 	// Whoever replied has had the question: it is not delivered again.
 	if left, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test"); err != nil || len(left.Messages) != 0 {
@@ -745,5 +751,395 @@ func TestAgentsAreToldToGiveFeedback(t *testing.T) {
 		if !strings.Contains(FeedbackFormat(), n) {
 			t.Errorf("the format does not say %s:\n%s", n, FeedbackFormat())
 		}
+	}
+}
+
+// The human's search finds feedback by its words, wherever they stand in it, and leads to it
+// whatever its state.
+func TestTheSearchFindsFeedback(t *testing.T) {
+	b := boardToSearch(t)
+	s := b.s
+	in := someFeedback()
+	in.Version, in.Component, in.Workaround, in.Labels = ptr("3.2.0"), ptr("installer"), ptr("Copied the files by hand with a quokkascript."), &[]string{"numbat-label"}
+	in.Stack = &[]gen.StackPart{{Name: "wallabyrt", Version: "22.3.0"}}
+	f := give(t, s, b.shop.Handle, in, asAgentA)
+	if _, err := s.ReplyFeedback(ctx, b.shop.Handle, f.Code, gen.FeedbackReply{Text: "The newer version has the bandicoot bug too."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{State: ptr(gen.FeedbackDone), Note: ptr("Its makers fixed it in the dugong release.")}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	for query, where := range map[string]string{
+		"printed done and left":    "body",
+		"command says done":        "title",
+		"installer plugkit":        "what it is about",
+		"wallabyrt":                "what it is about",
+		"loses the same ten":       "what it gives",
+		"quokkascript":             "workaround",
+		"numbat-label":             "labels",
+		"bandicoot":                "exchange",
+		"dugong":                   "note",
+		"kind:feedback plugkit":    "",
+		"kind:feedbacks bandicoot": "exchange",
+	} {
+		res, err := s.Search(ctx, SearchFor{Words: query}, asHuman)
+		if err != nil {
+			t.Errorf("%q: %v", query, err)
+			continue
+		}
+		var hit *gen.SearchHit
+		for i := range res.Hits {
+			if res.Hits[i].Kind == gen.SearchFeedback {
+				hit = &res.Hits[i]
+				break
+			}
+		}
+		switch {
+		case hit == nil:
+			t.Errorf("%q: no feedback among %v", query, kindsOf(res.Hits))
+		case where != "" && hit.Where != where:
+			t.Errorf("%q: found in %q, want %q", query, hit.Where, where)
+		case hit.Url != "/feedback?open=F1" || deref(hit.Code, "") != "F1" || hit.Title != in.Title || deref(hit.ProjectHandle, "") != b.shop.Handle || deref(hit.Fact, "") != "bug, done":
+			t.Errorf("%q: the hit: %+v", query, *hit)
+		}
+	}
+	// What is open, and what is not.
+	if res, err := s.Search(ctx, SearchFor{Words: "plugkit kind:feedback is:open"}, asHuman); err != nil || len(res.Hits) != 0 {
+		t.Errorf("a closed one among the open ones: %v %v", kindsOf(res.Hits), err)
+	}
+	if res, err := s.Search(ctx, SearchFor{Words: "plugkit kind:feedback is:closed"}, asHuman); err != nil || len(res.Hits) != 1 {
+		t.Errorf("a closed one: %v %v", kindsOf(res.Hits), err)
+	}
+	// Only in the project that is asked for.
+	if res, err := s.Search(ctx, SearchFor{Words: "plugkit kind:feedback", Project: b.blog.Handle}, asHuman); err != nil || len(res.Hits) != 0 {
+		t.Errorf("in another project: %v %v", kindsOf(res.Hits), err)
+	}
+	// The reading back of a search names the kind, and what no kind is says which there are.
+	if said, err := ParseSearch("kind:feedback plugkit", s.now()); err != nil || !slices.Contains(said.Understood(), "only feedback") {
+		t.Errorf("the reading back: %v %v", said, err)
+	}
+	if _, err := s.Search(ctx, SearchFor{Words: "kind:wombat plugkit"}, asHuman); err == nil || !strings.Contains(err.Error(), "finding, feedback, project") {
+		t.Errorf("a kind that is none: %v", err)
+	}
+	// An agent's own feedback is its to list; the search stays the human's.
+	var bad *Error
+	if _, err := s.Search(ctx, SearchFor{Words: "plugkit"}, asAgentA); !errors.As(err, &bad) || bad.Status != 403 {
+		t.Errorf("an agent searches: %v", err)
+	}
+}
+
+// messageStands says how a message stands: its status, or that it is gone.
+func messageStands(t *testing.T, s *Service, id string) (status string) {
+	t.Helper()
+	switch err := s.db.QueryRow(`SELECT status FROM messages WHERE id = ?`, id).Scan(&status); {
+	case errors.Is(err, sql.ErrNoRows):
+		return "gone"
+	case err != nil:
+		t.Fatal(err)
+	}
+	return status
+}
+
+// A question of the human about a feedback is owed by nobody once the feedback is withdrawn or
+// removed: it is not sent out after that, and no session is reminded of it.
+func TestAQuestionDoesNotOutliveItsFeedback(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	asked := func(title string, read bool) (gen.Feedback, string) {
+		t.Helper()
+		in := someFeedback()
+		in.Title = title
+		f := give(t, s, shop.Handle, in, asAgentA)
+		got, err := s.SayFeedback(ctx, f.Code, gen.FeedbackSay{Text: "Which version was it?", Ask: ptr(true)}, asHuman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read {
+			if inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test"); err != nil || len(inbox.Messages) != 1 {
+				t.Fatalf("the question reaches a session: %+v, %v", inbox, err)
+			}
+		}
+		return got, *got.Words[len(got.Words)-1].MessageId
+	}
+	nothingGoesOut := func(what string) {
+		t.Helper()
+		if inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test"); err != nil || len(inbox.Messages) != 0 {
+			t.Fatalf("%s: %+v, %v", what, inbox, err)
+		}
+	}
+
+	// An agent that withdraws what it was asked about has had the question.
+	f, message := asked("The install command says done although nothing was written", true)
+	if err := s.WithdrawFeedback(ctx, shop.Handle, f.Code, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if status := messageStands(t, s, message); status != msgAcked {
+		t.Fatalf("a question that a session read, after its feedback was withdrawn: %s", status)
+	}
+	// One that no session read yet never goes out.
+	f, message = asked("The list command cuts long names", false)
+	if err := s.WithdrawFeedback(ctx, shop.Handle, f.Code, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if status := messageStands(t, s, message); status != "gone" {
+		t.Fatalf("a question that nobody read, after its feedback was withdrawn: %s", status)
+	}
+	nothingGoesOut("a question about a withdrawn feedback goes out")
+	if got := oneFeedback(t, s, f.Code); len(got.Words) != 2 || got.Words[0].Kind != gen.FeedbackWordAsked || got.Words[0].Delivery != nil {
+		t.Fatalf("the human's words stay in its thread, without a way they went: %+v", got.Words)
+	}
+
+	// Removed by the human, its questions go with it, read or not: there is nothing to reply on.
+	for _, read := range []bool{true, false} {
+		f, message = asked(fmt.Sprintf("The update command needs the network for nothing (read: %v)", read), read)
+		if err := s.DeleteFeedback(ctx, f.Code, asHuman); err != nil {
+			t.Fatal(err)
+		}
+		if status := messageStands(t, s, message); status != "gone" {
+			t.Fatalf("a question (read: %v) after the human removed its feedback: %s", read, status)
+		}
+		nothingGoesOut("a question about a removed feedback goes out")
+	}
+	// What was acknowledged is the project's record and stays.
+	f, message = asked("The help of the remove command names a flag that is gone", true)
+	if _, err := s.ReplyFeedback(ctx, shop.Handle, f.Code, gen.FeedbackReply{Text: "It was 3.2.0."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFeedback(ctx, f.Code, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if status := messageStands(t, s, message); status != msgAcked {
+		t.Fatalf("an answered question after the human removed its feedback: %s", status)
+	}
+}
+
+// A project that handed in feedback, or reported a security finding, has something in it: it is
+// not removed as an empty one to make room for another.
+func TestAProjectWithFeedbackIsNotEmpty(t *testing.T) {
+	s, _ := newTestService(t)
+	shop, blog := mustProject(t, s, "/opt/shop"), mustProject(t, s, "/opt/blog")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	reportFinding(t, s, blog.Handle, aReport(), asAgentB)
+	for _, p := range []gen.Project{shop, blog} {
+		_, err := s.EnsureProject(ctx, gen.ProjectEnsure{Location: ptr(p.Location), New: ptr(true)}, "")
+		wantStatus(t, err, 409, p.Name+" ("+p.Handle+")")
+		if gone(t, s, p.Id) {
+			t.Fatalf("%s was removed as empty", p.Name)
+		}
+	}
+	if got := oneFeedback(t, s, f.Code); got.ProjectId == nil {
+		t.Fatalf("the feedback lost its project: %+v", got)
+	}
+}
+
+// What cannot be seen does not make another name or another title.
+func TestSignsThatCannotBeSeenMakeNoOtherFeedback(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	itself := someFeedback()
+	itself.Name = "sh\u200bop"
+	_, err := s.GiveFeedback(ctx, shop.Handle, itself, asAgentA)
+	refusedFor(t, err, "is the project you work in")
+
+	first := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	again := someFeedback()
+	again.Title += "\u200b"
+	_, err = s.GiveFeedback(ctx, shop.Handle, again, asAgentA)
+	refused(t, "the same title with a sign that cannot be seen", err, 409, first.Code)
+	again = someFeedback()
+	again.Name = "plug\u00adkit\ufeff"
+	_, err = s.GiveFeedback(ctx, shop.Handle, again, asAgentA)
+	refused(t, "the same name with signs that cannot be seen", err, 409, first.Code)
+
+	other := someFeedback()
+	other.Name, other.Title = "plug\u2060kit", "The list command cuts long names"
+	if second := give(t, s, shop.Handle, other, asAgentA); second.NameKey != first.NameKey {
+		t.Fatalf("it is about the same thing, so it stands in the same group: %q and %q", second.NameKey, first.NameKey)
+	}
+}
+
+// A feedback that was withdrawn, handed in again and then put back by the human stands beside
+// its twin: each can still be changed in what does not make it the other one.
+func TestAFeedbackPutBackBesideTheSameCanBeChanged(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	first := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	if err := s.WithdrawFeedback(ctx, shop.Handle, first.Code, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	second := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	if _, err := s.UpdateFeedback(ctx, first.Code, gen.FeedbackVerdict{State: ptr(gen.FeedbackOpen)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{first.Code, second.Code} {
+		if got, err := s.ChangeFeedback(ctx, shop.Handle, code, gen.FeedbackChange{Impact: ptr(gen.FeedbackBlocking)}, asAgentA); err != nil || got.Impact != gen.FeedbackBlocking {
+			t.Fatalf("a change of %s that leaves its title and its thing: %+v, %v", code, got.Impact, err)
+		}
+	}
+	// Changed into another one of the project, it is still refused.
+	other := someFeedback()
+	other.Title = "The list command cuts long names"
+	third := give(t, s, shop.Handle, other, asAgentA)
+	_, err := s.ChangeFeedback(ctx, shop.Handle, third.Code, gen.FeedbackChange{Title: &first.Title}, asAgentA)
+	refused(t, "changed into another one", err, 409, first.Code)
+}
+
+// The labels that the human put on a feedback are theirs: an agent's change of the labels
+// leaves them, and takes off only what agents put there.
+func TestAnAgentLeavesTheLabelsOfTheHuman(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	in := someFeedback()
+	in.Labels = &[]string{"install", "cli"}
+	f := give(t, s, shop.Handle, in, asAgentA)
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Labels: &[]string{"install", "next release", "upstream"}}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{"hooks"}}, asAgentA)
+	if err != nil || strings.Join(got.Labels, ",") != "hooks,next release,upstream" {
+		t.Fatalf("an agent's labels beside the human's: %v, %v", got.Labels, err)
+	}
+	if said := got.Words[len(got.Words)-1].Text; said != "Changed the labels, which were install, next release, upstream." {
+		t.Fatalf("the thread: %q", said)
+	}
+	// Taking all labels away takes the agents' away.
+	if got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{}}, asAgentA); err != nil || strings.Join(got.Labels, ",") != "next release,upstream" {
+		t.Fatalf("no labels of agents: %v, %v", got.Labels, err)
+	}
+	// What the human takes off is off, whoever put it there, and is an agent's to set again.
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Labels: &[]string{"upstream"}}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{"next release"}}, asAgentA); err != nil || strings.Join(got.Labels, ",") != "next release,upstream" {
+		t.Fatalf("an agent's label that the human had once: %v, %v", got.Labels, err)
+	}
+	if got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{}}, asAgentA); err != nil || strings.Join(got.Labels, ",") != "upstream" {
+		t.Fatalf("and it is the agent's to take off again: %v, %v", got.Labels, err)
+	}
+	// With the human's there are no more than a feedback holds.
+	many := []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"}
+	_, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &many}, asAgentA)
+	refusedFor(t, err, "with the 1 that the human put on it there would be 9 labels (at most 8)")
+}
+
+// Whether the human looked at a feedback is theirs alone: an agent is told that it is asked,
+// and not that the human has or has not seen what it wrote.
+func TestAnAgentIsNotToldWhetherTheHumanLooked(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	if f.WaitsOn != nil || f.SeenAt != nil {
+		t.Fatalf("what its agent gets back: %+v", f)
+	}
+	if mine := feedbackOf(t, s, shop.Handle, asAgentA); feedbackWaits(mine[0]) != "" {
+		t.Fatalf("new to the human, as its agent reads it: %q", feedbackWaits(mine[0]))
+	}
+	if got := oneFeedback(t, s, f.Code); feedbackWaits(got) != "human" {
+		t.Fatalf("new to the human, as they read it: %q", feedbackWaits(got))
+	}
+	// A question that no session read, and words of an agent for another reason: new to the
+	// human, and still waiting for an agent.
+	if _, err := s.SayFeedback(ctx, f.Code, gen.FeedbackSay{Text: "Which version was it?", Ask: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	replied, err := s.ReplyFeedback(ctx, shop.Handle, f.Code, gen.FeedbackReply{Text: "A newer build has it too."}, asAgentA)
+	if err != nil || feedbackWaits(replied) != "agent" {
+		t.Fatalf("as its agent reads it: %q, %v", feedbackWaits(replied), err)
+	}
+	if got := oneFeedback(t, s, f.Code); feedbackWaits(got) != "human" {
+		t.Fatalf("as the human reads it: %q", feedbackWaits(got))
+	}
+}
+
+// The thread keeps what was done instead as it was before a change, like every other part.
+func TestAChangeOfWhatWasDoneInsteadKeepsWhatItSaid(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	in := someFeedback()
+	in.Workaround = ptr("Copied the files by hand,\nthen ran the check.")
+	f := give(t, s, shop.Handle, in, asAgentA)
+	got, err := s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Workaround: ptr("Used the older build.")}, asAgentA)
+	if err != nil || got.Words[0].Text != `Changed what was done instead, which was "Copied the files by hand, then ran the check.".` {
+		t.Fatalf("a changed workaround: %+v, %v", got.Words, err)
+	}
+	if got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Workaround: ptr("")}, asAgentA); err != nil || got.Words[1].Text != `Changed what was done instead, which was "Used the older build.".` {
+		t.Fatalf("a workaround taken away: %+v, %v", got.Words, err)
+	}
+	if got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Workaround: ptr("Waited for the fix.")}, asAgentA); err != nil || got.Words[2].Text != "Changed what was done instead, of which nothing was said." {
+		t.Fatalf("a first workaround: %+v, %v", got.Words, err)
+	}
+}
+
+// The labels in another order are the same labels: naming them again changes nothing, writes
+// nothing into the thread and tells the human of nothing new.
+func TestTheSameLabelsInAnotherOrderAreNoChange(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Labels: &[]string{"upstream"}}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	// Its agent names the label it sees and one of its own: the human's one stays where it stood.
+	got, err := s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{"upstream", "cli"}}, asAgentA)
+	if err != nil || strings.Join(got.Labels, ",") != "upstream,cli" || len(got.Words) != 1 {
+		t.Fatalf("a label beside the human's: %v, %+v, %v", got.Labels, got.Words, err)
+	}
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Seen: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	// Named without the human's one, they are the same two.
+	got, err = s.ChangeFeedback(ctx, shop.Handle, f.Code, gen.FeedbackChange{Labels: &[]string{"cli"}}, asAgentA)
+	if err != nil || strings.Join(got.Labels, ",") != "upstream,cli" || len(got.Words) != 1 {
+		t.Fatalf("the same labels, named without the human's: %v, %+v, %v", got.Labels, got.Words, err)
+	}
+	if seen := oneFeedback(t, s, f.Code); feedbackWaits(seen) != "" {
+		t.Fatalf("nothing is new to the human: %q", feedbackWaits(seen))
+	}
+}
+
+// A name or a title of nothing but signs that cannot be seen is none.
+func TestANameOfNothingIsNoName(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	in := someFeedback()
+	in.Name = "\u200b\u2060"
+	_, err := s.GiveFeedback(ctx, shop.Handle, in, asAgentA)
+	refusedFor(t, err, "it does not name what it is about")
+	in = someFeedback()
+	in.Title = "\u200b\u00ad"
+	_, err = s.GiveFeedback(ctx, shop.Handle, in, asAgentA)
+	refusedFor(t, err, "it has no title")
+	// Nor is one of signs alone, whether they are drawn or not: a bare accent, a filler, a dash.
+	for _, signs := range []string{"\U0001d159", "\U00016fe4", "\u0300", "\ufffc", "---", "?!"} {
+		in = someFeedback()
+		in.Name = signs
+		_, err = s.GiveFeedback(ctx, shop.Handle, in, asAgentA)
+		refusedFor(t, err, "it does not name what it is about")
+		in = someFeedback()
+		in.Title = signs
+		_, err = s.GiveFeedback(ctx, shop.Handle, in, asAgentA)
+		refusedFor(t, err, "it has no title")
+	}
+	// A name with a letter or a digit in it is one, whatever else it has.
+	for _, name := range []string{"c++", "@scope/pkg", "7zip", ".net"} {
+		in = someFeedback()
+		in.Name = name
+		if _, err := s.GiveFeedback(ctx, shop.Handle, in, asAgentA); err != nil {
+			t.Fatalf("the name %q: %v", name, err)
+		}
+	}
+}
+
+// A board that ran the entry for feedback before the human's labels were kept apart gets their
+// column from an entry of its own, after that one.
+func TestTheLabelsOfTheHumanComeWithAnEntryOfTheirOwn(t *testing.T) {
+	var with []string
+	for _, entry := range migrations {
+		if strings.Contains(entry, "labels_human") {
+			with = append(with, entry)
+		}
+	}
+	if len(with) != 1 || strings.Contains(with[0], "CREATE TABLE") || !strings.Contains(with[0], "ALTER TABLE feedback ADD COLUMN labels_human") {
+		t.Fatalf("one entry adds the column and does nothing else; a board that ran the entry that makes the table would never get it otherwise: %q", with)
 	}
 }

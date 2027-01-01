@@ -35,6 +35,7 @@ import {
   type CommandRun,
   type PaletteCommand,
 } from "../lib/commands";
+import { newVisit } from "../lib/named";
 import type { NotifyState, ThemeChoice } from "../lib/prefs";
 import { asksForWords, wordsOf } from "../lib/searchlang";
 import { saidBeforeWords } from "../lib/sendoff";
@@ -432,7 +433,8 @@ function PaletteBody({
       case "go":
         reset();
         onDone();
-        navigate(r.url);
+        // Said as a new visit: a page that shows the thing already opens it once more.
+        navigate(r.url, { state: newVisit() });
         return;
       case "theme":
         prefs?.setTheme(r.value);

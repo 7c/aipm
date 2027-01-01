@@ -344,13 +344,16 @@ func (s *Service) claimLocation(ctx context.Context, t *txn, loc Location, keep 
 	return in, err
 }
 
-// hasWork says whether anything was put into a project.
+// hasWork says whether anything was put into a project. What its agents handed in to the human's
+// lists counts: without its project a feedback could not be read or changed by them any more,
+// and nobody could be asked about it or about a security finding.
 func hasWork(ctx context.Context, t *txn, projectID string) (bool, error) {
 	var work int
 	err := t.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM plans WHERE project_id = ?1)
 		+ (SELECT COUNT(*) FROM decisions WHERE project_id = ?1) + (SELECT COUNT(*) FROM todos WHERE project_id = ?1)
 		+ (SELECT COUNT(*) FROM queue_entries WHERE project_id = ?1) + (SELECT COUNT(*) FROM messages WHERE project_id = ?1)
-		+ (SELECT COUNT(*) FROM vault_asks WHERE project_id = ?1)`,
+		+ (SELECT COUNT(*) FROM vault_asks WHERE project_id = ?1)
+		+ (SELECT COUNT(*) FROM feedback WHERE project_id = ?1) + (SELECT COUNT(*) FROM security_findings WHERE project_id = ?1)`,
 		projectID).Scan(&work)
 	return work > 0, err
 }

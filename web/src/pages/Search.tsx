@@ -33,6 +33,7 @@ const KINDS: { kind: Kind; one: string; many: string }[] = [
   { kind: "message", one: "Your words", many: "Your words" },
   { kind: "event", one: "Activity", many: "Activity" },
   { kind: "finding", one: "Security finding", many: "Security" },
+  { kind: "feedback", one: "Feedback", many: "Feedback" },
   { kind: "project", one: "Project", many: "Projects" },
   { kind: "rule", one: "House rule", many: "House rules" },
   { kind: "audit", one: "Audit log", many: "Audit log" },
@@ -282,7 +283,7 @@ export function SearchPage() {
         <div data-testid="search-start" className="max-w-[75ch] space-y-3 text-sm text-muted">
           <p>
             It looks through every project: the background of a question and what you answered, the details of a todo and what was said about it, every plan with its document, its modules
-            and their notes, your own words to agents, the activity, security findings with your notes on them, and the house rules.
+            and their notes, your own words to agents, the activity, security findings with your notes on them, the feedback that agents handed in, and the house rules.
           </p>
           <p>
             Each hit says who wrote it and when, and for a question what was answered, which is how you find out who ordered something. Type a word, or a few, and narrow down with the

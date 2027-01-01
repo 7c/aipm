@@ -462,7 +462,7 @@ type feedbackListIn struct {
 type feedbackUpdateIn struct {
 	Feedback   string        `json:"feedback" jsonschema:"The code of the feedback, for example F3"`
 	Action     string        `json:"action" jsonschema:"change, reply or withdraw"`
-	Text       string        `json:"text,omitempty" jsonschema:"With reply: your answer to the human, or what is new, as markdown"`
+	Text       string        `json:"text,omitempty" jsonschema:"With reply: your answer to the human, or what is new, as plain text"`
 	Title      string        `json:"title,omitempty" jsonschema:"With change: the new title"`
 	Kind       string        `json:"kind,omitempty" jsonschema:"With change: bug, improvement, request or other"`
 	About      string        `json:"about,omitempty" jsonschema:"With change: skill, tool, package, service, server, product, docs or other"`
@@ -477,7 +477,7 @@ type feedbackUpdateIn struct {
 	Workaround *string       `json:"workaround,omitempty" jsonschema:"With change: what you did instead; an empty text takes it away"`
 	Links      []string      `json:"links,omitempty" jsonschema:"With change: replaces all links; an empty list takes them away"`
 	Stack      []stackPartIn `json:"stack,omitempty" jsonschema:"With change: replaces the versions of what you used it with"`
-	Labels     []string      `json:"labels,omitempty" jsonschema:"With change: replaces all labels; an empty list takes them away"`
+	Labels     []string      `json:"labels,omitempty" jsonschema:"With change: replaces the labels that agents set; an empty list takes them away. What the human put on it stays"`
 	Project    string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 

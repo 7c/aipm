@@ -156,6 +156,16 @@ describe("the resolver palette", () => {
     expect(where()).toBe("/p/0x7aa?plan=PL1&item=M20/P8");
   });
 
+  it("says each time anew where it leads, so that a page that shows the thing already opens it once more", async () => {
+    const { user } = openPalette();
+    await user.type(screen.getByTestId("palette-input"), "M20 P8");
+    await waitFor(() => expect(results()).toHaveLength(2));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(where()).toBe("/p/0x995?plan=PL1&item=M20/P8"));
+    const state = JSON.parse(screen.getByTestId("where").getAttribute("data-state") ?? "null") as { again?: number } | null;
+    expect(typeof state?.again).toBe("number");
+  });
+
   it("opens a result on click", async () => {
     const { user, onDone } = openPalette();
     await waitFor(() => expect(results()).toHaveLength(5));

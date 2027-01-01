@@ -17,6 +17,14 @@ describe("affectedKeys", () => {
     ]);
   });
 
+  it("refreshes the Feedback page when feedback is handed in, changed or answered", () => {
+    expect(affectedKeys(makeEvent({ type: "feedback.given", project_handle: "0x995" }))).toContainEqual(keys.feedback);
+    expect(affectedKeys(makeEvent({ type: "feedback.replied", project_handle: "0x995" }))).toContainEqual(keys.feedback);
+    // What became of the human's question is shown under it.
+    expect(affectedKeys(makeEvent({ type: "message.delivered", project_handle: "0x995" }))).toContainEqual(keys.feedback);
+    expect(affectedKeys(makeEvent({ type: "item.status", project_handle: "0x995" }))).not.toContainEqual(keys.feedback);
+  });
+
   it("refreshes only the overview for an event without a project", () => {
     expect(affectedKeys(makeEvent({ type: "settings.other", project_handle: null }))).toEqual([keys.overview]);
     expect(affectedKeys(makeEvent({ type: "session.started", project_handle: null }))).toEqual([

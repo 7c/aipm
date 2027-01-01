@@ -10,7 +10,7 @@ export const LANGUAGE: { write: string; means: string }[] = [
   { write: "-staging", means: "leaves out what has the word" },
   { write: "nginx OR apache", means: "has either" },
   { write: "in:0x955   in:billing", means: "only in this project: its handle, or a piece of its name" },
-  { write: "kind:question,todo", means: "only these kinds: question, todo, plan, item, words, activity, finding, project, rule, audit" },
+  { write: "kind:question,todo", means: "only these kinds: question, todo, plan, item, words, activity, finding, feedback, project, rule, audit" },
   { write: "by:me   by:agent", means: "who wrote the part that has the words" },
   { write: "where:answer", means: "the part that has them: title, answer, background, details, note, document and more" },
   { write: "is:open", means: "how it stands: open, closed or answered" },

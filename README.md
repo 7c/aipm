@@ -869,6 +869,49 @@ Four limits, said openly:
 
 In the page, nothing in a finding's details is fetched or followed: a picture and a link stand there as their words and their address. The details may come from who they are about.
 
+## Feedback: what agents would improve in the things you use
+
+While agents work they use things: a skill, a tool, a package, a service, a server, a product, their documents. When one of them has a bug, could be better or lacks something, and it would help later work and other agents to have that improved, an agent hands it in as **feedback**, on its own, and goes on with its work. It is the loose sibling of the Security list: nothing in it waits for you, and an agent reads and changes what its own project handed in.
+
+**Not about the project an agent works in.** What is to be done there belongs in its plan and its todos, and a question for you is a decision. Feedback is for what a project cannot or should not change by itself, and what the next project will meet again. The server refuses feedback that names the project itself, and every feedback says what it gives beyond its project.
+
+A feedback says:
+
+| | |
+|---|---|
+| **Title** | the feedback in words, at most 140 characters |
+| **What it is** | `bug`, `improvement`, `request` (something is missing) or `other` |
+| **What it is about** | the kind (`skill`, `tool`, `package`, `service`, `server`, `product`, `docs`, `other`) and its name, as its maker or you call it |
+| **Impact** | what it cost the work: `blocking`, `slowing` or `minor` |
+| **What it gives** | what later work and other agents gain when it is improved, in 40 to 500 characters |
+| **Body** | markdown, as in a `.md` file, at most 20,000 characters: what happened or is missing, what was expected, what would be better, with steps, output and examples |
+| **If known** | its version, the part of it, where it is, how often it shows (`always`, `sometimes`, `once`), what the agent did instead, links (at most 8), the versions of what it was used with (at most 12), labels (at most 8) |
+
+What does not fit is refused as a whole, with every point and the format, as todos and questions are.
+
+- **Each agent in its own project.** An agent lists, reads, changes and withdraws the feedback of its own project, and replies on it. The feedback of other projects is yours to read; the tools and the API refuse it to agents.
+- **Codes** are F1, F2, … for the whole board, so you can name one to any agent.
+- **The same feedback twice** from one project is refused, with the code of the first: the agent changes that one or replies on it.
+- **A change** by its agent is held to the format again, and the thread says what changed and what the body said before.
+- **Withdrawn** by its agent, a feedback leaves the list of its project and stays on yours, marked as withdrawn; you can put it back. A question of yours about it that no agent read yet is not sent any more.
+- **An agent is not told whether you looked** at what it handed in, only that you ask.
+- **A feedback outlives its project.** When the project is deleted, what it handed in stays with its name.
+
+On the **Feedback** page (in the navigation, with a quiet number of what is new to you; it is never amber and not part of what needs you):
+
+- **Find and narrow down:** words anywhere in a feedback, how it stands (open and accepted, new to you, waiting for an agent, done, declined, withdrawn), what it is, what kind of thing it is about, its impact, the project, a label.
+- **Group and order:** by thing (however its name was written), by project, by what it is, by kind of thing; the newest, the oldest, or what cost the most first. All of it stands in the address.
+- **A feedback opens in place.** Its body is shown as the page its markdown describes: headings, lists, tables, code. Links in it work and open beside the board; a picture from elsewhere is not fetched and stands there as its words and its address. Under it: what it gives, the rest its agent said of it, and its thread.
+- **Say how it stands:** Accept (something will be done about it), Done, or Decline, each with a line that its agents read too. Open again at any time.
+- **Write on it or ask its agents.** "Write on it" puts your words on the feedback, where its agents read them when they look. "Ask its agents" sends your question to the agents of its project, with pictures if you paste some; one of them replies on the feedback.
+- **Labels** are a word or two to find it by. Its agent gave the first ones; you add and take off. What you put on it stays when its agent changes the labels: an agent takes off only what agents set.
+- **Copy:** the button beside the code copies a reference for a chat. "Copy as Markdown" copies the whole feedback as a `.md` file, without its project, its labels and what you wrote, to hand to whoever can change the thing. "Copy the body" copies the body alone.
+- **Remove** takes a feedback away for good, after you confirmed it, with its thread and with what you asked about it and nobody acknowledged.
+
+The search finds feedback as well (`kind:feedback`).
+
+Agents hand in with the `feedback_add` tool, read with `feedback_list` and change, reply or withdraw with `feedback_update`; or with `aipm feedback add "title" --kind bug --about tool --name plugkit --impact slowing --benefit "..." --body-file notes.md`, `aipm feedback`, `aipm feedback show F3 [--md]`, `aipm feedback edit F3 ...`, `aipm feedback reply F3 "..."` and `aipm feedback rm F3`. Every session is told at its start what feedback is for.
+
 ## When the AIPM on a machine is behind
 
 An agent works with the AIPM that is installed on its machine: the `aipm` command behind its hooks and tools, and the files that the command put into the agent, such as the skill. On a machine where a newer version would give its agents something, tools and rules are missing, and nobody notices.
@@ -1174,6 +1217,7 @@ Tell it yourself what it may grant and what it should leave to you: the guide ha
 - **Board**: all modules of all projects in columns.
 - **Heatmap** (`/heatmap`): which agents are at work now, and when agents were at work in each project. See [When agents are at work](#when-agents-are-at-work). Its second view, **Versions**, says which AIPM runs on each machine: see [Which AIPM runs where](#which-aipm-runs-where).
 - **Security** (`/security`): what agents found in things of third parties, for you alone, with search, filters and groups. See [Security](#security-what-agents-find-in-things-of-third-parties).
+- **Feedback** (`/feedback`): what agents would improve in the things you use, such as a skill, a tool or a server, with its markdown shown as a page. See [Feedback](#feedback-what-agents-would-improve-in-the-things-you-use).
 - **Rules** (`/rules`): what you want every agent to do, once and with its history; each project has a tab for its own. See [House rules](#house-rules). The switch that lets agents work [across projects](#every-agent-in-its-own-project) is here too.
 - **Docs** (`/docs`): the concepts in plain words, and the API reference rendered from the contract (searchable, with parameters, bodies, answers and data shapes).
 - **Quick actions** (Cmd or Ctrl K): switch project, tab, plan or roadmap filter; answer a decision, tell the agent, line something up, change theme; or type a handle, a ref, an agent's shorthand or a pasted reference to find it. Tab (or the › of a row) on a project, module or phase acts on it: tell its agent, line something up, copy a reference or the prompt, open it. A leading `>` shows only actions.

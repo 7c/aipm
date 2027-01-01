@@ -172,8 +172,8 @@ While you work you use things: a skill, a tool, a package, a service, a server, 
 
 - **You read and change only what your own project handed in:** `feedback_list` for the list and how each stands, with `feedback` set to a code such as `F3` for one of them whole. The feedback of other projects is the human's to read.
 - **The human says how it stands:** `open`, `accepted`, `done` or `declined`, often with a line on why. What they closed as done or declined is their record: it is neither changed nor withdrawn any more.
-- **The human may ask back.** The question reaches you like any message of theirs. Reply with `feedback_update`, action `reply`, and the code; the same action adds what is new, such as "the newer version has it too".
-- **It was wrong or said too little:** `feedback_update` with action `change` and the parts that are different; the human sees what it said before. With action `withdraw` it leaves your list.
+- **The human may ask back.** The question reaches you like any message of theirs. Reply with `feedback_update`, action `reply`, and the code; the same action adds what is new, such as "the newer version has it too". A reply is plain text: the human reads it with its line breaks, not as markdown.
+- **It was wrong or said too little:** `feedback_update` with action `change` and the parts that are different; the human sees what it said before. The labels that the human put on it stay, whatever labels you name. With action `withdraw` it leaves your list.
 - **The same feedback twice** from this project is refused, with the code of the first: change that one, or reply on it.
 - **No personal data and no credentials,** as everywhere: say where a thing is, never how to sign in to it.
 

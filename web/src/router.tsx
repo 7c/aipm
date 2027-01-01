@@ -2,6 +2,7 @@ import { useSearchParams, type RouteObject } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Activity } from "./pages/Activity";
 import { ProjectAccess } from "./pages/ProjectAccess";
+import { Feedback } from "./pages/Feedback";
 import { Security } from "./pages/Security";
 import { SecurityTokens } from "./pages/SecurityTokens";
 import { SearchPage } from "./pages/Search";
@@ -48,6 +49,7 @@ export const routes: RouteObject[] = [
       { path: "tokens", element: <Tokens /> },
       { path: "vault", element: <VaultPage /> },
       { path: "security", element: <Security /> },
+      { path: "feedback", element: <Feedback /> },
       { path: "security/tokens", element: <SecurityTokens /> },
       { path: "search", element: <SearchPage /> },
       {

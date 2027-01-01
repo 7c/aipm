@@ -279,6 +279,42 @@ describe("a finding of the Security list", () => {
     expect(within(screen.getByTestId("finding-S1")).queryByTestId("finding-details")).toBeNull();
   });
 
+  it("opens the one that a search hit names while the page is shown already", async () => {
+    const { router } = open("/security?open=S2");
+    expect(await within(await screen.findByTestId("finding-S2")).findByTestId("finding-details")).toBeTruthy();
+    await router.navigate("/security?open=S1");
+    // The rows are new ones then: looked up again each time.
+    await waitFor(() => expect(within(screen.getByTestId("finding-S1")).getByTestId("finding-details")).toBeTruthy());
+    expect(within(screen.getByTestId("finding-S2")).queryByTestId("finding-details")).toBeNull();
+  });
+
+  it("says that a change failed on the finding it was for, and on no other", async () => {
+    const { user } = open("/security?open=S1", all, { "PATCH /api/v1/security/sec_1": { status: 500, json: { error: { code: "internal", message: "the disk is full" } } } });
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-address"));
+    await user.click(within(row).getByTestId("finding-close-confirm"));
+    expect(text(await within(row).findByRole("alert"))).toContain("the disk is full");
+    const other = screen.getByTestId("finding-S2");
+    await user.click(within(other).getByTestId("finding-open"));
+    await user.click(await within(other).findByTestId("finding-dismiss"));
+    expect(within(other).getByTestId("finding-close-confirm")).toBeTruthy();
+    expect(within(other).queryByRole("alert")).toBeNull();
+  });
+
+  it("says that a note was not kept on the finding it was for, and on no other", async () => {
+    const { user } = open("/security?open=S1", all, { "POST /api/v1/security/sec_1/notes": { status: 500, json: { error: { code: "internal", message: "the disk is full" } } } });
+    const row = await screen.findByTestId("finding-S1");
+    await user.click(await within(row).findByTestId("finding-note-add"));
+    await user.type(within(row).getByTestId("finding-own-note"), "Told its makers.");
+    await user.click(within(row).getByTestId("finding-own-note-save"));
+    expect(text(await within(row).findByRole("alert"))).toContain("the disk is full");
+    const other = screen.getByTestId("finding-S2");
+    await user.click(within(other).getByTestId("finding-open"));
+    await user.click(await within(other).findByTestId("finding-note-add"));
+    expect(within(other).getByTestId("finding-own-note")).toBeTruthy();
+    expect(within(other).queryByRole("alert")).toBeNull();
+  });
+
   it("takes a question for the agents of its project", async () => {
     const { user, calls } = open("/security?open=S1");
     const row = await screen.findByTestId("finding-S1");

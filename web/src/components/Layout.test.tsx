@@ -176,7 +176,10 @@ describe("the frame of the app", () => {
     const { user } = open("/p/0x7aa", {}, true);
     const bar = await screen.findByRole("banner");
     expect(screen.queryByTestId("rail")).toBeNull();
-    expect(within(bar).getByRole("navigation", { name: "Main" }).textContent).toContain("HomeBoardHeatmapSecurityRulesDocs");
+    // Six places and the search make the seven that a phone has room for: Docs is behind the three dots.
+    const main = within(bar).getByRole("navigation", { name: "Main" });
+    expect(main.textContent).toContain("HomeBoardHeatmapSecurityFeedbackRulesFind");
+    expect(within(main).queryByTestId("nav-docs")).toBeNull();
     // The name of the project is in sight however far the page is scrolled.
     await screen.findByTestId("frame-more");
     expect(bar.textContent).not.toContain("search");
@@ -186,6 +189,25 @@ describe("the frame of the app", () => {
     expect(screen.queryByTestId("sign-out")).toBeNull();
     await user.click(within(bar).getByTestId("frame-more"));
     const more = await screen.findByTestId("frame-menu");
-    for (const id of ["mode-toggle", "colour-theme", "account-tokens", "sign-out"]) expect(within(more).getByTestId(id)).toBeTruthy();
+    for (const id of ["mode-toggle", "colour-theme", "nav-docs", "account-tokens", "sign-out"]) expect(within(more).getByTestId(id)).toBeTruthy();
+  });
+
+  it("leads to the feedback and to the docs from the side, and on a phone to the docs through the button with the three dots", async () => {
+    windowOf(1280);
+    const wide = open();
+    await wide.user.click(await screen.findByTestId("nav-feedback"));
+    expect(wide.router.state.location.pathname).toBe("/feedback");
+    await wide.user.click(screen.getByTestId("nav-docs"));
+    expect(wide.router.state.location.pathname).toBe("/docs");
+    cleanup();
+
+    windowOf(390);
+    const phone = open();
+    await phone.user.click(await screen.findByTestId("nav-feedback"));
+    expect(phone.router.state.location.pathname).toBe("/feedback");
+    expect(screen.queryByTestId("nav-docs")).toBeNull();
+    await phone.user.click(screen.getByTestId("frame-more"));
+    await phone.user.click(await screen.findByTestId("nav-docs"));
+    expect(phone.router.state.location.pathname).toBe("/docs");
   });
 });

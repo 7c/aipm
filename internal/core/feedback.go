@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/7c/aipm/internal/api/gen"
@@ -84,13 +85,31 @@ func FeedbackFormat() string {
 
 // FeedbackReplyFormat is the format for what an agent writes on a feedback.
 func FeedbackReplyFormat() string {
-	return fmt.Sprintf("markdown of at most %s characters, and no personal data or credentials", grouped(feedbackWords))
+	return fmt.Sprintf("plain text of at most %s characters, which the human reads with its line breaks and not as markdown, and no personal data or credentials", grouped(feedbackWords))
 }
 
 // fold is a name or a title as it is compared: whatever the capitals, the spaces and the width
-// of its letters.
+// of its letters, and without what cannot be seen. With such a sign in it, a name would look like
+// another one and be a second one: the project of its agent under a name that is not refused,
+// the same feedback twice, two groups of one thing.
 func fold(v string) string {
-	return strings.ToLower(singleLine(strings.Map(fullWidth, v)))
+	return strings.ToLower(singleLine(strings.Map(func(r rune) rune {
+		if drawnAsNothing(r) {
+			return -1
+		}
+		return fullWidth(r)
+	}, v)))
+}
+
+// hasWord says whether a text has a letter or a digit in it.
+func hasWord(v string) bool {
+	return strings.ContainsFunc(v, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+// drawnAsNothing says whether a sign takes no room where it is shown: the soft hyphen, the
+// spaces and joiners without a width, the marks of a direction, the fillers.
+func drawnAsNothing(r rune) bool {
+	return unicode.Is(unicode.Cf, r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) || strings.ContainsRune(blankLetters, r)
 }
 
 // feedbackKey is what the feedback about the same thing has in common, however its name was written.
@@ -183,8 +202,9 @@ func readFeedback(in gen.FeedbackReport) (gen.FeedbackReport, []string) {
 		}
 	}
 	var out []string
+	// A title and a name say something: what is made of signs alone, seen or not, is not there.
 	switch n := utf8.RuneCountInString(in.Title); {
-	case n == 0:
+	case n == 0 || !hasWord(in.Title):
 		out = append(out, "it has no title: say it in one short line")
 	case n > formatTitle:
 		out = append(out, fmt.Sprintf("the title has %d characters (at most %d): say it in one short line, the rest goes into the body", n, formatTitle))
@@ -205,7 +225,7 @@ func readFeedback(in gen.FeedbackReport) (gen.FeedbackReport, []string) {
 		out = append(out, fmt.Sprintf("%q is no kind of thing: %s", clip(v, 40), orList(feedbackAbouts)))
 	}
 	switch n := utf8.RuneCountInString(in.Name); {
-	case n == 0:
+	case n == 0 || !hasWord(in.Name):
 		out = append(out, "it does not name what it is about: the skill, tool, package, service, server or product, as its maker or the human calls it")
 	case n > feedbackName:
 		out = append(out, fmt.Sprintf("the name has %d characters (at most %d): the name alone, the rest goes into the body", n, feedbackName))
@@ -409,23 +429,14 @@ func (s *Service) GiveFeedback(ctx context.Context, projectRef string, in gen.Fe
 
 // feedbackFor is one feedback as a caller gets it.
 func (s *Service) feedbackFor(ctx context.Context, db q, id string, who Caller) (gen.Feedback, error) {
-	list, err := s.feedbackWhere(ctx, db, `f.id = ?`, id)
+	list, err := s.feedbackAs(ctx, db, who, `f.id = ?`, id)
 	if err != nil {
 		return gen.Feedback{}, err
 	}
 	if len(list) == 0 {
 		return gen.Feedback{}, errNotFound("there is no such feedback")
 	}
-	return forCaller(list[0], who), nil
-}
-
-// forCaller is a feedback as a caller gets it: the human whole, an agent without what is the
-// human's alone, which is whether and when they looked.
-func forCaller(f gen.Feedback, who Caller) gen.Feedback {
-	if !who.Human {
-		f.SeenAt = nil
-	}
-	return f
+	return list[0], nil
 }
 
 // ListProjectFeedback is what a project handed in, newest first. What was withdrawn is not in it.
@@ -434,14 +445,7 @@ func (s *Service) ListProjectFeedback(ctx context.Context, projectRef string, wh
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.feedbackWhere(ctx, s.db, `f.project_id = ? AND f.state != ?`, proj.ID, string(gen.FeedbackWithdrawn))
-	if err != nil {
-		return nil, err
-	}
-	for i := range list {
-		list[i] = forCaller(list[i], who)
-	}
-	return list, nil
+	return s.feedbackAs(ctx, s.db, who, `f.project_id = ? AND f.state != ?`, proj.ID, string(gen.FeedbackWithdrawn))
 }
 
 // GetProjectFeedback is one feedback that a project handed in.
@@ -568,8 +572,12 @@ func whatChangedInFeedback(was, now gen.FeedbackReport) (said, bodyBefore string
 	word("part of it", deref(was.Component, ""), deref(now.Component, ""))
 	word("place", deref(was.Where, ""), deref(now.Where, ""))
 	word("frequency", string(deref(was.Frequency, "")), string(deref(now.Frequency, "")))
-	if before, after := deref(was.Workaround, ""), deref(now.Workaround, ""); before != after {
-		parts = append(parts, "what was done instead")
+	switch before, after := deref(was.Workaround, ""), deref(now.Workaround, ""); {
+	case before == after:
+	case before == "":
+		parts = append(parts, "what was done instead, of which nothing was said")
+	default:
+		parts = append(parts, fmt.Sprintf("what was done instead, which was %q", singleLine(before)))
 	}
 	list("links", deref(was.Links, nil), deref(now.Links, nil))
 	list("stack", stack(was.Stack), stack(now.Stack))
@@ -612,12 +620,36 @@ func (s *Service) ChangeFeedback(ctx context.Context, projectRef, code string, i
 		if itself := aboutItself(proj, report); itself != "" {
 			problems = append(problems, itself)
 		}
+		if in.Labels != nil {
+			// The labels that the human put on it are theirs to take off: an agent sets the others.
+			_, theirs, err := s.feedbackLabels(ctx, t, f.id)
+			if err != nil {
+				return err
+			}
+			own := len(*report.Labels)
+			for _, label := range theirs {
+				if !slices.Contains(*report.Labels, label) {
+					*report.Labels = append(*report.Labels, label)
+				}
+			}
+			if all := len(*report.Labels); own <= feedbackLabels && all > feedbackLabels {
+				problems = append(problems, fmt.Sprintf("with the %d that the human put on it there would be %d labels (at most %d): name fewer", all-own, all, feedbackLabels))
+			}
+			// The same labels in another order are the same labels: they stay as they stood.
+			if before := deref(was.Labels, nil); len(before) == len(*report.Labels) && !slices.ContainsFunc(before, func(label string) bool { return !slices.Contains(*report.Labels, label) }) {
+				*report.Labels = slices.Clone(before)
+			}
+		}
 		if err := notInFormat("feedback", report.Title, problems, FeedbackFormat()); err != nil {
 			return err
 		}
 		if said, body := whatChangedInFeedback(was, report); said != "" {
-			if err := s.taken(ctx, t, proj, report, f.id); err != nil {
-				return err
+			// Only what a change made of it can be another one of the project: one that the human put
+			// back beside the same one, handed in again meanwhile, is still changed in its other parts.
+			if sameFeedback(report) != sameFeedback(was) {
+				if err := s.taken(ctx, t, proj, report, f.id); err != nil {
+					return err
+				}
 			}
 			now := ts(s.now())
 			links, _ := json.Marshal(deref(report.Links, []string{}))
@@ -676,9 +708,69 @@ func (s *Service) WithdrawFeedback(ctx context.Context, projectRef, code string,
 		if err := s.feedbackLine(ctx, t, f.id, fbState, who, "Withdrawn.", nil, nil); err != nil {
 			return err
 		}
+		// What the human asked about it is answered by this: a session that read the question
+		// has had it, and one that nobody read does not go out any more.
+		if err := s.settleFeedbackQuestions(ctx, t, f.id, func(message string) error { return s.ackTx(ctx, t, proj, message, agentSession(who.Session)) }); err != nil {
+			return err
+		}
 		return t.emit(ctx, evt{Type: "feedback.withdrawn", Project: proj, Session: agentSession(who.Session), Actor: who.Name(),
 			Summary: fmt.Sprintf("An agent withdrew the feedback %s", f.label()), Data: map[string]any{"feedback_id": f.id, "code": f.code}})
 	})
+}
+
+// settleFeedbackQuestions ends what the human asked about a feedback that nobody acknowledged,
+// when the feedback itself goes: a question that waits to go out is removed, and read says what
+// becomes of one that a session was given; without it, that one is removed too. The pictures
+// that went with a removed question are sent with nothing then, and are not kept for ever.
+func (s *Service) settleFeedbackQuestions(ctx context.Context, t *txn, id string, read func(message string) error) error {
+	rows, err := t.QueryContext(ctx, `SELECT m.id, m.status FROM feedback_words w JOIN messages m ON m.id = w.message_id WHERE w.feedback_id = ? AND m.status != ?`, id, msgAcked)
+	if err != nil {
+		return err
+	}
+	var queued, given []string
+	for rows.Next() {
+		var message, status string
+		if err := rows.Scan(&message, &status); err != nil {
+			rows.Close()
+			return err
+		}
+		if status == msgQueued {
+			queued = append(queued, message)
+		} else {
+			given = append(given, message)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if read == nil {
+		queued, given = append(queued, given...), nil
+	}
+	for _, message := range queued {
+		for _, gone := range []string{`UPDATE pictures SET message_id = NULL WHERE message_id = ?`, `DELETE FROM delivery_attempts WHERE message_id = ?`, `DELETE FROM messages WHERE id = ?`} {
+			if _, err := t.ExecContext(ctx, gone, message); err != nil {
+				return err
+			}
+		}
+	}
+	for _, message := range given {
+		if err := read(message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// feedbackLabels reads the labels of a feedback, and which of them the human put on it.
+func (s *Service) feedbackLabels(ctx context.Context, db q, id string) (all, ofHuman []string, err error) {
+	var labels, theirs string
+	if err := db.QueryRowContext(ctx, `SELECT labels, labels_human FROM feedback WHERE id = ?`, id).Scan(&labels, &theirs); err != nil {
+		return nil, nil, err
+	}
+	_ = json.Unmarshal([]byte(labels), &all)
+	_ = json.Unmarshal([]byte(theirs), &ofHuman)
+	return all, ofHuman, nil
 }
 
 // ReplyFeedback adds an agent's words to a feedback of its project: the answer to a question of
@@ -814,8 +906,21 @@ func (s *Service) UpdateFeedback(ctx context.Context, ref string, in gen.Feedbac
 		}
 		now := ts(s.now())
 		if in.Labels != nil {
+			// What the human adds is theirs from then on, and so is what was theirs and stays:
+			// an agent's change of the labels leaves those.
+			before, theirs, err := s.feedbackLabels(ctx, t, f.id)
+			if err != nil {
+				return err
+			}
+			ofHuman := []string{}
+			for _, label := range labels {
+				if slices.Contains(theirs, label) || !slices.Contains(before, label) {
+					ofHuman = append(ofHuman, label)
+				}
+			}
 			kept, _ := json.Marshal(labels)
-			if _, err := t.ExecContext(ctx, `UPDATE feedback SET labels = ?, updated_at = ? WHERE id = ?`, string(kept), now, f.id); err != nil {
+			mine, _ := json.Marshal(ofHuman)
+			if _, err := t.ExecContext(ctx, `UPDATE feedback SET labels = ?, labels_human = ?, updated_at = ? WHERE id = ?`, string(kept), string(mine), now, f.id); err != nil {
 				return err
 			}
 		}
@@ -967,6 +1072,12 @@ func (s *Service) DeleteFeedback(ctx context.Context, ref string, who Caller) er
 		if err != nil {
 			return err
 		}
+		// What was asked about it and not acknowledged goes with it, whether a session read it
+		// or not: there is nothing left to read or to reply on, and a question that stayed would
+		// be given to its sessions again and again.
+		if err := s.settleFeedbackQuestions(ctx, t, f.id, nil); err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM feedback_words WHERE feedback_id = ?`, f.id); err != nil {
 			return err
 		}
@@ -983,8 +1094,15 @@ func (s *Service) DeleteFeedback(ctx context.Context, ref string, who Caller) er
 	})
 }
 
-// feedbackWhere reads feedback with its thread, newest first.
+// feedbackWhere reads feedback with its thread, newest first, as the human gets it.
 func (s *Service) feedbackWhere(ctx context.Context, db q, where string, args ...any) ([]gen.Feedback, error) {
+	return s.feedbackAs(ctx, db, Caller{Human: true}, where, args...)
+}
+
+// feedbackAs reads feedback as a caller gets it: the human whole, an agent without what is the
+// human's alone, which is whether and when they looked. An agent is told that it is asked, and
+// not that what it wrote is new to the human still.
+func (s *Service) feedbackAs(ctx context.Context, db q, who Caller, where string, args ...any) ([]gen.Feedback, error) {
 	rows, err := db.QueryContext(ctx, `SELECT f.id, f.seq, f.project_id, COALESCE(p.handle, f.project_handle), COALESCE(p.name, f.project_name), COALESCE(p.theme, ''),
 		f.name_key, f.title, f.kind, f.about, f.name, f.impact, f.benefit, f.body, f.version, f.component, f.place, f.frequency, f.workaround, f.links, f.stack, f.labels,
 		f.state, f.state_at, f.state_note, f.unseen, f.asked, f.seen_at, f.reported_by, f.created_at, f.updated_at
@@ -1025,10 +1143,13 @@ func (s *Service) feedbackWhere(ctx context.Context, db q, where string, args ..
 		switch {
 		case f.State == gen.FeedbackWithdrawn:
 			// There is nothing to look at and nobody to wait for.
-		case unseen:
+		case unseen && who.Human:
 			f.WaitsOn = ptr(gen.FeedbackWaitsOnHuman)
 		case asked && (f.State == gen.FeedbackOpen || f.State == gen.FeedbackAccepted) && project.Valid:
 			f.WaitsOn = ptr(gen.FeedbackWaitsOnAgent)
+		}
+		if !who.Human {
+			f.SeenAt = nil
 		}
 		at[f.Id] = len(out)
 		out = append(out, f)

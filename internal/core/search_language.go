@@ -81,6 +81,7 @@ var searchKindNames = map[string]gen.SearchKind{
 	"message": gen.SearchMessage, "messages": gen.SearchMessage, "words": gen.SearchMessage,
 	"event": gen.SearchEvent, "events": gen.SearchEvent, "activity": gen.SearchEvent,
 	"finding": gen.SearchFinding, "findings": gen.SearchFinding, "security": gen.SearchFinding,
+	"feedback": gen.SearchFeedback, "feedbacks": gen.SearchFeedback,
 	"rule": gen.SearchRule, "rules": gen.SearchRule,
 	"audit": gen.SearchAudit, "log": gen.SearchAudit,
 }
@@ -89,13 +90,14 @@ var searchKindNames = map[string]gen.SearchKind{
 var searchKindSaid = map[gen.SearchKind][2]string{ // only …, no …
 	gen.SearchProject: {"projects", "projects"}, gen.SearchPlan: {"plans", "plans"}, gen.SearchItem: {"modules and phases", "modules or phases"},
 	gen.SearchDecision: {"questions", "questions"}, gen.SearchTodo: {"todos", "todos"}, gen.SearchMessage: {"your words", "none of your words"},
-	gen.SearchEvent: {"activity", "activity"}, gen.SearchFinding: {"security findings", "security findings"}, gen.SearchRule: {"house rules", "house rules"},
+	gen.SearchEvent: {"activity", "activity"}, gen.SearchFinding: {"security findings", "security findings"}, gen.SearchFeedback: {"feedback", "feedback"}, gen.SearchRule: {"house rules", "house rules"},
 	gen.SearchAudit: {"the audit log", "audit log"},
 }
 
 // searchWheres are the parts that things have, as the hits name them.
 var searchWheres = []string{"title", "question", "background", "options", "answer", "revision", "what changed", "earlier version", "closing note", "details", "metadata",
-	"exchange", "goal", "document", "summary", "note", "your note", "what it is about", "tags", "your words", "activity", "project", "rule", "request"}
+	"exchange", "goal", "document", "summary", "note", "your note", "what it is about", "tags", "your words", "activity", "project", "rule", "request",
+	"body", "what it gives", "workaround", "labels"}
 
 // whereIs says whether a part is the one that a search names: by its name, or by a word of it
 // (note is also a closing note). The question is the title of what was asked.
@@ -310,7 +312,7 @@ func (q *SearchQuery) qualify(tok searchToken, now time.Time) error {
 		case "kind":
 			kind, ok := searchKindNames[low]
 			if !ok {
-				return errBad("%q is no kind of thing to search: question, todo, plan, item, words, activity, finding, project, rule or audit", clip(value, 40))
+				return errBad("%q is no kind of thing to search: question, todo, plan, item, words, activity, finding, feedback, project, rule or audit", clip(value, 40))
 			}
 			to := &q.kinds
 			if tok.not {

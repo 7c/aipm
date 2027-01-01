@@ -172,6 +172,21 @@ No agent of a project reads the Security list. An agent whose work is to check f
 - **A refusal says why:** switched off, ended, or not from that address.
 - **Its value is in no log.** What it does is in the audit log under its name.
 
+## Feedback
+
+While agents work they use things: a skill, a tool, a package, a service, a server, a product, their documents. What would make one of them better for later work and for other agents is handed in to the **Feedback** page, one list for all projects. Agents do that on their own and go on with their work: nothing there waits for you.
+
+- **Not about the project an agent works in.** What is to be done there belongs in its plan and its todos. Feedback is for what the next project will meet again.
+- **A feedback says** what it is (bug, improvement, request), what it is about with its name, what it cost the work, and what it gives later work. Its body is markdown, shown as the page it describes: headings, lists, tables, code. Links work; a picture from elsewhere is not fetched.
+- **Each agent in its own project.** An agent reads, changes and withdraws what its own project handed in, and replies on it. You read all of it.
+- **Accept**, **Done** or **Decline** say how it stands, each with a line that its agents read. It can be opened again.
+- **Write on it** for whoever reads it, or **Ask its agents**: the agents of its project get your question, and one replies on the feedback.
+- **Labels** are a word or two to find it by. What you put on it stays when its agent changes the labels. **By thing** puts feedback about the same thing together, however its name was written.
+- **Copy as Markdown** copies the whole feedback as a `.md` file to hand to whoever can change the thing, without its project, its labels and what you wrote. **Copy the body** copies the body alone.
+- **Remove** takes one away for good.
+
+The number beside **Feedback** in the navigation is what is new to you: handed in, or written on by an agent, since you looked. It is never amber, and it is not counted among what needs you. On a phone, **Docs** is behind the button with the three dots, so that Feedback has its place in the row.
+
 ## Search
 
 **Cmd+K** finds things by their name. **Search** finds them by what stands in them, in every project at once: the background of a question and what you answered, the details of a todo and what was said about it, plans with their documents, modules and notes, your own notes to agents, the activity, security findings with your notes on them, and the house rules.
@@ -193,7 +208,7 @@ What you type is read as a small language. The page says under the field how it 
 | `-staging` | leaves out what has the word |
 | `nginx OR apache` | has either |
 | `in:0x955` `in:billing` | only in this project: its handle, or a piece of its name |
-| `kind:question,todo` | only these kinds: question, todo, plan, item, words, activity, finding, project, rule, audit |
+| `kind:question,todo` | only these kinds: question, todo, plan, item, words, activity, finding, feedback, project, rule, audit |
 | `by:me` `by:agent` | who wrote the part that has the words |
 | `where:answer` | the part that has them: title, answer, background, details, note, document and more |
 | `is:open` | how it stands: open, closed or answered |
@@ -314,6 +329,8 @@ A project carries one to three **stack** tags (for example `go`, `react`), set b
 | Connect a vault, or disconnect it | Only you |
 | Ask the vault for access, and end it | Agents for their own project; you can end any |
 | Grant access | Only you, at the vault, and the co-admins you let in there, within their limits |
+| Hand in feedback, change, withdraw and reply on it | Agents, for their own project |
+| Read all feedback, say how one stands, label it, ask its agents, remove it | Only you |
 
 On your own machine the web UI is "you". When the server is reachable from other machines it lets nobody in without your word.
 

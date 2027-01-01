@@ -554,8 +554,8 @@ paths:
         stand: in questions (question, background, options, answer, what a revision was asked for,
         earlier versions), todos (title, details, metadata, the exchange), plans (title, goal,
         document) with their modules and phases (title, summary, note), the human's own words to
-        agents, activity, security findings with the human's notes on them, projects and house
-        rules. Each hit says what it is, where the words stand, who wrote it and when, and for a
+        agents, activity, security findings with the human's notes on them, feedback with its
+        thread, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a
         question what was answered: who ordered something is found that way. Newest first. Only
         the human: it reads every project, and an agent stays in its own.
 
@@ -563,7 +563,7 @@ paths:
         processes"` has these words together; `-staging` leaves out what has the word; `nginx OR
         apache` has either. Qualifiers narrow it down, several values with commas, and a minus in
         front turns one around (`-kind:activity`): `in:` a project by its handle or a piece of its
-        name; `kind:` question, todo, plan, item, words, activity, finding, project, rule, audit;
+        name; `kind:` question, todo, plan, item, words, activity, finding, feedback, project, rule, audit;
         `by:` me, agent, or a piece of a session's name; `where:` the part that has the words, such
         as title, answer, background, details, note, document; `is:` open, closed, answered;
         `after:`, `before:`, `on:` a day (2026-12-30), a time, today, yesterday, or how long ago
@@ -3484,9 +3484,9 @@ components:
 
     SearchKind:
       type: string
-      description: "What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log"
-      enum: [project, plan, item, decision, todo, message, event, finding, rule, audit]
-      x-enum-varnames: [SearchProject, SearchPlan, SearchItem, SearchDecision, SearchTodo, SearchMessage, SearchEvent, SearchFinding, SearchRule, SearchAudit]
+      description: "What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `feedback` what an agent handed in about something its project uses, `rule` the house rules, `audit` a line of the audit log"
+      enum: [project, plan, item, decision, todo, message, event, finding, feedback, rule, audit]
+      x-enum-varnames: [SearchProject, SearchPlan, SearchItem, SearchDecision, SearchTodo, SearchMessage, SearchEvent, SearchFinding, SearchFeedback, SearchRule, SearchAudit]
 
     SearchHit:
       type: object
@@ -3498,7 +3498,7 @@ components:
         theme: { type: string, nullable: true }
         title: { type: string, description: "What it is called: the question, the todo's title, the plan's, the module's. An agent's words: shown sanitized" }
         code: { type: string, nullable: true, description: "Its code or path: D9, T58, PL2, M3/P1" }
-        where: { type: string, description: "The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request" }
+        where: { type: string, description: "The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request; for feedback also body, what it gives, workaround, labels" }
         snippet: { type: string, description: "The words around the first hit, on one line, cut at both ends where there is more. An agent's words: shown sanitized" }
         by: { type: string, nullable: true, description: "Who wrote that part: `human`, or the agent session" }
         at: { type: string, format: date-time, nullable: true, description: When that part was written or last changed }
@@ -4827,13 +4827,13 @@ components:
         stack:
           type: array
           items: { $ref: "#/components/schemas/StackPart" }
-        labels: { type: array, items: { type: string } }
+        labels: { type: array, items: { type: string }, description: "The labels that agents set. The ones that the human put on it stay, also when they are left out here" }
 
     FeedbackReply:
       type: object
       required: [text]
       properties:
-        text: { type: string, description: "Markdown, at most 4,000 characters. No personal data, no credentials" }
+        text: { type: string, description: "Plain text, at most 4,000 characters: it is shown with its line breaks and not as markdown. No personal data, no credentials" }
 
     FeedbackSay:
       type: object
@@ -4908,7 +4908,7 @@ components:
         waits_on:
           type: string
           nullable: true
-          description: "`human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet"
+          description: "`human`: it is new, or an agent wrote or changed something since the human looked (only told to the human); `agent`: the human asked its agents and no reply came yet"
           enum: [human, agent]
           x-enum-varnames: [FeedbackWaitsOnHuman, FeedbackWaitsOnAgent]
         seen_at: { type: string, format: date-time, nullable: true, description: "When the human last looked at it. Only told to the human" }

@@ -111,8 +111,8 @@ func TestTheCommandHandsInFeedback(t *testing.T) {
 		t.Fatalf("as markdown: %d %q", code, out)
 	}
 	want(t, "as markdown", out, "- Feedback: bug, slowing", "- About: the tool plugkit 3.2.0, its install", "- What it gives: "+itHelpsOthers, "- Used with: node 22.3.0", "## What happened\n\n`plugkit install`")
-	if strings.Contains(out, "FEEDBACK") || strings.Contains(out, "Shop") {
-		t.Fatalf("the markdown has nothing of the board in it:\n%s", out)
+	if strings.Contains(out, "FEEDBACK") || strings.Contains(out, "Shop") || strings.Contains(out, "Labels") {
+		t.Fatalf("the markdown has nothing of the board in it, its labels included:\n%s", out)
 	}
 	if code, _, errOut = f.run("", "feedback", "show", "F9"); code == 0 || !strings.Contains(errOut, "this project handed in no feedback F9") {
 		t.Fatalf("one that is not there: %d %s", code, errOut)
@@ -298,4 +298,64 @@ func TestMCPHandsInFeedback(t *testing.T) {
 	if got := feedbackList(t, f)[0]; got.State != gen.FeedbackWithdrawn {
 		t.Fatalf("the human's list: %+v", got)
 	}
+}
+
+// What the command says of a feedback is what became of it, and a flag that it does not use is
+// not taken in silence.
+func TestTheCommandSaysWhatBecameOfFeedback(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errOut)
+	}
+	f.write(t, "notes.md", "## What happened\n\nIt left the folder empty.\n")
+	const title = "The install command says done although nothing was written"
+	add := []string{"feedback", "add", title, "--kind", "bug", "--about", "tool", "--name", "plugkit", "--impact", "slowing", "--benefit", itHelpsOthers}
+
+	// The title is the first word of the command, and the body is given once.
+	if code, _, errOut := f.run("", append(add, "--body", "It left the folder empty.", "--title", "Another title")...); code != 2 || !strings.Contains(errOut, "the title is the first word after add") {
+		t.Fatalf("a title in two places: %d %s", code, errOut)
+	}
+	if code, _, errOut := f.run("", append(add, "--body", "From the command line.", "--body-file", "notes.md")...); code != 2 || !strings.Contains(errOut, "--body or --body-file, not both") {
+		t.Fatalf("a body in two places: %d %s", code, errOut)
+	}
+	if got := feedbackList(t, f); len(got) != 0 {
+		t.Fatalf("neither was handed in: %+v", got)
+	}
+	if code, _, errOut := f.run("", append(add, "--body-file", "notes.md")...); code != 0 {
+		t.Fatalf("handing in: %d %s", code, errOut)
+	}
+	if code, _, errOut := f.run("", "feedback", "edit", "F1", "--body", "From the command line.", "--body-file", "notes.md"); code != 2 || !strings.Contains(errOut, "--body or --body-file, not both") {
+		t.Fatalf("a changed body in two places: %d %s", code, errOut)
+	}
+
+	// A change that changes nothing says so.
+	code, out, errOut := f.run("", "feedback", "edit", "F1", "--impact", "blocking")
+	if code != 0 {
+		t.Fatalf("a change: %d %s", code, errOut)
+	}
+	want(t, "a change", out, "Changed what it cost the work, from slowing to blocking.", "The human sees on their Feedback page that it was changed")
+	code, out, errOut = f.run("", "feedback", "edit", "F1", "--impact", "blocking")
+	if code != 0 || !strings.Contains(out, "nothing was different") || strings.Contains(out, "Changed what it cost") || strings.Contains(out, "that it was changed") {
+		t.Fatalf("the same change again: %d %s %s", code, out, errOut)
+	}
+
+	// What the human asks is their question, also after they said how the feedback stands.
+	if _, err := f.svc.SayFeedback(context.Background(), "F1", gen.FeedbackSay{Text: "Which version was it?", Ask: ptrTo(true)}, theHuman); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.UpdateFeedback(context.Background(), "F1", gen.FeedbackVerdict{State: ptrTo(gen.FeedbackAccepted), Note: ptrTo("I pass it on to its maker.")}, theHuman); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = f.run("", "feedback")
+	want(t, "the list while the human waits", out, `The human asks "Which version was it?"`, "Accepted: I pass it on to its maker.")
+	if strings.Contains(out, `asks "Accepted`) {
+		t.Fatalf("how it stands is not what the human asks:\n%s", out)
+	}
+
+	// Withdrawing names it by its title, with its code beside it.
+	code, out, errOut = f.run("", "feedback", "rm", "F1")
+	if code != 0 {
+		t.Fatalf("withdrawing: %d %s", code, errOut)
+	}
+	want(t, "withdrawing", out, "Withdrawn", `"`+title+`" (F1)`, "The human still sees it")
 }

@@ -486,8 +486,8 @@ export interface paths {
         };
         /**
          * Everything on the board searched for words, across all projects (human only)
-         * @description Finds what has every one of the words, whatever their case and wherever in a word they stand: in questions (question, background, options, answer, what a revision was asked for, earlier versions), todos (title, details, metadata, the exchange), plans (title, goal, document) with their modules and phases (title, summary, note), the human's own words to agents, activity, security findings with the human's notes on them, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a question what was answered: who ordered something is found that way. Newest first. Only the human: it reads every project, and an agent stays in its own.
-         *     `q` is written in the search language. Words: `nginx reload` has both; `"worker processes"` has these words together; `-staging` leaves out what has the word; `nginx OR apache` has either. Qualifiers narrow it down, several values with commas, and a minus in front turns one around (`-kind:activity`): `in:` a project by its handle or a piece of its name; `kind:` question, todo, plan, item, words, activity, finding, project, rule, audit; `by:` me, agent, or a piece of a session's name; `where:` the part that has the words, such as title, answer, background, details, note, document; `is:` open, closed, answered; `after:`, `before:`, `on:` a day (2026-12-30), a time, today, yesterday, or how long ago (7d, 12h, 2w), in UTC; `also:audit` reads the audit log too; `sort:oldest`. By, where and the times are about the part that has the words. Qualifiers alone are a search. A word with a colon that is no qualifier is a word (`localhost:7717`); in double quotes everything is a word. The answer says in `understood` how the search was read.
+         * @description Finds what has every one of the words, whatever their case and wherever in a word they stand: in questions (question, background, options, answer, what a revision was asked for, earlier versions), todos (title, details, metadata, the exchange), plans (title, goal, document) with their modules and phases (title, summary, note), the human's own words to agents, activity, security findings with the human's notes on them, feedback with its thread, projects and house rules. Each hit says what it is, where the words stand, who wrote it and when, and for a question what was answered: who ordered something is found that way. Newest first. Only the human: it reads every project, and an agent stays in its own.
+         *     `q` is written in the search language. Words: `nginx reload` has both; `"worker processes"` has these words together; `-staging` leaves out what has the word; `nginx OR apache` has either. Qualifiers narrow it down, several values with commas, and a minus in front turns one around (`-kind:activity`): `in:` a project by its handle or a piece of its name; `kind:` question, todo, plan, item, words, activity, finding, feedback, project, rule, audit; `by:` me, agent, or a piece of a session's name; `where:` the part that has the words, such as title, answer, background, details, note, document; `is:` open, closed, answered; `after:`, `before:`, `on:` a day (2026-12-30), a time, today, yesterday, or how long ago (7d, 12h, 2w), in UTC; `also:audit` reads the audit log too; `sort:oldest`. By, where and the times are about the part that has the words. Qualifiers alone are a search. A word with a colon that is no qualifier is a word (`localhost:7717`); in double quotes everything is a word. The answer says in `understood` how the search was read.
          *     `project` and `kinds` choose from what was found and leave the search as it is: the answer counts every kind in the chosen project (`counts`) and every project in the chosen kinds (`projects`).
          */
         get: operations["search"];
@@ -2836,10 +2836,10 @@ export interface components {
             prune: boolean;
         };
         /**
-         * @description What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+         * @description What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `feedback` what an agent handed in about something its project uses, `rule` the house rules, `audit` a line of the audit log
          * @enum {string}
          */
-        SearchKind: "project" | "plan" | "item" | "decision" | "todo" | "message" | "event" | "finding" | "rule" | "audit";
+        SearchKind: "project" | "plan" | "item" | "decision" | "todo" | "message" | "event" | "finding" | "feedback" | "rule" | "audit";
         SearchHit: {
             kind: components["schemas"]["SearchKind"];
             project_handle?: string | null;
@@ -2849,7 +2849,7 @@ export interface components {
             title: string;
             /** @description Its code or path: D9, T58, PL2, M3/P1 */
             code?: string | null;
-            /** @description The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request */
+            /** @description The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request; for feedback also body, what it gives, workaround, labels */
             where: string;
             /** @description The words around the first hit, on one line, cut at both ends where there is more. An agent's words: shown sanitized */
             snippet: string;
@@ -4057,10 +4057,11 @@ export interface components {
             workaround?: string | null;
             links?: string[];
             stack?: components["schemas"]["StackPart"][];
+            /** @description The labels that agents set. The ones that the human put on it stay, also when they are left out here */
             labels?: string[];
         };
         FeedbackReply: {
-            /** @description Markdown, at most 4,000 characters. No personal data, no credentials */
+            /** @description Plain text, at most 4,000 characters: it is shown with its line breaks and not as markdown. No personal data, no credentials */
             text: string;
         };
         FeedbackSay: {
@@ -4138,7 +4139,7 @@ export interface components {
             /** @description What the human wrote when they said how it stands */
             state_note?: string | null;
             /**
-             * @description `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+             * @description `human`: it is new, or an agent wrote or changed something since the human looked (only told to the human); `agent`: the human asked its agents and no reply came yet
              * @enum {string|null}
              */
             waits_on?: "human" | "agent" | null;

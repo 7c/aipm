@@ -1309,7 +1309,7 @@ security_flow() {
     # The name of the page one is on stays on one line and inside its place: "Heatmap" in heavier
     # letters did not, and broke in two.
     local page
-    for page in / /board /heatmap /security /rules /docs; do
+    for page in / /board /heatmap /security /feedback /rules; do
       go "$page"
       eventually "at 360 px the navigation's names stay on one line with $page open" "(all => all.length === 6 && all.some(a => a.getAttribute('aria-current') === 'page') && all.every(a => { const t = [...a.childNodes].find(n => n.nodeType === 3 && n.textContent.trim() !== ''); if (!t) return false; const r = document.createRange(); r.selectNodeContents(t); const lines = r.getClientRects(); return lines.length === 1 && lines[0].width <= a.getBoundingClientRect().width + 0.5; }))([...document.querySelectorAll('nav[aria-label=Main] a')].filter(e => e.getClientRects().length > 0))" 5
     done
@@ -1416,6 +1416,226 @@ security_flow() {
 
 run security_flow desktop 1280 900 1
 run security_flow phone 390 844 2
+
+# Feedback: what an agent would improve in something its project uses, such as a tool or a skill.
+# It hands that in by itself and reads only what its own project handed in; the human reads all of
+# it on one page, where the body is shown as the page its markdown describes, says what becomes of
+# it, asks back and copies it. Nothing of it is amber: it asks nothing of the human.
+feedback_flow() {
+  local label=$1 width=$2 height=$3 n=$4
+  section "Feedback, $label (${width}x${height})"
+  ab set viewport "$width" "$height" >/dev/null 2>&1
+  local dir="$WORK/feedback$n" other="$WORK/feedback-other$n" name="Toolshop $n"
+  mkdir -p "$dir/.git" "$other/.git"
+  giver() { (cd "$dir" && AIPM_SESSION="claude:e2e-feedback$n" "$BIN" "$@"); }
+  neighbour() { (cd "$other" && AIPM_SESSION="claude:e2e-feedback-other$n" "$BIN" "$@"); }
+  frow() { echo "$(q "feedback-$1")"; }
+  local rows="document.querySelectorAll('[data-testid=feedback-page] li[data-testid^=feedback-F]').length"
+  giver project --name "$name" >/dev/null
+  neighbour project --name "Neighbour $n" >/dev/null
+  local handle; handle=$(sed -n 's/^handle = //p' "$dir/AIPM.conf")
+  local gives="Every agent that installs a plugin with this tool meets it, so each one loses the same ten minutes."
+
+  # The body is a markdown file: a heading, code, a table wider than a phone, a link and a picture from elsewhere.
+  printf '%s\n' '## What happened' '' '`plugkit install ./plugin` printed **done** and left the folder empty. See [its documents](https://tools.example.com/plugkit/docs).' '' \
+    '| Case | Today | What would be better for whoever runs it |' '|---|---|---|' '| a relative path | says done and writes nothing at all | installs the plugin, or fails with a message that names the path |' '' \
+    '```sh' 'plugkit install ./plugin --target ~/.plugkit/plugins --verbose --no-cache --registry https://registry.example.org' '```' '' \
+    '![a screenshot](https://pictures.example.com/shot.png)' >"$dir/notes.md"
+  local out one two
+  out=$(giver feedback 2>&1)
+  contains "an agent that handed in nothing is told what feedback is for" "$out" "Not about the project you work in"
+  out=$(giver feedback add "The install command says done although nothing was written ($n)" --kind bug --about tool --name plugkit --impact blocking --benefit "$gives" --body-file notes.md \
+    --version "3.2.$n" --component install --where https://tools.example.com/plugkit --frequency always --workaround "Gave the absolute path." --link https://tools.example.com/plugkit/docs/install --stack node=22.3.0 --label install 2>&1)
+  contains "an agent hands in feedback about a tool that its project uses" "$out" "Handed in"
+  contains "and is told who reads it" "$out" "The human reads it on their Feedback page"
+  one=$(echo "$out" | grep -o '(F[0-9]*)' | head -1 | tr -d '()')
+  out=$(giver feedback add "The install command says done although nothing was written ($n)" --kind bug --about tool --name PlugKit --impact blocking --benefit "$gives" --body "The same." 2>&1) && ko "the same feedback twice is refused" "it was taken: $out"
+  contains "the same feedback again is refused, with the code of the first" "$out" "handed that in already"
+  out=$(giver feedback add "Something is off ($n)" --kind rant --about tool --name "$name" --impact minor --body "It is off." 2>&1) && ko "feedback that says too little is refused" "it was taken: $out"
+  contains "feedback that says too little is refused, with every point" "$out" "is no kind of feedback"
+  contains "and with what it is to say of what it gives" "$out" "it does not say what it gives later work and other agents"
+  contains "feedback about the project itself is refused: that belongs in its plan and its todos" "$out" "is the project you work in"
+  out=$(giver feedback add "Say in the skill how to run its checks ($n)" --kind improvement --about skill --name page-review --impact minor \
+    --benefit "The next agent that uses the skill runs the checks instead of guessing their command." --body "The skill names the checks and not the command that runs them." --label skills 2>&1)
+  two=$(echo "$out" | grep -o '(F[0-9]*)' | head -1 | tr -d '()')
+  case "$one$two" in F*F*) ok "each feedback has a code for the whole board ($one, $two)" ;; *) ko "each feedback has a code" "got: $one and $two" ;; esac
+  out=$(giver feedback 2>&1)
+  contains "the agent lists what its project handed in" "$out" "($one)"
+  contains "and the other one" "$out" "($two)"
+  contains "and gets one as a markdown file" "$(giver feedback show "$one" --md 2>&1 | head -1)" "# The install command says done although nothing was written ($n)"
+  # Every agent in its own project.
+  out=$(neighbour feedback 2>&1)
+  contains "an agent of another project lists nothing of it" "$out" "handed in no feedback yet"
+  out=$(neighbour feedback show "$one" 2>&1) && ko "an agent of another project cannot read it" "it read: $out"
+  contains "an agent of another project cannot read it by its code either" "$out" "this project handed in no feedback $one"
+  out=$(neighbour feedback reply "$one" "Me too." 2>&1) && ko "an agent of another project cannot write on it" "it wrote: $out"
+  check "the API refuses the list of all feedback to an agent" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-feedback$n" "$URL/api/v1/feedback")" = 403
+  check "and a project's feedback to the agent of another one" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-AIPM-Via: cli' -H "X-AIPM-Session: claude:e2e-feedback-other$n" "$URL/api/v1/projects/$handle/feedback")" = 403
+
+  # The human: the navigation says quietly that something is new, and leads to the page.
+  go "/"
+  eventually "the navigation counts what is new, without amber" "[...document.querySelectorAll('[data-testid=nav-feedback] [data-testid=feedback-new]')].some(e => e.getClientRects().length > 0 && ![e, ...e.querySelectorAll('*')].some(x => [...x.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c))))"
+  js "[...document.querySelectorAll('[data-testid=nav-feedback]')].find(e => e.getClientRects().length > 0).click(); true" >/dev/null
+  eventually "the navigation leads to the Feedback page" "location.pathname === '/feedback' && $(frow "$one") != null && $(frow "$two") != null"
+  eventually "a feedback says what it is and what it is about" "$(frow "$one").querySelector('[data-testid=feedback-kind]').textContent === 'Bug' && $(frow "$one").querySelector('[data-testid=feedback-about]').textContent.replace(/\s+/g, ' ').includes('tool plugkit 3.2.$n') === true"
+  eventually "what stopped the work stands out" "$(frow "$one").querySelector('[data-testid=feedback-impact]')?.textContent === 'Blocking' && $(frow "$two").querySelector('[data-testid=feedback-impact]') === null"
+  eventually "and the project that handed it in" "$(frow "$one").querySelector('a[href=\"/p/$handle\"]')?.textContent.includes('$name') === true"
+  eventually "what is new says so" "$(frow "$one").querySelector('[data-testid=feedback-state]')?.textContent === 'New'"
+  eventually "nothing on the page is amber: feedback asks nothing of the human" "![...document.querySelectorAll('[data-testid=feedback-page], [data-testid=feedback-page] *')].some(e => [...e.classList].some(c => /(^|:)(bg|text|border|card)-warn/.test(c)))"
+  [ "$width" -lt 600 ] && eventually "the field, the choices and what opens a feedback are comfortable tap targets" "[...document.querySelectorAll('[data-testid=feedback-search], [data-testid^=feedback-filter-], [data-testid=feedback-open]')].every(e => e.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "the Feedback page"
+  ab screenshot "$ART/feedback-$label.png" >/dev/null 2>&1
+  if [ "$width" -lt 600 ]; then
+    ab set viewport 360 780 >/dev/null 2>&1
+    eventually "on a phone of 360 px the navigation has seven places, each to be hit, and Feedback is one" "(all => all.length === 7 && all.some(e => e.dataset.testid === 'nav-feedback') && all.every(e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().width >= 44 && e.getBoundingClientRect().height >= 44))([...document.querySelectorAll('nav[aria-label=Main] a, nav[aria-label=Main] button')].filter(e => e.getClientRects().length > 0))"
+    no_sideways_scroll "the Feedback page at 360 px"
+    ab set viewport "$width" "$height" >/dev/null 2>&1
+  fi
+
+  # Opened: the body is the page its markdown describes, and nothing is fetched for it.
+  js "$(frow "$one").querySelector('[data-testid=feedback-open]').click(); true" >/dev/null
+  local body="$(frow "$one").querySelector('[data-testid=feedback-body]')"
+  eventually "a feedback opens with its body as a page: a heading, bold words, a table and code" "(b => b != null && b.querySelector('h2')?.textContent === 'What happened' && b.querySelector('strong')?.textContent === 'done' && b.querySelectorAll('table th').length === 3 && b.querySelector('pre code')?.textContent.includes('plugkit install ./plugin') === true)($body)"
+  eventually "a link in it works, and opens beside the board" "(a => a != null && a.getAttribute('href') === 'https://tools.example.com/plugkit/docs' && a.target === '_blank' && a.rel.includes('noopener') && a.rel.includes('noreferrer'))($body.querySelector('a'))"
+  eventually "a picture from elsewhere is not fetched: it stands there as its words and its address" "$body.querySelector('img') === null && $body.textContent.includes('a screenshot (https://pictures.example.com/shot.png)') === true"
+  eventually "a table and a line of code wider than the page scroll inside themselves" "(b => [...b.querySelectorAll('table, pre')].every(e => e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1))($body)"
+  eventually "it says what it gives, and the rest its agent said of it" "$(frow "$one").querySelector('[data-testid=feedback-benefit]').textContent.includes('loses the same ten minutes') === true && (m => ['install', 'tools.example.com', 'always', 'Gave the absolute path.', '22.3.0'].every(t => m.includes(t)))($(frow "$one").querySelector('[data-testid=feedback-meta]').textContent)"
+  eventually "opened, it is new no longer" "$(frow "$one")?.dataset.waits === ''" 10
+  [ "$width" -lt 600 ] && eventually "what can be done with it are comfortable tap targets" "[...$(frow "$one").querySelectorAll('[data-testid=feedback-copy], [data-testid=feedback-copy-body], [data-testid=feedback-write], [data-testid=feedback-ask], [data-testid=feedback-accept], [data-testid=feedback-done], [data-testid=feedback-decline], [data-testid=feedback-delete], [data-testid=feedback-link], [data-testid=feedback-label-new], [data-testid=feedback-label-add], [data-testid=feedback-label-remove]')].every(b => b.getBoundingClientRect().height >= 44)" 3
+  no_sideways_scroll "an open feedback"
+  ab screenshot "$ART/feedback-open-$label.png" >/dev/null 2>&1
+
+  # Copied as a markdown file for whoever can change the thing, without what is only of this board.
+  local spy="(() => { if (window.__aipmSpy) return true; window.__aipmSpy = true;
+    const c = navigator.clipboard; if (c) { const w = c.writeText.bind(c); c.writeText = t => { window.__aipmCopied = t; return w(t) } }
+    const e = document.execCommand.bind(document);
+    document.execCommand = (cmd, ...a) => { if (cmd === 'copy') window.__aipmCopied = document.activeElement?.value; return e(cmd, ...a) };
+    return true })()"
+  js "$spy" >/dev/null
+  js "$(frow "$one").querySelector('[data-testid=feedback-copy]').click(); true" >/dev/null
+  eventually "Copy as Markdown copies the feedback as a file, without its project, its code and its labels" "(t => typeof t === 'string' && t.startsWith('# The install command says done although nothing was written ($n)') && t.includes('- About: the tool plugkit 3.2.$n, its install') && t.includes('## What happened') && !t.includes('- Labels:') && !t.includes('$name') && !t.includes('$one'))(window.__aipmCopied)"
+  js "$(frow "$one").querySelector('[data-testid=feedback-copy-body]').click(); true" >/dev/null
+  eventually "Copy the body copies the body alone, as its agent wrote it" "(t => typeof t === 'string' && t.startsWith('## What happened') && t.includes('| Case | Today |'))(window.__aipmCopied)"
+
+  # Labels, and how it stands: its agent reads both.
+  ab fill "[data-testid=\"feedback-$one\"] [data-testid=\"feedback-label-new\"]" "upstream" >/dev/null 2>&1 || ko "type a label"
+  js "$(frow "$one").querySelector('[data-testid=feedback-label-add]').click(); true" >/dev/null
+  eventually "the human labels a feedback" "$(frow "$one").querySelector('[data-testid=feedback-labels]')?.textContent.includes('upstream') === true"
+  js "$(frow "$one").querySelector('[data-testid=feedback-accept]').click(); true" >/dev/null
+  ab fill "[data-testid=\"feedback-$one\"] [data-testid=\"feedback-note\"]" "I will tell its makers ($n)." >/dev/null 2>&1 || ko "type the line"
+  js "$(frow "$one").querySelector('[data-testid=feedback-state-confirm]').click(); true" >/dev/null
+  eventually "the human accepts it, with a line" "$(frow "$one")?.dataset.state === 'accepted' && $(frow "$one").querySelector('[data-testid=feedback-stands]')?.textContent.includes('I will tell its makers ($n).') === true"
+  out=$(giver feedback 2>&1)
+  contains "its agent reads how it stands, with the line" "$out" "Accepted: I will tell its makers ($n)."
+  contains "and the label the human gave it" "$(giver feedback show "$one" 2>&1)" "upstream"
+  out=$(giver feedback edit "$one" --label cli 2>&1)
+  contains "its agent names other labels" "$out" "Changed the labels"
+  contains "what the human put on it stays beside them" "$(giver feedback show "$one" 2>&1)" "cli, upstream"
+
+  # The human asks back; an agent of its project gets the question and replies on the code.
+  js "$(frow "$one").querySelector('[data-testid=feedback-ask]').click(); true" >/dev/null
+  ab fill "[data-testid=\"feedback-$one\"] [data-testid=\"feedback-words\"]" "Which version was it? ($n)" >/dev/null 2>&1 || ko "type the question"
+  js "$(frow "$one").querySelector('[data-testid=feedback-words-send]').click(); true" >/dev/null
+  eventually "a question of the human stands in the thread and waits for an agent" "$(frow "$one").querySelector('[data-testid=todo-reply-bubble]')?.textContent.includes('Which version was it? ($n)') === true && $(frow "$one")?.dataset.waits === 'agent'"
+  out=$(giver inbox 2>&1)
+  contains "the question reaches the agents of its project" "$out" "Which version was it? ($n)"
+  contains "with how to reply on it" "$out" "aipm feedback reply $one"
+  case "$(neighbour inbox 2>&1)" in *"Which version was it? ($n)"*) ko "no other project gets the question" ;; *) ok "no other project gets the question" ;; esac
+  out=$(giver feedback reply "$one" "It was 3.2.$n, on node 22." 2>&1)
+  contains "an agent replies on the feedback" "$out" "Your words are on the feedback"
+  eventually "the reply shows in the thread as it arrives, as text" "(r => r.length === 2 && r[1].dataset.human === 'false' && r[1].textContent.includes('It was 3.2.$n, on node 22.'))([...$(frow "$one").querySelectorAll('[data-testid=todo-reply-bubble]')])" 15
+  eventually "and the row says that an agent wrote" "$(frow "$one").querySelector('[data-testid=feedback-state]')?.textContent === 'An agent wrote'" 15
+  js "$(frow "$one").querySelector('[data-testid=feedback-seen]').click(); true" >/dev/null
+  eventually "which the human marks as read" "$(frow "$one")?.dataset.waits === ''" 10
+  # Its agent changes it: held to the format again, and the thread says what changed.
+  out=$(giver feedback edit "$one" --benefit "Good." 2>&1) && ko "a change that does not fit is refused" "it was taken: $out"
+  contains "a change that does not fit the format is refused" "$out" "what it gives has 5 characters"
+  out=$(giver feedback edit "$one" --impact slowing 2>&1)
+  contains "its agent changes a feedback" "$out" "Changed"
+  contains "the same change once more says that nothing was different" "$(giver feedback edit "$one" --impact slowing 2>&1)" "nothing was different"
+  eventually "the thread says what changed, and the row no longer says blocking" "[...$(frow "$one").querySelectorAll('[data-testid=feedback-record]')].some(r => r.textContent.includes('from blocking to slowing')) && $(frow "$one").querySelector('[data-testid=feedback-impact]') === null" 15
+  # Written on it: it stands there for whoever reads it, and nobody is sent anything.
+  js "$(frow "$one").querySelector('[data-testid=feedback-write]').click(); true" >/dev/null
+  ab fill "[data-testid=\"feedback-$one\"] [data-testid=\"feedback-words\"]" "Passed on to its makers, quoll$n." >/dev/null 2>&1 || ko "type the words"
+  js "$(frow "$one").querySelector('[data-testid=feedback-words-send]').click(); true" >/dev/null
+  eventually "the human writes on a feedback" "[...$(frow "$one").querySelectorAll('[data-testid=todo-reply-bubble]')].some(r => r.dataset.human === 'true' && r.textContent.includes('quoll$n'))"
+  case "$(giver inbox 2>&1)" in *"quoll$n"*) ko "words written on a feedback are sent to nobody" ;; *) ok "words written on a feedback are sent to nobody" ;; esac
+  contains "its agent reads them when it looks at the feedback" "$(giver feedback show "$one" 2>&1)" "quoll$n"
+  no_sideways_scroll "a feedback with its thread"
+
+  # Narrowed down and grouped, and the address keeps it.
+  go "/feedback"
+  eventually "the page is there again" "$(frow "$one") != null && $(frow "$two") != null"
+  ab fill '[data-testid="feedback-search"]' "page-review ($n)" >/dev/null 2>&1 || ko "type into the search"
+  eventually "words narrow the list down" "$rows === 1 && $(frow "$two") != null && $(q feedback-count)?.textContent.startsWith('Showing 1 of ') === true"
+  tap "feedback-clear"
+  eventually "Clear shows the list again" "$(frow "$one") != null && $(frow "$two") != null && location.search === ''"
+  tap "feedback-filter-about"
+  tap "feedback-filter-about-option-skill"
+  eventually "a kind of thing can be chosen, and stands in the address" "$(frow "$one") === null && $(frow "$two") != null && location.search === '?about=skill'"
+  tap "feedback-clear"
+  tap "feedback-filter-group"
+  tap "feedback-filter-group-option-name"
+  eventually "grouped by thing, each thing has its heading" "location.search === '?by=name' && ['plugkit (tool)', 'page-review (skill)'].every(t => [...document.querySelectorAll('[data-testid=feedback-group]')].some(g => g.getAttribute('aria-label') === t))"
+  no_sideways_scroll "feedback in groups"
+
+  # Done, it leaves the list and is its agent's to change no longer. Withdrawn by its agent, it stays with the human.
+  go "/feedback?open=$one"
+  eventually "a feedback opens when the address names it" "$(frow "$one")?.querySelector('[data-testid=feedback-body]') != null"
+  js "$(frow "$one").querySelector('[data-testid=feedback-done]').click(); true" >/dev/null
+  js "$(frow "$one").querySelector('[data-testid=feedback-state-confirm]').click(); true" >/dev/null
+  eventually "the human marks it as done" "$(frow "$one")?.dataset.state === 'done'"
+  out=$(giver feedback rm "$one" 2>&1) && ko "what the human closed is not withdrawn" "it was: $out"
+  contains "what the human closed is theirs: its agent cannot withdraw it" "$out" "the human closed"
+  out=$(giver feedback rm "$two" 2>&1)
+  contains "an agent withdraws what is still open" "$out" "Withdrawn"
+  contains "and is told which one, by its title" "$out" "\"Say in the skill how to run its checks ($n)\" ($two)"
+  case "$(giver feedback 2>&1)" in *"($two)"*) ko "withdrawn, it is off the list of its project" ;; *) ok "withdrawn, it is off the list of its project" ;; esac
+  go "/feedback?show=withdrawn"
+  eventually "the human still has it, marked as withdrawn" "$(frow "$two")?.querySelector('[data-testid=feedback-state]').textContent === 'Withdrawn'"
+  js "$(frow "$two").querySelector('[data-testid=feedback-open]').click(); true" >/dev/null
+  eventually "and can put it back" "$(frow "$two").querySelector('[data-testid=feedback-reopen]')?.textContent === 'Put it back'"
+  js "$(frow "$two").querySelector('[data-testid=feedback-delete]').click(); true" >/dev/null
+  eventually "removing a feedback for good asks first" "document.querySelector('[role=alertdialog]')?.textContent.includes('Remove this feedback for good?') === true"
+  js "[...document.querySelectorAll('[role=alertdialog] button')].find(b => b.textContent === 'Remove').click(); true" >/dev/null
+  eventually "removed, it is gone" "$(frow "$two") === null" 10
+
+  # The search finds feedback, and leads to it.
+  go "/search?q=plugkit+kind:feedback"
+  eventually "the search finds feedback and leads to it on its page" "[...document.querySelectorAll('[data-testid=search-hit] a')].some(a => a.getAttribute('href') === '/feedback?open=$one')" 15
+  no_sideways_scroll "the search with feedback"
+  # A hit that is chosen while the Feedback page is shown opens it there: the words are the human's own on it.
+  go "/feedback?show=all"
+  eventually "the Feedback page is shown, with nothing opened" "$(frow "$one") != null && $(frow "$one").querySelector('[data-testid=feedback-body]') === null"
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent != null)?.click(); true" >/dev/null
+  eventually "the quick find opens on the Feedback page" "$(q palette-input) != null" 5
+  ab fill '[data-testid="palette-input"]' "quoll$n kind:feedback" >/dev/null 2>&1 || ko "type into the quick find"
+  eventually "the quick find lists the feedback" "(r => r.length === 1 && r[0].dataset.kind === 'feedback')([...document.querySelectorAll('[data-testid=palette-result]')])" 15
+  ab press Enter >/dev/null 2>&1
+  eventually "a hit chosen while the page is shown opens the feedback there" "new URLSearchParams(location.search).get('open') === '$one' && $(frow "$one")?.querySelector('[data-testid=feedback-body]') != null" 10
+  # Closed by hand and chosen once more, it opens once more: the address is the same, the visit is a new one.
+  js "$(frow "$one").querySelector('[data-testid=feedback-open]').click(); true" >/dev/null
+  eventually "the human closes it" "$(frow "$one")?.querySelector('[data-testid=feedback-body]') === null"
+  js "[...document.querySelectorAll('[data-testid=palette-open]')].find(e => e.offsetParent != null)?.click(); true" >/dev/null
+  eventually "the quick find opens once more" "$(q palette-input) != null" 5
+  ab fill '[data-testid="palette-input"]' "quoll$n kind:feedback" >/dev/null 2>&1 || ko "type into the quick find again"
+  eventually "it lists the same feedback" "(r => r.length === 1 && r[0].dataset.kind === 'feedback')([...document.querySelectorAll('[data-testid=palette-result]')])" 15
+  ab press Enter >/dev/null 2>&1
+  eventually "the same hit chosen once more opens it once more" "$(q palette-input) === null && $(frow "$one")?.querySelector('[data-testid=feedback-body]') != null" 10
+  # Another order is the page's own change of the address: what is open stays open.
+  go "/feedback?show=all&open=$one"
+  eventually "it is open by its address" "$(frow "$one")?.querySelector('[data-testid=feedback-body]') != null"
+  js "$(q feedback-filter-order).click(); true" >/dev/null
+  eventually "the orders are offered" "$(q feedback-filter-order-option-oldest) != null" 5
+  js "$(q feedback-filter-order-option-oldest).click(); true" >/dev/null
+  eventually "another order keeps what is open" "new URLSearchParams(location.search).get('order') === 'oldest' && $(frow "$one")?.querySelector('[data-testid=feedback-body]') != null" 10
+  # The activity of its project says that feedback was handed in; the audit log has the requests.
+  case "$(seen "events?project=$handle&limit=200" 2>/dev/null)" in *"feedback.given"*) ok "the project's activity says that feedback was handed in" ;; *) ko "the project's activity says that feedback was handed in" ;; esac
+  check "the audit log has the requests about feedback" grep -q "/api/v1/projects/$handle/feedback" "$WORK"/logs/audit-*.jsonl
+}
+
+run feedback_flow desktop 1280 900 1
+run feedback_flow phone 390 844 2
 
 # The human makes a token for the Security list, for an agent that checks findings. Its holder
 # reads the list and writes on a finding as its scopes allow, and reaches nothing else.
@@ -3062,7 +3282,14 @@ docs_flow() {
   section "Docs, $label (${width}x${height})"
   ab set viewport "$width" "$height" >/dev/null 2>&1
   go "/"
-  eventually "the main navigation has Docs" "[...document.querySelectorAll('[data-testid=nav-docs]')].some(e => e.getClientRects().length > 0)"
+  # At the side on a wide screen. Where there is no side, the row has seven places and Docs is
+  # behind the button with the three dots.
+  if [ "$width" -lt 1024 ]; then
+    eventually "the row of the navigation has no Docs on a narrow screen" "$(q nav-feedback) != null && ![...document.querySelectorAll('[data-testid=nav-docs]')].some(e => e.getClientRects().length > 0)"
+    open_more
+    eventually "Docs is behind the three dots, a comfortable tap target" "(e => e != null && e.getBoundingClientRect().height >= 44)(document.querySelector('[data-testid=frame-menu] [data-testid=nav-docs]'))"
+  fi
+  eventually "the navigation has Docs" "[...document.querySelectorAll('[data-testid=nav-docs]')].some(e => e.getClientRects().length > 0)"
   js "[...document.querySelectorAll('[data-testid=nav-docs]')].find(e => e.getClientRects().length > 0).click(); true" >/dev/null
   eventually "Docs opens on the concepts" "location.pathname === '/docs' && $(q docs-concepts)?.textContent.includes('How your words reach the agent') === true"
   eventually "the concepts cover rounds, up next and todos" "['Catching up and rounds','Up next','Todos','Who may do what'].every(t => [...document.querySelectorAll('[data-testid=docs-concepts] h2')].some(h => h.textContent === t))"

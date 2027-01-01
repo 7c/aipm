@@ -41,6 +41,23 @@ function SecurityWaiting({ count, className }: { count: number; className?: stri
   );
 }
 
+/**
+ * How much feedback is new to the human, beside its entry in the navigation. Feedback asks
+ * nothing of them, so the number is quiet: never amber, and no part of what needs them.
+ */
+function FeedbackNew({ count, onRail, className }: { count: number; onRail?: boolean; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span data-testid="feedback-new" title={`${count} new in Feedback: handed in or written on since you looked`} className={className}>
+      {/* The shape of the number of what needs the human, so that it fits its place on a phone of 360 px; only the colour is quiet. */}
+      <span className={cx("min-w-5 rounded-full px-1.5 text-center text-2xs leading-5 font-semibold tabular-nums", onRail ? "bg-white/15 text-white" : "bg-neutral-fill text-fg")}>
+        {count}
+      </span>
+      <span className="sr-only">new</span>
+    </span>
+  );
+}
+
 /** How many things wait on the human. Amber means this and nothing else, everywhere. */
 function Needs({ count, className }: { count: number; className?: string }) {
   return (
@@ -144,6 +161,7 @@ export function Rail(p: FrameProps) {
               </span>
             )}
             {n.to === "/security" && <SecurityWaiting count={p.security} />}
+            {n.to === "/feedback" && <FeedbackNew count={p.feedback} onRail />}
           </NavLink>
         ))}
       </nav>
@@ -235,10 +253,12 @@ export function Bar(p: FrameProps) {
   // Once the heading of a project's page is out of sight, the bar says on a phone whose page it is.
   const scrolled = useScrolled(120);
   const project = scrolled ? p.projects.find((x) => x.project.handle === here)?.project : undefined;
-  // Seven of them stand side by side on a phone of 360 px: the letters stand a little closer there,
-  // and a name stays on one line. The entry of the open page is told by its colour and the line
+  // Seven of them stand side by side on a phone of 360 px, the last of them the search; what is
+  // one more than that (Docs) is behind the button with the three dots. They share the row
+  // evenly, and one whose name is wider than its share ("Feedback") takes what its name needs
+  // from the others. The letters stand a little closer there, and a name stays on one line. The entry of the open page is told by its colour and the line
   // above it; heavier letters would make the longest name ("Heatmap") wider than its place.
-  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs max-sm:tracking-tight max-sm:whitespace-nowrap";
+  const cell = "flex items-center justify-center max-sm:h-14 max-sm:flex-1 max-sm:flex-col max-sm:gap-0.5 max-sm:text-xs max-sm:tracking-tight max-sm:whitespace-nowrap";
   const navClass = ({ isActive }: { isActive: boolean }) =>
     cx(
       cell,
@@ -246,6 +266,8 @@ export function Bar(p: FrameProps) {
       isActive ? "text-accent max-sm:font-medium max-sm:shadow-[inset_0_2px_0_var(--accent)] sm:bg-accent-soft sm:font-semibold" : "text-muted hover:text-fg",
     );
   const item = "flex min-h-11 items-center rounded-lg px-3 text-sm text-fg hover:bg-neutral-fill";
+  // A number beside an entry: above its icon on a phone, after its name otherwise.
+  const beside = "max-sm:absolute max-sm:top-1 max-sm:left-1/2 max-sm:ml-1.5 sm:ml-1.5";
   const row = "flex items-center justify-between gap-3 px-3 text-sm text-muted";
   return (
     /* No backdrop filter here: it would trap the phone nav's fixed position inside the header. */
@@ -263,13 +285,14 @@ export function Bar(p: FrameProps) {
         )}
         <nav
           aria-label="Main"
-          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-7 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
+          className="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:flex max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:pb-[env(safe-area-inset-bottom)] sm:ml-3 sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-1"
         >
-          {NAV.map((n) => (
+          {NAV.filter((n) => !n.menu).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"} className={(state) => cx(navClass(state), "relative")} data-testid={n.testId}>
               <Icon d={n.icon} className="size-5 sm:hidden" />
               {n.label}
-              {n.to === "/security" && <SecurityWaiting count={p.security} className="max-sm:absolute max-sm:top-1 max-sm:left-1/2 max-sm:ml-1.5 sm:ml-1.5" />}
+              {n.to === "/security" && <SecurityWaiting count={p.security} className={beside} />}
+              {n.to === "/feedback" && <FeedbackNew count={p.feedback} className={beside} />}
             </NavLink>
           ))}
           <DialogTrigger
@@ -305,6 +328,13 @@ export function Bar(p: FrameProps) {
                 <Picker label="Colour theme" testId="colour-theme" value={p.colour} onChange={p.setColour} options={COLOUR_THEMES.map((t) => ({ value: t.name, label: t.label }))} />
               </div>
               <div className="border-t border-line pt-1">
+                {/* What has no place in the row of seven. */}
+                {NAV.filter((n) => n.menu).map((n) => (
+                  <NavLink key={n.to} to={n.to} data-testid={n.testId} className={({ isActive }) => cx(item, "gap-2.5", isActive && "font-semibold text-accent")}>
+                    <Icon d={n.icon} className="size-4.5 text-muted" />
+                    {n.label}
+                  </NavLink>
+                ))}
                 <Account {...p} className={item} />
               </div>
             </PopoverContent>

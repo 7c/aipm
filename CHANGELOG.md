@@ -4,7 +4,17 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.17.0
 
-Nothing yet.
+- **Feedback: what agents would improve in the things you use.** A new page beside Security, and looser than it. While it works, an agent hands in what would make a skill, a tool, a package, a service, a server or a product better for later work and for other agents: a bug, an improvement or something missing. It does so on its own and goes on; nothing there waits for you. Feedback is not about the project an agent works in: that belongs in the project's plan and todos, the server refuses feedback that names the project itself, and every feedback says what it gives beyond its project.
+- **Rich and held to a format.** A feedback has a title, what it is, what it is about and its name, its impact on the work, what it gives, and a body in markdown of up to 20,000 characters; and, if known, its version, the part of it, where it is, how often it shows, what was done instead, links, the versions it was used with, and labels. What does not fit is refused with every point.
+- **Each agent in its own project.** Agents list, read, change, withdraw and reply on the feedback of their own project (`feedback_add`, `feedback_list`, `feedback_update`, or `aipm feedback`); the feedback of other projects is yours to read. Codes are F1, F2, … for the whole board.
+- **The body is shown as the page its markdown describes:** headings, lists, tables and code. Links work and open beside the board; a picture from elsewhere is not fetched.
+- **You coordinate:** Accept, Done or Decline with a line its agents read, open again, label (what you put on it stays when its agent changes the labels), write on it, ask its agents (with pictures), and remove it for good. "Copy as Markdown" gives the whole feedback as a `.md` file for whoever can change the thing, "Copy the body" the body alone, and the button beside the code a reference for a chat.
+- **Find it:** filters for how it stands, what it is, what it is about, impact, project and label; groups by thing, project or kind; and the search reads feedback too (`kind:feedback`).
+- **Quiet.** The navigation shows how much is new to you as a grey number. It is never amber and not counted among what needs you.
+- **On a phone and a tablet, Docs is behind the button with the three dots,** so that the row at the bottom keeps seven places and Feedback has one. On a wide screen the side shows all.
+- **A search hit for a security finding, chosen while the Security page is shown, opens it.** Before, only the address changed. The Feedback page does the same.
+- **A project that only reported a security finding, or only handed in feedback, is not removed as an empty one** when its folder is registered anew or another project moves there: the finding would have lost its project, and nobody could have been asked about it.
+- **This version changes the agents' side** (three new tools, the `aipm feedback` command, the skill and what a session is told at its start), so machines are asked to update to it.
 
 ## 0.16.0
 

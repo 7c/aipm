@@ -39,6 +39,7 @@ export const keys = {
   projectRules: (handle: string) => ["rules", "project", handle] as const,
   // All about the vault is below "vault", so that one event refreshes it.
   security: ["security"] as const,
+  feedback: ["feedback"] as const,
   securityTokens: ["security-tokens"] as const,
   versions: ["versions"] as const,
   search: ["search"] as const,
@@ -527,6 +528,48 @@ export function useSecurityActions() {
     removeNote: useMutation({
       mutationFn: (v: { id: string; note: string }) => unwrap(api.DELETE("/api/v1/security/{finding}/notes/{note}", { params: { path: { finding: v.id, note: v.note } } })),
       onSuccess: put,
+    }),
+  };
+}
+
+/** The Feedback page: what agents would improve in the things their projects use. The human reads all of it. */
+export function useFeedback() {
+  return useQuery({ queryKey: keys.feedback, queryFn: () => unwrap(api.GET("/api/v1/feedback")), refetchInterval: 60_000 });
+}
+
+/** What the human does with a feedback: look at it, say how it stands, label it, write on it, ask its agents, remove it. */
+export function useFeedbackActions() {
+  const qc = useQueryClient();
+  type Feedback = Schemas["Feedback"];
+  const put = (feedback: Feedback) => {
+    qc.setQueryData(keys.feedback, (old: Feedback[] | undefined) => old?.map((x) => (x.id === feedback.id ? feedback : x)));
+    // How much is new is counted in the frame.
+    void qc.invalidateQueries({ queryKey: keys.overview });
+  };
+  return {
+    change: useMutation({
+      mutationFn: (v: { id: string } & Schemas["FeedbackVerdict"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.PATCH("/api/v1/feedback/{feedback}", { params: { path: { feedback: id } }, body }));
+      },
+      onSuccess: put,
+    }),
+    say: useMutation({
+      mutationFn: (v: { id: string } & Schemas["FeedbackSay"]) => {
+        const { id, ...body } = v;
+        return unwrap(api.POST("/api/v1/feedback/{feedback}/words", { params: { path: { feedback: id } }, body }));
+      },
+      onSuccess: put,
+    }),
+    remove: useMutation({
+      mutationFn: async (id: string) => {
+        await unwrap(api.DELETE("/api/v1/feedback/{feedback}", { params: { path: { feedback: id } } }));
+        return id;
+      },
+      onSuccess: (id) => {
+        qc.setQueryData(keys.feedback, (old: Feedback[] | undefined) => old?.filter((x) => x.id !== id));
+        void qc.invalidateQueries({ queryKey: keys.overview });
+      },
     }),
   };
 }

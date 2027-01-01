@@ -40,7 +40,7 @@ type SearchFor struct {
 func Snippet(text string, words []string) string { return snippet(text, words) }
 
 var searchKinds = []gen.SearchKind{gen.SearchProject, gen.SearchPlan, gen.SearchItem, gen.SearchDecision, gen.SearchTodo, gen.SearchMessage,
-	gen.SearchEvent, gen.SearchFinding, gen.SearchRule, gen.SearchAudit}
+	gen.SearchEvent, gen.SearchFinding, gen.SearchFeedback, gen.SearchRule, gen.SearchAudit}
 
 // SearchWords are the words that a search looks for: split at spaces of any kind, what is in
 // double quotes as one word with its spaces, all in small letters.
@@ -285,7 +285,7 @@ func (s *Service) SearchAll(ctx context.Context, in SearchFor, who Caller) (*Fou
 			known = known || string(kind) == k
 		}
 		if !known {
-			return nil, errBad("%q is no kind of thing to search: project, plan, item, decision, todo, message, event, finding, rule or audit", k)
+			return nil, errBad("%q is no kind of thing to search: project, plan, item, decision, todo, message, event, finding, feedback, rule or audit", k)
 		}
 		found.kinds[gen.SearchKind(k)] = true
 	}
@@ -317,7 +317,7 @@ func (s *Service) SearchAll(ctx context.Context, in SearchFor, who Caller) (*Fou
 		read func(context.Context, *searching) error
 	}{{gen.SearchProject, s.searchProjects}, {gen.SearchPlan, s.searchPlans}, {gen.SearchItem, s.searchItems}, {gen.SearchDecision, s.searchDecisions},
 		{gen.SearchTodo, s.searchTodos}, {gen.SearchMessage, s.searchMessages}, {gen.SearchEvent, s.searchEvents}, {gen.SearchFinding, s.searchFindings},
-		{gen.SearchRule, s.searchRules}} {
+		{gen.SearchFeedback, s.searchFeedback}, {gen.SearchRule, s.searchRules}} {
 		if !query.KindPasses(source.kind) {
 			continue
 		}
@@ -790,6 +790,80 @@ func (s *Service) searchFindings(ctx context.Context, q *searching) error {
 			standing = "open"
 		}
 		q.add(h, standing, append([]part{{"details", details, by, at}, {"title", title, by, at}, {"what it is about", about + " " + reference, by, at}, {"note", note, ownerHuman, parseTS(closed)}, tags[id]}, said[id]...))
+	}
+	return rows.Err()
+}
+
+// searchFeedback reads the feedback that agents handed in, with its thread. Like a security
+// finding it outlives its project, and it is found whatever its state.
+func (s *Service) searchFeedback(ctx context.Context, q *searching) error {
+	projects, err := s.everyProject(ctx)
+	if err != nil {
+		return err
+	}
+	said := map[string][]part{}
+	words, err := s.db.QueryContext(ctx, `SELECT feedback_id, author, human, body, created_at FROM feedback_words WHERE kind IN ('said', 'asked') ORDER BY rowid`)
+	if err != nil {
+		return err
+	}
+	for words.Next() {
+		var id, author, body, created string
+		var human bool
+		if err := words.Scan(&id, &author, &human, &body, &created); err != nil {
+			words.Close()
+			return err
+		}
+		if human {
+			author = ownerHuman
+		}
+		said[id] = append(said[id], part{"exchange", body, author, parseTS(created)})
+	}
+	words.Close()
+	if err := words.Err(); err != nil {
+		return err
+	}
+	where, args := q.in("f.project_id")
+	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.seq, COALESCE(f.project_id,''), COALESCE(f.project_name,''), f.title, f.kind, f.about, f.name, f.benefit, f.body,
+		COALESCE(f.version,''), COALESCE(f.component,''), COALESCE(f.place,''), COALESCE(f.workaround,''), COALESCE(f.links,''), COALESCE(f.stack,''), COALESCE(f.labels,''),
+		f.state, COALESCE(f.state_at,''), COALESCE(f.state_note,''), COALESCE(f.reported_by,''), f.created_at
+		FROM feedback f`+where, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, projectID, name, title, kind, what, thing, benefit, body, version, component, place, workaround, links, stack, labels, state, stateAt, note, by, created string
+		var seq int
+		if err := rows.Scan(&id, &seq, &projectID, &name, &title, &kind, &what, &thing, &benefit, &body, &version, &component, &place, &workaround, &links, &stack, &labels,
+			&state, &stateAt, &note, &by, &created); err != nil {
+			return err
+		}
+		code := fmt.Sprintf("F%d", seq)
+		// The project as it is called now; the name the feedback kept when its project is gone.
+		handle := ""
+		if p := projects[projectID]; p != nil {
+			handle, name = p.Handle, p.Name
+		}
+		// By its code, which opens it whatever its state: the page by itself shows what is open.
+		h := of(gen.SearchFeedback, handle, name, "", title, code, "/feedback?open="+code)
+		h.Fact = fact("%s, %s", kind, state)
+		about := strings.TrimSpace(what + " " + thing + " " + version + " " + component + " " + place)
+		var with []gen.StackPart
+		_ = json.Unmarshal([]byte(stack), &with)
+		for _, p := range with {
+			about += ", " + p.Name + " " + p.Version
+		}
+		var addresses, tagged []string
+		_ = json.Unmarshal([]byte(links), &addresses)
+		_ = json.Unmarshal([]byte(labels), &tagged)
+		about += " " + strings.Join(addresses, " ")
+		at := parseTS(created)
+		standing := "closed"
+		if state == string(gen.FeedbackOpen) || state == string(gen.FeedbackAccepted) {
+			standing = "open"
+		}
+		q.add(h, standing, append([]part{{"body", body, by, at}, {"title", title, by, at}, {"what it is about", about, by, at}, {"what it gives", benefit, by, at},
+			{"workaround", workaround, by, at}, {"labels", strings.Join(tagged, "\n"), by, at}, {"note", note, ownerHuman, parseTS(stateAt)}}, said[id]...))
 	}
 	return rows.Err()
 }

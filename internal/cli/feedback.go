@@ -80,8 +80,12 @@ func feedbackRef(given string) (string, error) {
 	return "", fmt.Errorf("%q is not the code of a feedback. A code looks like F3: you got it when the feedback was handed in, and the list of this project's feedback names it", string(shown))
 }
 
-// bodyOf reads the body of a feedback: from the command line, or from a markdown file.
-func (a *app) bodyOf(flags map[string][]string) (string, bool, error) {
+// bodyOf reads the body of a feedback: from the command line, or from a markdown file. Given in
+// both places, one of them would be dropped without a word: usage says how it is given.
+func (a *app) bodyOf(flags map[string][]string, usage string) (string, bool, error) {
+	if _, both := flags["body"]; both && first(flags, "body-file") != "" {
+		return "", false, usageError(usage + "\n  The body is given once: --body or --body-file, not both.")
+	}
 	if file := first(flags, "body-file"); file != "" {
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(a.Cwd, file)
@@ -101,11 +105,14 @@ func (a *app) feedbackAdd(args []string) error {
 	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
 		return usageError(feedbackAddUsage)
 	}
+	if _, named := flags["title"]; named {
+		return usageError(feedbackAddUsage + "\n  With add, the title is the first word after add; --title belongs to edit.")
+	}
 	stack, err := stackParts(flags["stack"])
 	if err != nil {
 		return usageError(strings.Replace(err.Error(), securityReportUsage, feedbackAddUsage, 1))
 	}
-	body, _, err := a.bodyOf(flags)
+	body, _, err := a.bodyOf(flags, feedbackAddUsage)
 	if err != nil {
 		return err
 	}
@@ -235,26 +242,34 @@ func (a *app) feedbackList(args []string) error {
 	for _, f := range list {
 		fmt.Fprintf(out, "  %s %s\n", feedbackState(st, f, 9), feedbackName(st, f.Title, f.Code))
 		fmt.Fprintf(out, "            %s\n", st.dim(fmt.Sprintf("%s · handed in %s", feedbackWhat(f), ago(f.CreatedAt))))
-		if asked, waits := lastOfHuman(f), f.WaitsOn != nil && *f.WaitsOn == gen.FeedbackWaitsOnAgent; asked != nil {
-			switch {
-			case waits && a.tools():
-				fmt.Fprintf(out, "            %s %q: reply with feedback_update, action reply, feedback %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), f.Code)
-			case waits:
-				fmt.Fprintf(out, "            %s %q: reply with %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), st.command(fmt.Sprintf(`aipm feedback reply %s "..."`, f.Code)))
-			case asked.Kind == gen.FeedbackWordState:
-				fmt.Fprintf(out, "            %s\n", oneLine(asked.Text, 200))
-			default:
-				fmt.Fprintf(out, "            The human wrote %s: %s\n", ago(asked.CreatedAt), oneLine(asked.Text, 200))
-			}
+		// What the human asks is their last question, whatever they wrote or said of it since.
+		asked := lastOfHuman(f, gen.FeedbackWordAsked)
+		if waits := f.WaitsOn != nil && *f.WaitsOn == gen.FeedbackWaitsOnAgent; !waits {
+			asked = nil
+		}
+		switch {
+		case asked == nil:
+		case a.tools():
+			fmt.Fprintf(out, "            %s %q: reply with feedback_update, action reply, feedback %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), f.Code)
+		default:
+			fmt.Fprintf(out, "            %s %q: reply with %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), st.command(fmt.Sprintf(`aipm feedback reply %s "..."`, f.Code)))
+		}
+		switch last := lastOfHuman(f, ""); {
+		case last == nil || last == asked:
+		case last.Kind == gen.FeedbackWordState:
+			fmt.Fprintf(out, "            %s\n", oneLine(last.Text, 200))
+		default:
+			fmt.Fprintf(out, "            The human wrote %s: %s\n", ago(last.CreatedAt), oneLine(last.Text, 200))
 		}
 	}
 	return nil
 }
 
-// lastOfHuman is the last line that the human wrote on a feedback, nil when they wrote none.
-func lastOfHuman(f gen.Feedback) *gen.FeedbackWord {
+// lastOfHuman is the last line that the human wrote on a feedback, of one kind or of any, nil
+// when they wrote none.
+func lastOfHuman(f gen.Feedback, kind gen.FeedbackWordKind) *gen.FeedbackWord {
 	for i := len(f.Words) - 1; i >= 0; i-- {
-		if f.Words[i].Human {
+		if f.Words[i].Human && (kind == "" || f.Words[i].Kind == kind) {
 			return &f.Words[i]
 		}
 	}
@@ -266,7 +281,7 @@ func indent(text, with string) string {
 }
 
 // feedbackMarkdown is a feedback as a markdown file, to hand to whoever maintains the thing:
-// without what is only of this board, which is its code, its project and its thread.
+// without what is only of this board, which is its code, its project, its labels and its thread.
 func feedbackMarkdown(f gen.Feedback) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", f.Title)
@@ -296,9 +311,6 @@ func feedbackMarkdown(f gen.Feedback) string {
 	}
 	if len(f.Links) > 0 {
 		fmt.Fprintf(&b, "- Links: %s\n", strings.Join(f.Links, ", "))
-	}
-	if len(f.Labels) > 0 {
-		fmt.Fprintf(&b, "- Labels: %s\n", strings.Join(f.Labels, ", "))
 	}
 	fmt.Fprintf(&b, "- Handed in: %s\n\n%s\n", f.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(f.Body))
 	return b.String()
@@ -414,7 +426,7 @@ func (a *app) feedbackChange(flags map[string][]string) (gen.FeedbackChange, err
 	if v := text("impact"); v != nil {
 		in.Impact = ptrOf(gen.FeedbackImpact(*v))
 	}
-	body, given, err := a.bodyOf(flags)
+	body, given, err := a.bodyOf(flags, feedbackEditUsage)
 	if err != nil {
 		return in, err
 	}
@@ -472,8 +484,13 @@ func (a *app) changeFeedback(flags map[string][]string, code string, in gen.Feed
 	if err != nil {
 		return err
 	}
-	var got gen.Feedback
-	if err := a.c.Do(ctx, "PATCH", "/api/v1/projects/"+p.Handle+"/feedback/"+url.PathEscape(code), in, &got); err != nil {
+	// As it stood, to say whether this change made anything different: the same once more does not.
+	var was, got gen.Feedback
+	at := "/api/v1/projects/" + p.Handle + "/feedback/" + url.PathEscape(code)
+	if err := a.c.Do(ctx, "GET", at, nil, &was); err != nil {
+		return err
+	}
+	if err := a.c.Do(ctx, "PATCH", at, in, &got); err != nil {
 		return err
 	}
 	if first(flags, "json") != "" {
@@ -481,12 +498,17 @@ func (a *app) changeFeedback(flags map[string][]string, code string, in gen.Feed
 	}
 	st, out, begun := a.look(), a.Stdout, false
 	st.section(out, "FEEDBACK", &begun)
-	said := "It says what it said: nothing was different."
-	if n := len(got.Words); n > 0 && got.Words[n-1].Kind == gen.FeedbackWordChange && !got.Words[n-1].Human {
-		said = got.Words[n-1].Text
+	// A line of the thread that was not there before is what this change wrote.
+	known := map[string]bool{}
+	for _, w := range was.Words {
+		known[w.Id] = true
 	}
-	fmt.Fprintf(out, "  %s %s: %s\n", st.ok("✔"), feedbackName(st, got.Title, got.Code), said)
-	fmt.Fprintf(out, "  The human sees on their Feedback page that it was changed, and what.\n")
+	if n := len(got.Words); n > 0 && !known[got.Words[n-1].Id] && got.Words[n-1].Kind == gen.FeedbackWordChange && !got.Words[n-1].Human {
+		fmt.Fprintf(out, "  %s %s: %s\n", st.ok("✔"), feedbackName(st, got.Title, got.Code), got.Words[n-1].Text)
+		fmt.Fprintf(out, "  The human sees on their Feedback page that it was changed, and what.\n")
+		return nil
+	}
+	fmt.Fprintf(out, "  %s %s says what it said: nothing was different, so nothing was changed.\n", st.ok("✔"), feedbackName(st, got.Title, got.Code))
 	return nil
 }
 
@@ -535,14 +557,20 @@ func (a *app) feedbackWithdraw(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.c.Do(ctx, "DELETE", "/api/v1/projects/"+p.Handle+"/feedback/"+url.PathEscape(code), nil, nil); err != nil {
+	// Read first, to name it by its title afterwards: withdrawn, it is not this project's to read.
+	var was gen.Feedback
+	at := "/api/v1/projects/" + p.Handle + "/feedback/" + url.PathEscape(code)
+	if err := a.c.Do(ctx, "GET", at, nil, &was); err != nil {
+		return err
+	}
+	if err := a.c.Do(ctx, "DELETE", at, nil, nil); err != nil {
 		return err
 	}
 	if first(flags, "json") != "" {
-		return printJSON(a, map[string]string{"code": code, "state": string(gen.FeedbackWithdrawn)})
+		return printJSON(a, map[string]string{"code": code, "title": was.Title, "state": string(gen.FeedbackWithdrawn)})
 	}
 	st, out, begun := a.look(), a.Stdout, false
 	st.section(out, "FEEDBACK", &begun)
-	fmt.Fprintf(out, "  %s Withdrawn: the feedback (%s) is off this project's list. The human still sees it, marked as withdrawn, and can put it back.\n", st.ok("✔"), st.ref(code))
+	fmt.Fprintf(out, "  %s Withdrawn: the feedback %s is off this project's list. The human still sees it, marked as withdrawn, and can put it back.\n", st.ok("✔"), feedbackName(st, was.Title, code))
 	return nil
 }

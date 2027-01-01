@@ -32,8 +32,8 @@ func TestAgentsReadAndChangeOnlyTheFeedbackOfTheirProject(t *testing.T) {
 	if code := e.do("POST", "/api/v1/projects/"+shop+"/feedback", someFeedback(), &given, shopAgent); code != 201 || given["code"] != "F1" || given["state"] != "open" || given["reported_by"] != "claude:in-shop" {
 		t.Fatalf("handing in: %d %v", code, given)
 	}
-	if _, told := given["seen_at"]; told || given["waits_on"] != "human" {
-		t.Fatalf("an agent is not told whether the human looked: %v", given)
+	if _, told := given["seen_at"]; told || given["waits_on"] != nil {
+		t.Fatalf("an agent is not told whether the human looked, nor that it is new to them: %v", given)
 	}
 	var out obj
 	if code := e.do("POST", "/api/v1/projects/"+shop+"/feedback", someFeedback(), &out, shopAgent); code != 409 || !strings.Contains(message(out), "F1") {
@@ -140,8 +140,13 @@ func TestAgentsReadAndChangeOnlyTheFeedbackOfTheirProject(t *testing.T) {
 		t.Fatalf("the question in the shop's inbox: %d %+v", code, inbox)
 	}
 	var replied obj
-	if code := e.do("POST", "/api/v1/projects/"+shop+"/feedback/F1/replies", obj{"text": "It was 3.2.0."}, &replied, shopAgent); code != 201 || replied["waits_on"] != "human" || len(replied["words"].([]any)) != 2 {
+	if code := e.do("POST", "/api/v1/projects/"+shop+"/feedback/F1/replies", obj{"text": "It was 3.2.0."}, &replied, shopAgent); code != 201 || replied["waits_on"] != nil || len(replied["words"].([]any)) != 2 {
 		t.Fatalf("the reply: %d %v", code, replied)
+	}
+	// That it is new to the human is told to the human.
+	var asTheHuman obj
+	if code := e.do("GET", "/api/v1/feedback/F1", nil, &asTheHuman, asHuman); code != 200 || asTheHuman["waits_on"] != "human" {
+		t.Fatalf("the reply as the human reads it: %d %v", code, asTheHuman["waits_on"])
 	}
 	var changed obj
 	if code := e.do("PATCH", "/api/v1/projects/"+shop+"/feedback/F1", obj{"version": "3.2.0", "labels": []string{"Install"}}, &changed, shopAgent); code != 200 || changed["version"] != "3.2.0" || changed["labels"].([]any)[0] != "install" {

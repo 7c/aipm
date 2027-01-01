@@ -10,6 +10,7 @@ import { ExchangeItem } from "../components/TodoAnswer";
 import { Button, Empty, ErrorNote, Loading, Pill, Ref, Rows, Titled } from "../components/ui";
 import { copyToClipboard } from "../lib/clipboard";
 import { cx } from "../lib/cx";
+import { useKeepVisit, useOpenKey } from "../lib/named";
 import { usePictures, wordsFor } from "../lib/pictures";
 import {
   closedWords,
@@ -135,7 +136,8 @@ function AskBox({ finding, actions, onClose }: { finding: Finding; actions: Acti
       <p className="text-xs text-muted">
         It goes to the agents of {finding.project_name}, with the report as it was written.
       </p>
-      {actions.ask.isError && <ErrorNote>{errorMessage(actions.ask.error)}</ErrorNote>}
+      {/* One sender serves the whole page: what failed is said on the finding it was for. */}
+      {actions.ask.isError && actions.ask.variables?.id === finding.id && <ErrorNote>{errorMessage(actions.ask.error)}</ErrorNote>}
       <div className="flex flex-wrap gap-2">
         <Button small kind="primary" data-testid="finding-question-send" className={SMALL} disabled={busy || !trimmed} onClick={send}>
           Ask
@@ -191,7 +193,7 @@ function CloseBox({ finding, as, actions, onClose }: { finding: Finding; as: "ad
         data-testid="finding-note"
         className={cx(FIELD, "resize-y")}
       />
-      {actions.change.isError && <ErrorNote>{errorMessage(actions.change.error)}</ErrorNote>}
+      {actions.change.isError && actions.change.variables?.id === finding.id && actions.change.variables.state !== undefined && <ErrorNote>{errorMessage(actions.change.error)}</ErrorNote>}
       <div className="flex flex-wrap gap-2">
         <Button small kind="primary" data-testid="finding-close-confirm" className={SMALL} disabled={actions.change.isPending} onClick={send}>
           {as === "addressed" ? "Mark as addressed" : "Dismiss"}
@@ -283,7 +285,8 @@ function NoteBox({ finding, actions, note, onClose }: { finding: Finding; action
         className={cx(FIELD, "resize-y")}
       />
       {!note && <p className="text-xs text-muted">Only you see it. It goes to no agent.</p>}
-      {doing.isError && <ErrorNote>{errorMessage(doing.error)}</ErrorNote>}
+      {/* One sender serves the whole page: what failed is said on the finding, and on the note, it was for. */}
+      {doing.isError && doing.variables?.id === finding.id && (!note || actions.changeNote.variables?.note === note.id) && <ErrorNote>{errorMessage(doing.error)}</ErrorNote>}
       <div className="flex flex-wrap gap-2">
         <Button small kind="primary" data-testid="finding-own-note-save" className={SMALL} disabled={doing.isPending || !trimmed} onClick={send}>
           {note ? "Save" : "Add note"}
@@ -351,7 +354,7 @@ function Tags({ finding, actions }: { finding: Finding; actions: Actions }) {
           Tag
         </Button>
       </form>
-      {actions.tag.isError && <ErrorNote>{errorMessage(actions.tag.error)}</ErrorNote>}
+      {actions.tag.isError && actions.tag.variables?.id === finding.id && <ErrorNote>{errorMessage(actions.tag.error)}</ErrorNote>}
     </div>
   );
 }
@@ -716,9 +719,16 @@ function Group({ label, findings, actions, opened, toggle, named }: { label: str
  * narrows it down, asks back, copies a finding for whoever fixes it and says when it is dealt with.
  */
 export function Security() {
+  // A hit of the search that is chosen while this page is shown names a finding to open: the
+  // page begins anew with that one, as it does when it is reached from elsewhere.
+  return <SecurityList key={useOpenKey()} />;
+}
+
+function SecurityList() {
   const { data, isPending, isError, error } = useSecurity();
   const actions = useSecurityActions();
   const [params, setParams] = useSearchParams();
+  const sameVisit = useKeepVisit();
   const f = useMemo(() => filterOf(params), [params]);
   // The finding that the address names is opened once, where it stands.
   const [openCode] = useState(() => (params.get("open") ?? "").toUpperCase());
@@ -731,7 +741,7 @@ export function Security() {
   const [kept, setKept] = useState(() => new Map<string, string>(openCode ? [[openCode, ANY]] : []));
   const change = (next: Partial<SecurityFilter>) => {
     if (Object.keys(next).some((key) => key !== "group" && key !== "order")) setKept(new Map());
-    setParams(filterParams({ ...f, ...next }, params), { replace: true });
+    setParams(filterParams({ ...f, ...next }, params), sameVisit);
   };
   const { mutate } = actions.change;
   const list = useMemo(() => data ?? [], [data]);

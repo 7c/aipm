@@ -126,6 +126,7 @@ function Shell({ remote, listRequests }: { remote: boolean; listRequests: boolea
           .join(" and ") + " waiting for you",
     },
     security,
+    feedback: overview.data?.feedback_new ?? 0,
     projects: sorted,
     notify,
     account: remote ? { signOut: () => signOut.mutate(), leaving: signOut.isPending } : undefined,

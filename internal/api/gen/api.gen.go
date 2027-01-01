@@ -704,6 +704,7 @@ const (
 	SearchAudit    SearchKind = "audit"
 	SearchDecision SearchKind = "decision"
 	SearchEvent    SearchKind = "event"
+	SearchFeedback SearchKind = "feedback"
 	SearchFinding  SearchKind = "finding"
 	SearchItem     SearchKind = "item"
 	SearchMessage  SearchKind = "message"
@@ -721,6 +722,8 @@ func (e SearchKind) Valid() bool {
 	case SearchDecision:
 		return true
 	case SearchEvent:
+		return true
+	case SearchFeedback:
 		return true
 	case SearchFinding:
 		return true
@@ -1674,7 +1677,7 @@ type Feedback struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	Version   *string   `json:"version,omitempty"`
 
-	// WaitsOn `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+	// WaitsOn `human`: it is new, or an agent wrote or changed something since the human looked (only told to the human); `agent`: the human asked its agents and no reply came yet
 	WaitsOn *FeedbackWaitsOn `json:"waits_on,omitempty"`
 	Where   *string          `json:"where,omitempty"`
 
@@ -1683,7 +1686,7 @@ type Feedback struct {
 	Workaround *string        `json:"workaround,omitempty"`
 }
 
-// FeedbackWaitsOn `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+// FeedbackWaitsOn `human`: it is new, or an agent wrote or changed something since the human looked (only told to the human); `agent`: the human asked its agents and no reply came yet
 type FeedbackWaitsOn string
 
 // FeedbackAbout What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
@@ -1704,12 +1707,14 @@ type FeedbackChange struct {
 	Impact *FeedbackImpact `json:"impact,omitempty"`
 
 	// Kind What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
-	Kind   *FeedbackKind `json:"kind,omitempty"`
-	Labels *[]string     `json:"labels,omitempty"`
-	Links  *[]string     `json:"links,omitempty"`
-	Name   *string       `json:"name,omitempty"`
-	Stack  *[]StackPart  `json:"stack,omitempty"`
-	Title  *string       `json:"title,omitempty"`
+	Kind *FeedbackKind `json:"kind,omitempty"`
+
+	// Labels The labels that agents set. The ones that the human put on it stay, also when they are left out here
+	Labels *[]string    `json:"labels,omitempty"`
+	Links  *[]string    `json:"links,omitempty"`
+	Name   *string      `json:"name,omitempty"`
+	Stack  *[]StackPart `json:"stack,omitempty"`
+	Title  *string      `json:"title,omitempty"`
 
 	// Version An empty one takes it away; so with the ones below
 	Version    *string `json:"version,omitempty"`
@@ -1728,7 +1733,7 @@ type FeedbackKind string
 
 // FeedbackReply defines model for FeedbackReply.
 type FeedbackReply struct {
-	// Text Markdown, at most 4,000 characters. No personal data, no credentials
+	// Text Plain text, at most 4,000 characters: it is shown with its line breaks and not as markdown. No personal data, no credentials
 	Text string `json:"text"`
 }
 
@@ -3019,7 +3024,7 @@ type SearchHit struct {
 	// Fact What became of it, in a few words: for a question whether and how it was answered and when, for a todo whether it is done and by whom, for a module or phase its status
 	Fact *string `json:"fact,omitempty"`
 
-	// Kind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+	// Kind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `feedback` what an agent handed in about something its project uses, `rule` the house rules, `audit` a line of the audit log
 	Kind          SearchKind `json:"kind"`
 	ProjectHandle *string    `json:"project_handle,omitempty"`
 	ProjectName   *string    `json:"project_name,omitempty"`
@@ -3034,11 +3039,11 @@ type SearchHit struct {
 	// Url Where it is on the board; empty for a line of the audit log
 	Url string `json:"url"`
 
-	// Where The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request
+	// Where The part that has the words, in words: title, question, background, options, answer, revision, earlier version, details, exchange, goal, document, summary, note, activity, request; for feedback also body, what it gives, workaround, labels
 	Where string `json:"where"`
 }
 
-// SearchKind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `rule` the house rules, `audit` a line of the audit log
+// SearchKind What a hit of the search is: `plan` is a plan or its document, `item` a module or phase, `message` words of the human to agents, `event` a line of the activity, `finding` a security finding, `feedback` what an agent handed in about something its project uses, `rule` the house rules, `audit` a line of the audit log
 type SearchKind string
 
 // SearchProjectCount A project that has hits, and how many

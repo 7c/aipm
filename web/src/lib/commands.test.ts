@@ -23,6 +23,7 @@ describe("what the palette offers", () => {
       "page:Versions: which AIPM each machine runs",
       "page:Security: what agents found in things of third parties",
       "page:Security: tokens for agents that check findings",
+      "page:Feedback: what agents would improve in the things we use",
       "page:Search: every word on the board, in all projects",
       "page:Vault: temporary accounts for projects",
       "page:Docs: API reference",

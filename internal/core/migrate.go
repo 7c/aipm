@@ -274,6 +274,10 @@ var migrations = []string{
 	 CREATE INDEX IF NOT EXISTS idx_feedback_words ON feedback_words (feedback_id);
 	 CREATE TABLE IF NOT EXISTS feedback_codes (last INTEGER NOT NULL);
 	 INSERT INTO feedback_codes (last) VALUES (0);`,
+	// Which of its labels the human put on a feedback: an agent's change of the labels leaves
+	// those. An entry of its own, because the one above was on the public main branch for some
+	// hours before this: a board built from there has run it.
+	`ALTER TABLE feedback ADD COLUMN labels_human TEXT NOT NULL DEFAULT '[]';`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

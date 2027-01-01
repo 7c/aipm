@@ -28,6 +28,7 @@ export function affectedKeys(ev: AipmEvent): Array<readonly unknown[]> {
   if (ev.type.startsWith("vault.")) out.push(keys.vault);
   if (ev.type.startsWith("security.") || ev.type.startsWith("message.")) out.push(keys.security);
   if (ev.type.startsWith("security.token.")) out.push(keys.securityTokens);
+  if (ev.type.startsWith("feedback.") || ev.type.startsWith("message.")) out.push(keys.feedback);
   if (ev.type.startsWith("session.") || projectEvent) out.push(keys.heatmap, keys.versions);
   // A session that starts or ends knows the house rules or knows them no more.
   if (ev.type.startsWith("session.")) out.push(keys.ruleProjects, ...(ev.project_handle ? [keys.projectRules(ev.project_handle)] : []));
