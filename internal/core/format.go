@@ -354,6 +354,8 @@ func formatOf(what string) string {
 		return "questions"
 	case "report":
 		return "security reports"
+	case "feedback":
+		return "feedback"
 	case "answer":
 		return "answers on a security finding"
 	}

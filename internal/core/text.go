@@ -46,9 +46,15 @@ const ReportSecurity = "A security problem that you meet in something of a third
 	"standard form, and the versions of it and of the stack you saw it with. Look first whether its makers know it: a CVE or an advisory, an issue about it, " +
 	"a fix in their commits or in a build that is not published yet. What is known is not reported. Only the human reads that list."
 
+// GiveFeedback is the rule every agent has by default for what it would improve in the things
+// its project uses: it goes to the human's Feedback, which is not about the project itself.
+const GiveFeedback = "What would make something this project uses better for later work and for other agents (a bug, an improvement or something missing in a skill, " +
+	"a tool, a package, a service, a server or its documents) goes to the human's Feedback, on your own, when you meet it: the aipm feedback_add tool. " +
+	"Not about the project you work in: what is to be done there belongs in its plan and its todos."
+
 const Protocol = KeepPrivate + " Keep AIPM current as you work: use the aipm item_update tool when you start or finish a module or phase, " +
 	"and when you talk to the human name things by title with the ref beside it " +
-	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " " + SayWhy + " " + ReportSecurity + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
+	"(for example \"Billing webhooks (M20)\"), never by ref alone. " + WhereToAsk + " " + KeepShort + " " + SayWhy + " " + ReportSecurity + " " + GiveFeedback + " The main copy of the todo list is TODO.md at the project's root: change the list there, commit it, " +
 	"and call todo_sync to mirror it on the board and to get what the human did there."
 
 // asksFirst are the first words of a title that asks the human to choose or to answer.
@@ -277,8 +283,8 @@ func (s *Service) digestWithin(ctx context.Context, db q, proj *projectRow, room
 	// session. What is older than the format is the first to go: the status says it too, and what
 	// waits on the human matters more.
 	// The format goes next: who does not keep it is told when it is refused. And with it where
-	// security problems of third parties go, which the tools say as well.
-	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(strings.Replace(strings.Replace(end, " "+KeepShort, "", 1), " "+SayWhy, "", 1), " "+ReportSecurity, "", 1)
+	// security problems of third parties and feedback go, which the tools say as well.
+	text, older, brief := "", notInFormatYet(todos, open), strings.Replace(strings.Replace(strings.Replace(strings.Replace(end, " "+KeepShort, "", 1), " "+SayWhy, "", 1), " "+ReportSecurity, "", 1), " "+GiveFeedback, "", 1)
 	for _, most := range []struct {
 		plans, questions int
 		older, end       string

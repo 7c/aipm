@@ -816,6 +816,10 @@ func (s *Service) DeleteProject(ctx context.Context, ref string) error {
 		if _, err := t.ExecContext(ctx, `UPDATE security_findings SET project_handle = ?, project_name = ? WHERE project_id = ?`, p.Handle, p.Name, p.ID); err != nil {
 			return err
 		}
+		// So does the feedback it handed in about the things it used.
+		if _, err := t.ExecContext(ctx, `UPDATE feedback SET project_handle = ?, project_name = ? WHERE project_id = ?`, p.Handle, p.Name, p.ID); err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, p.ID); err != nil {
 			return err
 		}

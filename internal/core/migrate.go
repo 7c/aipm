@@ -246,6 +246,34 @@ var migrations = []string{
 	   tag TEXT NOT NULL, by TEXT NOT NULL, created_at TEXT NOT NULL,
 	   PRIMARY KEY (finding_id, tag));
 	 CREATE INDEX IF NOT EXISTS idx_security_tags_tag ON security_tags (tag);`,
+	// Feedback: what agents would improve in the things a project uses, each with a markdown body
+	// and what it is about, and its thread: what the human and agents wrote on it, what the human
+	// asked (with the message that took the question out), how it stands, and what an agent
+	// changed. A project that is gone leaves its feedback, under the name it had. The last code
+	// that was given is kept apart: one that was removed for good is not given again.
+	`CREATE TABLE IF NOT EXISTS feedback (
+	   id TEXT PRIMARY KEY,
+	   seq INTEGER NOT NULL UNIQUE,
+	   project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+	   project_handle TEXT NOT NULL, project_name TEXT NOT NULL,
+	   same TEXT NOT NULL, name_key TEXT NOT NULL,
+	   title TEXT NOT NULL, kind TEXT NOT NULL, about TEXT NOT NULL, name TEXT NOT NULL,
+	   impact TEXT NOT NULL, benefit TEXT NOT NULL, body TEXT NOT NULL,
+	   version TEXT NOT NULL DEFAULT '', component TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '',
+	   frequency TEXT NOT NULL DEFAULT '', workaround TEXT NOT NULL DEFAULT '',
+	   links TEXT NOT NULL DEFAULT '[]', stack TEXT NOT NULL DEFAULT '[]', labels TEXT NOT NULL DEFAULT '[]',
+	   state TEXT NOT NULL DEFAULT 'open', state_at TEXT, state_note TEXT NOT NULL DEFAULT '',
+	   unseen INTEGER NOT NULL DEFAULT 1, asked INTEGER NOT NULL DEFAULT 0, seen_at TEXT,
+	   reported_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_feedback_same ON feedback (project_id, same);
+	 CREATE TABLE IF NOT EXISTS feedback_words (
+	   id TEXT PRIMARY KEY,
+	   feedback_id TEXT NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+	   kind TEXT NOT NULL, author TEXT NOT NULL, human INTEGER NOT NULL, body TEXT NOT NULL,
+	   before TEXT, message_id TEXT, created_at TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS idx_feedback_words ON feedback_words (feedback_id);
+	 CREATE TABLE IF NOT EXISTS feedback_codes (last INTEGER NOT NULL);
+	 INSERT INTO feedback_codes (last) VALUES (0);`,
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

@@ -256,6 +256,35 @@ func nameKey(kind, ecosystem, name string) string {
 	return strings.ToLower(versionAtEnd.ReplaceAllString(name, ""))
 }
 
+// What keeps a text from being a public address of the web.
+const (
+	faultLong   = "long"   // it is longer than an address may be
+	faultNone   = "none"   // it is no address at all
+	faultScheme = "scheme" // it is not of the web
+	faultHost   = "host"   // it names no host
+	faultLogin  = "login"  // it has a login in it
+)
+
+// addressFault says what keeps a text from being a public address of the web, "" when nothing
+// does. For one with a login it also gives the address without it, to be shown: what stands
+// before the @ may be a password.
+func addressFault(address string) (fault, withoutLogin string) {
+	parsed, err := url.Parse(address)
+	switch {
+	case utf8.RuneCountInString(address) > securityAddress:
+		return faultLong, ""
+	case err != nil || strings.ContainsAny(address, " \t") || !strings.Contains(address, "://"):
+		return faultNone, ""
+	case parsed.Scheme != "http" && parsed.Scheme != "https":
+		return faultScheme, ""
+	case parsed.Host == "":
+		return faultHost, ""
+	case parsed.User != nil:
+		return faultLogin, clip(parsed.Scheme+"://…@"+parsed.Host, 80)
+	}
+	return "", ""
+}
+
 // addresses puts a list of addresses in order: each one once, without spaces around it. what is
 // "an advisory" or "a link", for what is said of one that does not fit.
 func addresses(given *[]string, what, means string, most int) ([]string, []string) {
@@ -269,20 +298,19 @@ func addresses(given *[]string, what, means string, most int) ([]string, []strin
 			continue
 		}
 		out = append(out, address)
-		parsed, err := url.Parse(address)
 		shown := clip(address, 80)
-		switch {
-		case utf8.RuneCountInString(address) > securityAddress:
+		switch fault, login := addressFault(address); fault {
+		case faultLong:
 			problems = append(problems, fmt.Sprintf("%s has %d characters (at most %d): %s", what, utf8.RuneCountInString(address), securityAddress, shown))
-		case err != nil || strings.ContainsAny(address, " \t") || !strings.Contains(address, "://"):
+		case faultNone:
 			problems = append(problems, fmt.Sprintf("%s, such as https://…, not %q. What has no address, such as a CVE number, goes into reference", means, shown))
-		case parsed.Scheme != "http" && parsed.Scheme != "https":
+		case faultScheme:
 			problems = append(problems, fmt.Sprintf("%s is an http or https address, not %q", what, shown))
-		case parsed.Host == "":
+		case faultHost:
 			problems = append(problems, fmt.Sprintf("%s, not %q", means, shown))
-		case parsed.User != nil:
+		case faultLogin:
 			// Not shown again: what stands before the @ may be a password.
-			problems = append(problems, fmt.Sprintf("%s has a login in it (%s): a public address has none, and no credentials go into a report", what, clip(parsed.Scheme+"://…@"+parsed.Host, 80)))
+			problems = append(problems, fmt.Sprintf("%s has a login in it (%s): a public address has none, and no credentials go into a report", what, login))
 		}
 	}
 	if len(out) > most {

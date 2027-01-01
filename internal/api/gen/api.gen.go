@@ -156,6 +156,177 @@ func (e DismissReason) Valid() bool {
 	}
 }
 
+// Defines values for FeedbackWaitsOn.
+const (
+	FeedbackWaitsOnAgent FeedbackWaitsOn = "agent"
+	FeedbackWaitsOnHuman FeedbackWaitsOn = "human"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackWaitsOn enum.
+func (e FeedbackWaitsOn) Valid() bool {
+	switch e {
+	case FeedbackWaitsOnAgent:
+		return true
+	case FeedbackWaitsOnHuman:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackAbout.
+const (
+	FeedbackAboutDocs    FeedbackAbout = "docs"
+	FeedbackAboutOther   FeedbackAbout = "other"
+	FeedbackAboutPackage FeedbackAbout = "package"
+	FeedbackAboutProduct FeedbackAbout = "product"
+	FeedbackAboutServer  FeedbackAbout = "server"
+	FeedbackAboutService FeedbackAbout = "service"
+	FeedbackAboutSkill   FeedbackAbout = "skill"
+	FeedbackAboutTool    FeedbackAbout = "tool"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackAbout enum.
+func (e FeedbackAbout) Valid() bool {
+	switch e {
+	case FeedbackAboutDocs:
+		return true
+	case FeedbackAboutOther:
+		return true
+	case FeedbackAboutPackage:
+		return true
+	case FeedbackAboutProduct:
+		return true
+	case FeedbackAboutServer:
+		return true
+	case FeedbackAboutService:
+		return true
+	case FeedbackAboutSkill:
+		return true
+	case FeedbackAboutTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackFrequency.
+const (
+	FeedbackAlways    FeedbackFrequency = "always"
+	FeedbackOnce      FeedbackFrequency = "once"
+	FeedbackSometimes FeedbackFrequency = "sometimes"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackFrequency enum.
+func (e FeedbackFrequency) Valid() bool {
+	switch e {
+	case FeedbackAlways:
+		return true
+	case FeedbackOnce:
+		return true
+	case FeedbackSometimes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackImpact.
+const (
+	FeedbackBlocking FeedbackImpact = "blocking"
+	FeedbackMinor    FeedbackImpact = "minor"
+	FeedbackSlowing  FeedbackImpact = "slowing"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackImpact enum.
+func (e FeedbackImpact) Valid() bool {
+	switch e {
+	case FeedbackBlocking:
+		return true
+	case FeedbackMinor:
+		return true
+	case FeedbackSlowing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackKind.
+const (
+	FeedbackBug         FeedbackKind = "bug"
+	FeedbackImprovement FeedbackKind = "improvement"
+	FeedbackOther       FeedbackKind = "other"
+	FeedbackRequest     FeedbackKind = "request"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackKind enum.
+func (e FeedbackKind) Valid() bool {
+	switch e {
+	case FeedbackBug:
+		return true
+	case FeedbackImprovement:
+		return true
+	case FeedbackOther:
+		return true
+	case FeedbackRequest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackState.
+const (
+	FeedbackAccepted  FeedbackState = "accepted"
+	FeedbackDeclined  FeedbackState = "declined"
+	FeedbackDone      FeedbackState = "done"
+	FeedbackOpen      FeedbackState = "open"
+	FeedbackWithdrawn FeedbackState = "withdrawn"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackState enum.
+func (e FeedbackState) Valid() bool {
+	switch e {
+	case FeedbackAccepted:
+		return true
+	case FeedbackDeclined:
+		return true
+	case FeedbackDone:
+		return true
+	case FeedbackOpen:
+		return true
+	case FeedbackWithdrawn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackWordKind.
+const (
+	FeedbackWordAsked  FeedbackWordKind = "asked"
+	FeedbackWordChange FeedbackWordKind = "change"
+	FeedbackWordSaid   FeedbackWordKind = "said"
+	FeedbackWordState  FeedbackWordKind = "state"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackWordKind enum.
+func (e FeedbackWordKind) Valid() bool {
+	switch e {
+	case FeedbackWordAsked:
+		return true
+	case FeedbackWordChange:
+		return true
+	case FeedbackWordSaid:
+		return true
+	case FeedbackWordState:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HookContextMode.
 const (
 	Sync HookContextMode = "sync"
@@ -235,6 +406,7 @@ func (e MeRole) Valid() bool {
 const (
 	MessageKindAnswer   MessageKind = "answer"
 	MessageKindClosed   MessageKind = "closed"
+	MessageKindFeedback MessageKind = "feedback"
 	MessageKindNote     MessageKind = "note"
 	MessageKindReviewed MessageKind = "reviewed"
 	MessageKindRevision MessageKind = "revision"
@@ -249,6 +421,8 @@ func (e MessageKind) Valid() bool {
 	case MessageKindAnswer:
 		return true
 	case MessageKindClosed:
+		return true
+	case MessageKindFeedback:
 		return true
 	case MessageKindNote:
 		return true
@@ -1445,6 +1619,225 @@ type Event struct {
 	Type    string    `json:"type"`
 }
 
+// Feedback defines model for Feedback.
+type Feedback struct {
+	// About What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
+	About   FeedbackAbout `json:"about"`
+	Benefit string        `json:"benefit"`
+
+	// Body Markdown. An agent's words: shown sanitized
+	Body string `json:"body"`
+
+	// Code F and a number, counted across the board
+	Code      string    `json:"code"`
+	Component *string   `json:"component,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Frequency How often it shows: `always`, `sometimes`, or `once`
+	Frequency *FeedbackFrequency `json:"frequency,omitempty"`
+	Id        string             `json:"id"`
+
+	// Impact What it cost the work: `blocking` the work could not be done with it; `slowing` it was done, with a way around or lost time; `minor` a rough edge
+	Impact FeedbackImpact `json:"impact"`
+
+	// Kind What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
+	Kind   FeedbackKind `json:"kind"`
+	Labels []string     `json:"labels"`
+	Links  []string     `json:"links"`
+	Name   string       `json:"name"`
+
+	// NameKey What the feedback about the same thing has in common, however its name was written: for grouping
+	NameKey       string `json:"name_key"`
+	ProjectHandle string `json:"project_handle"`
+
+	// ProjectId The project that handed it in; null when that project is gone
+	ProjectId   *string `json:"project_id,omitempty"`
+	ProjectName string  `json:"project_name"`
+
+	// ReportedBy The agent session that handed it in
+	ReportedBy string `json:"reported_by"`
+
+	// SeenAt When the human last looked at it. Only told to the human
+	SeenAt *time.Time  `json:"seen_at,omitempty"`
+	Stack  []StackPart `json:"stack"`
+
+	// State `open` nobody said what becomes of it; `accepted` the human will take it up or pass it on; `done` it was done; `declined` nothing will be done; `withdrawn` an agent of its project took it back, which the human can undo
+	State FeedbackState `json:"state"`
+
+	// StateAt Since when it stands like this, where it is not open
+	StateAt *time.Time `json:"state_at,omitempty"`
+
+	// StateNote What the human wrote when they said how it stands
+	StateNote *string   `json:"state_note,omitempty"`
+	Theme     *string   `json:"theme,omitempty"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   *string   `json:"version,omitempty"`
+
+	// WaitsOn `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+	WaitsOn *FeedbackWaitsOn `json:"waits_on,omitempty"`
+	Where   *string          `json:"where,omitempty"`
+
+	// Words Its thread, oldest first
+	Words      []FeedbackWord `json:"words"`
+	Workaround *string        `json:"workaround,omitempty"`
+}
+
+// FeedbackWaitsOn `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+type FeedbackWaitsOn string
+
+// FeedbackAbout What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
+type FeedbackAbout string
+
+// FeedbackChange The parts of a feedback to change; what is left out stays. The feedback is held to its format as a whole
+type FeedbackChange struct {
+	// About What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
+	About     *FeedbackAbout `json:"about,omitempty"`
+	Benefit   *string        `json:"benefit,omitempty"`
+	Body      *string        `json:"body,omitempty"`
+	Component *string        `json:"component,omitempty"`
+
+	// Frequency always, sometimes or once; an empty one takes it away
+	Frequency *string `json:"frequency,omitempty"`
+
+	// Impact What it cost the work: `blocking` the work could not be done with it; `slowing` it was done, with a way around or lost time; `minor` a rough edge
+	Impact *FeedbackImpact `json:"impact,omitempty"`
+
+	// Kind What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
+	Kind   *FeedbackKind `json:"kind,omitempty"`
+	Labels *[]string     `json:"labels,omitempty"`
+	Links  *[]string     `json:"links,omitempty"`
+	Name   *string       `json:"name,omitempty"`
+	Stack  *[]StackPart  `json:"stack,omitempty"`
+	Title  *string       `json:"title,omitempty"`
+
+	// Version An empty one takes it away; so with the ones below
+	Version    *string `json:"version,omitempty"`
+	Where      *string `json:"where,omitempty"`
+	Workaround *string `json:"workaround,omitempty"`
+}
+
+// FeedbackFrequency How often it shows: `always`, `sometimes`, or `once`
+type FeedbackFrequency string
+
+// FeedbackImpact What it cost the work: `blocking` the work could not be done with it; `slowing` it was done, with a way around or lost time; `minor` a rough edge
+type FeedbackImpact string
+
+// FeedbackKind What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
+type FeedbackKind string
+
+// FeedbackReply defines model for FeedbackReply.
+type FeedbackReply struct {
+	// Text Markdown, at most 4,000 characters. No personal data, no credentials
+	Text string `json:"text"`
+}
+
+// FeedbackReport defines model for FeedbackReport.
+type FeedbackReport struct {
+	// About What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
+	About FeedbackAbout `json:"about"`
+
+	// Benefit What it gives later work and other agents when this is improved, beyond the project the agent works in. 40 to 500 characters
+	Benefit string `json:"benefit"`
+
+	// Body Markdown, as in a .md file: what happened or what is missing, what was expected, and what would be better, with steps, output or an example where that helps. At most 20,000 characters. No personal data, no credentials
+	Body string `json:"body"`
+
+	// Component The part of it that the feedback is about, such as a command, a page or a section, at most 100 characters
+	Component *string `json:"component,omitempty"`
+
+	// Frequency How often it shows: `always`, `sometimes`, or `once`
+	Frequency *FeedbackFrequency `json:"frequency,omitempty"`
+
+	// Impact What it cost the work: `blocking` the work could not be done with it; `slowing` it was done, with a way around or lost time; `minor` a rough edge
+	Impact FeedbackImpact `json:"impact"`
+
+	// Kind What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
+	Kind FeedbackKind `json:"kind"`
+
+	// Labels Words to find it by, such as install, hooks or performance. At most 8, each at most 30 characters, in small letters
+	Labels *[]string `json:"labels,omitempty"`
+
+	// Links Public addresses that belong to it, such as its documentation, an issue about it or its source. At most 8, each an http or https address of at most 300 characters without a login in it
+	Links *[]string `json:"links,omitempty"`
+
+	// Name The name of the skill, tool, package, service, server or product, as its maker or the human calls it, at most 100 characters and nothing else in it: no version, no words around it. Not the project the agent works in
+	Name string `json:"name"`
+
+	// Stack The versions of what it was used with, such as the agent, the runtime and the system. At most 12
+	Stack *[]StackPart `json:"stack,omitempty"`
+
+	// Title The feedback in words, at most 140 characters
+	Title string `json:"title"`
+
+	// Version Its version, as exact as it is known, at most 80 characters
+	Version *string `json:"version,omitempty"`
+
+	// Where Where it is: its address, its repository, the path of its file or the name of its machine, at most 300 characters, without a login in it
+	Where *string `json:"where,omitempty"`
+
+	// Workaround What the agent did instead, if anything, at most 1,000 characters
+	Workaround *string `json:"workaround,omitempty"`
+}
+
+// FeedbackSay defines model for FeedbackSay.
+type FeedbackSay struct {
+	// Ask `true`: the words also go to the agents of its project as a message, and the feedback waits for an agent
+	Ask *bool `json:"ask,omitempty"`
+
+	// Pictures Ids of pictures to send along, as `POST /projects/{project}/pictures` gave them; at most 8, each sent once
+	Pictures *PictureIds `json:"pictures,omitempty"`
+
+	// Text At most 4,000 characters
+	Text string `json:"text"`
+}
+
+// FeedbackState `open` nobody said what becomes of it; `accepted` the human will take it up or pass it on; `done` it was done; `declined` nothing will be done; `withdrawn` an agent of its project took it back, which the human can undo
+type FeedbackState string
+
+// FeedbackVerdict defines model for FeedbackVerdict.
+type FeedbackVerdict struct {
+	// Labels All its labels at once, at most 8
+	Labels *[]string `json:"labels,omitempty"`
+
+	// Note With a state: what will be done, what was done, or why not. At most 1,000 characters
+	Note *string `json:"note,omitempty"`
+
+	// Seen `true`: the human looked at it, with all that stands in it now
+	Seen *bool `json:"seen,omitempty"`
+
+	// State `open` nobody said what becomes of it; `accepted` the human will take it up or pass it on; `done` it was done; `declined` nothing will be done; `withdrawn` an agent of its project took it back, which the human can undo
+	State *FeedbackState `json:"state,omitempty"`
+}
+
+// FeedbackWord One line of a feedback's thread
+type FeedbackWord struct {
+	// Before With `change` of the body: what the body said before
+	Before *string `json:"before,omitempty"`
+
+	// By `human`, or the agent session that wrote it
+	By        string    `json:"by"`
+	CreatedAt time.Time `json:"created_at"`
+	Delivery  *Delivery `json:"delivery,omitempty"`
+	Human     bool      `json:"human"`
+	Id        string    `json:"id"`
+
+	// Kind `said`: the human or an agent wrote; `asked`: the human asked the agents of its project, as a message; `state`: the human said how it stands, or an agent withdrew it, and `text` says which; `change`: an agent changed what the feedback says, and `text` says what
+	Kind FeedbackWordKind `json:"kind"`
+
+	// MessageId The message that took the human's question to the agents
+	MessageId *string `json:"message_id,omitempty"`
+
+	// Pictures Pictures that the human sent with a question
+	Pictures *[]Picture `json:"pictures,omitempty"`
+
+	// Text An agent's words are shown sanitized
+	Text string `json:"text"`
+}
+
+// FeedbackWordKind `said`: the human or an agent wrote; `asked`: the human asked the agents of its project, as a message; `state`: the human said how it stands, or an agent withdrew it, and `text` says which; `change`: an agent changed what the feedback says, and `text` says what
+type FeedbackWordKind string
+
 // Health defines model for Health.
 type Health struct {
 	// Enough The oldest version of the aipm command that misses nothing for its agents here: since then the command, its tools and the files it installs are the same as in the newest published version. Absent when the server cannot say
@@ -1785,7 +2178,7 @@ type Message struct {
 	ItemPath         *string    `json:"item_path,omitempty"`
 	ItemTitle        *string    `json:"item_title,omitempty"`
 
-	// Kind `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+	// Kind `security`: the human asked about a finding of the Security list; `feedback`: the human asked about a feedback of the project; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 	Kind MessageKind `json:"kind"`
 
 	// Pictures Pictures that the human sent with it. The text names them; an agent reads each at `/api/v1/pictures/{id}`, with the `picture` tool or `aipm picture`
@@ -1805,7 +2198,7 @@ type Message struct {
 	Unheeded *Unheeded `json:"unheeded,omitempty"`
 }
 
-// MessageKind `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+// MessageKind `security`: the human asked about a finding of the Security list; `feedback`: the human asked about a feedback of the project; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
 type MessageKind string
 
 // Needs defines model for Needs.
@@ -1869,8 +2262,11 @@ type NoteCreate struct {
 type Overview struct {
 	// Decisions Open decisions, oldest first
 	Decisions []Decision `json:"decisions"`
-	LastSeq   int64      `json:"last_seq"`
-	Projects  []Project  `json:"projects"`
+
+	// FeedbackNew How much feedback is new to the human: handed in, or written on or changed by an agent, since they looked. Nothing waits on it. Only the human gets it; for agents it is left out
+	FeedbackNew *int      `json:"feedback_new,omitempty"`
+	LastSeq     int64     `json:"last_seq"`
+	Projects    []Project `json:"projects"`
 
 	// SecurityWaiting How many findings of the Security list wait for the human: new ones, and ones with words of an agent that they have not looked at. Only the human gets it; for agents it is left out
 	SecurityWaiting *int `json:"security_waiting,omitempty"`
@@ -3894,6 +4290,42 @@ type AskDecisionParams struct {
 	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
 }
 
+// GiveFeedbackParams defines parameters for GiveFeedback.
+type GiveFeedbackParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// WithdrawFeedbackParams defines parameters for WithdrawFeedback.
+type WithdrawFeedbackParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// ChangeFeedbackParams defines parameters for ChangeFeedback.
+type ChangeFeedbackParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
+// ReplyFeedbackParams defines parameters for ReplyFeedback.
+type ReplyFeedbackParams struct {
+	// XAIPMSession Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+	// (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+	// underscores and starts with a letter or a digit. Anything else is refused with 400
+	// (`bad_session`), whoever sends it.
+	XAIPMSession *SessionHeader `json:"X-AIPM-Session,omitempty"`
+}
+
 // GetInboxParams defines parameters for GetInbox.
 type GetInboxParams struct {
 	Wait *int `form:"wait,omitempty" json:"wait,omitempty"`
@@ -4136,6 +4568,12 @@ type AskRevisionJSONRequestBody = DecisionRevisionAsk
 // SnoozeDecisionJSONRequestBody defines body for SnoozeDecision for application/json ContentType.
 type SnoozeDecisionJSONRequestBody = DecisionSnooze
 
+// UpdateFeedbackJSONRequestBody defines body for UpdateFeedback for application/json ContentType.
+type UpdateFeedbackJSONRequestBody = FeedbackVerdict
+
+// SayFeedbackJSONRequestBody defines body for SayFeedback for application/json ContentType.
+type SayFeedbackJSONRequestBody = FeedbackSay
+
 // IngestHookJSONRequestBody defines body for IngestHook for application/json ContentType.
 type IngestHookJSONRequestBody = HookRequest
 
@@ -4180,6 +4618,15 @@ type ReportActivityJSONRequestBody = ActivityReport
 
 // AskDecisionJSONRequestBody defines body for AskDecision for application/json ContentType.
 type AskDecisionJSONRequestBody = DecisionCreate
+
+// GiveFeedbackJSONRequestBody defines body for GiveFeedback for application/json ContentType.
+type GiveFeedbackJSONRequestBody = FeedbackReport
+
+// ChangeFeedbackJSONRequestBody defines body for ChangeFeedback for application/json ContentType.
+type ChangeFeedbackJSONRequestBody = FeedbackChange
+
+// ReplyFeedbackJSONRequestBody defines body for ReplyFeedback for application/json ContentType.
+type ReplyFeedbackJSONRequestBody = FeedbackReply
 
 // AckInboxJSONRequestBody defines body for AckInbox for application/json ContentType.
 type AckInboxJSONRequestBody = InboxAck
@@ -4409,6 +4856,25 @@ type ClientInterface interface {
 	// ListEvents request
 	ListEvents(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListFeedback request
+	ListFeedback(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteFeedback request
+	DeleteFeedback(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetFeedback request
+	GetFeedback(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateFeedbackWithBody request with any body
+	UpdateFeedbackWithBody(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateFeedback(ctx context.Context, feedback string, body UpdateFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SayFeedbackWithBody request with any body
+	SayFeedbackWithBody(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SayFeedback(ctx context.Context, feedback string, body SayFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetHealth request
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -4537,6 +5003,30 @@ type ClientInterface interface {
 	AskDecisionWithBody(ctx context.Context, project ProjectRef, params *AskDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	AskDecision(ctx context.Context, project ProjectRef, params *AskDecisionParams, body AskDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProjectFeedback request
+	ListProjectFeedback(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GiveFeedbackWithBody request with any body
+	GiveFeedbackWithBody(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	GiveFeedback(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, body GiveFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// WithdrawFeedback request
+	WithdrawFeedback(ctx context.Context, project ProjectRef, feedback string, params *WithdrawFeedbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetProjectFeedback request
+	GetProjectFeedback(ctx context.Context, project ProjectRef, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeFeedbackWithBody request with any body
+	ChangeFeedbackWithBody(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ChangeFeedback(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, body ChangeFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReplyFeedbackWithBody request with any body
+	ReplyFeedbackWithBody(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReplyFeedback(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, body ReplyFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetInbox request
 	GetInbox(ctx context.Context, project ProjectRef, params *GetInboxParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5094,6 +5584,90 @@ func (c *Client) WithdrawDecision(ctx context.Context, decision DecisionId, para
 
 func (c *Client) ListEvents(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListEventsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListFeedback(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListFeedbackRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteFeedback(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteFeedbackRequest(c.Server, feedback)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetFeedback(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetFeedbackRequest(c.Server, feedback)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateFeedbackWithBody(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateFeedbackRequestWithBody(c.Server, feedback, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateFeedback(ctx context.Context, feedback string, body UpdateFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateFeedbackRequest(c.Server, feedback, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SayFeedbackWithBody(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayFeedbackRequestWithBody(c.Server, feedback, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SayFeedback(ctx context.Context, feedback string, body SayFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayFeedbackRequest(c.Server, feedback, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5670,6 +6244,114 @@ func (c *Client) AskDecisionWithBody(ctx context.Context, project ProjectRef, pa
 
 func (c *Client) AskDecision(ctx context.Context, project ProjectRef, params *AskDecisionParams, body AskDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAskDecisionRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListProjectFeedback(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProjectFeedbackRequest(c.Server, project)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GiveFeedbackWithBody(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGiveFeedbackRequestWithBody(c.Server, project, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GiveFeedback(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, body GiveFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGiveFeedbackRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) WithdrawFeedback(ctx context.Context, project ProjectRef, feedback string, params *WithdrawFeedbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWithdrawFeedbackRequest(c.Server, project, feedback, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetProjectFeedback(ctx context.Context, project ProjectRef, feedback string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectFeedbackRequest(c.Server, project, feedback)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ChangeFeedbackWithBody(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeFeedbackRequestWithBody(c.Server, project, feedback, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ChangeFeedback(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, body ChangeFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeFeedbackRequest(c.Server, project, feedback, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReplyFeedbackWithBody(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplyFeedbackRequestWithBody(c.Server, project, feedback, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReplyFeedback(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, body ReplyFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplyFeedbackRequest(c.Server, project, feedback, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7685,6 +8367,195 @@ func NewListEventsRequest(server string, params *ListEventsParams) (*http.Reques
 	return req, nil
 }
 
+// NewListFeedbackRequest generates requests for ListFeedback
+func NewListFeedbackRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/feedback")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteFeedbackRequest generates requests for DeleteFeedback
+func NewDeleteFeedbackRequest(server string, feedback string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/feedback/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetFeedbackRequest generates requests for GetFeedback
+func NewGetFeedbackRequest(server string, feedback string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/feedback/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateFeedbackRequest calls the generic UpdateFeedback builder with application/json body
+func NewUpdateFeedbackRequest(server string, feedback string, body UpdateFeedbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateFeedbackRequestWithBody(server, feedback, "application/json", bodyReader)
+}
+
+// NewUpdateFeedbackRequestWithBody generates requests for UpdateFeedback with any type of body
+func NewUpdateFeedbackRequestWithBody(server string, feedback string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/feedback/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSayFeedbackRequest calls the generic SayFeedback builder with application/json body
+func NewSayFeedbackRequest(server string, feedback string, body SayFeedbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSayFeedbackRequestWithBody(server, feedback, "application/json", bodyReader)
+}
+
+// NewSayFeedbackRequestWithBody generates requests for SayFeedback with any type of body
+func NewSayFeedbackRequestWithBody(server string, feedback string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/feedback/%s/words", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetHealthRequest generates requests for GetHealth
 func NewGetHealthRequest(server string) (*http.Request, error) {
 	var err error
@@ -9110,6 +9981,337 @@ func NewAskDecisionRequestWithBody(server string, project ProjectRef, params *As
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/projects/%s/decisions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewListProjectFeedbackRequest generates requests for ListProjectFeedback
+func NewListProjectFeedbackRequest(server string, project ProjectRef) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGiveFeedbackRequest calls the generic GiveFeedback builder with application/json body
+func NewGiveFeedbackRequest(server string, project ProjectRef, params *GiveFeedbackParams, body GiveFeedbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGiveFeedbackRequestWithBody(server, project, params, "application/json", bodyReader)
+}
+
+// NewGiveFeedbackRequestWithBody generates requests for GiveFeedback with any type of body
+func NewGiveFeedbackRequestWithBody(server string, project ProjectRef, params *GiveFeedbackParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewWithdrawFeedbackRequest generates requests for WithdrawFeedback
+func NewWithdrawFeedbackRequest(server string, project ProjectRef, feedback string, params *WithdrawFeedbackParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetProjectFeedbackRequest generates requests for GetProjectFeedback
+func NewGetProjectFeedbackRequest(server string, project ProjectRef, feedback string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewChangeFeedbackRequest calls the generic ChangeFeedback builder with application/json body
+func NewChangeFeedbackRequest(server string, project ProjectRef, feedback string, params *ChangeFeedbackParams, body ChangeFeedbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChangeFeedbackRequestWithBody(server, project, feedback, params, "application/json", bodyReader)
+}
+
+// NewChangeFeedbackRequestWithBody generates requests for ChangeFeedback with any type of body
+func NewChangeFeedbackRequestWithBody(server string, project ProjectRef, feedback string, params *ChangeFeedbackParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAIPMSession != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-AIPM-Session", *params.XAIPMSession, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-AIPM-Session", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewReplyFeedbackRequest calls the generic ReplyFeedback builder with application/json body
+func NewReplyFeedbackRequest(server string, project ProjectRef, feedback string, params *ReplyFeedbackParams, body ReplyFeedbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReplyFeedbackRequestWithBody(server, project, feedback, params, "application/json", bodyReader)
+}
+
+// NewReplyFeedbackRequestWithBody generates requests for ReplyFeedback with any type of body
+func NewReplyFeedbackRequestWithBody(server string, project ProjectRef, feedback string, params *ReplyFeedbackParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "feedback", feedback, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/projects/%s/feedback/%s/replies", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -12791,6 +13993,25 @@ type ClientWithResponsesInterface interface {
 	// ListEventsWithResponse request
 	ListEventsWithResponse(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*ListEventsResponse, error)
 
+	// ListFeedbackWithResponse request
+	ListFeedbackWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListFeedbackResponse, error)
+
+	// DeleteFeedbackWithResponse request
+	DeleteFeedbackWithResponse(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*DeleteFeedbackResponse, error)
+
+	// GetFeedbackWithResponse request
+	GetFeedbackWithResponse(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*GetFeedbackResponse, error)
+
+	// UpdateFeedbackWithBodyWithResponse request with any body
+	UpdateFeedbackWithBodyWithResponse(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateFeedbackResponse, error)
+
+	UpdateFeedbackWithResponse(ctx context.Context, feedback string, body UpdateFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateFeedbackResponse, error)
+
+	// SayFeedbackWithBodyWithResponse request with any body
+	SayFeedbackWithBodyWithResponse(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayFeedbackResponse, error)
+
+	SayFeedbackWithResponse(ctx context.Context, feedback string, body SayFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*SayFeedbackResponse, error)
+
 	// GetHealthWithResponse request
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
 
@@ -12919,6 +14140,30 @@ type ClientWithResponsesInterface interface {
 	AskDecisionWithBodyWithResponse(ctx context.Context, project ProjectRef, params *AskDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskDecisionResponse, error)
 
 	AskDecisionWithResponse(ctx context.Context, project ProjectRef, params *AskDecisionParams, body AskDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*AskDecisionResponse, error)
+
+	// ListProjectFeedbackWithResponse request
+	ListProjectFeedbackWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*ListProjectFeedbackResponse, error)
+
+	// GiveFeedbackWithBodyWithResponse request with any body
+	GiveFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GiveFeedbackResponse, error)
+
+	GiveFeedbackWithResponse(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, body GiveFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*GiveFeedbackResponse, error)
+
+	// WithdrawFeedbackWithResponse request
+	WithdrawFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *WithdrawFeedbackParams, reqEditors ...RequestEditorFn) (*WithdrawFeedbackResponse, error)
+
+	// GetProjectFeedbackWithResponse request
+	GetProjectFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, reqEditors ...RequestEditorFn) (*GetProjectFeedbackResponse, error)
+
+	// ChangeFeedbackWithBodyWithResponse request with any body
+	ChangeFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeFeedbackResponse, error)
+
+	ChangeFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, body ChangeFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeFeedbackResponse, error)
+
+	// ReplyFeedbackWithBodyWithResponse request with any body
+	ReplyFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplyFeedbackResponse, error)
+
+	ReplyFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, body ReplyFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplyFeedbackResponse, error)
 
 	// GetInboxWithResponse request
 	GetInboxWithResponse(ctx context.Context, project ProjectRef, params *GetInboxParams, reqEditors ...RequestEditorFn) (*GetInboxResponse, error)
@@ -13575,6 +14820,127 @@ func (r ListEventsResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListEventsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]Feedback
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Feedback
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Feedback
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SayFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Feedback
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r SayFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SayFeedbackResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -14348,6 +15714,155 @@ func (r AskDecisionResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r AskDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListProjectFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]Feedback
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProjectFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProjectFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GiveFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Feedback
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GiveFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GiveFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type WithdrawFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r WithdrawFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r WithdrawFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetProjectFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Feedback
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ChangeFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Feedback
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ChangeFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ChangeFeedbackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ReplyFeedbackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Feedback
+	JSON400      *Error
+	JSON403      *Error
+	JSON404      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r ReplyFeedbackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReplyFeedbackResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -16438,6 +17953,67 @@ func (c *ClientWithResponses) ListEventsWithResponse(ctx context.Context, params
 	return ParseListEventsResponse(rsp)
 }
 
+// ListFeedbackWithResponse request returning *ListFeedbackResponse
+func (c *ClientWithResponses) ListFeedbackWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListFeedbackResponse, error) {
+	rsp, err := c.ListFeedback(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListFeedbackResponse(rsp)
+}
+
+// DeleteFeedbackWithResponse request returning *DeleteFeedbackResponse
+func (c *ClientWithResponses) DeleteFeedbackWithResponse(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*DeleteFeedbackResponse, error) {
+	rsp, err := c.DeleteFeedback(ctx, feedback, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteFeedbackResponse(rsp)
+}
+
+// GetFeedbackWithResponse request returning *GetFeedbackResponse
+func (c *ClientWithResponses) GetFeedbackWithResponse(ctx context.Context, feedback string, reqEditors ...RequestEditorFn) (*GetFeedbackResponse, error) {
+	rsp, err := c.GetFeedback(ctx, feedback, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetFeedbackResponse(rsp)
+}
+
+// UpdateFeedbackWithBodyWithResponse request with arbitrary body returning *UpdateFeedbackResponse
+func (c *ClientWithResponses) UpdateFeedbackWithBodyWithResponse(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateFeedbackResponse, error) {
+	rsp, err := c.UpdateFeedbackWithBody(ctx, feedback, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateFeedbackResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateFeedbackWithResponse(ctx context.Context, feedback string, body UpdateFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateFeedbackResponse, error) {
+	rsp, err := c.UpdateFeedback(ctx, feedback, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateFeedbackResponse(rsp)
+}
+
+// SayFeedbackWithBodyWithResponse request with arbitrary body returning *SayFeedbackResponse
+func (c *ClientWithResponses) SayFeedbackWithBodyWithResponse(ctx context.Context, feedback string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayFeedbackResponse, error) {
+	rsp, err := c.SayFeedbackWithBody(ctx, feedback, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSayFeedbackResponse(rsp)
+}
+
+func (c *ClientWithResponses) SayFeedbackWithResponse(ctx context.Context, feedback string, body SayFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*SayFeedbackResponse, error) {
+	rsp, err := c.SayFeedback(ctx, feedback, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSayFeedbackResponse(rsp)
+}
+
 // GetHealthWithResponse request returning *GetHealthResponse
 func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error) {
 	rsp, err := c.GetHealth(ctx, reqEditors...)
@@ -16853,6 +18429,84 @@ func (c *ClientWithResponses) AskDecisionWithResponse(ctx context.Context, proje
 		return nil, err
 	}
 	return ParseAskDecisionResponse(rsp)
+}
+
+// ListProjectFeedbackWithResponse request returning *ListProjectFeedbackResponse
+func (c *ClientWithResponses) ListProjectFeedbackWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*ListProjectFeedbackResponse, error) {
+	rsp, err := c.ListProjectFeedback(ctx, project, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProjectFeedbackResponse(rsp)
+}
+
+// GiveFeedbackWithBodyWithResponse request with arbitrary body returning *GiveFeedbackResponse
+func (c *ClientWithResponses) GiveFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GiveFeedbackResponse, error) {
+	rsp, err := c.GiveFeedbackWithBody(ctx, project, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGiveFeedbackResponse(rsp)
+}
+
+func (c *ClientWithResponses) GiveFeedbackWithResponse(ctx context.Context, project ProjectRef, params *GiveFeedbackParams, body GiveFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*GiveFeedbackResponse, error) {
+	rsp, err := c.GiveFeedback(ctx, project, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGiveFeedbackResponse(rsp)
+}
+
+// WithdrawFeedbackWithResponse request returning *WithdrawFeedbackResponse
+func (c *ClientWithResponses) WithdrawFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *WithdrawFeedbackParams, reqEditors ...RequestEditorFn) (*WithdrawFeedbackResponse, error) {
+	rsp, err := c.WithdrawFeedback(ctx, project, feedback, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWithdrawFeedbackResponse(rsp)
+}
+
+// GetProjectFeedbackWithResponse request returning *GetProjectFeedbackResponse
+func (c *ClientWithResponses) GetProjectFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, reqEditors ...RequestEditorFn) (*GetProjectFeedbackResponse, error) {
+	rsp, err := c.GetProjectFeedback(ctx, project, feedback, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectFeedbackResponse(rsp)
+}
+
+// ChangeFeedbackWithBodyWithResponse request with arbitrary body returning *ChangeFeedbackResponse
+func (c *ClientWithResponses) ChangeFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeFeedbackResponse, error) {
+	rsp, err := c.ChangeFeedbackWithBody(ctx, project, feedback, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeFeedbackResponse(rsp)
+}
+
+func (c *ClientWithResponses) ChangeFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ChangeFeedbackParams, body ChangeFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeFeedbackResponse, error) {
+	rsp, err := c.ChangeFeedback(ctx, project, feedback, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeFeedbackResponse(rsp)
+}
+
+// ReplyFeedbackWithBodyWithResponse request with arbitrary body returning *ReplyFeedbackResponse
+func (c *ClientWithResponses) ReplyFeedbackWithBodyWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplyFeedbackResponse, error) {
+	rsp, err := c.ReplyFeedbackWithBody(ctx, project, feedback, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplyFeedbackResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReplyFeedbackWithResponse(ctx context.Context, project ProjectRef, feedback string, params *ReplyFeedbackParams, body ReplyFeedbackJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplyFeedbackResponse, error) {
+	rsp, err := c.ReplyFeedback(ctx, project, feedback, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplyFeedbackResponse(rsp)
 }
 
 // GetInboxWithResponse request returning *GetInboxResponse
@@ -18415,6 +20069,213 @@ func ParseListEventsResponse(rsp *http.Response) (*ListEventsResponse, error) {
 	return response, nil
 }
 
+// ParseListFeedbackResponse parses an HTTP response from a ListFeedbackWithResponse call
+func ParseListFeedbackResponse(rsp *http.Response) (*ListFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteFeedbackResponse parses an HTTP response from a DeleteFeedbackWithResponse call
+func ParseDeleteFeedbackResponse(rsp *http.Response) (*DeleteFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetFeedbackResponse parses an HTTP response from a GetFeedbackWithResponse call
+func ParseGetFeedbackResponse(rsp *http.Response) (*GetFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateFeedbackResponse parses an HTTP response from a UpdateFeedbackWithResponse call
+func ParseUpdateFeedbackResponse(rsp *http.Response) (*UpdateFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSayFeedbackResponse parses an HTTP response from a SayFeedbackWithResponse call
+func ParseSayFeedbackResponse(rsp *http.Response) (*SayFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SayFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetHealthResponse parses an HTTP response from a GetHealthWithResponse call
 func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -19586,6 +21447,281 @@ func ParseAskDecisionResponse(rsp *http.Response) (*AskDecisionResponse, error) 
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListProjectFeedbackResponse parses an HTTP response from a ListProjectFeedbackWithResponse call
+func ParseListProjectFeedbackResponse(rsp *http.Response) (*ListProjectFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProjectFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGiveFeedbackResponse parses an HTTP response from a GiveFeedbackWithResponse call
+func ParseGiveFeedbackResponse(rsp *http.Response) (*GiveFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GiveFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseWithdrawFeedbackResponse parses an HTTP response from a WithdrawFeedbackWithResponse call
+func ParseWithdrawFeedbackResponse(rsp *http.Response) (*WithdrawFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &WithdrawFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetProjectFeedbackResponse parses an HTTP response from a GetProjectFeedbackWithResponse call
+func ParseGetProjectFeedbackResponse(rsp *http.Response) (*GetProjectFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseChangeFeedbackResponse parses an HTTP response from a ChangeFeedbackWithResponse call
+func ParseChangeFeedbackResponse(rsp *http.Response) (*ChangeFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ChangeFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReplyFeedbackResponse parses an HTTP response from a ReplyFeedbackWithResponse call
+func ParseReplyFeedbackResponse(rsp *http.Response) (*ReplyFeedbackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReplyFeedbackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Feedback
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
@@ -22767,6 +24903,21 @@ type ServerInterface interface {
 	// Activity log, newest first
 	// (GET /api/v1/events)
 	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
+	// All feedback of every project, newest first, each with its thread (human only)
+	// (GET /api/v1/feedback)
+	ListFeedback(w http.ResponseWriter, r *http.Request)
+	// Remove a feedback for good, with its thread (human only)
+	// (DELETE /api/v1/feedback/{feedback})
+	DeleteFeedback(w http.ResponseWriter, r *http.Request, feedback string)
+	// One feedback with its thread (human only)
+	// (GET /api/v1/feedback/{feedback})
+	GetFeedback(w http.ResponseWriter, r *http.Request, feedback string)
+	// Say how a feedback stands, set its labels, or that you looked at it (human only)
+	// (PATCH /api/v1/feedback/{feedback})
+	UpdateFeedback(w http.ResponseWriter, r *http.Request, feedback string)
+	// Write on a feedback, or ask the agents of its project about it (human only)
+	// (POST /api/v1/feedback/{feedback}/words)
+	SayFeedback(w http.ResponseWriter, r *http.Request, feedback string)
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -22866,6 +25017,24 @@ type ServerInterface interface {
 	// Raise a decision for the human
 	// (POST /api/v1/projects/{project}/decisions)
 	AskDecision(w http.ResponseWriter, r *http.Request, project ProjectRef, params AskDecisionParams)
+	// The feedback that this project handed in, newest first, each with its thread
+	// (GET /api/v1/projects/{project}/feedback)
+	ListProjectFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// Hand in feedback about something the project uses
+	// (POST /api/v1/projects/{project}/feedback)
+	GiveFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, params GiveFeedbackParams)
+	// Withdraw a feedback of the project
+	// (DELETE /api/v1/projects/{project}/feedback/{feedback})
+	WithdrawFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params WithdrawFeedbackParams)
+	// One feedback of the project with its thread
+	// (GET /api/v1/projects/{project}/feedback/{feedback})
+	GetProjectFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string)
+	// Change a feedback of the project
+	// (PATCH /api/v1/projects/{project}/feedback/{feedback})
+	ChangeFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params ChangeFeedbackParams)
+	// Answer the human on a feedback of the project, or add what is new
+	// (POST /api/v1/projects/{project}/feedback/{feedback}/replies)
+	ReplyFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params ReplyFeedbackParams)
 	// Messages for the agent that are not yet acknowledged; optionally long-poll
 	// (GET /api/v1/projects/{project}/inbox)
 	GetInbox(w http.ResponseWriter, r *http.Request, project ProjectRef, params GetInboxParams)
@@ -23517,6 +25686,120 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListEvents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ListFeedback(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFeedback(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteFeedback operation middleware
+func (siw *ServerInterfaceWrapper) DeleteFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteFeedback(w, r, feedback)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetFeedback operation middleware
+func (siw *ServerInterfaceWrapper) GetFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetFeedback(w, r, feedback)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateFeedback operation middleware
+func (siw *ServerInterfaceWrapper) UpdateFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateFeedback(w, r, feedback)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SayFeedback operation middleware
+func (siw *ServerInterfaceWrapper) SayFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SayFeedback(w, r, feedback)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -24446,6 +26729,288 @@ func (siw *ServerInterfaceWrapper) AskDecision(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AskDecision(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectFeedback(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GiveFeedback operation middleware
+func (siw *ServerInterfaceWrapper) GiveFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GiveFeedbackParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveFeedback(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawFeedback operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WithdrawFeedbackParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawFeedback(w, r, project, feedback, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectFeedback operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectFeedback(w, r, project, feedback)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ChangeFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangeFeedbackParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeFeedback(w, r, project, feedback, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplyFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ReplyFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback" -------------
+	var feedback string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback", r.PathValue("feedback"), &feedback, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReplyFeedbackParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-AIPM-Session" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-AIPM-Session")]; found {
+		var XAIPMSession SessionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-AIPM-Session", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-AIPM-Session", valueList[0], &XAIPMSession, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-AIPM-Session", Err: err})
+			return
+		}
+
+		params.XAIPMSession = &XAIPMSession
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplyFeedback(w, r, project, feedback, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -26896,6 +29461,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/snooze", wrapper.SnoozeDecision)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/decisions/{decision}/withdraw", wrapper.WithdrawDecision)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/events", wrapper.ListEvents)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/feedback", wrapper.ListFeedback)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/feedback/{feedback}", wrapper.DeleteFeedback)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/feedback/{feedback}", wrapper.GetFeedback)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/feedback/{feedback}", wrapper.UpdateFeedback)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/feedback/{feedback}/words", wrapper.SayFeedback)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/health", wrapper.GetHealth)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/heatmap", wrapper.GetHeatmap)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/hooks/{agent}", wrapper.IngestHook)
@@ -26929,6 +29499,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/brief", wrapper.GetProjectBrief)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/decisions", wrapper.ListProjectDecisions)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/decisions", wrapper.AskDecision)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/feedback", wrapper.ListProjectFeedback)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/feedback", wrapper.GiveFeedback)
+	m.HandleFunc("DELETE "+options.BaseURL+"/api/v1/projects/{project}/feedback/{feedback}", wrapper.WithdrawFeedback)
+	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/feedback/{feedback}", wrapper.GetProjectFeedback)
+	m.HandleFunc("PATCH "+options.BaseURL+"/api/v1/projects/{project}/feedback/{feedback}", wrapper.ChangeFeedback)
+	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/feedback/{feedback}/replies", wrapper.ReplyFeedback)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/inbox", wrapper.GetInbox)
 	m.HandleFunc("POST "+options.BaseURL+"/api/v1/projects/{project}/inbox/ack", wrapper.AckInbox)
 	m.HandleFunc("GET "+options.BaseURL+"/api/v1/projects/{project}/messages", wrapper.ListMessages)
@@ -27539,6 +30115,199 @@ type ListEvents200JSONResponse []Event
 func (response ListEvents200JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListFeedbackRequestObject struct {
+}
+
+type ListFeedbackResponseObject interface {
+	VisitListFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ListFeedback200JSONResponse []Feedback
+
+func (response ListFeedback200JSONResponse) VisitListFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListFeedback403JSONResponse) VisitListFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteFeedbackRequestObject struct {
+	Feedback string `json:"feedback"`
+}
+
+type DeleteFeedbackResponseObject interface {
+	VisitDeleteFeedbackResponse(w http.ResponseWriter) error
+}
+
+type DeleteFeedback204Response struct {
+}
+
+func (response DeleteFeedback204Response) VisitDeleteFeedbackResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteFeedback403JSONResponse) VisitDeleteFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteFeedback404JSONResponse Error
+
+func (response DeleteFeedback404JSONResponse) VisitDeleteFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetFeedbackRequestObject struct {
+	Feedback string `json:"feedback"`
+}
+
+type GetFeedbackResponseObject interface {
+	VisitGetFeedbackResponse(w http.ResponseWriter) error
+}
+
+type GetFeedback200JSONResponse Feedback
+
+func (response GetFeedback200JSONResponse) VisitGetFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetFeedback403JSONResponse) VisitGetFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetFeedback404JSONResponse Error
+
+func (response GetFeedback404JSONResponse) VisitGetFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateFeedbackRequestObject struct {
+	Feedback string `json:"feedback"`
+	Body     *UpdateFeedbackJSONRequestBody
+}
+
+type UpdateFeedbackResponseObject interface {
+	VisitUpdateFeedbackResponse(w http.ResponseWriter) error
+}
+
+type UpdateFeedback200JSONResponse Feedback
+
+func (response UpdateFeedback200JSONResponse) VisitUpdateFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateFeedback400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateFeedback400JSONResponse) VisitUpdateFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateFeedback403JSONResponse Error
+
+func (response UpdateFeedback403JSONResponse) VisitUpdateFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateFeedback404JSONResponse Error
+
+func (response UpdateFeedback404JSONResponse) VisitUpdateFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SayFeedbackRequestObject struct {
+	Feedback string `json:"feedback"`
+	Body     *SayFeedbackJSONRequestBody
+}
+
+type SayFeedbackResponseObject interface {
+	VisitSayFeedbackResponse(w http.ResponseWriter) error
+}
+
+type SayFeedback201JSONResponse Feedback
+
+func (response SayFeedback201JSONResponse) VisitSayFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SayFeedback400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SayFeedback400JSONResponse) VisitSayFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SayFeedback403JSONResponse Error
+
+func (response SayFeedback403JSONResponse) VisitSayFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SayFeedback404JSONResponse Error
+
+func (response SayFeedback404JSONResponse) VisitSayFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SayFeedback409JSONResponse Error
+
+func (response SayFeedback409JSONResponse) VisitSayFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -28623,6 +31392,280 @@ func (response AskDecision400JSONResponse) VisitAskDecisionResponse(w http.Respo
 type AskDecision404JSONResponse Error
 
 func (response AskDecision404JSONResponse) VisitAskDecisionResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListProjectFeedbackRequestObject struct {
+	Project ProjectRef `json:"project"`
+}
+
+type ListProjectFeedbackResponseObject interface {
+	VisitListProjectFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ListProjectFeedback200JSONResponse []Feedback
+
+func (response ListProjectFeedback200JSONResponse) VisitListProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListProjectFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListProjectFeedback403JSONResponse) VisitListProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListProjectFeedback404JSONResponse Error
+
+func (response ListProjectFeedback404JSONResponse) VisitListProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GiveFeedbackRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  GiveFeedbackParams
+	Body    *GiveFeedbackJSONRequestBody
+}
+
+type GiveFeedbackResponseObject interface {
+	VisitGiveFeedbackResponse(w http.ResponseWriter) error
+}
+
+type GiveFeedback201JSONResponse Feedback
+
+func (response GiveFeedback201JSONResponse) VisitGiveFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GiveFeedback400JSONResponse struct{ ErrorJSONResponse }
+
+func (response GiveFeedback400JSONResponse) VisitGiveFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GiveFeedback403JSONResponse Error
+
+func (response GiveFeedback403JSONResponse) VisitGiveFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GiveFeedback404JSONResponse Error
+
+func (response GiveFeedback404JSONResponse) VisitGiveFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GiveFeedback409JSONResponse Error
+
+func (response GiveFeedback409JSONResponse) VisitGiveFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type WithdrawFeedbackRequestObject struct {
+	Project  ProjectRef `json:"project"`
+	Feedback string     `json:"feedback"`
+	Params   WithdrawFeedbackParams
+}
+
+type WithdrawFeedbackResponseObject interface {
+	VisitWithdrawFeedbackResponse(w http.ResponseWriter) error
+}
+
+type WithdrawFeedback204Response struct {
+}
+
+func (response WithdrawFeedback204Response) VisitWithdrawFeedbackResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response WithdrawFeedback403JSONResponse) VisitWithdrawFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type WithdrawFeedback404JSONResponse Error
+
+func (response WithdrawFeedback404JSONResponse) VisitWithdrawFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type WithdrawFeedback409JSONResponse Error
+
+func (response WithdrawFeedback409JSONResponse) VisitWithdrawFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectFeedbackRequestObject struct {
+	Project  ProjectRef `json:"project"`
+	Feedback string     `json:"feedback"`
+}
+
+type GetProjectFeedbackResponseObject interface {
+	VisitGetProjectFeedbackResponse(w http.ResponseWriter) error
+}
+
+type GetProjectFeedback200JSONResponse Feedback
+
+func (response GetProjectFeedback200JSONResponse) VisitGetProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectFeedback403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetProjectFeedback403JSONResponse) VisitGetProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetProjectFeedback404JSONResponse Error
+
+func (response GetProjectFeedback404JSONResponse) VisitGetProjectFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeFeedbackRequestObject struct {
+	Project  ProjectRef `json:"project"`
+	Feedback string     `json:"feedback"`
+	Params   ChangeFeedbackParams
+	Body     *ChangeFeedbackJSONRequestBody
+}
+
+type ChangeFeedbackResponseObject interface {
+	VisitChangeFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ChangeFeedback200JSONResponse Feedback
+
+func (response ChangeFeedback200JSONResponse) VisitChangeFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeFeedback400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ChangeFeedback400JSONResponse) VisitChangeFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeFeedback403JSONResponse Error
+
+func (response ChangeFeedback403JSONResponse) VisitChangeFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeFeedback404JSONResponse Error
+
+func (response ChangeFeedback404JSONResponse) VisitChangeFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeFeedback409JSONResponse Error
+
+func (response ChangeFeedback409JSONResponse) VisitChangeFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReplyFeedbackRequestObject struct {
+	Project  ProjectRef `json:"project"`
+	Feedback string     `json:"feedback"`
+	Params   ReplyFeedbackParams
+	Body     *ReplyFeedbackJSONRequestBody
+}
+
+type ReplyFeedbackResponseObject interface {
+	VisitReplyFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ReplyFeedback201JSONResponse Feedback
+
+func (response ReplyFeedback201JSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReplyFeedback400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ReplyFeedback400JSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReplyFeedback403JSONResponse Error
+
+func (response ReplyFeedback403JSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ReplyFeedback404JSONResponse Error
+
+func (response ReplyFeedback404JSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
 
@@ -31462,6 +34505,21 @@ type StrictServerInterface interface {
 	// Activity log, newest first
 	// (GET /api/v1/events)
 	ListEvents(ctx context.Context, request ListEventsRequestObject) (ListEventsResponseObject, error)
+	// All feedback of every project, newest first, each with its thread (human only)
+	// (GET /api/v1/feedback)
+	ListFeedback(ctx context.Context, request ListFeedbackRequestObject) (ListFeedbackResponseObject, error)
+	// Remove a feedback for good, with its thread (human only)
+	// (DELETE /api/v1/feedback/{feedback})
+	DeleteFeedback(ctx context.Context, request DeleteFeedbackRequestObject) (DeleteFeedbackResponseObject, error)
+	// One feedback with its thread (human only)
+	// (GET /api/v1/feedback/{feedback})
+	GetFeedback(ctx context.Context, request GetFeedbackRequestObject) (GetFeedbackResponseObject, error)
+	// Say how a feedback stands, set its labels, or that you looked at it (human only)
+	// (PATCH /api/v1/feedback/{feedback})
+	UpdateFeedback(ctx context.Context, request UpdateFeedbackRequestObject) (UpdateFeedbackResponseObject, error)
+	// Write on a feedback, or ask the agents of its project about it (human only)
+	// (POST /api/v1/feedback/{feedback}/words)
+	SayFeedback(ctx context.Context, request SayFeedbackRequestObject) (SayFeedbackResponseObject, error)
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -31561,6 +34619,24 @@ type StrictServerInterface interface {
 	// Raise a decision for the human
 	// (POST /api/v1/projects/{project}/decisions)
 	AskDecision(ctx context.Context, request AskDecisionRequestObject) (AskDecisionResponseObject, error)
+	// The feedback that this project handed in, newest first, each with its thread
+	// (GET /api/v1/projects/{project}/feedback)
+	ListProjectFeedback(ctx context.Context, request ListProjectFeedbackRequestObject) (ListProjectFeedbackResponseObject, error)
+	// Hand in feedback about something the project uses
+	// (POST /api/v1/projects/{project}/feedback)
+	GiveFeedback(ctx context.Context, request GiveFeedbackRequestObject) (GiveFeedbackResponseObject, error)
+	// Withdraw a feedback of the project
+	// (DELETE /api/v1/projects/{project}/feedback/{feedback})
+	WithdrawFeedback(ctx context.Context, request WithdrawFeedbackRequestObject) (WithdrawFeedbackResponseObject, error)
+	// One feedback of the project with its thread
+	// (GET /api/v1/projects/{project}/feedback/{feedback})
+	GetProjectFeedback(ctx context.Context, request GetProjectFeedbackRequestObject) (GetProjectFeedbackResponseObject, error)
+	// Change a feedback of the project
+	// (PATCH /api/v1/projects/{project}/feedback/{feedback})
+	ChangeFeedback(ctx context.Context, request ChangeFeedbackRequestObject) (ChangeFeedbackResponseObject, error)
+	// Answer the human on a feedback of the project, or add what is new
+	// (POST /api/v1/projects/{project}/feedback/{feedback}/replies)
+	ReplyFeedback(ctx context.Context, request ReplyFeedbackRequestObject) (ReplyFeedbackResponseObject, error)
 	// Messages for the agent that are not yet acknowledged; optionally long-poll
 	// (GET /api/v1/projects/{project}/inbox)
 	GetInbox(ctx context.Context, request GetInboxRequestObject) (GetInboxResponseObject, error)
@@ -32260,6 +35336,148 @@ func (sh *strictHandler) ListEvents(w http.ResponseWriter, r *http.Request, para
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListEventsResponseObject); ok {
 		if err := validResponse.VisitListEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListFeedback operation middleware
+func (sh *strictHandler) ListFeedback(w http.ResponseWriter, r *http.Request) {
+	var request ListFeedbackRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListFeedback(ctx, request.(ListFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFeedbackResponseObject); ok {
+		if err := validResponse.VisitListFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteFeedback operation middleware
+func (sh *strictHandler) DeleteFeedback(w http.ResponseWriter, r *http.Request, feedback string) {
+	var request DeleteFeedbackRequestObject
+
+	request.Feedback = feedback
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteFeedback(ctx, request.(DeleteFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteFeedbackResponseObject); ok {
+		if err := validResponse.VisitDeleteFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetFeedback operation middleware
+func (sh *strictHandler) GetFeedback(w http.ResponseWriter, r *http.Request, feedback string) {
+	var request GetFeedbackRequestObject
+
+	request.Feedback = feedback
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetFeedback(ctx, request.(GetFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetFeedbackResponseObject); ok {
+		if err := validResponse.VisitGetFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateFeedback operation middleware
+func (sh *strictHandler) UpdateFeedback(w http.ResponseWriter, r *http.Request, feedback string) {
+	var request UpdateFeedbackRequestObject
+
+	request.Feedback = feedback
+
+	var body UpdateFeedbackJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateFeedback(ctx, request.(UpdateFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateFeedbackResponseObject); ok {
+		if err := validResponse.VisitUpdateFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SayFeedback operation middleware
+func (sh *strictHandler) SayFeedback(w http.ResponseWriter, r *http.Request, feedback string) {
+	var request SayFeedbackRequestObject
+
+	request.Feedback = feedback
+
+	var body SayFeedbackJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SayFeedback(ctx, request.(SayFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SayFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SayFeedbackResponseObject); ok {
+		if err := validResponse.VisitSayFeedbackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -33210,6 +36428,191 @@ func (sh *strictHandler) AskDecision(w http.ResponseWriter, r *http.Request, pro
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AskDecisionResponseObject); ok {
 		if err := validResponse.VisitAskDecisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectFeedback operation middleware
+func (sh *strictHandler) ListProjectFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef) {
+	var request ListProjectFeedbackRequestObject
+
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProjectFeedback(ctx, request.(ListProjectFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectFeedbackResponseObject); ok {
+		if err := validResponse.VisitListProjectFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GiveFeedback operation middleware
+func (sh *strictHandler) GiveFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, params GiveFeedbackParams) {
+	var request GiveFeedbackRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	var body GiveFeedbackJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GiveFeedback(ctx, request.(GiveFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GiveFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GiveFeedbackResponseObject); ok {
+		if err := validResponse.VisitGiveFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawFeedback operation middleware
+func (sh *strictHandler) WithdrawFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params WithdrawFeedbackParams) {
+	var request WithdrawFeedbackRequestObject
+
+	request.Project = project
+	request.Feedback = feedback
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WithdrawFeedback(ctx, request.(WithdrawFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawFeedbackResponseObject); ok {
+		if err := validResponse.VisitWithdrawFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProjectFeedback operation middleware
+func (sh *strictHandler) GetProjectFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string) {
+	var request GetProjectFeedbackRequestObject
+
+	request.Project = project
+	request.Feedback = feedback
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProjectFeedback(ctx, request.(GetProjectFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProjectFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectFeedbackResponseObject); ok {
+		if err := validResponse.VisitGetProjectFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeFeedback operation middleware
+func (sh *strictHandler) ChangeFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params ChangeFeedbackParams) {
+	var request ChangeFeedbackRequestObject
+
+	request.Project = project
+	request.Feedback = feedback
+	request.Params = params
+
+	var body ChangeFeedbackJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ChangeFeedback(ctx, request.(ChangeFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeFeedbackResponseObject); ok {
+		if err := validResponse.VisitChangeFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReplyFeedback operation middleware
+func (sh *strictHandler) ReplyFeedback(w http.ResponseWriter, r *http.Request, project ProjectRef, feedback string, params ReplyFeedbackParams) {
+	var request ReplyFeedbackRequestObject
+
+	request.Project = project
+	request.Feedback = feedback
+	request.Params = params
+
+	var body ReplyFeedbackJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReplyFeedback(ctx, request.(ReplyFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReplyFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReplyFeedbackResponseObject); ok {
+		if err := validResponse.VisitReplyFeedbackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

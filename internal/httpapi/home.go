@@ -46,6 +46,10 @@ var reaches = map[string]scope{
 	// An agent reports what it found in a thing of a third party and answers the human about it,
 	// in its own project. The list itself is the human's (humanOnly): no agent reads it.
 	"ReportSecurity": inProject, "AnswerSecurity": inProject,
+	// An agent hands in feedback about the things its project uses, and reads, changes, withdraws
+	// and replies on what its own project handed in. The whole list, how a feedback stands and the
+	// human's words on it are the human's (humanOnly).
+	"ListProjectFeedback": inProject, "GiveFeedback": inProject, "GetProjectFeedback": inProject, "ChangeFeedback": inProject, "WithdrawFeedback": inProject, "ReplyFeedback": inProject,
 
 	"ListProjects": narrowed, "EnsureProject": narrowed, "ListSessions": narrowed, "ListDecisions": narrowed,
 	"ListEvents": narrowed, "StreamEvents": narrowed, "Resolve": narrowed, "ListServers": narrowed,
@@ -70,7 +74,8 @@ var reaches = map[string]scope{
 // sinceHomes are operations from after commands began to say where they work. No older command knows
 // them, so whoever says nothing here is refused, and not taken for one.
 var sinceHomes = map[string]bool{"GetProjectVault": true, "AskVault": true, "CollectVaultLogin": true, "EndVaultAsk": true,
-	"ReportSecurity": true, "AnswerSecurity": true, "GetVersionMap": true}
+	"ReportSecurity": true, "AnswerSecurity": true, "GetVersionMap": true,
+	"ListProjectFeedback": true, "GiveFeedback": true, "GetProjectFeedback": true, "ChangeFeedback": true, "WithdrawFeedback": true, "ReplyFeedback": true}
 
 // partInPath are the things in a project that a path can name.
 var partInPath = map[string]core.Part{"Plan": core.PartPlan, "Item": core.PartItem, "Decision": core.PartDecision, "Todo": core.PartTodo, "Picture": core.PartPicture}

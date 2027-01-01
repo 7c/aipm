@@ -51,6 +51,10 @@ func (a *api) GetOverview(ctx context.Context, _ gen.GetOverviewRequestObject) (
 	if out.SecurityWaiting, err = a.s.svc.SecurityWaiting(ctx, coreCaller(ctx)); err != nil {
 		return nil, err
 	}
+	// So is how much feedback is new to them.
+	if out.FeedbackNew, err = a.s.svc.FeedbackNew(ctx, coreCaller(ctx)); err != nil {
+		return nil, err
+	}
 	return gen.GetOverview200JSONResponse(out), nil
 }
 

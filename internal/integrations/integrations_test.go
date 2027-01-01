@@ -262,3 +262,21 @@ func TestTheSkillSaysHowAQuestionIsRevised(t *testing.T) {
 		}
 	}
 }
+
+// The skill says what feedback is for, what one holds, that it is not about the project the
+// agent works in, and how the human and the agent go on with it.
+func TestTheSkillSaysWhatFeedbackIsFor(t *testing.T) {
+	skill := string(Skill())
+	for _, want := range []string{"## Feedback on the things you use", "`feedback_add`", "`feedback_list`", "`feedback_update`", "a skill, a tool, a package, a service, a server",
+		"Not about the project you work in", "its plan and its todos", "on your own", "40 to 500 characters", "at most 20,000 characters", "markdown, as in a `.md` file",
+		"`blocking`", "`improvement`", "only what your own project handed in", "A security problem goes to `security_report`", `aipm feedback add "title" --kind bug`, `aipm feedback reply F3`} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the skill does not say %q", want)
+		}
+	}
+	// The table of moments names it, so that an agent meets it where it looks first.
+	moments, _, _ := strings.Cut(skill, "## Where to ask the human what")
+	if !strings.Contains(moments, "`feedback_add`") {
+		t.Error("the table of what to do when does not name feedback_add")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,18 +31,19 @@ const Instructions = `AIPM is the human's live board for agent work: they follow
 	`call item_update whenever you start or finish a module or phase, and ask the human with decision_ask instead of stopping silently.
 
 Rules:
-- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. This holds for all you send. Say what kind of thing it is and where it is kept instead ("the staging key in .env"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
+- Personal data means names of people, contact details, ID and account numbers, and anything about someone's health, money or private life. Credentials means passwords, tokens, keys, cookies, and addresses with a password in them. Say what kind of thing it is and where it is kept instead ("the staging key in .env"). When you need a secret from the human, ask them to put it in a file or a secret store, never to type it into an answer. If something slipped in, correct it and tell the human.
 - Call status first when you join or resume a project: it has the plan and what waits on whom.
-- Give project_open the project's stacks: the one to three dominant things it is built with (for example go, react).
+- Give project_open the project's stacks: the one to three dominant things it is built with (go, react).
 - Registering writes AIPM.conf at the project root, without secrets: commit it, so it is found after its folder moves. If status says a project that moved is not registered, call project_open with project set to its handle; for a copy that is its own project, with new set to true. project_rename changes its name.
 - Every module and phase needs a title a human understands, for example ref "M20" with title "Billing webhooks": bare codes are rejected. To the human, name things by title with the ref beside it ("Billing webhooks (M20)"), never by ref alone.
-- Answers and notes from the human reach your session on their own when the AIPM hooks are installed. Otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you acted on a message.
-- When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said), so it stops waiting on the board; with not_needed when nobody needs the answer. To change an open question, revise it (decision_ask with revise and what_changed): never close it and ask anew.
+- The human's answers and notes reach your session on their own when the AIPM hooks are installed; otherwise call inbox_wait after asking. Acknowledge with inbox_ack once you acted on a message.
+- When the human answers an open question in the chat instead, call decision_close at once with what they said (only what they really said); with not_needed when nobody needs the answer. To change an open question, revise it (decision_ask with revise and what_changed): never close it and ask anew.
 - Report honestly: mark an item blocked or waiting_decision when that is true, done only when it is finished.
 - One place for each thing you need of the human: decision_ask for what they choose or answer, also a yes or no; a todo for the human only for what only they can do (sign in, pay, send a file); the note of a module or phase says where the work stands and names that decision or todo, and asks nothing itself.
-- Todos and questions have a format; what does not fit is refused: a todo's title at most 140 characters, its notes 1,200; a question 200, its background 2,000; short paragraphs or a list. More goes into a file of the project, which you name. A todo for the human says why: its notes begin with "Why:", why it is theirs to do and what waits on it.
-- A security problem new to the makers of a third party's package, service or image goes to security_report; only the human reads that list.
-- The main copy of the project's todo list is the file TODO.md at the project's root, not AIPM: the board mirrors it. Write what is to be done later there, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes on indented lines below and, in brackets, its rhythm or due date ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it mirrors the file, writes each new todo's code behind it ("(T5)": leave it there), adds what changed on the board, and says what is left to you.
+- Todos and questions have a format; what does not fit is refused: a todo's title at most 140 characters, its notes 1,200; a question 200, its background 2,000; short paragraphs or a list. More goes into a file of the project, which you name. A todo for the human says why: its notes begin with "Why:", why it is theirs and what waits on it.
+- A security problem new to the makers of a third party's package, service or image goes to security_report; only the human reads it.
+- What would improve a skill, tool, service or server for later work, not about this project, goes to feedback_add.
+- The main copy of the project's todo list is TODO.md at its root, not AIPM: the board mirrors it. Write what is to be done later there, one line each ("- [ ] Make CI faster") under "## For the human", "## For agents" or "## For the system", with notes indented below and, in brackets, its rhythm or due date ("(every week)", "(due 2026-12-20)"). Cross the box ("- [x]") when it is done, a todo for the human too. Then call todo_sync without a list: it mirrors the file, writes each new todo's code behind it ("(T5)": leave it there), adds what changed on the board, and says what is left to you.
 - Call todo_sync when you join a project, after every change of TODO.md, and before you stop; commit it with your work. What the human ticked off, only they reopen.`
 
 // todoShape and questionShape say the format on every tool that writes a todo or a question:
@@ -267,8 +269,12 @@ func (m *mcpTools) run(ctx context.Context, req *mcp.CallToolRequest, fn func(a 
 	if text == "" {
 		text = "OK"
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: mcpWording.Replace(text)}}, IsError: isErr}, nil, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: mcpWording.Replace(feedbackRun.ReplaceAllString(text, ""))}}, IsError: isErr}, nil, nil
 }
+
+// feedbackRun is the command that a text about feedback names beside the tool: whoever reads
+// it through the tools has no use for it.
+var feedbackRun = regexp.MustCompile(` \(or run: aipm feedback[^)]*\)`)
 
 func projectFlags(project string) map[string][]string {
 	flags := map[string][]string{}
@@ -429,6 +435,52 @@ type securityAnswerIn struct {
 	Project string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
 }
 
+type feedbackAddIn struct {
+	Title      string        `json:"title" jsonschema:"The feedback in words, at most 140 characters: what is wrong, missing or would be better"`
+	Kind       string        `json:"kind" jsonschema:"bug (it does not do what it says), improvement (it works and could be better), request (something is missing) or other"`
+	About      string        `json:"about" jsonschema:"What kind of thing it is about: skill, tool, package, service, server, product, docs or other"`
+	Name       string        `json:"name" jsonschema:"Its name as its maker or the human calls it, and nothing else: no version, no words around it. Feedback about the same thing is grouped by it"`
+	Impact     string        `json:"impact" jsonschema:"What it cost the work: blocking (the work could not go on), slowing (it went on with a detour or lost time) or minor"`
+	Benefit    string        `json:"benefit" jsonschema:"What it gives later work and other agents when it is improved, beyond the project you work in, in 40 to 500 characters"`
+	Body       string        `json:"body" jsonschema:"Markdown, as in a .md file: what happened or what is missing, what you expected, and what would be better, with steps, output or an example in code blocks where that helps. Headings, lists and tables are shown as such"`
+	Version    string        `json:"version,omitempty" jsonschema:"Its version, as exact as you know it"`
+	Component  string        `json:"component,omitempty" jsonschema:"The part of it: a command, a page, a function, a section of its documents"`
+	Where      string        `json:"where,omitempty" jsonschema:"Where it is: its address, repository, file or machine, without a login in it"`
+	Frequency  string        `json:"frequency,omitempty" jsonschema:"How often it shows: always, sometimes or once"`
+	Workaround string        `json:"workaround,omitempty" jsonschema:"What you did instead"`
+	Links      []string      `json:"links,omitempty" jsonschema:"Addresses that belong to it, such as its documents or an issue about it. At most 8"`
+	Stack      []stackPartIn `json:"stack,omitempty" jsonschema:"The versions of what you used it with, at most 12 parts"`
+	Labels     []string      `json:"labels,omitempty" jsonschema:"Words to find it by, at most 8, a word or two each"`
+	Project    string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
+type feedbackListIn struct {
+	Feedback string `json:"feedback,omitempty" jsonschema:"The code of one feedback, for example F3, to read it whole: its body and its thread. Leave out for the list"`
+	Project  string `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
+type feedbackUpdateIn struct {
+	Feedback   string        `json:"feedback" jsonschema:"The code of the feedback, for example F3"`
+	Action     string        `json:"action" jsonschema:"change, reply or withdraw"`
+	Text       string        `json:"text,omitempty" jsonschema:"With reply: your answer to the human, or what is new, as markdown"`
+	Title      string        `json:"title,omitempty" jsonschema:"With change: the new title"`
+	Kind       string        `json:"kind,omitempty" jsonschema:"With change: bug, improvement, request or other"`
+	About      string        `json:"about,omitempty" jsonschema:"With change: skill, tool, package, service, server, product, docs or other"`
+	Name       string        `json:"name,omitempty" jsonschema:"With change: the name of what it is about"`
+	Impact     string        `json:"impact,omitempty" jsonschema:"With change: blocking, slowing or minor"`
+	Benefit    string        `json:"benefit,omitempty" jsonschema:"With change: what it gives later work and other agents"`
+	Body       string        `json:"body,omitempty" jsonschema:"With change: the new body as a whole, in markdown"`
+	Version    *string       `json:"version,omitempty" jsonschema:"With change: its version; an empty text takes it away"`
+	Component  *string       `json:"component,omitempty" jsonschema:"With change: the part of it; an empty text takes it away"`
+	Where      *string       `json:"where,omitempty" jsonschema:"With change: where it is; an empty text takes it away"`
+	Frequency  *string       `json:"frequency,omitempty" jsonschema:"With change: always, sometimes or once; an empty text takes it away"`
+	Workaround *string       `json:"workaround,omitempty" jsonschema:"With change: what you did instead; an empty text takes it away"`
+	Links      []string      `json:"links,omitempty" jsonschema:"With change: replaces all links; an empty list takes them away"`
+	Stack      []stackPartIn `json:"stack,omitempty" jsonschema:"With change: replaces the versions of what you used it with"`
+	Labels     []string      `json:"labels,omitempty" jsonschema:"With change: replaces all labels; an empty list takes them away"`
+	Project    string        `json:"project,omitempty" jsonschema:"Handle of the project you work in, such as 0x995. Leave out when working inside the project directory. Other projects are refused unless the human allowed it."`
+}
+
 type todoAddIn struct {
 	Title    string            `json:"title" jsonschema:"What is to be done, in a few words a human understands"`
 	Owner    string            `json:"owner,omitempty" jsonschema:"Who it is for: human, ai (default), system, or another short name"`
@@ -498,6 +550,15 @@ type groundIn struct {
 type resolveIn struct {
 	Query   string `json:"query" jsonschema:"Shorthand or text to look up, for example P8-9 of M20, 0x995/M20/P8, D4, or a reference the human pasted, as it is"`
 	Project string `json:"project,omitempty" jsonschema:"Limit the search to one project handle; a pasted reference keeps the project it names"`
+}
+
+// stackOf is the versions an agent used a thing with, as the server takes them.
+func stackOf(given []stackPartIn) *[]gen.StackPart {
+	parts := make([]gen.StackPart, 0, len(given))
+	for _, part := range given {
+		parts = append(parts, gen.StackPart{Name: part.Name, Version: part.Version})
+	}
+	return &parts
 }
 
 func strOrNil(s string) *string {
@@ -789,6 +850,92 @@ func NewMCPServer(env Env) *mcp.Server {
 		func(ctx context.Context, req *mcp.CallToolRequest, in securityAnswerIn) (*mcp.CallToolResult, any, error) {
 			return m.run(ctx, req, func(a *app) error {
 				return a.securityAnswer(append([]string{in.Finding, "--text", in.Text}, flagArgs(in.Project)...))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "feedback_add",
+		Description: "Hand in feedback: " + core.FeedbackIsFor + ". It goes to the human's Feedback page, with the feedback of all their projects, and gets a code such as F3; " +
+			"the human says what becomes of it and may ask you about it. You read and change only what your own project handed in. Hand it in when you meet it, on your own, and go on with your work: it waits for nobody. " +
+			"The same feedback from this project is not taken twice. The format, and what does not fit is refused: " + core.FeedbackFormat() + "." + noPrivate},
+		func(ctx context.Context, req *mcp.CallToolRequest, in feedbackAddIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				report := gen.FeedbackReport{Title: in.Title, Kind: gen.FeedbackKind(in.Kind), About: gen.FeedbackAbout(in.About), Name: in.Name, Impact: gen.FeedbackImpact(in.Impact),
+					Benefit: in.Benefit, Body: in.Body, Version: strOrNil(in.Version), Component: strOrNil(in.Component), Where: strOrNil(in.Where), Workaround: strOrNil(in.Workaround)}
+				if how := strings.TrimSpace(in.Frequency); how != "" {
+					report.Frequency = ptrOf(gen.FeedbackFrequency(how))
+				}
+				if len(in.Links) > 0 {
+					report.Links = &in.Links
+				}
+				if len(in.Stack) > 0 {
+					report.Stack = stackOf(in.Stack)
+				}
+				if len(in.Labels) > 0 {
+					report.Labels = &in.Labels
+				}
+				flags, _ := parse(flagArgs(in.Project), "project")
+				return a.giveFeedback(flags, report)
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "feedback_list",
+		Description: "The feedback that this project handed in, and how each stands: open, accepted, done or declined, with what the human wrote on it last. " +
+			"With feedback set to a code, that one whole: its body and its thread. Feedback of other projects is the human's to read, not yours."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in feedbackListIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				if strings.TrimSpace(in.Feedback) != "" {
+					return a.feedbackShow(append([]string{in.Feedback}, flagArgs(in.Project)...))
+				}
+				return a.feedbackList(flagArgs(in.Project))
+			})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "feedback_update",
+		Description: "Change a feedback that this project handed in (action change, with the parts that are different), reply on it to the human (reply, with text: your answer to what they asked, or what is new), " +
+			"or withdraw it (withdraw: it was wrong, or it is gone). A change is held to the format as a new feedback is, and the human sees what it said before. " +
+			"What the human closed as done or declined is their record: it is neither changed nor withdrawn, and a reply still reaches them. The format for a reply: " + core.FeedbackReplyFormat() + "." + noPrivate},
+		func(ctx context.Context, req *mcp.CallToolRequest, in feedbackUpdateIn) (*mcp.CallToolResult, any, error) {
+			return m.run(ctx, req, func(a *app) error {
+				switch in.Action {
+				case "reply", "answer":
+					if strings.TrimSpace(in.Text) == "" {
+						return errors.New("a reply needs your words in text")
+					}
+					return a.feedbackReply(append([]string{in.Feedback, "--text", in.Text}, flagArgs(in.Project)...))
+				case "withdraw", "remove", "rm", "delete":
+					return a.feedbackWithdraw(append([]string{in.Feedback}, flagArgs(in.Project)...))
+				case "change", "edit":
+					code, err := feedbackRef(in.Feedback)
+					if err != nil {
+						return err
+					}
+					change := gen.FeedbackChange{Title: strOrNil(in.Title), Name: strOrNil(in.Name), Benefit: strOrNil(in.Benefit), Body: strOrNil(in.Body),
+						Version: in.Version, Component: in.Component, Where: in.Where, Frequency: in.Frequency, Workaround: in.Workaround}
+					if v := strings.TrimSpace(in.Kind); v != "" {
+						change.Kind = ptrOf(gen.FeedbackKind(v))
+					}
+					if v := strings.TrimSpace(in.About); v != "" {
+						change.About = ptrOf(gen.FeedbackAbout(v))
+					}
+					if v := strings.TrimSpace(in.Impact); v != "" {
+						change.Impact = ptrOf(gen.FeedbackImpact(v))
+					}
+					if in.Links != nil {
+						change.Links = &in.Links
+					}
+					if in.Stack != nil {
+						change.Stack = stackOf(in.Stack)
+					}
+					if in.Labels != nil {
+						change.Labels = &in.Labels
+					}
+					if change == (gen.FeedbackChange{}) {
+						return errors.New("say what changes: give the parts that are different, such as title, impact or body")
+					}
+					flags, _ := parse(flagArgs(in.Project), "project")
+					return a.changeFeedback(flags, code, change)
+				}
+				return fmt.Errorf("unknown action %q: use change, reply or withdraw", in.Action)
 			})
 		})
 

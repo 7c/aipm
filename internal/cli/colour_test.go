@@ -374,6 +374,15 @@ func everyCommand(t *testing.T, colour string) []printedStep {
 		"--stack", "node=22.3.0", "--details", "Unpacking an archive with a long path writes outside the folder.\n\n"+itIsNew)
 	run(0, "security", "answer", "S1", "Version 2.4.2 has it too.")
 	run(2, "security")
+	run(0, "feedback")
+	run(0, "feedback", "add", "The install command says done although nothing was written", "--kind", "bug", "--about", "tool", "--name", "plugkit", "--impact", "slowing",
+		"--benefit", itHelpsOthers, "--body", "## What happened\n\n`plugkit install` printed **done** and left the folder empty.", "--version", "3.2.0", "--stack", "node=22.3.0", "--label", "install")
+	run(0, "feedback")
+	run(0, "feedback", "edit", "F1", "--impact", "blocking")
+	run(0, "feedback", "reply", "F1", "It was 3.2.0, on node 22.")
+	run(0, "feedback", "show", "F1")
+	run(0, "feedback", "rm", "F1")
+	run(2, "feedback", "frobnicate")
 	f.dir = filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.MkdirAll(filepath.Join(f.dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)

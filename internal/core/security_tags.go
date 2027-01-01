@@ -41,29 +41,40 @@ func fullWidth(r rune) rune {
 // an address where a tag stands in one. What cannot be seen is no part of a tag: with it two
 // tags would look the same and be two.
 func tagName(given string) (string, error) {
+	// Not returned as it comes: a nil *Error would be an error that is not nil.
+	tag, err := shortWord(given, "tag", "such as confirmed, not reproduced or fixed upstream", securityTagLength)
+	if err != nil {
+		return "", err
+	}
+	return tag, nil
+}
+
+// shortWord is a word or two that is put on something, as it is kept: a tag on a finding, a label
+// on a feedback. what names it in what is said of one that does not fit, such is an example.
+func shortWord(given, what, such string, most int) (string, *Error) {
 	if strings.ContainsAny(given, "\n\r") {
-		return "", errBad("a tag is one line")
+		return "", errBad("a %s is one line", what)
 	}
 	tag := tagAsked(given)
 	switch n := utf8.RuneCountInString(tag); {
 	case n == 0:
-		return "", errBad("a tag needs a word: such as confirmed, not reproduced or fixed upstream")
-	case n > securityTagLength:
-		return "", errBad("a tag has at most %d characters, not %d: a word or two", securityTagLength, n)
+		return "", errBad("a %s needs a word: %s", what, such)
+	case n > most:
+		return "", errBad("a %s has at most %d characters, not %d: a word or two", what, most, n)
 	}
 	word := false
 	for _, r := range tag {
 		switch {
 		case unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector, unicode.Bidi_Control, unicode.Join_Control):
-			return "", errBad("a tag is made of what can be seen: it has a sign in it that cannot (U+%04X)", r)
+			return "", errBad("a %s is made of what can be seen: it has a sign in it that cannot (U+%04X)", what, r)
 		case unicode.IsLetter(r), unicode.IsDigit(r):
 			word = true
 		case !strings.ContainsRune(" -_.:+#", r):
-			return "", errBad("a tag is made of letters, digits, spaces and - _ . : + #, not %q", string(r))
+			return "", errBad("a %s is made of letters, digits, spaces and - _ . : + #, not %q", what, string(r))
 		}
 	}
 	if !word {
-		return "", errBad("a tag needs a letter or a digit: %q is signs alone", tag)
+		return "", errBad("a %s needs a letter or a digit: %q is signs alone", what, tag)
 	}
 	return tag, nil
 }

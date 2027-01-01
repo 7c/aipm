@@ -121,6 +121,8 @@ func (s *Service) queueMessage(ctx context.Context, t *txn, proj *projectRow, ac
 		summary = "The agent will be asked to revise its question: " + clip(body, 120)
 	case kindVault:
 		summary = "The agent will be told: " + clip(body, 120)
+	case kindFeedback:
+		summary = "The agent will be asked about feedback: " + clip(body, 120)
 	case kindSecurity:
 		// Not what: a question about a finding says what the finding is about, and events are
 		// copied into the audit log.

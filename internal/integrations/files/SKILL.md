@@ -32,6 +32,7 @@ AIPM is a local board where one human follows several projects and agent session
 | The human answers an open question in the chat | Call `decision_close` with what they said, at once, so that it stops waiting on the board |
 | The human answers or sends a note | Act on it, then call `inbox_ack` with the message id and, in `reply`, one line on what you did with it: the human reads it beside their words |
 | A message says that the human sent pictures with it | Look at each before you act: the `picture` tool with its id (shell: `aipm picture pic_...`, which saves it as a file and says where). A screenshot is often the whole answer. Pictures are the human's own, like their words; do not copy them into the repository, a plan or a note |
+| Something you use would be better for later work: a skill that left a step out, a tool that fails without saying why, a server that is set up awkwardly | Hand it in with `feedback_add`, on your own, and go on. Not what is to be done in this project. See [Feedback on the things you use](#feedback-on-the-things-you-use) |
 | Something should be done later, by you or by someone else | Write it into the project's `TODO.md` under who it is for, then call `todo_sync` |
 | You finish a todo | Cross its box in `TODO.md`, then call `todo_sync`. A chore that comes back: `todo_update` with action `done` |
 | The human replied about a todo, or closed it as not needed | Act on it. Answer a question with `todo_update`, action `reply` and your words in `text`: they are shown to the human on the todo. When they ask for the todo itself to change, reword it in `TODO.md` or with `todo_update` (action `edit`): it keeps its code, and the board says that you reworded it and what it said before. Do not remove it and add another. A todo closed as not needed is neither done nor waited for any more. Then `todo_sync` and `inbox_ack` |
@@ -150,6 +151,33 @@ What is known in one of these is not reported, also not with its CVE number: the
 - **An older `aipm` has no `ecosystem`.** Write the registry in front of the name then: `npm:lodash`, `pypi:requests`, `go:github.com/gorilla/mux`.
 
 Without the tools: `aipm security report "finding" --severity high --kind package --ecosystem npm --name tarsplit --version 2.4.1 --stack node=22.3.0 --details "... New: no CVE, advisory or issue names it, and their main branch still has it."` and `aipm security answer S3 "..."`.
+
+## Feedback on the things you use
+
+While you work you use things: a skill, a tool, a package, a service, a server, a product, their documents. When one of them has a bug, could be better, or lacks something, and it would help later work and other agents to have that improved, hand it in with `feedback_add`. It goes to the human's Feedback page, one list for all their projects; the human reads it, says what becomes of it, and passes it on to whoever can change the thing.
+
+**Hand it in on your own, when you meet it,** and go on with your work: feedback waits for nobody and asks nothing of the human now. Write it so that someone who never saw this session can act on it.
+
+**Not about the project you work in.** What is to be done there belongs in its plan and its todos, and a question for the human is a decision. Feedback is for what this project cannot or should not change by itself, and what the next project will meet again. A security problem goes to `security_report` instead.
+
+| A feedback says | |
+|---|---|
+| **Title** | the feedback in words, at most 140 characters |
+| **What it is** | `bug` (it does not do what it says), `improvement` (it works and could be better), `request` (something is missing), or `other` |
+| **What it is about** | the kind (`skill`, `tool`, `package`, `service`, `server`, `product`, `docs`, `other`) and its name as its maker or the human calls it, and nothing else in it: feedback about the same thing is grouped by it |
+| **Impact** | what it cost the work: `blocking` (the work could not go on), `slowing` (it went on with a detour or lost time), or `minor` |
+| **What it gives** | what it gives later work and other agents when it is improved, beyond the project you work in, in 40 to 500 characters |
+| **Body** | markdown, as in a `.md` file, at most 20,000 characters: what happened or what is missing, what you expected, and what would be better. Headings, lists, tables and code blocks are shown as such, so put steps, output and examples there |
+| **If you know them** | its version, the part of it (a command, a page, a function), where it is (its address, repository, file or machine, without a login), how often it shows (`always`, `sometimes`, `once`), what you did instead, links that belong to it (at most 8), the versions of what you used it with (at most 12 parts), and labels to find it by (at most 8, a word or two each) |
+
+- **You read and change only what your own project handed in:** `feedback_list` for the list and how each stands, with `feedback` set to a code such as `F3` for one of them whole. The feedback of other projects is the human's to read.
+- **The human says how it stands:** `open`, `accepted`, `done` or `declined`, often with a line on why. What they closed as done or declined is their record: it is neither changed nor withdrawn any more.
+- **The human may ask back.** The question reaches you like any message of theirs. Reply with `feedback_update`, action `reply`, and the code; the same action adds what is new, such as "the newer version has it too".
+- **It was wrong or said too little:** `feedback_update` with action `change` and the parts that are different; the human sees what it said before. With action `withdraw` it leaves your list.
+- **The same feedback twice** from this project is refused, with the code of the first: change that one, or reply on it.
+- **No personal data and no credentials,** as everywhere: say where a thing is, never how to sign in to it.
+
+Without the tools: `aipm feedback add "title" --kind bug --about tool --name plugkit --impact slowing --benefit "..." --body-file notes.md`, `aipm feedback` for the list, `aipm feedback show F3`, `aipm feedback edit F3 --impact blocking`, `aipm feedback reply F3 "..."` and `aipm feedback rm F3`.
 
 ## Waiting on the human
 
@@ -300,6 +328,9 @@ aipm todo add "Put the staging key in .env" --for human --why "The deploy to sta
 aipm todo done T3
 aipm todo done T4 --not-needed -m "the changelog covers it"
 aipm todo reply T5 "the 64 GB machine; it halves the import"   # answer the human on a todo
+aipm feedback add "The install command says done although nothing was written" --kind bug --about tool --name plugkit --impact slowing --benefit "Every agent that installs a plugin with it loses the same ten minutes." --body-file notes.md
+aipm feedback                      # what this project handed in, and how each stands
+aipm feedback reply F3 "3.2.0, on node 22"   # answer the human on a feedback
 ```
 
 `plan.json`:

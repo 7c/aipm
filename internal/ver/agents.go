@@ -14,7 +14,7 @@ import "strings"
 //
 // A test of the aipm command holds it: while the agents' side is as Published has it, this is
 // PublishedAgentsSince; from the first change on, it is the version on the way.
-const AgentsSince = "0.16.0"
+const AgentsSince = "0.17.0"
 
 // Enough is the oldest version that a machine may have and miss nothing for its agents, as a
 // server of this version knows it: for the version that machines should have (ToHave), the

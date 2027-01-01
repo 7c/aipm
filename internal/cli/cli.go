@@ -137,6 +137,8 @@ For agents (run inside the project directory)
   aipm security report "finding" --severity high --kind package --name N --version V --stack name=version... --details TEXT
                                                                  a security problem in something of a third party, for the human's Security list
   aipm security answer S3 "..."                                  answer what the human asks about a finding, or add what is new; nobody but the human reads the list
+  aipm feedback [show F3 | add "title" ... | edit F3 ... | reply F3 "..." | rm F3]
+                                                                 what would make a skill, a tool, a service or a server that this project uses better for later work: handed in to the human, not about the project itself
   aipm resolve <text>                                            look up a ref such as "P8-9 of M20", or a reference pasted from the board
   Keep personal data and credentials out of everything you send; say where a secret is kept instead.
 
@@ -216,7 +218,7 @@ func Run(e Env) int {
 		"uninstall": a.cmdUninstall, "service": a.cmdService, "connect": a.cmdConnect, "disconnect": a.cmdDisconnect, "login": a.cmdLogin,
 		"todo": a.cmdTodo, "todos": a.cmdTodo, "close": a.cmdClose, "version": a.cmdVersion,
 		"ground": a.cmdGround, "rules": a.cmdRules, "line": a.cmdLine, "vault": a.cmdVault, "picture": a.cmdPicture,
-		"security": a.cmdSecurity,
+		"security": a.cmdSecurity, "feedback": a.cmdFeedback,
 	}
 	switch cmd {
 	case "help", "-h", "--help":

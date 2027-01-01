@@ -92,6 +92,9 @@ var humanOnly = map[string]bool{
 	"ListSecurityTokens": true, "CreateSecurityToken": true, "UpdateSecurityToken": true, "DeleteSecurityToken": true,
 	// The human's own notes on a finding: no agent writes, reads or changes one.
 	"AddSecurityNote": true, "UpdateSecurityNote": true, "DeleteSecurityNote": true,
+	// All feedback of the board, how a feedback stands and the human's words on it. An agent has
+	// what its own project handed in, by the operations that name the project.
+	"ListFeedback": true, "GetFeedback": true, "UpdateFeedback": true, "DeleteFeedback": true, "SayFeedback": true,
 }
 
 // withSecurityToken are the operations that the holder of a token for the Security list reaches

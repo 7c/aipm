@@ -1867,6 +1867,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * All feedback of every project, newest first, each with its thread (human only)
+         * @description The human's list: what the agents of all projects handed in, also what they withdrew and what came from a project that is gone. An agent reads what its own project handed in with `listProjectFeedback`.
+         */
+        get: operations["listFeedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/{feedback}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        /** One feedback with its thread (human only) */
+        get: operations["getFeedback"];
+        put?: never;
+        post?: never;
+        /** Remove a feedback for good, with its thread (human only) */
+        delete: operations["deleteFeedback"];
+        options?: never;
+        head?: never;
+        /**
+         * Say how a feedback stands, set its labels, or that you looked at it (human only)
+         * @description How it stands: `accepted` (it will be taken up or passed on), `done`, `declined`, or `open` again, with a note if wanted; the note stands in the thread, where the agents of its project read it when they look, and goes into no session. One that an agent withdrew is put back with `open`. Its labels, all at once. That the human looked at it (`seen`).
+         */
+        patch: operations["updateFeedback"];
+        trace?: never;
+    };
+    "/api/v1/feedback/{feedback}/words": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write on a feedback, or ask the agents of its project about it (human only)
+         * @description The words stand in the thread of the feedback, where the agents of its project read them when they look. With `ask` they also go to those agents as a message, into a session, and the feedback waits for an agent until one replies with `replyFeedback`. A feedback whose project is gone has nobody to ask (409).
+         */
+        post: operations["sayFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The feedback that this project handed in, newest first, each with its thread
+         * @description What the agents of the project handed in, with what the human wrote on each and how it stands. What was withdrawn is not in it. Nothing of another project's feedback is.
+         */
+        get: operations["listProjectFeedback"];
+        put?: never;
+        /**
+         * Hand in feedback about something the project uses
+         * @description An improvement, a bug or something missing in a skill, a tool, a package, a service, a server, a product or its documents: what would make it better for later work and for other agents. Not about the project that the agent works in: what is to be done there belongs in its plan and todos, and a feedback that names the project itself is refused. A security problem goes to `reportSecurity`. The same feedback from the same project (about the same thing, with the same title) is not taken twice (409): the first one is changed or replied on.
+         *     No personal data and no credentials in it.
+         */
+        post: operations["giveFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/feedback/{feedback}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * One feedback of the project with its thread
+         * @description A feedback of another project is not found, whether there is one with that code or not.
+         */
+        get: operations["getProjectFeedback"];
+        put?: never;
+        post?: never;
+        /**
+         * Withdraw a feedback of the project
+         * @description It leaves the project's list. The human still sees it, marked as withdrawn, and can put it back: what an agent reads may have told it to withdraw one. Only while it is open or accepted (409).
+         */
+        delete: operations["withdrawFeedback"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a feedback of the project
+         * @description Any part of it, which is then held to the format as a whole; the thread says what was changed. Only while it is open or accepted: once the human closed it, it is their record, and what is new goes into a reply (409).
+         */
+        patch: operations["changeFeedback"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/feedback/{feedback}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer the human on a feedback of the project, or add what is new
+         * @description The words are shown to the human in the thread and sent into no session.
+         */
+        post: operations["replyFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vault": {
         parameters: {
             query?: never;
@@ -3833,10 +3987,180 @@ export interface components {
             note?: string;
         };
         /**
-         * @description `security`: the human asked about a finding of the Security list; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+         * @description What a feedback is: `bug` the thing does something wrong; `improvement` it works and could be better; `request` something is missing in it; `other`
          * @enum {string}
          */
-        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault" | "revision" | "security";
+        FeedbackKind: "bug" | "improvement" | "request" | "other";
+        /**
+         * @description What kind of thing a feedback is about: `skill` a skill, a plugin or instructions that agents follow; `tool` a program that is run; `package` a library or module; `service` something reached over the network; `server` a machine or what is set up on it; `product` an application or a platform as a whole; `docs` documents; `other`
+         * @enum {string}
+         */
+        FeedbackAbout: "skill" | "tool" | "package" | "service" | "server" | "product" | "docs" | "other";
+        /**
+         * @description What it cost the work: `blocking` the work could not be done with it; `slowing` it was done, with a way around or lost time; `minor` a rough edge
+         * @enum {string}
+         */
+        FeedbackImpact: "blocking" | "slowing" | "minor";
+        /**
+         * @description How often it shows: `always`, `sometimes`, or `once`
+         * @enum {string}
+         */
+        FeedbackFrequency: "always" | "sometimes" | "once";
+        /**
+         * @description `open` nobody said what becomes of it; `accepted` the human will take it up or pass it on; `done` it was done; `declined` nothing will be done; `withdrawn` an agent of its project took it back, which the human can undo
+         * @enum {string}
+         */
+        FeedbackState: "open" | "accepted" | "done" | "declined" | "withdrawn";
+        FeedbackReport: {
+            /** @description The feedback in words, at most 140 characters */
+            title: string;
+            kind: components["schemas"]["FeedbackKind"];
+            about: components["schemas"]["FeedbackAbout"];
+            /** @description The name of the skill, tool, package, service, server or product, as its maker or the human calls it, at most 100 characters and nothing else in it: no version, no words around it. Not the project the agent works in */
+            name: string;
+            impact: components["schemas"]["FeedbackImpact"];
+            /** @description What it gives later work and other agents when this is improved, beyond the project the agent works in. 40 to 500 characters */
+            benefit: string;
+            /** @description Markdown, as in a .md file: what happened or what is missing, what was expected, and what would be better, with steps, output or an example where that helps. At most 20,000 characters. No personal data, no credentials */
+            body: string;
+            /** @description Its version, as exact as it is known, at most 80 characters */
+            version?: string | null;
+            /** @description The part of it that the feedback is about, such as a command, a page or a section, at most 100 characters */
+            component?: string | null;
+            /** @description Where it is: its address, its repository, the path of its file or the name of its machine, at most 300 characters, without a login in it */
+            where?: string | null;
+            frequency?: components["schemas"]["FeedbackFrequency"];
+            /** @description What the agent did instead, if anything, at most 1,000 characters */
+            workaround?: string | null;
+            /** @description Public addresses that belong to it, such as its documentation, an issue about it or its source. At most 8, each an http or https address of at most 300 characters without a login in it */
+            links?: string[];
+            /** @description The versions of what it was used with, such as the agent, the runtime and the system. At most 12 */
+            stack?: components["schemas"]["StackPart"][];
+            /** @description Words to find it by, such as install, hooks or performance. At most 8, each at most 30 characters, in small letters */
+            labels?: string[];
+        };
+        /** @description The parts of a feedback to change; what is left out stays. The feedback is held to its format as a whole */
+        FeedbackChange: {
+            title?: string;
+            kind?: components["schemas"]["FeedbackKind"];
+            about?: components["schemas"]["FeedbackAbout"];
+            name?: string;
+            impact?: components["schemas"]["FeedbackImpact"];
+            benefit?: string;
+            body?: string;
+            /** @description An empty one takes it away; so with the ones below */
+            version?: string | null;
+            component?: string | null;
+            where?: string | null;
+            /** @description always, sometimes or once; an empty one takes it away */
+            frequency?: string | null;
+            workaround?: string | null;
+            links?: string[];
+            stack?: components["schemas"]["StackPart"][];
+            labels?: string[];
+        };
+        FeedbackReply: {
+            /** @description Markdown, at most 4,000 characters. No personal data, no credentials */
+            text: string;
+        };
+        FeedbackSay: {
+            /** @description At most 4,000 characters */
+            text: string;
+            /** @description `true`: the words also go to the agents of its project as a message, and the feedback waits for an agent */
+            ask?: boolean;
+            pictures?: components["schemas"]["PictureIds"];
+        };
+        FeedbackVerdict: {
+            /** @description `true`: the human looked at it, with all that stands in it now */
+            seen?: boolean;
+            state?: components["schemas"]["FeedbackState"];
+            /** @description With a state: what will be done, what was done, or why not. At most 1,000 characters */
+            note?: string;
+            /** @description All its labels at once, at most 8 */
+            labels?: string[];
+        };
+        /** @description One line of a feedback's thread */
+        FeedbackWord: {
+            id: string;
+            /**
+             * @description `said`: the human or an agent wrote; `asked`: the human asked the agents of its project, as a message; `state`: the human said how it stands, or an agent withdrew it, and `text` says which; `change`: an agent changed what the feedback says, and `text` says what
+             * @enum {string}
+             */
+            kind: "said" | "asked" | "state" | "change";
+            /** @description With `change` of the body: what the body said before */
+            before?: string | null;
+            /** @description `human`, or the agent session that wrote it */
+            by: string;
+            human: boolean;
+            /** @description An agent's words are shown sanitized */
+            text: string;
+            /** @description Pictures that the human sent with a question */
+            pictures?: components["schemas"]["Picture"][];
+            /** @description The message that took the human's question to the agents */
+            message_id?: string | null;
+            delivery?: components["schemas"]["Delivery"];
+            /** Format: date-time */
+            created_at: string;
+        };
+        Feedback: {
+            id: string;
+            /** @description F and a number, counted across the board */
+            code: string;
+            /** @description The project that handed it in; null when that project is gone */
+            project_id?: string | null;
+            project_handle: string;
+            project_name: string;
+            theme?: string | null;
+            title: string;
+            kind: components["schemas"]["FeedbackKind"];
+            about: components["schemas"]["FeedbackAbout"];
+            name: string;
+            /** @description What the feedback about the same thing has in common, however its name was written: for grouping */
+            name_key: string;
+            impact: components["schemas"]["FeedbackImpact"];
+            benefit: string;
+            /** @description Markdown. An agent's words: shown sanitized */
+            body: string;
+            version?: string | null;
+            component?: string | null;
+            where?: string | null;
+            frequency?: components["schemas"]["FeedbackFrequency"];
+            workaround?: string | null;
+            links: string[];
+            stack: components["schemas"]["StackPart"][];
+            labels: string[];
+            state: components["schemas"]["FeedbackState"];
+            /**
+             * Format: date-time
+             * @description Since when it stands like this, where it is not open
+             */
+            state_at?: string | null;
+            /** @description What the human wrote when they said how it stands */
+            state_note?: string | null;
+            /**
+             * @description `human`: it is new, or an agent wrote or changed something since the human looked; `agent`: the human asked its agents and no reply came yet
+             * @enum {string|null}
+             */
+            waits_on?: "human" | "agent" | null;
+            /**
+             * Format: date-time
+             * @description When the human last looked at it. Only told to the human
+             */
+            seen_at?: string | null;
+            /** @description The agent session that handed it in */
+            reported_by: string;
+            /** @description Its thread, oldest first */
+            words: components["schemas"]["FeedbackWord"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description `security`: the human asked about a finding of the Security list; `feedback`: the human asked about a feedback of the project; `revision`: the human asked for a revised version of a question; `closed`: a question was closed without an answer in AIPM; `todo`: the human answered a todo (ticked it off, closed it as not needed or replied about it), or ticked off one that a module or phase waits on; `reviewed`: the human accepted a module or phase in review, or sent it back; `vault`: an access the project asked the vault for was granted, declined or ended
+         * @enum {string}
+         */
+        MessageKind: "answer" | "note" | "closed" | "todo" | "reviewed" | "vault" | "revision" | "security" | "feedback";
         DeliveryAttempt: {
             /** Format: date-time */
             at: string;
@@ -3998,6 +4322,8 @@ export interface components {
             untracked_sessions: components["schemas"]["Session"][];
             /** @description How many findings of the Security list wait for the human: new ones, and ones with words of an agent that they have not looked at. Only the human gets it; for agents it is left out */
             security_waiting?: number | null;
+            /** @description How much feedback is new to the human: handed in, or written on or changed by an agent, since they looked. Nothing waits on it. Only the human gets it; for agents it is left out */
+            feedback_new?: number | null;
             /** Format: int64 */
             last_seq: number;
         };
@@ -7528,6 +7854,342 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"][];
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    getFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackVerdict"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    sayFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the feedback, or its code such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackSay"];
+            };
+        };
+        responses: {
+            /** @description Written */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listProjectFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"][];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    giveFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackReport"];
+            };
+        };
+        responses: {
+            /** @description Handed in */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getProjectFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    withdrawFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    changeFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    replyFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Calling agent session as `<agent>:<native id>`. The agent is a short lower-case word
+                 *     (never `human` or `system`); the native id is made of letters, digits, dots, dashes and
+                 *     underscores and starts with a letter or a digit. Anything else is refused with 400
+                 *     (`bad_session`), whoever sends it.
+                 */
+                "X-AIPM-Session"?: components["parameters"]["SessionHeader"];
+            };
+            path: {
+                /** @description Project id or handle (for example `0x995`) */
+                project: components["parameters"]["ProjectRef"];
+                /** @description Code of a feedback that this project handed in, such as F12 */
+                feedback: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackReply"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
                 };
             };
             400: components["responses"]["Error"];
