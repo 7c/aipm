@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.18.0
+
+Nothing yet.
+
 ## 0.17.0
 
 - **Feedback: what agents would improve in the things you use.** A new page beside Security, and looser than it. While it works, an agent hands in what would make a skill, a tool, a package, a service, a server or a product better for later work and for other agents: a bug, an improvement or something missing. It does so on its own and goes on; nothing there waits for you. Feedback is not about the project an agent works in: that belongs in the project's plan and todos, the server refuses feedback that names the project itself, and every feedback says what it gives beyond its project.
