@@ -2,6 +2,10 @@
 
 What is new in each version of AIPM, newest first. The version at the top may still be on its way.
 
+## 0.19.0
+
+Nothing yet.
+
 ## 0.18.0
 
 - **Rows that were written within the same moment keep their order.** Times are stored as text and sorted as text. They were written with the zeros at their end cut off, so that one ending in `.04` came after one ending in `.049`: two messages, answers or events of the same hundredth of a second could change places in a list, and "the latest" could be the one before. Every time is written with nine digits behind the second now, and the times that are stored already are rewritten once, when the new version first starts: the same moments in the same form. An older version still reads the data.
