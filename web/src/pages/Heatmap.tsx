@@ -9,7 +9,7 @@ import { Fold } from "../components/kit";
 import { COLUMNS, LEVEL, StepMarks, StepStrip } from "../components/StepStrip";
 import { Empty, ErrorNote, Loading, Ref } from "../components/ui";
 import { cx } from "../lib/cx";
-import { heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords, type HeatRange } from "../lib/heat";
+import { edgesBefore, heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords, type HeatRange } from "../lib/heat";
 import { agentLabel, SESSION_STATE } from "../lib/status";
 import { themeScope } from "../lib/themes";
 import { Ago, useNow } from "../lib/time";
@@ -65,9 +65,12 @@ export function Heatmap() {
 }
 
 const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: string }) {
-  const map = useHeatmap(range.stepMinutes, range.steps, until);
+  // The steps of this browser's calendar, which the server cannot know: a day here may have 23 or 25 hours.
+  const asked = useMemo(() => edgesBefore(range, new Date(until)).map((e) => e.toISOString()), [range, until]);
+  const map = useHeatmap(range.stepMinutes, asked);
   const data = map.data;
-  const from = useMemo(() => new Date(data?.from ?? until), [data?.from, until]);
+  // Each step is named by what was counted: what is shown may still be the answer to the question before.
+  const edges = useMemo(() => (data?.edges ?? asked).map((e) => new Date(e)), [data?.edges, asked]);
 
   if (map.isPending) return <Loading />;
   if (!data) return <ErrorNote>{errorMessage(map.error)}</ErrorNote>;
@@ -79,7 +82,7 @@ const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: str
     );
   }
 
-  const strip = { range, from, asOf: map.dataUpdatedAt };
+  const strip = { range, edges, asOf: map.dataUpdatedAt };
   const shown = data.projects.filter((p) => p.heat.total_minutes > 0 || p.sessions.length > 0);
   const rest = data.projects.filter((p) => !shown.includes(p));
   const working = data.projects.map((p) => p.sessions.filter((s) => s.state === "working").length).filter((n) => n > 0);
@@ -98,7 +101,7 @@ const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: str
       <Legend range={range} />
       <div className={cx(COLUMNS, "max-md:block")} aria-hidden>
         <span className="max-md:hidden" />
-        <StepMarks marks={ticks(range, from)} steps={range.steps} />
+        <StepMarks marks={ticks(range, edges)} steps={edges.length - 1} />
       </div>
       <div className="divide-y divide-line border-y border-line">
         <div className={cx(COLUMNS, "max-md:pt-3 md:py-2")} data-testid="heat-row-all">
@@ -190,17 +193,17 @@ function Legend({ range }: { range: HeatRange }) {
   );
 }
 
-/** One row of steps: when agents were at work there. */
-const Strip = memo(function Strip({ range, from, asOf, name, id, heat }: { range: HeatRange; from: Date; asOf: number; name: string; id: string; heat: Heat }) {
+/** One row of steps: when agents were at work there. Step i is from edges[i] up to edges[i + 1]. */
+const Strip = memo(function Strip({ range, edges, asOf, name, id, heat }: { range: HeatRange; edges: Date[]; asOf: number; name: string; id: string; heat: Heat }) {
   const last = heat.minutes.length - 1;
-  const stepMs = range.stepMinutes * 60_000;
-  const start = (i: number) => new Date(from.getTime() + i * stepMs);
+  const start = (i: number) => edges[i] ?? edges.at(-1)!;
+  const end = (i: number) => edges[i + 1] ?? edges.at(-1)!;
   return (
     <StepStrip
       count={heat.minutes.length}
       // The step that is going on is measured by the part of it that has passed.
-      level={(i) => heatLevel(range, heat.minutes[i] ?? 0, i === last ? (asOf - start(i).getTime()) / stepMs : 1)}
-      words={(i) => ({ when: stepWords(range, start(i), asOf), what: workedWords(heat.minutes[i] ?? 0, heat.most[i] ?? 0) })}
+      level={(i) => heatLevel(range, heat.minutes[i] ?? 0, i === last ? (asOf - start(i).getTime()) / Math.max(1, end(i).getTime() - start(i).getTime()) : 1)}
+      words={(i) => ({ when: stepWords(range, start(i), end(i), asOf), what: workedWords(heat.minutes[i] ?? 0, heat.most[i] ?? 0) })}
       label={`${name}: when agents were at work`}
       testId={`heat-strip-${id}`}
       stepTestId="heat-step"

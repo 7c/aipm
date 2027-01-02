@@ -1,8 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords } from "./heat";
+import { describe, expect, it, vi } from "vitest";
+import { edgesFor, heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords, type HeatRange } from "./heat";
 
 const at = (text: string) => new Date(text); // local time, as a browser has it
 const [day, week, month] = RANGES;
+const HOUR = 3_600_000;
+
+/** The end of a step that is exactly as long as its range says. */
+const after = (range: HeatRange, start: Date) => new Date(start.getTime() + range.stepMinutes * 60_000);
+/** Equal steps from there on, as a server counts them that was given only an end. */
+const equal = (range: HeatRange, from: Date) => Array.from({ length: range.steps + 1 }, (_, i) => new Date(from.getTime() + i * range.stepMinutes * 60_000));
+const hoursOf = (edges: Date[]) => edges.slice(1).map((e, i) => (e.getTime() - edges[i]!.getTime()) / HOUR);
+
+function inZone(zone: string, check: () => void) {
+  vi.stubEnv("TZ", zone); // Node follows a change of TZ at once
+  try {
+    check();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
 
 describe("the ranges of the heatmap", () => {
   it("end with the hour, the quarter of the day or the day that is going on", () => {
@@ -40,11 +56,11 @@ describe("the colour of a step", () => {
 describe("the words for a step", () => {
   const now = at("2026-12-26T21:40:00").getTime();
   it("name the day and the time", () => {
-    expect(stepWords(day!, at("2026-12-26T14:00:00"), now)).toMatch(/^Today, 0?2:00.*(to).*0?3:00|^Today, 14:00 to 15:00/);
-    expect(stepWords(day!, at("2026-12-25T23:00:00"), now)).toMatch(/^Yesterday, /);
-    expect(stepWords(day!, at("2026-12-26T21:00:00"), now)).toMatch(/^Today, since /);
-    expect(stepWords(month!, at("2026-12-26T00:00:00"), now)).toBe("Today so far");
-    expect(stepWords(month!, at("2026-12-22T00:00:00"), now)).toMatch(/22/);
+    expect(stepWords(day!, at("2026-12-26T14:00:00"), after(day!, at("2026-12-26T14:00:00")), now)).toMatch(/^Today, 0?2:00.*(to).*0?3:00|^Today, 14:00 to 15:00/);
+    expect(stepWords(day!, at("2026-12-25T23:00:00"), after(day!, at("2026-12-25T23:00:00")), now)).toMatch(/^Yesterday, /);
+    expect(stepWords(day!, at("2026-12-26T21:00:00"), after(day!, at("2026-12-26T21:00:00")), now)).toMatch(/^Today, since /);
+    expect(stepWords(month!, at("2026-12-26T00:00:00"), after(month!, at("2026-12-26T00:00:00")), now)).toBe("Today so far");
+    expect(stepWords(month!, at("2026-12-22T00:00:00"), after(month!, at("2026-12-22T00:00:00")), now)).toMatch(/22/);
   });
   it("say how long somebody worked and how many at once", () => {
     expect(workedWords(0, 0)).toBe("no agent at work");
@@ -59,18 +75,90 @@ describe("the words for a step", () => {
 describe("the marks of time above the steps", () => {
   it("keep to their day when the clocks were changed in between", () => {
     // Steps of 24 hours counted back over the change begin an hour early or late.
-    expect(stepWords(month!, at("2026-12-21T23:00:00"), at("2026-12-26T12:00:00").getTime())).toMatch(/22/);
-    expect(ticks(month!, at("2026-11-29T23:00:00")).map((m) => m.step)).toEqual([0, 7, 14, 21]);
-    expect(ticks(week!, at("2026-12-19T23:00:00")).map((m) => m.step)).toEqual([0, 4, 8, 12, 16, 20, 24]);
+    expect(stepWords(month!, at("2026-12-21T23:00:00"), after(month!, at("2026-12-21T23:00:00")), at("2026-12-26T12:00:00").getTime())).toMatch(/22/);
+    expect(ticks(month!, equal(month!, at("2026-11-29T23:00:00"))).map((m) => m.step)).toEqual([0, 7, 14, 21]);
+    expect(ticks(week!, equal(week!, at("2026-12-19T23:00:00"))).map((m) => m.step)).toEqual([0, 4, 8, 12, 16, 20, 24]);
   });
   it("are every six hours of a day", () => {
-    const marks = ticks(day!, at("2026-12-25T22:00:00"));
+    const marks = ticks(day!, equal(day!, at("2026-12-25T22:00:00")));
     expect(marks.map((m) => m.step)).toEqual([2, 8, 14, 20]);
   });
   it("are the days of a week and the Mondays of a month", () => {
-    const days = ticks(week!, at("2026-12-20T00:00:00"));
+    const days = ticks(week!, equal(week!, at("2026-12-20T00:00:00")));
     expect(days.map((m) => m.step)).toEqual([0, 4, 8, 12, 16, 20, 24]);
-    const mondays = ticks(month!, at("2026-11-29T00:00:00")); // a Sunday
+    const mondays = ticks(month!, equal(month!, at("2026-11-29T00:00:00"))); // a Sunday
     expect(mondays.map((m) => m.step)).toEqual([1, 8, 15, 22]);
+  });
+});
+
+// The steps are those of this browser's calendar: the page says where each begins and ends, as
+// only the browser knows that a day had 23 or 25 hours.
+describe("the edges of the steps", () => {
+  it("are one more than there are steps, and end with the step that is going on", () => {
+    inZone("UTC", () => {
+      const now = at("2026-12-26T21:40:12").getTime();
+      for (const range of RANGES) {
+        const edges = edgesFor(range, now);
+        expect(edges).toHaveLength(range.steps + 1);
+        expect(edges.at(-1)).toEqual(untilFor(range, now));
+        expect(new Set(hoursOf(edges))).toEqual(new Set([range.stepMinutes / 60]));
+      }
+    });
+  });
+  it("are the midnights of the viewer, so that the Sunday on which the clock goes forward has 23 hours", () => {
+    inZone("Europe/Berlin", () => {
+      const edges = edgesFor(month!, at("2027-04-02T10:00:00").getTime());
+      expect(edges).toHaveLength(29);
+      expect(edges.every((e) => e.getHours() === 0 && e.getMinutes() === 0)).toBe(true);
+      expect(edges.at(-1)).toEqual(at("2027-04-03T00:00:00"));
+      const sunday = edges.findIndex((e) => e.getTime() === at("2027-03-28T00:00:00").getTime());
+      expect(sunday).toBe(22);
+      expect(edges[sunday]!.toISOString()).toBe("2027-03-27T23:00:00.000Z");
+      expect(edges[sunday + 1]!.toISOString()).toBe("2027-03-28T22:00:00.000Z");
+      expect(hoursOf(edges).filter((h) => h !== 24)).toEqual([23]);
+      // Equal steps back from the same end begin the days before the change an hour early.
+      expect(new Date(edges.at(-1)!.getTime() - 7 * 24 * HOUR).getHours()).toBe(23);
+    });
+  });
+  it("give the day on which the clock goes back its 25 hours", () => {
+    inZone("America/New_York", () => {
+      const edges = edgesFor(month!, at("2026-11-05T09:00:00").getTime());
+      expect(edges.every((e) => e.getHours() === 0)).toBe(true);
+      expect(hoursOf(edges).filter((h) => h !== 24)).toEqual([25]);
+      expect(hoursOf(edges).indexOf(25)).toBe(edges.findIndex((e) => e.getTime() === at("2026-11-01T00:00:00").getTime()));
+    });
+  });
+  it("are the quarters of the viewer's days: the one with the change has five hours", () => {
+    inZone("Europe/Berlin", () => {
+      const edges = edgesFor(week!, at("2027-03-29T10:00:00").getTime());
+      expect(edges).toHaveLength(29);
+      expect(edges.at(-1)).toEqual(at("2027-03-29T12:00:00"));
+      expect(edges.every((e) => e.getHours() % 6 === 0 && e.getMinutes() === 0)).toBe(true);
+      expect(hoursOf(edges).filter((h) => h !== 6)).toEqual([5]);
+      expect(edges[hoursOf(edges).indexOf(5)]).toEqual(at("2027-03-28T00:00:00"));
+    });
+  });
+  it("are an hour apart for hours, also over the change", () => {
+    inZone("Europe/Berlin", () => {
+      const edges = edgesFor(day!, at("2027-03-28T10:20:00").getTime());
+      expect(edges).toHaveLength(25);
+      expect(new Set(hoursOf(edges))).toEqual(new Set([1]));
+      expect(edges.at(-1)).toEqual(at("2027-03-28T11:00:00"));
+    });
+  });
+  it("name each day and mark each Monday by what was counted", () => {
+    inZone("Europe/Berlin", () => {
+      const now = at("2027-04-02T10:00:00").getTime();
+      const edges = edgesFor(month!, now);
+      expect(stepWords(month!, edges[22]!, edges[23]!, now)).toMatch(/28/);
+      expect(stepWords(month!, edges[21]!, edges[22]!, now)).toMatch(/27/);
+      expect(stepWords(month!, edges[27]!, edges[28]!, now)).toBe("Today so far");
+      // Mondays: 8, 15, 22 and 29 March.
+      expect(ticks(month!, edges).map((m) => m.step)).toEqual([2, 9, 16, 23]);
+      const quarters = edgesFor(week!, at("2027-03-29T10:00:00").getTime());
+      const five = hoursOf(quarters).indexOf(5);
+      expect(stepWords(week!, quarters[five]!, quarters[five + 1]!, now)).toMatch(/0?0:00.*0?6:00|12:00.*6:00/);
+      expect(ticks(week!, quarters).map((m) => m.step)).toEqual([2, 6, 10, 14, 18, 22, 26]);
+    });
   });
 });

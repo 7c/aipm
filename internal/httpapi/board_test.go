@@ -1,6 +1,10 @@
 package httpapi
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestTheBoardAcrossProjectsComesInOneRequest(t *testing.T) {
 	e := newEnv(t)
@@ -75,6 +79,65 @@ func TestTheHeatmapOverHTTP(t *testing.T) {
 	for _, q := range []string{"?steps=0", "?steps=900", "?step_minutes=7", "?until=yesterday"} {
 		if code := e.do("GET", "/api/v1/heatmap"+q, nil, nil, asHuman); code != 400 {
 			t.Errorf("%s: %d", q, code)
+		}
+	}
+	// Steps of the viewer's own clock, by their edges: the Sunday on which the clock goes forward
+	// in Berlin has 23 hours. A browser writes its times with milliseconds.
+	var own struct {
+		From, Until string
+		StepMinutes int `json:"step_minutes"`
+		Edges       []string
+		Together    struct{ Minutes []int }
+	}
+	edges := "2027-03-26T23:00:00.000Z,2027-03-27T23:00:00.000Z,2027-03-28T22:00:00.000Z"
+	if code := e.do("GET", "/api/v1/heatmap?step_minutes=1440&edges="+edges, nil, &own, asHuman); code != 200 {
+		t.Fatalf("by edges: %d", code)
+	}
+	if !slices.Equal(own.Edges, []string{"2027-03-26T23:00:00Z", "2027-03-27T23:00:00Z", "2027-03-28T22:00:00Z"}) || own.From != own.Edges[0] || own.Until != own.Edges[2] ||
+		own.StepMinutes != 1440 || len(own.Together.Minutes) != 2 {
+		t.Errorf("the steps that were asked for: %+v", own)
+	}
+	if code := e.do("GET", "/api/v1/heatmap?steps=3", nil, &own, asHuman); code != 200 || len(own.Edges) != 4 || own.Edges[3] != own.Until || own.Edges[0] != own.From {
+		t.Errorf("equal steps name their edges too: %d %+v", code, own)
+	}
+	for _, q := range []string{"&until=2027-03-29T00:00:00Z", "&steps=2", "&edges=2027-03-29T22:00:00Z"} {
+		var out struct {
+			Error struct{ Code, Message string }
+		}
+		if code := e.do("GET", "/api/v1/heatmap?step_minutes=1440&edges="+edges+q, nil, &out, asHuman); code != 400 || !strings.Contains(out.Error.Message, "edges") {
+			t.Errorf("edges and %s: %d %+v", q, code, out)
+		}
+	}
+	for _, q := range []string{"?edges=2027-03-26T23:00:00Z", "?edges=yesterday,today", "?edges=", "?edges=2027-03-27T23:00:00Z,2027-03-26T23:00:00Z", "?edges=2027-03-26T23:00:00Z,2027-03-27T23:00:00Z"} {
+		if code := e.do("GET", "/api/v1/heatmap"+q, nil, nil, asHuman); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+	var days struct {
+		Days  int
+		Edges []string
+		Until string
+	}
+	if code := e.do("GET", "/api/v1/versions?edges="+edges, nil, &days, asHuman); code != 200 || days.Days != 2 || len(days.Edges) != 3 || days.Edges[1] != "2027-03-27T23:00:00Z" || days.Until != days.Edges[2] {
+		t.Errorf("the version map by edges: %d %+v", code, days)
+	}
+	if code := e.do("GET", "/api/v1/versions?days=3", nil, &days, asHuman); code != 200 || len(days.Edges) != 4 || days.Edges[3] != days.Until {
+		t.Errorf("days of 24 hours name their edges too: %d %+v", code, days)
+	}
+	for _, q := range []string{"?edges=" + edges + "&until=2027-03-29T00:00:00Z", "?edges=" + edges + "&days=2", "?edges=2027-03-26T23:00:00Z", "?edges=2027-03-26T23:00:00Z,2027-03-29T23:00:00Z"} {
+		if code := e.do("GET", "/api/v1/versions"+q, nil, nil, asHuman); code != 400 {
+			t.Errorf("the version map %s: %d", q, code)
+		}
+	}
+	// An end that no calendar has is said to be wrong, on both maps: it was a 200 without a body.
+	for _, path := range []string{"/api/v1/heatmap", "/api/v1/versions"} {
+		for _, until := range []string{"9999-12-31T23:00:00-12:00", "0000-01-01T00:00:00Z"} {
+			var out struct {
+				Error struct{ Code, Message string }
+			}
+			if code := e.do("GET", path+"?until="+until, nil, &out, asHuman); code != 400 || out.Error.Code != "bad_request" || !strings.Contains(out.Error.Message, "calendar") {
+				t.Errorf("%s until %s: %d %+v", path, until, code, out)
+			}
 		}
 	}
 }

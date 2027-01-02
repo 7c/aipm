@@ -20,14 +20,13 @@ function heat(n: number, work: Record<number, number> = {}, most = 1): Row["heat
 
 const row = (over: Partial<Row>): Row => ({ id: "p1", handle: "0x995", name: "payments-api", theme: null, presence: "in_progress", last_sign_at: null, sessions: [], heat: heat(24), ...over });
 
-/** Answers as the server does: the steps the page asked for, ending where it said. */
-function serve(projects: (steps: number) => Row[], together: (steps: number) => Row["heat"] = (n) => heat(n, { 0: 5, 3: 60 }, 2)) {
+/** Answers as the server does: the steps between the edges that the page asked for. */
+function serve(projects: (steps: number) => Row[], together: (steps: number) => Row["heat"] = (n) => heat(n, { 0: 5, 3: 60 }, 2), counted: (asked: string[]) => string[] = (asked) => asked) {
   return mockApi({
     "GET /api/v1/heatmap": (call) => {
-      const steps = Number(call.search.get("steps"));
-      const step = Number(call.search.get("step_minutes"));
-      const until = new Date(call.search.get("until")!);
-      const json: Map = { from: new Date(until.getTime() - steps * step * 60_000).toISOString(), until: until.toISOString(), step_minutes: step, together: together(steps), projects: projects(steps) };
+      const edges = counted(call.search.get("edges")!.split(","));
+      const steps = edges.length - 1;
+      const json: Map = { from: edges[0]!, until: edges.at(-1)!, step_minutes: Number(call.search.get("step_minutes")), edges, together: together(steps), projects: projects(steps) };
       return { json };
     },
   });
@@ -54,9 +53,16 @@ describe("the heatmap", () => {
     expect(within(line).getAllByTestId("agent-face").map((f) => f.dataset.mood)).toEqual(["working", "idle"]);
     // All projects together come first.
     expect(screen.getAllByTestId(/^heat-row-/)[0].textContent).toContain("All projects");
-    // The steps end where an hour of this browser's clock ends.
-    expect(calls[0]!.search.get("step_minutes")).toBe("60");
-    expect(new Date(calls[0]!.search.get("until")!).getMinutes()).toBe(0);
+    // The page names every step by its edges: 24 hours of this browser's clock, up to the end of the one that is going on.
+    const query = calls[0]!.search;
+    expect(query.get("step_minutes")).toBe("60");
+    const asked = query.get("edges")!.split(",").map((e) => new Date(e));
+    expect(asked).toHaveLength(25);
+    expect(asked.every((e) => e.getMinutes() === 0 && e.getSeconds() === 0)).toBe(true);
+    expect(asked.at(-1)!.getTime()).toBeGreaterThan(Date.now());
+    expect(asked.at(-1)!.getTime() - Date.now()).toBeLessThanOrEqual(3_600_000);
+    expect(asked[24]!.getTime() - asked[0]!.getTime()).toBe(24 * 3_600_000);
+    expect([query.has("until"), query.has("steps")]).toEqual([false, false]);
   });
 
   it("folds the projects in which nobody worked", async () => {
@@ -116,6 +122,27 @@ describe("the heatmap", () => {
     expect(screen.getByTestId("heat-tip").textContent).toContain("1h at work");
     fireEvent.pointerLeave(s);
     expect(screen.queryByTestId("heat-tip")).toBeNull();
+  });
+
+  it("names each step by the edges that were counted, which are not all equally long", async () => {
+    // The step before the one that is going on began an hour early: as long as two.
+    serve(
+      (n) => [busy(n)],
+      undefined,
+      (asked) => asked.map((e, i) => (i === asked.length - 3 ? new Date(new Date(e).getTime() - 3_600_000).toISOString() : e)),
+    );
+    renderApp(<Heatmap />, { route: "/heatmap" });
+    const s = await strip("0x995");
+    const clock = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const end = new Date();
+    end.setHours(end.getHours(), 0, 0, 0); // where the step that is going on began
+    const start = new Date(end.getTime() - 2 * 3_600_000);
+    fireEvent.focus(s);
+    fireEvent.keyDown(s, { key: "ArrowLeft" });
+    expect(screen.getByTestId("heat-tip").textContent).toContain(`${clock(start)} to ${clock(end)}`);
+    // The one before it is shorter by that hour... it ends where this one begins.
+    fireEvent.keyDown(s, { key: "ArrowLeft" });
+    expect(screen.getByTestId("heat-tip").textContent).toContain(`to ${clock(start)}`);
   });
 
   it("keeps what a tap asked for until something else is tapped", async () => {

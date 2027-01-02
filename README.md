@@ -1246,7 +1246,8 @@ The page **Heatmap** has a row for each project and a field for each hour of the
 - Point at a field, tap it, or go through a row with the arrow keys: it says when it was, how long agents were at work, and how many of them at once.
 - An agent is at work from your prompt, or whatever starts its turn, to the end of that turn. One that falls silent in the middle counts until 15 minutes after its last sign. Time in which two agents work at once in a project counts once.
 - A colour stands for the same number of minutes every day, so days can be compared. The field that is going on is measured by the part of it that is over.
-- It is made from the log of events, so it goes back to before this page existed. In the API it is `GET /api/v1/heatmap`, for you and not for agents, which [stay in their own project](#every-agent-in-its-own-project).
+- A day and a quarter of a day are those of your own clock: the page tells the server where each begins and ends. So a day on which the clock is changed has its 23 or 25 hours, and no hour is counted into the day beside it. The version map counts its days the same way.
+- It is made from the log of events, so it goes back to before this page existed. In the API it is `GET /api/v1/heatmap`, for you and not for agents, which [stay in their own project](#every-agent-in-its-own-project). Asked without more, it counts equal steps back from an end (`until`); `edges` names every step, as the page does.
 
 ![Heatmap: one row per project, one field per quarter of a day for a week, with the agents that are there now](assets/screenshots/heatmap.png)
 

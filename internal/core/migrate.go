@@ -3,6 +3,7 @@ package core
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // migrations are applied in order; the database remembers how many it has (user_version).
@@ -278,6 +279,62 @@ var migrations = []string{
 	// those. An entry of its own, because the one above was on the public main branch for some
 	// hours before this: a board built from there has run it.
 	`ALTER TABLE feedback ADD COLUMN labels_human TEXT NOT NULL DEFAULT '[]';`,
+	// The times that were stored with the zeros at their end cut off get their nine digits: the
+	// same moments, written so that text sorts as they do.
+	sameFormSQL(timesOfEntry36),
+}
+
+// timesOfEntry36 are the columns that held a time when entry 36 was written. The list belongs to
+// that entry and is not added to: a column that comes later is written with nine digits from its
+// first day.
+var timesOfEntry36 = []string{
+	"agent_tokens.created_at", "agent_tokens.last_used_at",
+	"decision_versions.at",
+	"decisions.answered_at", "decisions.created_at", "decisions.snoozed_until", "decisions.dismissed_at", "decisions.revised_at", "decisions.revision_at",
+	"delivery_attempts.at",
+	"events.ts",
+	"feedback.state_at", "feedback.seen_at", "feedback.created_at", "feedback.updated_at",
+	"feedback_words.created_at",
+	"human_sessions.created_at", "human_sessions.expires_at",
+	"items.started_at", "items.finished_at", "items.status_since", "items.created_at", "items.updated_at",
+	"messages.delivered_at", "messages.acked_at", "messages.created_at", "messages.written_at",
+	"pictures.created_at",
+	"plan_documents.created_at",
+	"plans.created_at", "plans.updated_at", "plans.finished_at", "plans.archived_at", "plans.kept_at",
+	"project_seen.at",
+	"projects.created_at", "projects.updated_at", "projects.standing_since", "projects.rules_files_at",
+	"queue_entries.created_at",
+	"rule_versions.saved_at",
+	"security_findings.closed_at", "security_findings.seen_at", "security_findings.again_at", "security_findings.created_at", "security_findings.updated_at",
+	"security_tags.created_at",
+	"security_tokens.expires_at", "security_tokens.created_at", "security_tokens.last_used_at",
+	"security_words.created_at", "security_words.edited_at",
+	"server_uses.first_used", "server_uses.last_used",
+	"server_warnings.at",
+	"sessions.state_since", "sessions.last_seen", "sessions.started_at", "sessions.ended_at", "sessions.reported_at", "sessions.turn_at", "sessions.turn_ended_at", "sessions.behind_told_at",
+	"todo_replies.created_at",
+	"todos.due_at", "todos.done_at", "todos.created_at", "todos.updated_at", "todos.later_until",
+	"vault_asks.asked_at", "vault_asks.answered_at", "vault_asks.ends_at", "vault_asks.ended_at",
+	"version_days.first_at", "version_days.last_at",
+}
+
+// sameFormSQL writes the times in these columns ("table.column") the way ts writes them: with
+// nine digits behind the second. It changes only what this program wrote itself and wrote
+// shorter, a time in UTC that ends in Z, with or without digits behind the second: "...00Z" and
+// "...00.04Z". Anything else stays as it is, and so does a time that has its nine digits.
+func sameFormSQL(columns []string) string {
+	var b strings.Builder
+	for _, column := range columns {
+		table, c, _ := strings.Cut(column, ".")
+		// Behind the 19 signs up to the second comes "Z", or a point, digits and "Z".
+		digits := "CASE WHEN length(" + c + ") > 21 THEN substr(" + c + ", 21, length(" + c + ") - 21) ELSE '' END"
+		fmt.Fprintf(&b, `UPDATE %[1]s SET %[2]s = substr(%[2]s, 1, 19) || '.' || substr(%[3]s || '000000000', 1, 9) || 'Z'
+	   WHERE length(%[2]s) BETWEEN 20 AND 29
+	     AND %[2]s GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z'
+	     AND (length(%[2]s) = 20 OR (length(%[2]s) > 21 AND substr(%[2]s, 20, 1) = '.' AND %[3]s NOT GLOB '*[^0-9]*'));
+	 `, table, c, digits)
+	}
+	return b.String()
 }
 
 // planRepairSQL keeps what a plan's status says and its finished, kept and archived times in

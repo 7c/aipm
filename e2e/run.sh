@@ -96,6 +96,10 @@ contains "the binary serves its API contract" "$(curl -fsS "$URL/api/openapi.yam
 
 # seen <path>: what the API answers the human. An agent would hear of its own project only.
 seen() { curl -fsS -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/$1"; }
+# map_query <heatmap|versions>: what the page last asked that map for, as an expression for the page.
+map_query() { echo "new URL(performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/api/v1/$1?')).at(-1) ?? 'http://none/').searchParams"; }
+# The edges of two days in Berlin around the night in which the clock goes forward: the second has 23 hours.
+SUNDAY='2027-03-26T23:00:00Z,2027-03-27T23:00:00Z,2027-03-28T22:00:00Z'
 
 # ---------------------------------------------------------------------------------------
 flows() {
@@ -1874,6 +1878,7 @@ versions_flow() {
   go "/heatmap"
   eventually "the Heatmap page has two views, and opens with when agents were at work" "$(q heat-view-work)?.getAttribute('aria-current') === 'page' && $(q heat-view-versions) != null && $(q heatmap) != null"
   [ "$width" -lt 600 ] && eventually "the two views are comfortable tap targets" "[$(q heat-view-work), $(q heat-view-versions)].every(e => e.getBoundingClientRect().height >= 44)" 3
+  js "performance.setResourceTimingBufferSize(2000); performance.clearResourceTimings(); true" >/dev/null # for map_query: a long page has had its 250 requests
   tap "heat-view-versions"
   eventually "the other one is the version map, under the same entry of the navigation" "location.pathname === '/heatmap/versions' && $(q versions) != null && $(q heat-view-versions).getAttribute('aria-current') === 'page' && [...document.querySelectorAll('[data-testid=nav-heatmap]')].some(e => e.getAttribute('aria-current') === 'page')"
   eventually "it says which version is the newest, and that some are behind" "$(q versions-now)?.textContent.includes('The newest version is $newest') === true && / (is|are) behind\./.test($(q versions-now).textContent)"
@@ -1883,6 +1888,8 @@ versions_flow() {
   eventually "one whose files are older than its command needs only the files renewed" "$(mrow "shed$n")?.dataset.level === '2' && (t => t.includes('aipm install available') && !t.includes('go install'))($(mrow "shed$n").querySelector('[data-testid=version-run]').textContent)"
   eventually "those behind come first, the furthest at the top" "(rows => (at => at('cellar$n') < at('attic$n') && at('attic$n') < at('shed$n') && at('shed$n') < at('laptop$n'))(h => rows.findIndex(r => r.dataset.host === h)))([...document.querySelectorAll('[data-testid=version-row]')])"
   eventually "each row has a cell for each of the last 28 days, and today's says what it runs" "(cells => cells.length === 28 && cells[27].dataset.level === '3' && cells.slice(0, 27).every(c => c.dataset.level === '0'))([...$(mrow "attic$n").querySelectorAll('[data-testid=version-day]')])"
+  eventually "the page asks for the days from midnight to midnight of this browser" "(p => !p.has('until') && !p.has('days') && (e => e.length === 29 && e.every(x => new Date(x).getHours() === 0 && new Date(x).getMinutes() === 0) && new Date(e[28]) > new Date())((p.get('edges') ?? '').split(',')))($(map_query versions))"
+  contains "asked for a Sunday of 23 hours, the server gives the two days and names their edges" "$(seen "versions?edges=$SUNDAY" | tr -d ' \n')" '"days":2,"edges":["2027-03-26T23:00:00Z","2027-03-27T23:00:00Z","2027-03-28T22:00:00Z"]'
   eventually "it names the project that runs there" "$(mrow "attic$n").querySelector('a[href=\"/p/$handle\"]')?.textContent === '$name'"
   eventually "being behind is not amber: nothing here waits for the human" "[$(mrow "attic$n"), ...$(mrow "attic$n").querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)))"
   [ "$width" -lt 600 ] && eventually "what copies the commands is a comfortable tap target" "$(mrow "attic$n").querySelector('[data-testid=version-run] button').getBoundingClientRect().height >= 44" 3
@@ -2923,11 +2930,13 @@ heatmap_flow() {
   faces() { echo "[...($(q "heat-row-$handle")?.querySelectorAll('[data-testid=agent-face]') ?? [])].map(f => f.dataset.mood).join()"; }
 
   go "/"
+  js "performance.setResourceTimingBufferSize(2000); performance.clearResourceTimings(); true" >/dev/null # for map_query
   js "[...document.querySelectorAll('[data-testid=nav-heatmap]')].find(e => e.getClientRects().length > 0)?.click(); true" >/dev/null
   eventually "the main navigation leads to the heatmap" "location.pathname === '/heatmap' && $(q heat-strip-all) != null"
   turn SessionStart; turn UserPromptSubmit
   eventually "an agent that starts to work shows up without reload" "$(faces) === 'working' && $(q heat-now).textContent.includes('at work')"
   eventually "with 24 steps, one for each hour" "$strip.querySelectorAll('[data-testid=heat-step]').length === 24"
+  eventually "the page asks for the hours by their edges on this browser's clock" "(p => !p.has('until') && !p.has('steps') && (e => e.length === 25 && e.every(x => new Date(x).getMinutes() === 0) && new Date(e[24]) > new Date())((p.get('edges') ?? '').split(',')))($(map_query heatmap))"
   no_sideways_scroll "the heatmap"
   if [ "$width" -lt 600 ]; then
     eventually "the ranges, the names and the rows are comfortable tap targets" "[...document.querySelectorAll('[data-testid^=heat-range-], [data-testid^=heat-row-] a, [data-testid^=heat-strip-]')].every(e => e.getBoundingClientRect().height >= 43.5)" 3
@@ -2946,10 +2955,15 @@ heatmap_flow() {
   eventually "and back, one hour at a time" "$strip.getAttribute('aria-valuenow') === '23'"
 
   for range in week month; do
+    js "performance.clearResourceTimings(); true" >/dev/null
     tap "heat-range-$range"
     eventually "the last $range has 28 steps and an address of its own" "location.search === '?range=$range' && $strip?.querySelectorAll('[data-testid=heat-step]').length === 28"
     no_sideways_scroll "the heatmap of a $range"
   done
+  # A day of this browser's clock is from one midnight to the next, which is 23 or 25 hours where the clock is changed.
+  eventually "the days of four weeks are asked for from midnight to midnight here, not as hours counted back" "(p => p.get('step_minutes') === '1440' && !p.has('until') && (e => e.length === 29 && e.every(x => new Date(x).getHours() === 0 && new Date(x).getMinutes() === 0))((p.get('edges') ?? '').split(',')))($(map_query heatmap))"
+  contains "asked for a Sunday of 23 hours, the server counts that day and names its edges" "$(seen "heatmap?step_minutes=1440&edges=$SUNDAY" | tr -d ' \n')" '"edges":["2027-03-26T23:00:00Z","2027-03-27T23:00:00Z","2027-03-28T22:00:00Z"]'
+  check "an end that no calendar has is refused, not answered with nothing" test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/heatmap?until=9999-12-31T23:00:00-12:00")" = 400
   go "/heatmap?range=week"
   eventually "the address opens that range again" "$(q heat-range-week)?.dataset.active === 'true'"
 

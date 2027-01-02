@@ -4448,6 +4448,8 @@ export interface components {
              */
             until: string;
             days: number;
+            /** @description The edges of the days, one more than there are days: day n is from edges[n] up to edges[n+1]. Those that were asked for, or else days of 24 hours back from until */
+            edges: string[];
             /** @description The version this server runs */
             server: string;
             /** @description The newest published version that this server knows: its own when that is one, else the one before it. What a machine that is behind is to install; absent when the server cannot say */
@@ -4500,7 +4502,10 @@ export interface components {
              * @description The end of the last step; it may lie ahead
              */
             until: string;
+            /** @description How long a step is; with edges of the caller's own, how long it usually is */
             step_minutes: number;
+            /** @description The edges of the steps, one more than there are steps: step n is from edges[n] up to edges[n+1]. Those that were asked for, or else equal steps back from until */
+            edges: string[];
             together: components["schemas"]["Heat"];
             projects: components["schemas"]["HeatmapProject"][];
         };
@@ -4694,10 +4699,19 @@ export interface operations {
     getHeatmap: {
         parameters: {
             query?: {
-                /** @description The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour */
+                /** @description The end of the last step, for equal steps back from there. Without it, the end of the current hour. What is shown lies within the years 0 to 9999 in UTC, or it is refused */
                 until?: string;
+                /** @description How long a step is. With edges: how long a step usually is */
                 step_minutes?: 60 | 360 | 1440;
                 steps?: number;
+                /**
+                 * @description Instead of until and steps, which are refused beside it: the edges of the steps, from the
+                 *     beginning of the first to the end of the last, separated by commas; one more than there
+                 *     are steps. For steps of the caller's own clock, which are not all equally long: where the
+                 *     clock is changed, a day has 23 or 25 hours. No edge lies before the one before it, and
+                 *     no step is longer than twice step_minutes.
+                 */
+                edges?: string[];
             };
             header?: never;
             path?: never;
@@ -4720,9 +4734,16 @@ export interface operations {
     getVersionMap: {
         parameters: {
             query?: {
-                /** @description The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC */
+                /** @description The end of the last day, for days of 24 hours back from there. Without it the last day ends with the current day in UTC. What is shown lies within the years 0 to 9999 in UTC, or it is refused */
                 until?: string;
                 days?: number;
+                /**
+                 * @description Instead of until and days, which are refused beside it: the edges of the days, from the
+                 *     beginning of the first to the end of the last, separated by commas; one more than there
+                 *     are days. For days of the caller's own clock: where the clock is changed, a day has 23
+                 *     or 25 hours. No edge lies before the one before it, and no day is longer than 48 hours.
+                 */
+                edges?: string[];
             };
             header?: never;
             path?: never;

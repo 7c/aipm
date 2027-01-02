@@ -8,7 +8,7 @@ import { COLUMNS, LEVEL, StepMarks, StepStrip } from "../components/StepStrip";
 import { Button, Code, Empty, ErrorNote, Loading } from "../components/ui";
 import { copyToClipboard } from "../lib/clipboard";
 import { cx } from "../lib/cx";
-import { heatRange, stepWords, ticks, untilFor } from "../lib/heat";
+import { edgesBefore, heatRange, stepWords, ticks, untilFor } from "../lib/heat";
 import { Ago, useNow } from "../lib/time";
 import { behindCount, dayWords, levelWords, machineName, olderIsEnough, ranWords, toRun, type Machine } from "../lib/versions";
 
@@ -36,9 +36,12 @@ export function Versions() {
 }
 
 const Rows = memo(function Rows({ until }: { until: string }) {
-  const map = useVersionMap(RANGE.steps, until);
+  // The days of this browser's calendar, which the server cannot know: a day here may have 23 or 25 hours.
+  const asked = useMemo(() => edgesBefore(RANGE, new Date(until)).map((e) => e.toISOString()), [until]);
+  const map = useVersionMap(asked);
   const data = map.data;
-  const from = useMemo(() => new Date(data?.from ?? until), [data?.from, until]);
+  // Each day is named by what was counted: what is shown may still be the answer to the question before.
+  const edges = useMemo(() => (data?.edges ?? asked).map((e) => new Date(e)), [data?.edges, asked]);
 
   if (map.isPending) return <Loading />;
   if (!data) return <ErrorNote>{errorMessage(map.error)}</ErrorNote>;
@@ -92,20 +95,21 @@ const Rows = memo(function Rows({ until }: { until: string }) {
       </div>
       <div className={cx(COLUMNS, "max-md:block")} aria-hidden>
         <span className="max-md:hidden" />
-        <StepMarks marks={ticks(RANGE, from)} steps={RANGE.steps} />
+        <StepMarks marks={ticks(RANGE, edges)} steps={edges.length - 1} />
       </div>
       <div className="divide-y divide-line border-y border-line">
         {data.machines.map((m) => (
-          <MachineLine key={`${m.host}\n${m.user}\n${m.agent}`} machine={m} name={machineName(m, data.machines)} newest={data.newest} from={from} asOf={map.dataUpdatedAt} />
+          <MachineLine key={`${m.host}\n${m.user}\n${m.agent}`} machine={m} name={machineName(m, data.machines)} newest={data.newest} edges={edges} asOf={map.dataUpdatedAt} />
         ))}
       </div>
     </>
   );
 });
 
-function MachineLine({ machine: m, name, newest, from, asOf }: { machine: Machine; name: string; newest: string | null | undefined; from: Date; asOf: number }) {
+function MachineLine({ machine: m, name, newest, edges, asOf }: { machine: Machine; name: string; newest: string | null | undefined; edges: Date[]; asOf: number }) {
   const run = toRun(m, newest);
-  const start = (i: number) => new Date(from.getTime() + i * RANGE.stepMinutes * 60_000);
+  // Day i is from edges[i] up to edges[i + 1].
+  const edge = (i: number) => edges[i] ?? edges.at(-1)!;
   const copy = async () => {
     const line = run.join(" && ");
     const ok = await copyToClipboard(line);
@@ -138,7 +142,7 @@ function MachineLine({ machine: m, name, newest, from, asOf }: { machine: Machin
       <StepStrip
         count={m.days.length}
         level={(i) => m.days[i]?.level ?? 0}
-        words={(i) => ({ what: dayWords(m.days[i] ?? { level: 0 }), when: stepWords(RANGE, start(i), asOf) })}
+        words={(i) => ({ what: dayWords(m.days[i] ?? { level: 0 }), when: stepWords(RANGE, edge(i), edge(i + 1), asOf) })}
         label={`${name}: which AIPM it ran, day by day`}
         testId={`version-strip-${m.agent}-${m.host}`}
         stepTestId="version-day"

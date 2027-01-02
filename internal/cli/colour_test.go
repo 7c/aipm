@@ -217,10 +217,24 @@ var changing = []struct {
 	{regexp.MustCompile(`/[^\s']*/(TestEveryCommand[^/\s']*)/\d+`), "DIR"},
 	{regexp.MustCompile(`\b(msg|tok|agt|prj|plan|pic)_[0-9a-zA-Z]+`), "ID"},
 	{regexp.MustCompile(`aipm_[a-z_]*[0-9a-f]{16,}`), "SECRET"},
+	{regexp.MustCompile(`\b20\d\d-\d\d-\d\d\b`), "DAY"}, // the second run may begin after midnight
 	{regexp.MustCompile(`\d\d:\d\d(:\d\d)?`), "TIME"},
 	{regexp.MustCompile(`\b[0-9a-f]{6,}\b`), "ID"},
 	{regexp.MustCompile(`[A-Z2-9]{4}-[A-Z2-9]{4}`), "CODE"},
 	{regexp.MustCompile(` +`), " "}, // the event lines of the server are padded after the handle
+}
+
+// The two runs are made one after the other, by the real clock: when midnight lay between them,
+// "added 2027-01-01" in the first was "added 2027-01-02" in the second, and the test failed once
+// in a long while.
+func TestTwoRunsAroundMidnightSayTheSame(t *testing.T) {
+	before, after := " ☐ Update the dependencies (T1) every week · added 2027-01-01 23:59", " ☐ Update the dependencies (T1) every week · added 2027-01-02 00:00"
+	if steady(before) != steady(after) {
+		t.Errorf("%q and %q", steady(before), steady(after))
+	}
+	if got := steady("version 2027.1 of 12 things, 0x1f2e"); got != "version 2027.1 of 12 things, HANDLE" {
+		t.Errorf("what is no day stays: %q", got)
+	}
 }
 
 func steady(out string) string {

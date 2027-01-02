@@ -233,22 +233,28 @@ export function useOverview() {
   });
 }
 
-/** When agents were at work in each project, in steps that end at a moment of this browser's clock. */
-export function useHeatmap(stepMinutes: 60 | 360 | 1440, steps: number, until: string) {
+/** The contract takes a list in one parameter, its entries separated by commas. */
+const oneList = { array: { style: "form", explode: false } } as const;
+
+/**
+ * When agents were at work in each project, in the steps between these edges: those of this
+ * browser's clock, as only it knows a day of 23 or 25 hours. The answer names the edges it counted.
+ */
+export function useHeatmap(stepMinutes: 60 | 360 | 1440, edges: string[]) {
   return useQuery({
-    queryKey: [...keys.heatmap, stepMinutes, until],
-    queryFn: () => unwrap(api.GET("/api/v1/heatmap", { params: { query: { step_minutes: stepMinutes, steps, until } } })),
+    queryKey: [...keys.heatmap, stepMinutes, edges.join()],
+    queryFn: () => unwrap(api.GET("/api/v1/heatmap", { params: { query: { step_minutes: stepMinutes, edges } }, querySerializer: oneList })),
     // The step that is going on fills up without an event.
     refetchInterval: 60_000,
     placeholderData: (was) => (was?.step_minutes === stepMinutes ? was : undefined),
   });
 }
 
-/** Which AIPM the agents on each machine ran on each of the last days, and who is behind. */
-export function useVersionMap(days: number, until: string) {
+/** Which AIPM the agents on each machine ran on each of the days between these edges, and who is behind. */
+export function useVersionMap(edges: string[]) {
   return useQuery({
-    queryKey: [...keys.versions, days, until],
-    queryFn: () => unwrap(api.GET("/api/v1/versions", { params: { query: { days, until } } })),
+    queryKey: [...keys.versions, edges.join()],
+    queryFn: () => unwrap(api.GET("/api/v1/versions", { params: { query: { edges } }, querySerializer: oneList })),
     // A machine says what it runs with a hook call, which is no event of its own.
     refetchInterval: 60_000,
     placeholderData: (was) => was,

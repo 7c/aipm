@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -92,6 +93,44 @@ func TestTheHeatmapTakesWhatItCanDraw(t *testing.T) {
 	m, err := s.Heatmap(ctx, time.Time{}, 60, 24)
 	if err != nil || m.Projects == nil || len(m.Together.Minutes) != 24 {
 		t.Errorf("an empty board: %+v %v", m, err)
+	}
+}
+
+// The answer has to be written down: JSON knows the years 0 to 9999. An end beyond them, or one
+// so early that the first step lies before them, is said to be wrong, not answered with nothing.
+func TestAnEndOutsideTheCalendarIsRefused(t *testing.T) {
+	s, _ := newTestService(t)
+	west := time.FixedZone("west", -12*3600)
+	for name, until := range map[string]time.Time{
+		"the last hour of 9999, twelve hours behind UTC": time.Date(9999, 12, 31, 23, 0, 0, 0, west),
+		"the first moment of the year 0":                 time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC),
+		"a year before all years":                        time.Date(-40, 6, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		_, err := s.Heatmap(ctx, until, 60, 24)
+		if e, ok := err.(*Error); !ok || e.Status != 400 || !strings.Contains(e.Message, "calendar") {
+			t.Errorf("the heatmap, %s: %v", name, err)
+		}
+		_, err = s.VersionMap(ctx, until, 28)
+		if e, ok := err.(*Error); !ok || e.Status != 400 || !strings.Contains(e.Message, "calendar") {
+			t.Errorf("the version map, %s: %v", name, err)
+		}
+	}
+	// The edges of the calendar themselves can be shown.
+	for name, until := range map[string]time.Time{
+		"the end of 9999":       time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC),
+		"a day into the year 0": time.Date(0, 1, 2, 0, 0, 0, 0, time.UTC),
+		"the last hour of 9999, twelve hours ahead of UTC": time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("east", 12*3600)),
+	} {
+		if m, err := s.Heatmap(ctx, until, 60, 24); err != nil {
+			t.Errorf("the heatmap, %s: %v", name, err)
+		} else if _, err := json.Marshal(m); err != nil {
+			t.Errorf("the heatmap, %s, cannot be written: %v", name, err)
+		}
+		if m, err := s.VersionMap(ctx, until, 1); err != nil {
+			t.Errorf("the version map, %s: %v", name, err)
+		} else if _, err := json.Marshal(m); err != nil {
+			t.Errorf("the version map, %s, cannot be written: %v", name, err)
+		}
 	}
 }
 

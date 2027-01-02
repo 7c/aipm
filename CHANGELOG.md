@@ -4,7 +4,9 @@ What is new in each version of AIPM, newest first. The version at the top may st
 
 ## 0.18.0
 
-Nothing yet.
+- **Rows that were written within the same moment keep their order.** Times are stored as text and sorted as text. They were written with the zeros at their end cut off, so that one ending in `.04` came after one ending in `.049`: two messages, answers or events of the same hundredth of a second could change places in a list, and "the latest" could be the one before. Every time is written with nine digits behind the second now, and the times that are stored already are rewritten once, when the new version first starts: the same moments in the same form. An older version still reads the data.
+- **The Heatmap and the version map count days of your own clock, also where the clock is changed.** Both counted days as 24 hours back from the end of today. In the weeks beyond a change of the clock, the first or last hour of a day was counted into the day beside it. Now the page tells the server where each day and each quarter of a day begins and ends, so a day of 23 or 25 hours keeps its own hours. In the API, both take `edges` and name the edges of what they counted in the answer; asked with `until` they count equal steps as before.
+- **An end that no calendar has gets an error on the Heatmap and the version map.** Asked over the API for an end beyond the year 9999, or for steps that begin before the year 0, both answered with 200 and nothing in it. Now it is a 400 that says so.
 
 ## 0.17.0
 

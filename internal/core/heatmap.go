@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/7c/aipm/internal/api/gen"
@@ -33,34 +35,47 @@ type workChange struct {
 	since time.Time
 }
 
-// Heatmap says for each project in how many minutes of each step an agent was at work. The last
-// step ends at until, or with the current hour.
+// Heatmap says for each project in how many minutes of each step an agent was at work, in equal
+// steps: the last one ends at until, or with the current hour.
 func (s *Service) Heatmap(ctx context.Context, until time.Time, stepMinutes, steps int) (gen.Heatmap, error) {
+	if stepMinutes != 60 && stepMinutes != 360 && stepMinutes != 1440 {
+		return gen.Heatmap{}, errBad("a step is 60, 360 or 1440 minutes, not %d", stepMinutes)
+	}
+	if steps < 1 || steps > maxHeatSteps {
+		return gen.Heatmap{}, errBad("1 to %d steps, not %d", maxHeatSteps, steps)
+	}
+	if until.IsZero() {
+		until = s.now().UTC().Truncate(time.Hour).Add(time.Hour)
+	}
+	return s.HeatmapBetween(ctx, equalSteps(until, time.Duration(stepMinutes)*time.Minute, steps), stepMinutes)
+}
+
+// HeatmapBetween is the heatmap in steps that the caller names by their edges, one more than
+// there are steps: the days and quarters of a day of its own clock are not all equally long.
+// stepMinutes says how long a step usually is.
+func (s *Service) HeatmapBetween(ctx context.Context, edges []time.Time, stepMinutes int) (gen.Heatmap, error) {
 	var out gen.Heatmap
 	if stepMinutes != 60 && stepMinutes != 360 && stepMinutes != 1440 {
 		return out, errBad("a step is 60, 360 or 1440 minutes, not %d", stepMinutes)
 	}
-	if steps < 1 || steps > maxHeatSteps {
-		return out, errBad("1 to %d steps, not %d", maxHeatSteps, steps)
+	edges, err := stepEdges(edges, maxHeatSteps, 2*time.Duration(stepMinutes)*time.Minute, "step")
+	if err != nil {
+		return out, err
 	}
-	now, step := s.now().UTC(), time.Duration(stepMinutes)*time.Minute
-	if until.IsZero() {
-		until = now.Truncate(time.Hour).Add(time.Hour)
-	}
-	until = until.UTC()
-	from := until.Add(-step * time.Duration(steps))
+	now, steps := s.now().UTC(), len(edges)-1
+	from, until := edges[0], edges[steps]
 	spans, err := s.workSpans(ctx, from, until, now)
 	if err != nil {
 		return out, err
 	}
-	out = gen.Heatmap{From: from, Until: until, StepMinutes: stepMinutes, Projects: []gen.HeatmapProject{}}
+	out = gen.Heatmap{From: from, Until: until, StepMinutes: stepMinutes, Edges: edges, Projects: []gen.HeatmapProject{}}
 	projects, err := s.allProjects(ctx, s.db, false)
 	if err != nil {
 		return out, err
 	}
 	var together []workSpan
 	for _, p := range projects {
-		row := gen.HeatmapProject{Id: p.ID, Handle: p.Handle, Name: p.Name, Theme: emptyPtr(p.Theme), Heat: heatIn(spans[p.ID], from, step, steps)}
+		row := gen.HeatmapProject{Id: p.ID, Handle: p.Handle, Name: p.Name, Theme: emptyPtr(p.Theme), Heat: heatIn(spans[p.ID], edges)}
 		together = append(together, spans[p.ID]...)
 		open, err := s.sessionsWhere(ctx, s.db, `project_id = ? AND state != 'ended' ORDER BY last_seen DESC`, p.ID)
 		if err != nil {
@@ -72,11 +87,63 @@ func (s *Service) Heatmap(ctx context.Context, until time.Time, stepMinutes, ste
 		row.Sessions = s.sessionsThere(open, p)
 		out.Projects = append(out.Projects, row)
 	}
-	out.Together = heatIn(together, from, step, steps)
+	out.Together = heatIn(together, edges)
 	slices.SortStableFunc(out.Projects, func(a, b gen.HeatmapProject) int {
 		return cmp.Or(cmp.Compare(nearness(a), nearness(b)), cmp.Compare(b.Heat.TotalMinutes, a.Heat.TotalMinutes), cmp.Compare(a.Name, b.Name))
 	})
 	return out, nil
+}
+
+// equalSteps are the edges of steps of one length, the last of which ends at until.
+func equalSteps(until time.Time, step time.Duration, steps int) []time.Time {
+	edges := make([]time.Time, steps+1)
+	for i := range edges {
+		edges[i] = until.Add(-step * time.Duration(steps-i))
+	}
+	return edges
+}
+
+// stepEdges checks the edges of the steps of a map and gives them in UTC: one more than there
+// are steps, at most `most` steps, none that begins before the one before it, none longer than
+// longest, and all of it within the calendar. A step may be empty: a calendar that left out a
+// day has one.
+func stepEdges(edges []time.Time, most int, longest time.Duration, step string) ([]time.Time, error) {
+	if len(edges) < 2 || len(edges) > most+1 {
+		return nil, errBad("2 to %d edges, for 1 to %d %ss, not %d", most+1, most, step, len(edges))
+	}
+	out := make([]time.Time, len(edges))
+	for i, e := range edges {
+		out[i] = e.UTC()
+	}
+	if err := inCalendar(out[0], out[len(out)-1]); err != nil {
+		return nil, err
+	}
+	for i := 1; i < len(out); i++ {
+		if out[i].Before(out[i-1]) {
+			return nil, errBad("edge %d lies before the one before it: they go from the beginning of the first %s to the end of the last", i+1, step)
+		}
+		if out[i].Sub(out[i-1]) > longest {
+			return nil, errBad("%s %d is longer than %s: that is no %s of a calendar", step, i, durationWords(longest), step)
+		}
+	}
+	return out, nil
+}
+
+// durationWords is "2 hours" or "48 hours".
+func durationWords(d time.Duration) string {
+	if hours := int(d / time.Hour); hours != 1 {
+		return fmt.Sprintf("%d hours", hours)
+	}
+	return "1 hour"
+}
+
+// inCalendar refuses a stretch of time that the answer could not name: what is written down has
+// the years 0 to 9999, in UTC.
+func inCalendar(from, until time.Time) error {
+	if from.UTC().Year() < 0 || until.UTC().Year() > 9999 {
+		return errBad("that time is outside the calendar: what is shown begins in the year 0 at the earliest and ends in the year 9999 at the latest, in UTC")
+	}
+	return nil
 }
 
 // nearness sorts the projects: an agent at work, one that is there, none.
@@ -190,27 +257,34 @@ func earliest(a, b time.Time) time.Time {
 
 // heatIn counts for each step the minutes in which one or more of the spans run, and how many run
 // at once at most. A step in which somebody worked for a second has at least one minute.
-func heatIn(spans []workSpan, from time.Time, step time.Duration, steps int) gen.Heat {
+func heatIn(spans []workSpan, edges []time.Time) gen.Heat {
 	type edge struct {
 		at time.Time
 		by int
 	}
-	edges := make([]edge, 0, 2*len(spans))
+	changes := make([]edge, 0, 2*len(spans))
 	for _, w := range spans {
-		edges = append(edges, edge{w.from, 1}, edge{w.to, -1})
+		changes = append(changes, edge{w.from, 1}, edge{w.to, -1})
 	}
-	slices.SortFunc(edges, func(a, b edge) int { return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.by, b.by)) })
+	slices.SortFunc(changes, func(a, b edge) int { return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.by, b.by)) })
+	steps := len(edges) - 1
 	covered := make([]time.Duration, steps)
 	h := gen.Heat{Minutes: make([]int, steps), Most: make([]int, steps)}
 	running := 0
-	for i, e := range edges {
+	for i, e := range changes {
 		if i > 0 && running > 0 {
-			for at := edges[i-1].at; at.Before(e.at); {
-				n := int(at.Sub(from) / step)
+			for at := changes[i-1].at; at.Before(e.at); {
+				// The step that at lies in: the last one that has begun. Steps without length
+				// before it are passed over.
+				n := sort.Search(len(edges), func(k int) bool { return edges[k].After(at) }) - 1
+				if n < 0 {
+					at = earliest(e.at, edges[0])
+					continue
+				}
 				if n >= steps {
 					break
 				}
-				end := earliest(e.at, from.Add(step*time.Duration(n+1)))
+				end := earliest(e.at, edges[n+1])
 				covered[n] += end.Sub(at)
 				h.Most[n] = max(h.Most[n], running)
 				at = end

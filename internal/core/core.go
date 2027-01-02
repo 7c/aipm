@@ -222,7 +222,12 @@ func newID(prefix string) string {
 	return prefix + "_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
 }
 
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// stored is how a time is written into the database: in UTC and always with nine digits behind
+// the second. The database compares and sorts times as text, and only text of one length sorts as
+// the moments do: with the zeros at the end cut off, "...00.04Z" came after "...00.049Z".
+const stored = "2006-01-02T15:04:05.000000000Z07:00"
+
+func ts(t time.Time) string { return t.UTC().Format(stored) }
 
 func parseTS(v string) time.Time {
 	t, err := time.Parse(time.RFC3339Nano, v)

@@ -42,21 +42,32 @@ type versionSign struct {
 	first, last   time.Time
 }
 
-// VersionMap says for each machine and agent which AIPM it ran on each of these days. The last
-// day ends at until, or with the current day in UTC.
+// VersionMap says for each machine and agent which AIPM it ran on each of these days, in days of
+// 24 hours: the last one ends at until, or with the current day in UTC.
 func (s *Service) VersionMap(ctx context.Context, until time.Time, days int) (gen.VersionMap, error) {
-	var out gen.VersionMap
 	if days < 1 || days > maxVersionDays {
-		return out, errBad("1 to %d days, not %d", maxVersionDays, days)
+		return gen.VersionMap{}, errBad("1 to %d days, not %d", maxVersionDays, days)
 	}
 	const day = 24 * time.Hour
 	if until.IsZero() {
 		until = s.now().UTC().Truncate(day).Add(day)
 	}
-	until = until.UTC()
-	from := until.Add(-day * time.Duration(days))
+	return s.VersionMapBetween(ctx, equalSteps(until, day, days))
+}
+
+// VersionMapBetween is the version map in days that the caller names by their edges, one more
+// than there are days: where its clock is changed, a day of its own has 23 or 25 hours.
+func (s *Service) VersionMapBetween(ctx context.Context, edges []time.Time) (gen.VersionMap, error) {
+	var out gen.VersionMap
+	const day = 24 * time.Hour
+	edges, err := stepEdges(edges, maxVersionDays, 2*day, "day")
+	if err != nil {
+		return out, err
+	}
+	days := len(edges) - 1
+	from, until := edges[0], edges[days]
 	have := s.wanted()
-	out = gen.VersionMap{From: from, Until: until, Days: days, Server: s.Version, Newest: emptyPtr(have.have), Enough: emptyPtr(have.enough), Machines: []gen.VersionMachine{}}
+	out = gen.VersionMap{From: from, Until: until, Days: days, Edges: edges, Server: s.Version, Newest: emptyPtr(have.have), Enough: emptyPtr(have.enough), Machines: []gen.VersionMachine{}}
 
 	type machine struct{ host, user, agent string }
 	// A line of a day in UTC may reach into the day before or after of whoever asks.
@@ -110,7 +121,7 @@ func (s *Service) VersionMap(ctx context.Context, until time.Time, days int) (ge
 		_, shown := behindWords(have, m.agent, latest.tools, latest.plugin, true)
 		row.Behind = emptyPtr(shown)
 		for i := range row.Days {
-			row.Days[i] = dayOf(signs[m], from.Add(day*time.Duration(i)), from.Add(day*time.Duration(i+1)), have)
+			row.Days[i] = dayOf(signs[m], edges[i], edges[i+1], have)
 		}
 		out.Machines = append(out.Machines, row)
 	}

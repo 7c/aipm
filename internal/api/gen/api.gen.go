@@ -1876,10 +1876,14 @@ type Heat struct {
 
 // Heatmap defines model for Heatmap.
 type Heatmap struct {
-	From        time.Time        `json:"from"`
-	Projects    []HeatmapProject `json:"projects"`
-	StepMinutes int              `json:"step_minutes"`
-	Together    Heat             `json:"together"`
+	// Edges The edges of the steps, one more than there are steps: step n is from edges[n] up to edges[n+1]. Those that were asked for, or else equal steps back from until
+	Edges    []time.Time      `json:"edges"`
+	From     time.Time        `json:"from"`
+	Projects []HeatmapProject `json:"projects"`
+
+	// StepMinutes How long a step is; with edges of the caller's own, how long it usually is
+	StepMinutes int  `json:"step_minutes"`
+	Together    Heat `json:"together"`
 
 	// Until The end of the last step; it may lie ahead
 	Until time.Time `json:"until"`
@@ -4104,6 +4108,9 @@ type VersionMachine struct {
 type VersionMap struct {
 	Days int `json:"days"`
 
+	// Edges The edges of the days, one more than there are days: day n is from edges[n] up to edges[n+1]. Those that were asked for, or else days of 24 hours back from until
+	Edges []time.Time `json:"edges"`
+
 	// Enough The oldest version that gives agents all that `newest` gives them: since then the aipm command, its tools and the files it installs are the same. What a machine is compared with: one on this version or a newer one is up to date, whatever was published since
 	Enough *string   `json:"enough,omitempty"`
 	From   time.Time `json:"from"`
@@ -4198,10 +4205,19 @@ type ListEventsParams struct {
 
 // GetHeatmapParams defines parameters for GetHeatmap.
 type GetHeatmapParams struct {
-	// Until The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour
-	Until       *time.Time                   `form:"until,omitempty" json:"until,omitempty"`
+	// Until The end of the last step, for equal steps back from there. Without it, the end of the current hour. What is shown lies within the years 0 to 9999 in UTC, or it is refused
+	Until *time.Time `form:"until,omitempty" json:"until,omitempty"`
+
+	// StepMinutes How long a step is. With edges: how long a step usually is
 	StepMinutes *GetHeatmapParamsStepMinutes `form:"step_minutes,omitempty" json:"step_minutes,omitempty"`
 	Steps       *int                         `form:"steps,omitempty" json:"steps,omitempty"`
+
+	// Edges Instead of until and steps, which are refused beside it: the edges of the steps, from the
+	// beginning of the first to the end of the last, separated by commas; one more than there
+	// are steps. For steps of the caller's own clock, which are not all equally long: where the
+	// clock is changed, a day has 23 or 25 hours. No edge lies before the one before it, and
+	// no step is longer than twice step_minutes.
+	Edges *[]time.Time `form:"edges,omitempty" json:"edges,omitempty"`
 }
 
 // GetHeatmapParamsStepMinutes defines parameters for GetHeatmap.
@@ -4547,9 +4563,15 @@ type UndoTodoParams struct {
 
 // GetVersionMapParams defines parameters for GetVersionMap.
 type GetVersionMapParams struct {
-	// Until The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC
+	// Until The end of the last day, for days of 24 hours back from there. Without it the last day ends with the current day in UTC. What is shown lies within the years 0 to 9999 in UTC, or it is refused
 	Until *time.Time `form:"until,omitempty" json:"until,omitempty"`
 	Days  *int       `form:"days,omitempty" json:"days,omitempty"`
+
+	// Edges Instead of until and days, which are refused beside it: the edges of the days, from the
+	// beginning of the first to the end of the last, separated by commas; one more than there
+	// are days. For days of the caller's own clock: where the clock is changed, a day has 23
+	// or 25 hours. No edge lies before the one before it, and no day is longer than 48 hours.
+	Edges *[]time.Time `form:"edges,omitempty" json:"edges,omitempty"`
 }
 
 // MarkCaughtUpJSONRequestBody defines body for MarkCaughtUp for application/json ContentType.
@@ -8645,6 +8667,22 @@ func NewGetHeatmapRequest(server string, params *GetHeatmapParams) (*http.Reques
 		if params.Steps != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "steps", *params.Steps, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Edges != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "edges", *params.Edges, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
 				return nil, err
 			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
 				return nil, err
@@ -13872,6 +13910,22 @@ func NewGetVersionMapRequest(server string, params *GetVersionMapParams) (*http.
 		if params.Days != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "days", *params.Days, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Edges != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "edges", *params.Edges, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
 				return nil, err
 			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
 				return nil, err
@@ -25860,6 +25914,14 @@ func (siw *ServerInterfaceWrapper) GetHeatmap(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// ------------- Optional query parameter "edges" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "edges", r.URL.Query(), &params.Edges, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "edges", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHeatmap(w, r, params)
 	}))
@@ -29317,6 +29379,14 @@ func (siw *ServerInterfaceWrapper) GetVersionMap(w http.ResponseWriter, r *http.
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "edges" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "edges", r.URL.Query(), &params.Edges, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "edges", Err: err})
 		return
 	}
 

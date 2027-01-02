@@ -118,9 +118,21 @@ paths:
         its last sign. Projects with an agent at work now come first, then those where agents were
         at work the longest.
       parameters:
-        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last step, for steps that begin with a day or an hour of the caller's own clock. Without it, the end of the current hour" }
-        - { name: step_minutes, in: query, required: false, schema: { type: integer, enum: [60, 360, 1440], default: 60 } }
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last step, for equal steps back from there. Without it, the end of the current hour. What is shown lies within the years 0 to 9999 in UTC, or it is refused" }
+        - { name: step_minutes, in: query, required: false, schema: { type: integer, enum: [60, 360, 1440], default: 60 }, description: "How long a step is. With edges: how long a step usually is" }
         - { name: steps, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 60, default: 24 } }
+        - name: edges
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema: { type: array, minItems: 2, maxItems: 61, items: { type: string, format: date-time } }
+          description: |
+            Instead of until and steps, which are refused beside it: the edges of the steps, from the
+            beginning of the first to the end of the last, separated by commas; one more than there
+            are steps. For steps of the caller's own clock, which are not all equally long: where the
+            clock is changed, a day has 23 or 25 hours. No edge lies before the one before it, and
+            no step is longer than twice step_minutes.
       responses:
         "200":
           description: OK
@@ -143,8 +155,19 @@ paths:
         are behind come first. The record begins when the server first ran a version that keeps
         it, and goes back 90 days at most.
       parameters:
-        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last day, for days of the caller's own clock. Without it the last day ends with the current day in UTC" }
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: "The end of the last day, for days of 24 hours back from there. Without it the last day ends with the current day in UTC. What is shown lies within the years 0 to 9999 in UTC, or it is refused" }
         - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 90, default: 28 } }
+        - name: edges
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema: { type: array, minItems: 2, maxItems: 91, items: { type: string, format: date-time } }
+          description: |
+            Instead of until and days, which are refused beside it: the edges of the days, from the
+            beginning of the first to the end of the last, separated by commas; one more than there
+            are days. For days of the caller's own clock: where the clock is changed, a day has 23
+            or 25 hours. No edge lies before the one before it, and no day is longer than 48 hours.
       responses:
         "200":
           description: OK
@@ -5254,11 +5277,15 @@ components:
 
     VersionMap:
       type: object
-      required: [from, until, days, server, machines]
+      required: [from, until, days, edges, server, machines]
       properties:
         from: { type: string, format: date-time }
         until: { type: string, format: date-time, description: The end of the last day; it may lie ahead }
         days: { type: integer }
+        edges:
+          type: array
+          description: "The edges of the days, one more than there are days: day n is from edges[n] up to edges[n+1]. Those that were asked for, or else days of 24 hours back from until"
+          items: { type: string, format: date-time }
         server: { type: string, description: The version this server runs }
         newest: { type: string, nullable: true, description: "The newest published version that this server knows: its own when that is one, else the one before it. What a machine that is behind is to install; absent when the server cannot say" }
         enough: { type: string, nullable: true, description: "The oldest version that gives agents all that `newest` gives them: since then the aipm command, its tools and the files it installs are the same. What a machine is compared with: one on this version or a newer one is up to date, whatever was published since" }
@@ -5311,11 +5338,15 @@ components:
 
     Heatmap:
       type: object
-      required: [from, until, step_minutes, together, projects]
+      required: [from, until, step_minutes, edges, together, projects]
       properties:
         from: { type: string, format: date-time }
         until: { type: string, format: date-time, description: The end of the last step; it may lie ahead }
-        step_minutes: { type: integer }
+        step_minutes: { type: integer, description: "How long a step is; with edges of the caller's own, how long it usually is" }
+        edges:
+          type: array
+          description: "The edges of the steps, one more than there are steps: step n is from edges[n] up to edges[n+1]. Those that were asked for, or else equal steps back from until"
+          items: { type: string, format: date-time }
         together: { $ref: "#/components/schemas/Heat" }
         projects:
           type: array

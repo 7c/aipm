@@ -21,10 +21,19 @@ const midnight = () => {
   return d;
 };
 
+/** The 28 days up to the end of today, each from one midnight of this browser to the next. */
+const edges = () =>
+  Array.from({ length: 29 }, (_, i) => {
+    const d = midnight();
+    d.setDate(d.getDate() - (28 - i));
+    return d.toISOString();
+  });
+
 const map = (over: Partial<VersionMap> = {}): VersionMap => ({
-  from: new Date(midnight().getTime() - 28 * 24 * 3_600_000).toISOString(),
+  from: edges()[0]!,
   until: midnight().toISOString(),
   days: 28,
+  edges: edges(),
   server: "0.13.0-dev+1a2b3c4",
   newest: "0.12.0",
   machines: [
@@ -44,7 +53,7 @@ function open(route: string, data: VersionMap = map()) {
   const calls = mockApi({
     "GET /api/v1/overview": { json: overview },
     "GET /api/v1/versions": { json: data },
-    "GET /api/v1/heatmap": { json: { from: at(-24), until: at(0), step_minutes: 60, together: { minutes: Array(24).fill(0), most: Array(24).fill(0), total_minutes: 0 }, projects: [] } },
+    "GET /api/v1/heatmap": { json: { from: at(-24), until: at(0), step_minutes: 60, edges: Array.from({ length: 25 }, (_, i) => at(i - 24)), together: { minutes: Array(24).fill(0), most: Array(24).fill(0), total_minutes: 0 }, projects: [] } },
   });
   const router = createMemoryRouter(routes, { initialEntries: [route] });
   render(
@@ -94,12 +103,15 @@ describe("the version map", () => {
 
     // Four weeks, a day each, ending with the day that is going on by the clock of this browser.
     await waitFor(() => expect(asked(calls).length).toBeGreaterThan(0));
+    // The page names every day by its edges, the midnights of this browser: only it knows a day of 23 or 25 hours.
     const query = asked(calls)[0]!.search;
-    expect(query.get("days")).toBe("28");
-    const until = new Date(query.get("until")!);
-    expect([until.getHours(), until.getMinutes()]).toEqual([0, 0]);
+    const sent = query.get("edges")!.split(",").map((e) => new Date(e));
+    expect(sent).toHaveLength(29);
+    expect(sent.every((e) => e.getHours() === 0 && e.getMinutes() === 0)).toBe(true);
+    const until = sent.at(-1)!;
     expect(until.getTime()).toBeGreaterThan(Date.now());
     expect(until.getTime() - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
+    expect([query.has("days"), query.has("until")]).toEqual([false, false]);
   });
 
   it("says how many are behind, which version is the newest and what the board runs", async () => {

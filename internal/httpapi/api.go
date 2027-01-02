@@ -74,7 +74,19 @@ func (a *api) GetHeatmap(ctx context.Context, r gen.GetHeatmapRequestObject) (ge
 	if r.Params.Steps != nil {
 		steps = *r.Params.Steps
 	}
-	out, err := a.s.svc.Heatmap(ctx, val(r.Params.Until), step, steps)
+	var (
+		out gen.Heatmap
+		err error
+	)
+	if r.Params.Edges != nil {
+		// The steps are named one way or the other.
+		if r.Params.Until != nil || r.Params.Steps != nil {
+			return nil, &core.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "edges name every step: leave out until and steps beside them"}
+		}
+		out, err = a.s.svc.HeatmapBetween(ctx, *r.Params.Edges, step)
+	} else {
+		out, err = a.s.svc.Heatmap(ctx, val(r.Params.Until), step, steps)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +98,18 @@ func (a *api) GetVersionMap(ctx context.Context, r gen.GetVersionMapRequestObjec
 	if r.Params.Days != nil {
 		days = *r.Params.Days
 	}
-	out, err := a.s.svc.VersionMap(ctx, val(r.Params.Until), days)
+	var (
+		out gen.VersionMap
+		err error
+	)
+	if r.Params.Edges != nil {
+		if r.Params.Until != nil || r.Params.Days != nil {
+			return nil, &core.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "edges name every day: leave out until and days beside them"}
+		}
+		out, err = a.s.svc.VersionMapBetween(ctx, *r.Params.Edges)
+	} else {
+		out, err = a.s.svc.VersionMap(ctx, val(r.Params.Until), days)
+	}
 	if err != nil {
 		return nil, err
 	}
