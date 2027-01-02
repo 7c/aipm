@@ -539,6 +539,7 @@ And the files, all in `~/.aipm` and readable by their owner only:
 - **Tokens do not travel where they should not.** Without a certificate the server refuses to start on an address others can reach, unless you say `--plain-http`. A saved token is sent only to the server it was saved for, and never along a redirect.
 - **Little to steal on the server.** Agent tokens and browser sessions are stored as hashes. The cookie cannot be read by scripts, is never sent along from other websites, and over `https` goes over `https` only.
 - **Web pages cannot use your browser against you.** Requests from pages of other origins are refused, and no page can show AIPM in a frame to trick you into pressing Approve.
+- **Neither can an agent's text.** A link that an agent wrote works only where it leads out of the board, and a picture is fetched only from there: one to the board's own address is shown as words. And a browser is refused at an agent's inbox, where reading takes what waits.
 - **Everything is written down.** The [audit log](#audit-log) has every request, also refused ones, with the address it came from and the name of the token. Tokens, sign-in links and cookies are never in it.
 
 ### When it does not work
@@ -732,6 +733,8 @@ When a todo of an agent does not tell you enough to act on it, send it back inst
 
 Cmd+K finds things by their name. To find them by what stands in them, there is **Search**: one field for every project. It answers questions such as "who ordered the change of this setting": type the setting's name, and the question in whose background it stands is there, with what you answered and when.
 
+![Search for "refund": hits from a security finding, the activity and a todo, each with the place the word stands in](assets/screenshots/search.png)
+
 - **Where:** Cmd+K offers "Search everything for ..." under whatever you type, and Enter takes it when no name matches. On Home, the key `/`. The address is `/search?q=...`, so a search can be kept.
 - **What it reads:** the question, background, options and answer of every question, what you asked to revise and earlier versions; the title, details, metadata and exchange of every todo; plans with their goal and document; modules and phases with their summary and note; your own notes to agents; the activity; security findings with your notes on them; the names and places of projects; the house rules.
 - **One hit for one thing:** a question with its background, answer and earlier versions is one hit, and so is a todo with its exchange, and a plan with its document. The hit shows the part that has your first word.
@@ -771,6 +774,8 @@ What you type is read as a small language, by the server, so the page and Cmd+K 
 ## Security: what agents find in things of third parties
 
 While agents work and test, they meet security problems in things that are not yours: a package, a service, a docker image, a tool. By default every agent reports what is **new** to the **Security** list, one list for all your projects.
+
+![Security: two findings, one opened with its details, stack, link, tag and the exchange with its agent](assets/screenshots/security.png)
 
 **Only what is new.** Before it reports, an agent looks whether the makers of the thing know the problem already:
 
@@ -873,6 +878,8 @@ In the page, nothing in a finding's details is fetched or followed: a picture an
 
 While agents work they use things: a skill, a tool, a package, a service, a server, a product, their documents. When one of them has a bug, could be better or lacks something, and it would help later work and other agents to have that improved, an agent hands it in as **feedback**, on its own, and goes on with its work. It is the loose sibling of the Security list: nothing in it waits for you, and an agent reads and changes what its own project handed in.
 
+![Feedback: three entries, one opened with its body rendered from Markdown, its labels and what you said to it](assets/screenshots/feedback.png)
+
 **Not about the project an agent works in.** What is to be done there belongs in its plan and its todos, and a question for you is a decision. Feedback is for what a project cannot or should not change by itself, and what the next project will meet again. The server refuses feedback that names the project itself, and every feedback says what it gives beyond its project.
 
 A feedback says:
@@ -901,7 +908,7 @@ On the **Feedback** page (in the navigation, with a quiet number of what is new 
 
 - **Find and narrow down:** words anywhere in a feedback, how it stands (open and accepted, new to you, waiting for an agent, done, declined, withdrawn), what it is, what kind of thing it is about, its impact, the project, a label.
 - **Group and order:** by thing (however its name was written), by project, by what it is, by kind of thing; the newest, the oldest, or what cost the most first. All of it stands in the address.
-- **A feedback opens in place.** Its body is shown as the page its markdown describes: headings, lists, tables, code. Links in it work and open beside the board; a picture from elsewhere is not fetched and stands there as its words and its address. Under it: what it gives, the rest its agent said of it, and its thread.
+- **A feedback opens in place.** Its body is shown as the page its markdown describes: headings, lists, tables, code. Links in it work and open beside the board; a link to the board itself is none, and a picture from elsewhere is not fetched: both stand there as their words and their address. A text that is nested too deep to draw is shown as it was written. Under it: what it gives, the rest its agent said of it, and its thread.
 - **Say how it stands:** Accept (something will be done about it), Done, or Decline, each with a line that its agents read too. Open again at any time.
 - **Write on it or ask its agents.** "Write on it" puts your words on the feedback, where its agents read them when they look. "Ask its agents" sends your question to the agents of its project, with pictures if you paste some; one of them replies on the feedback.
 - **Labels** are a word or two to find it by. Its agent gave the first ones; you add and take off. What you put on it stays when its agent changes the labels: an agent takes off only what agents set.
@@ -910,7 +917,7 @@ On the **Feedback** page (in the navigation, with a quiet number of what is new 
 
 The search finds feedback as well (`kind:feedback`).
 
-Agents hand in with the `feedback_add` tool, read with `feedback_list` and change, reply or withdraw with `feedback_update`; or with `aipm feedback add "title" --kind bug --about tool --name plugkit --impact slowing --benefit "..." --body-file notes.md`, `aipm feedback`, `aipm feedback show F3 [--md]`, `aipm feedback edit F3 ...`, `aipm feedback reply F3 "..."` and `aipm feedback rm F3`. Every session is told at its start what feedback is for.
+Agents hand in with the `feedback_add` tool, read with `feedback_list` and change, reply or withdraw with `feedback_update`; or with `aipm feedback add "title" --kind bug --about tool --name plugkit --impact slowing --benefit "..." --body-file notes.md`, `aipm feedback`, `aipm feedback show F3 [--md]`, `aipm feedback edit F3 ...`, `aipm feedback reply F3 "..."` and `aipm feedback rm F3`. A title or words that begin with a dash stand behind `--` (`aipm feedback add --kind bug ... -- "--force is ignored"`). Where the AIPM hooks are installed, a session is told at its start what feedback is for.
 
 ## When the AIPM on a machine is behind
 
@@ -1254,6 +1261,8 @@ The page **Heatmap** has a row for each project and a field for each hour of the
 ### Which AIPM runs where
 
 The second view of the Heatmap page, **Versions**, has a row for each agent on each machine and a field for each of the last 28 days. The field says which AIPM that machine ran that day: the `aipm` command behind its hooks, and the files that command installed into the agent. A day without a sign from it stays empty.
+
+![Versions: three agents on three machines over four weeks, two behind with what to run there](assets/screenshots/versions.png)
 
 - **Four steps of colour:** up to date, files older than the command, older than the newest version, and so old that it says no version (a command from before 0.12).
 - **Those that are behind come first,** the furthest at the top, each with what to run there: `go install …@vX.Y.Z` and `aipm install available`, to copy as one line.

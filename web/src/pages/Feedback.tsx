@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useTyped } from "../lib/typed";
 import { errorMessage } from "../api/client";
 import { useFeedback, useFeedbackActions } from "../api/queries";
 import { CopyRef } from "../components/CopyRef";
@@ -446,6 +447,8 @@ function Opened({ entry, actions }: { entry: Entry; actions: Actions }) {
           Mark as read
         </Button>
       )}
+      {/* Opening it again or putting it back has no box of its own to say that it failed. */}
+      {doing === "" && actions.change.isError && actions.change.variables?.id === entry.id && actions.change.variables.state === "open" && <ErrorNote>{errorMessage(actions.change.error)}</ErrorNote>}
       {(doing === "write" || doing === "ask") && <WordsBox entry={entry} ask={doing === "ask"} actions={actions} onClose={() => setDoing("")} />}
       {(doing === "accepted" || doing === "done" || doing === "declined") && <VerdictBox entry={entry} as={doing} actions={actions} onClose={() => setDoing("")} />}
       {doing === "" && (
@@ -453,7 +456,8 @@ function Opened({ entry, actions }: { entry: Entry; actions: Actions }) {
           <Button small kind="ghost" data-testid="feedback-write" className={SMALL} title="Your words on this feedback, for whoever reads it" onClick={() => setDoing("write")}>
             Write on it
           </Button>
-          {!gone && (
+          {/* What was withdrawn is off its project's list: its agents do not see it, so there is nobody to ask until it is put back. */}
+          {!gone && entry.state !== "withdrawn" && (
             <Button small kind="ghost" data-testid="feedback-ask" className={SMALL} title="A question for the agents of its project" onClick={() => setDoing("ask")}>
               Ask its agents
             </Button>
@@ -574,6 +578,8 @@ function Filters({ f, change, projects, labels }: { f: FeedbackFilter; change: (
     (value: string) =>
       change({ [key]: value === ANY ? "" : value } as Partial<FeedbackFilter>);
   const options = (some: { value: string; label: string }[]) => some.map((o) => ({ value: o.value || ANY, label: o.label }));
+  // What is typed shows at once: the address, where it is kept, follows a moment later.
+  const [typed, type] = useTyped(f.q, (q) => change({ q }));
   return (
     // The field for words has a line of its own: eight choices beside it would leave it no room.
     <div className="flex flex-col gap-2" role="search" aria-label="Narrow the feedback down" data-testid="feedback-filters">
@@ -584,8 +590,8 @@ function Filters({ f, change, projects, labels }: { f: FeedbackFilter; change: (
         </svg>
         <input
           type="search"
-          value={f.q}
-          onChange={(e) => change({ q: e.target.value })}
+          value={typed}
+          onChange={(e) => type(e.target.value)}
           placeholder="Find by words, name, label or code…"
           aria-label="Find feedback by words in its title, name, body, labels or thread"
           data-testid="feedback-search"
@@ -746,6 +752,11 @@ function FeedbackList() {
         </div>
       ) : (
         <>
+          {openCode && !named && (
+            <p data-testid="feedback-not-there" role="status" className="max-w-prose rounded-2xl border border-dashed border-line px-4 py-3 text-sm text-muted">
+              <Ref>{openCode}</Ref> is not on this list: it was removed, or there never was a feedback of that code.
+            </p>
+          )}
           <Filters f={f} change={change} projects={projects} labels={labels} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
             <span data-testid="feedback-count" aria-live="polite" className="tabular-nums">

@@ -306,6 +306,12 @@ func messageName(m gen.Message) string {
 		return "the word on work in review"
 	case gen.MessageKindTodo:
 		return "the word on a todo"
+	case gen.MessageKindFeedback:
+		return "the question about feedback"
+	case gen.MessageKindSecurity:
+		return "the question about a security finding"
+	case gen.MessageKindRevision:
+		return "the request to revise a question"
 	}
 	return "a note"
 }

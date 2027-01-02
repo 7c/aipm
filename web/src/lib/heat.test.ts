@@ -138,6 +138,41 @@ describe("the edges of the steps", () => {
       expect(edges[hoursOf(edges).indexOf(5)]).toEqual(at("2027-03-28T00:00:00"));
     });
   });
+  it("stay at midnight on the eve of a day that has no midnight", () => {
+    // In Havana the clock goes from 0:00 to 1:00: the Sunday begins at one. The days before it still begin at midnight.
+    inZone("America/Havana", () => {
+      const eve = at("2027-03-13T15:00:00").getTime();
+      const days = edgesFor(month!, eve);
+      expect(days.at(-1)).toEqual(at("2027-03-14T01:00:00"));
+      expect(days.slice(0, -1).map((e) => e.getHours())).toEqual(Array(28).fill(0));
+      expect(new Set(hoursOf(days))).toEqual(new Set([24]));
+      const quarters = edgesFor(week!, at("2027-03-13T19:00:00").getTime());
+      expect(quarters.at(-1)).toEqual(at("2027-03-14T01:00:00"));
+      expect(quarters.slice(0, -1).every((e) => e.getHours() % 6 === 0)).toBe(true);
+      expect(new Set(hoursOf(quarters))).toEqual(new Set([6]));
+      // The days after: the Sunday begins at one and has 23 hours, its first quarter five.
+      const later = edgesFor(month!, at("2027-03-20T15:00:00").getTime());
+      expect(later.map((e) => e.getHours()).filter((h) => h !== 0)).toEqual([1]);
+      expect(hoursOf(later).filter((h) => h !== 24)).toEqual([23]);
+      const week2 = edgesFor(week!, at("2027-03-16T10:00:00").getTime());
+      expect(week2.filter((e) => e.getHours() % 6 !== 0).map((e) => e.getHours())).toEqual([1]);
+      expect(hoursOf(week2).filter((h) => h !== 6)).toEqual([5]);
+    });
+  });
+  it("end the hour that the clock goes through twice after each of its passes", () => {
+    inZone("Europe/Berlin", () => {
+      // 25 October 2026: 2:00 to 3:00 is there twice, from 0:00 and from 1:00 UTC.
+      expect(untilFor(day!, Date.UTC(2026, 9, 25, 0, 30)).toISOString()).toBe("2026-10-25T01:00:00.000Z");
+      expect(untilFor(day!, Date.UTC(2026, 9, 25, 1, 30)).toISOString()).toBe("2026-10-25T02:00:00.000Z");
+      const edges = edgesFor(day!, Date.UTC(2026, 9, 25, 0, 30));
+      expect(new Set(hoursOf(edges))).toEqual(new Set([1]));
+      expect(edges.at(-2)!.toISOString()).toBe("2026-10-25T00:00:00.000Z");
+    });
+    // A clock that is not on the hour of the world: the hour is the one on the wall.
+    inZone("Asia/Kathmandu", () => {
+      expect(untilFor(day!, Date.UTC(2027, 0, 2, 6, 20)).toISOString()).toBe("2027-01-02T07:15:00.000Z");
+    });
+  });
   it("are an hour apart for hours, also over the change", () => {
     inZone("Europe/Berlin", () => {
       const edges = edgesFor(day!, at("2027-03-28T10:20:00").getTime());

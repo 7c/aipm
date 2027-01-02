@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -191,7 +190,7 @@ func optional(v *string, tidy func(string) string) *string {
 // format, one sentence each.
 func readFeedback(in gen.FeedbackReport) (gen.FeedbackReport, []string) {
 	lower := func(v string) string { return strings.ToLower(singleLine(v)) }
-	in.Title, in.Name, in.Benefit, in.Body = singleLine(in.Title), singleLine(in.Name), singleLine(in.Benefit), manyLines(in.Body)
+	in.Title, in.Name, in.Benefit, in.Body = singleLine(in.Title), singleLine(in.Name), singleLine(in.Benefit), bodyLines(in.Body)
 	in.Kind, in.About, in.Impact = gen.FeedbackKind(lower(string(in.Kind))), gen.FeedbackAbout(lower(string(in.About))), gen.FeedbackImpact(lower(string(in.Impact)))
 	in.Version, in.Component, in.Where, in.Workaround = optional(in.Version, singleLine), optional(in.Component, singleLine), optional(in.Where, singleLine), optional(in.Workaround, manyLines)
 	if in.Frequency != nil {
@@ -260,11 +259,9 @@ func readFeedback(in gen.FeedbackReport) (gen.FeedbackReport, []string) {
 	longer("the part of it", in.Component, feedbackComponent)
 	longer("where it is", in.Where, feedbackWhere)
 	longer("what you did instead", in.Workaround, feedbackWorkaround)
-	if place := deref(in.Where, ""); strings.Contains(place, "://") {
-		if parsed, err := url.Parse(place); err == nil && parsed.User != nil {
-			// Not shown again: what stands before the @ may be a password.
-			out = append(out, "where it is has a login in it: say where without one, no credentials go into feedback")
-		}
+	if loginInAddress.MatchString(deref(in.Where, "")) {
+		// Not shown again: what stands before the @ may be a password.
+		out = append(out, "where it is has a login in it: say where without one, no credentials go into feedback")
 	}
 	if in.Frequency != nil && !oneOf(feedbackFrequencies, string(*in.Frequency)) {
 		out = append(out, fmt.Sprintf("%q is not how often: %s", clip(string(*in.Frequency), 40), orList(feedbackFrequencies)))
@@ -370,8 +367,37 @@ func (s *Service) taken(ctx context.Context, t *txn, proj *projectRow, in gen.Fe
 	case err != nil:
 		return err
 	}
+	if !before.open() {
+		// What is closed is the human's record and is not changed: only what is still open is named.
+		return errConflict("this project handed that in already: %s says the same about the %s %s, and the human closed it as %s. It is not changed any more; add what is new with the feedback_update tool, action reply (or run: aipm feedback reply %s \"...\")",
+			before.label(), in.About, in.Name, before.state, before.code)
+	}
 	return errConflict("this project handed that in already: %s says the same about the %s %s. Change it with the feedback_update tool, action change (or run: aipm feedback edit %s), or add what is new with its action reply (or run: aipm feedback reply %s \"...\")",
 		before.label(), in.About, in.Name, before.code, before.code)
+}
+
+// loginInAddress finds an address with a name, and a password perhaps, before its host:
+// "https://deploy:secret@git.example.com". Also among other words, and where the rest of it
+// is no address that can be read.
+var loginInAddress = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s?#@]*@`)
+
+// bodyLines keeps a body in markdown: one kind of line break, no other control character, no
+// empty lines before it and nothing behind it. The first line keeps the spaces before it, as
+// every other line does: four of them make it code.
+func bodyLines(v string) string {
+	text := strings.TrimRight(strings.Map(func(r rune) rune {
+		if unseen(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, lineBreaks.Replace(v)), " \t\n")
+	for {
+		line, rest, more := strings.Cut(text, "\n")
+		if !more || strings.TrimSpace(line) != "" {
+			return text
+		}
+		text = rest
+	}
 }
 
 // GiveFeedback takes what an agent hands in about something its project uses.

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 /* One shared one-second clock so every "2m ago" and running timer ticks together. */
 let now = Date.now();
@@ -25,6 +25,30 @@ function subscribe(cb: () => void) {
 
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now);
+}
+
+const nanos = (iso: string) => Number((/\.(\d+)/.exec(iso)?.[1] ?? "").padEnd(9, "0").slice(0, 9));
+
+/**
+ * Compares two times of the API as times, the earlier first: for sort. Their text does not sort as
+ * they do, as the zeros at the end of a fraction are cut: "…00.04Z" would stand behind "…00.049Z".
+ * Exact to the last digit. What has no time comes before what has one.
+ */
+export function byTime(a: string | null | undefined, b: string | null | undefined): number {
+  const [ma, mb] = [a ? Date.parse(a) : NaN, b ? Date.parse(b) : NaN];
+  if (Number.isNaN(ma) || Number.isNaN(mb)) return Number(!Number.isNaN(ma)) - Number(!Number.isNaN(mb));
+  return ma - mb || nanos(a!) - nanos(b!);
+}
+
+/**
+ * The moment the answer on screen came. While the answer to the question before is still shown,
+ * the library says 0 for the new one: the moment the shown one came is kept, so that "today",
+ * "so far" and the colour of the step that is going on are not read as of the year 1970.
+ */
+export function useAnswerTime(query: { dataUpdatedAt: number }): number {
+  const [came, setCame] = useState(query.dataUpdatedAt);
+  if (query.dataUpdatedAt > 0 && query.dataUpdatedAt !== came) setCame(query.dataUpdatedAt);
+  return query.dataUpdatedAt || came || now;
 }
 
 export function secondsSince(iso: string | null | undefined, at: number): number {

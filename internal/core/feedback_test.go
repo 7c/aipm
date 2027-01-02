@@ -150,6 +150,10 @@ func TestFeedbackIsHeldToItsFormat(t *testing.T) {
 		{"a long part", func(r *gen.FeedbackReport) { r.Component = ptr(strings.Repeat("c", 101)) }, []string{"the part of it has 101 characters (at most 100)"}},
 		{"a long place", func(r *gen.FeedbackReport) { r.Where = ptr(strings.Repeat("w", 301)) }, []string{"where it is has 301 characters (at most 300)"}},
 		{"a place with a login", func(r *gen.FeedbackReport) { r.Where = ptr("https://deploy:hunter2@git.example.com/tools") }, []string{"where it is has a login in it"}},
+		{"a place with a login among words", func(r *gen.FeedbackReport) {
+			r.Where = ptr("the repository at https://deploy:hunter2@git.example.com/tools, branch main")
+		}, []string{"where it is has a login in it"}},
+		{"a place with a login that no address can hold", func(r *gen.FeedbackReport) { r.Where = ptr("https://deploy:hunter2%zz@git.example.com/tools") }, []string{"where it is has a login in it"}},
 		{"a frequency nobody knows", func(r *gen.FeedbackReport) { r.Frequency = ptr(gen.FeedbackFrequency("weekly")) }, []string{`"weekly" is not how often: always, sometimes or once`}},
 		{"a long way around", func(r *gen.FeedbackReport) { r.Workaround = ptr(prose(1001)) }, []string{"what you did instead has 1,001 characters (at most 1,000)"}},
 		{"a link that is no address", func(r *gen.FeedbackReport) { r.Links = &[]string{"see the wiki"} }, []string{"a link is the address of a page that belongs to it"}},
@@ -1141,5 +1145,148 @@ func TestTheLabelsOfTheHumanComeWithAnEntryOfTheirOwn(t *testing.T) {
 	}
 	if len(with) != 1 || strings.Contains(with[0], "CREATE TABLE") || !strings.Contains(with[0], "ALTER TABLE feedback ADD COLUMN labels_human") {
 		t.Fatalf("one entry adds the column and does nothing else; a board that ran the entry that makes the table would never get it otherwise: %q", with)
+	}
+}
+
+// A question that was answered before its message went out is answered: the agent read it in its
+// list and replied there. Once the message is read too, nothing waits for an agent any more.
+// Before the message is read it still counts as owed, and a question that was only read is owed
+// its answer.
+func TestAQuestionAnsweredFromTheListIsNotOwedAfterItsMessageWasRead(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	ask := func(text string) {
+		t.Helper()
+		if _, err := s.SayFeedback(ctx, f.Code, gen.FeedbackSay{Text: text, Ask: ptr(true)}, asHuman); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() {
+		t.Helper()
+		inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test")
+		if err != nil || len(inbox.Messages) != 1 {
+			t.Fatalf("the inbox: %+v %v", inbox, err)
+		}
+		if _, err := s.AckInbox(ctx, shop.Handle, []string{inbox.Messages[0].Id}, "", agentA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask("Which version was it?")
+	if _, err := s.ReplyFeedback(ctx, shop.Handle, f.Code, gen.FeedbackReply{Text: "It was 3.2.0."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if got := feedbackWaits(oneFeedback(t, s, f.Code)); got != "human" {
+		t.Fatalf("after the reply it is new to the human: %q", got)
+	}
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Seen: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if got := feedbackWaits(oneFeedback(t, s, f.Code)); got != "agent" {
+		t.Fatalf("the message is still on its way, so an agent is still to read it: %q", got)
+	}
+	read()
+	if got := feedbackWaits(oneFeedback(t, s, f.Code)); got != "" {
+		t.Errorf("answered and read, it still waits: %q", got)
+	}
+	if got := feedbackWaits(feedbackOf(t, s, shop.Handle, asAgentA)[0]); got != "" {
+		t.Errorf("the agent's list still says the human asks: %q", got)
+	}
+
+	// A question that was read and not answered is owed its answer.
+	ask("And on which machine?")
+	read()
+	if got := feedbackWaits(oneFeedback(t, s, f.Code)); got != "agent" {
+		t.Errorf("read and not answered: %q", got)
+	}
+	if _, err := s.ReplyFeedback(ctx, shop.Handle, f.Code, gen.FeedbackReply{Text: "On the build server."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{Seen: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if got := feedbackWaits(oneFeedback(t, s, f.Code)); got != "" {
+		t.Errorf("answered: %q", got)
+	}
+}
+
+// A place that names somebody at a host without a password in an address is none: "ask
+// ops@example.com", and an address with an @ in its path.
+func TestAPlaceWithoutALoginIsTaken(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	for i, place := range []string{"ask ops@example.com for the runbook", "https://git.example.com/org/repo/@main/file.md", "ssh host build-7, folder /srv/tools"} {
+		in := someFeedback()
+		in.Title = fmt.Sprintf("The install command says done although nothing was written, case %d", i)
+		in.Where = ptr(place)
+		if _, err := s.GiveFeedback(ctx, shop.Handle, in, asAgentA); err != nil {
+			t.Errorf("%q: %v", place, err)
+		}
+	}
+}
+
+// What the human closed is not changed any more: the refusal of the same thing handed in again
+// names the reply, which is open, and not a change, which would be refused in turn.
+func TestTheSameAgainAfterItWasClosedNamesWhatIsStillOpen(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	_, err := s.GiveFeedback(ctx, shop.Handle, someFeedback(), asAgentA)
+	if e, ok := err.(*Error); !ok || e.Status != 409 || !strings.Contains(e.Message, "action change") || !strings.Contains(e.Message, "action reply") {
+		t.Fatalf("the same again while it is open: %v", err)
+	}
+	if _, err := s.UpdateFeedback(ctx, f.Code, gen.FeedbackVerdict{State: ptr(gen.FeedbackDone)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.GiveFeedback(ctx, shop.Handle, someFeedback(), asAgentA)
+	e, ok := err.(*Error)
+	if !ok || e.Status != 409 || !strings.Contains(e.Message, "action reply") || !strings.Contains(e.Message, "closed") {
+		t.Fatalf("the same again after it was closed: %v", err)
+	}
+	if strings.Contains(e.Message, "action change") || strings.Contains(e.Message, "feedback edit") {
+		t.Errorf("it names a change, which is refused for what is closed: %s", e.Message)
+	}
+}
+
+// The body is markdown: four spaces before its first line make it code, as before any other
+// line. Empty lines before and after it are left out, and nothing else of it.
+func TestTheFirstLineOfABodyKeepsItsPlace(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	in := someFeedback()
+	in.Body = "\n  \n    plugkit install --force\n    done\n\nIt wrote nothing over the old files.  \n\n"
+	f := give(t, s, shop.Handle, in, asAgentA)
+	if want := "    plugkit install --force\n    done\n\nIt wrote nothing over the old files."; f.Body != want {
+		t.Errorf("the body is kept as %q, want %q", f.Body, want)
+	}
+}
+
+// A question about a feedback is called that where its way to the agent is told: in the event
+// of its delivery, and when the human sends it again. It is no note.
+func TestAQuestionAboutFeedbackIsNamedAsOne(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	f := give(t, s, shop.Handle, someFeedback(), asAgentA)
+	if _, err := s.SayFeedback(ctx, f.Code, gen.FeedbackSay{Text: "Which version was it?", Ask: ptr(true)}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test")
+	if err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("the inbox: %+v %v", inbox, err)
+	}
+	var summary string
+	if err := s.db.QueryRow(`SELECT summary FROM events WHERE type = 'message.delivered' ORDER BY seq DESC LIMIT 1`).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(summary, "Your question about feedback delivered to ") {
+		t.Errorf("the delivery is told as %q", summary)
+	}
+	if got := messageName(inbox.Messages[0]); got != "the question about feedback" {
+		t.Errorf("the message is called %q", got)
+	}
+	for kind, want := range map[gen.MessageKind]string{gen.MessageKindSecurity: "the question about a security finding", gen.MessageKindRevision: "the request to revise a question", gen.MessageKindNote: "a note"} {
+		if got := messageName(gen.Message{Kind: kind}); got != want {
+			t.Errorf("a message of the kind %s is called %q, want %q", kind, got, want)
+		}
 	}
 }

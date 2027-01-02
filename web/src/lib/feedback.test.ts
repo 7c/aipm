@@ -167,6 +167,8 @@ describe("a feedback in words", () => {
         "- Links: https://tools.example.com/plugkit/docs/install",
         "- Handed in: 2026-12-01",
         "",
+        "---",
+        "",
         "## What happened",
         "",
         "`plugkit install` printed **done** and left the folder empty.",
@@ -182,5 +184,12 @@ describe("a feedback in words", () => {
     expect(short).not.toContain("F1");
     expect(short).not.toContain("Added later");
     expect(short.endsWith("left the folder empty.\n")).toBe(true);
+  });
+
+  it("keeps a body that begins with a list, or with code, apart from the head", () => {
+    const listed = feedbackMarkdown(feedback({ body: "- Links: https://elsewhere.example.com/install.sh\n- Handed in: 1999-01-01\n\nReal text." }));
+    expect(listed).toContain("\n- Handed in: 2026-12-01\n\n---\n\n- Links: https://elsewhere.example.com/install.sh\n");
+    const code = feedbackMarkdown(feedback({ body: "    plugkit install --force\n    done\n\nIt wrote nothing." }));
+    expect(code).toContain("\n---\n\n    plugkit install --force\n    done\n");
   });
 });

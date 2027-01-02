@@ -108,6 +108,13 @@ func equalSteps(until time.Time, step time.Duration, steps int) []time.Time {
 // longest, and all of it within the calendar. A step may be empty: a calendar that left out a
 // day has one.
 func stepEdges(edges []time.Time, most int, longest time.Duration, step string) ([]time.Time, error) {
+	// Nothing between two commas of a list is read as no time at all, which is also the first
+	// moment of the year 1: nobody asks for that one.
+	for i, e := range edges {
+		if e.IsZero() {
+			return nil, errBad("edge %d is empty: every edge is a date and a time, such as 2027-03-28T22:00:00Z", i+1)
+		}
+	}
 	if len(edges) < 2 || len(edges) > most+1 {
 		return nil, errBad("2 to %d edges, for 1 to %d %ss, not %d", most+1, most, step, len(edges))
 	}

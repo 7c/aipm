@@ -101,7 +101,10 @@ func (a *app) bodyOf(flags map[string][]string, usage string) (string, bool, err
 }
 
 func (a *app) feedbackAdd(args []string) error {
-	flags, pos := parse(args, feedbackFlags...)
+	flags, pos, err := parseStrict(args, feedbackFlags...)
+	if err != nil {
+		return err
+	}
 	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
 		return usageError(feedbackAddUsage)
 	}
@@ -210,7 +213,10 @@ func oneLine(text string, n int) string {
 }
 
 func (a *app) feedbackList(args []string) error {
-	flags, pos := parse(args, "project")
+	flags, pos, err := parseStrict(args, "project")
+	if err != nil {
+		return err
+	}
 	if len(pos) > 0 {
 		return usageError(feedbackUsage)
 	}
@@ -240,7 +246,7 @@ func (a *app) feedbackList(args []string) error {
 	}
 	fmt.Fprintf(out, "  %s\n", st.dim(fmt.Sprintf("What this project handed in about the things it uses: %d. The human reads it with the feedback of all their projects.", len(list))))
 	for _, f := range list {
-		fmt.Fprintf(out, "  %s %s\n", feedbackState(st, f, 9), feedbackName(st, f.Title, f.Code))
+		fmt.Fprintf(out, "  %s %s\n", feedbackState(st, f, 9), a.kept(feedbackName(st, f.Title, f.Code)))
 		fmt.Fprintf(out, "            %s\n", st.dim(fmt.Sprintf("%s · handed in %s", feedbackWhat(f), ago(f.CreatedAt))))
 		// What the human asks is their last question, whatever they wrote or said of it since.
 		asked := lastOfHuman(f, gen.FeedbackWordAsked)
@@ -250,16 +256,16 @@ func (a *app) feedbackList(args []string) error {
 		switch {
 		case asked == nil:
 		case a.tools():
-			fmt.Fprintf(out, "            %s %q: reply with feedback_update, action reply, feedback %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), f.Code)
+			fmt.Fprintf(out, "            %s %s: reply with feedback_update, action reply, feedback %s\n", st.warn("The human asks"), a.kept(fmt.Sprintf("%q", oneLine(asked.Text, 160))), f.Code)
 		default:
 			fmt.Fprintf(out, "            %s %q: reply with %s\n", st.warn("The human asks"), oneLine(asked.Text, 160), st.command(fmt.Sprintf(`aipm feedback reply %s "..."`, f.Code)))
 		}
 		switch last := lastOfHuman(f, ""); {
 		case last == nil || last == asked:
 		case last.Kind == gen.FeedbackWordState:
-			fmt.Fprintf(out, "            %s\n", oneLine(last.Text, 200))
+			fmt.Fprintf(out, "            %s\n", a.kept(oneLine(last.Text, 200)))
 		default:
-			fmt.Fprintf(out, "            The human wrote %s: %s\n", ago(last.CreatedAt), oneLine(last.Text, 200))
+			fmt.Fprintf(out, "            The human wrote %s: %s\n", ago(last.CreatedAt), a.kept(oneLine(last.Text, 200)))
 		}
 	}
 	return nil
@@ -312,12 +318,29 @@ func feedbackMarkdown(f gen.Feedback) string {
 	if len(f.Links) > 0 {
 		fmt.Fprintf(&b, "- Links: %s\n", strings.Join(f.Links, ", "))
 	}
-	fmt.Fprintf(&b, "- Handed in: %s\n\n%s\n", f.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(f.Body))
+	// A line ends the head: a body that begins with a list would else go on with the list above
+	// it, and read as more of what the program says of the feedback.
+	fmt.Fprintf(&b, "- Handed in: %s\n\n---\n\n%s\n", f.CreatedAt.UTC().Format("2006-01-02"), strings.Trim(f.Body, "\n"))
+	var added []gen.FeedbackWord
+	for _, w := range f.Words {
+		if !w.Human && w.Kind == gen.FeedbackWordSaid {
+			added = append(added, w)
+		}
+	}
+	if len(added) > 0 {
+		b.WriteString("\n## Added later\n\n")
+		for _, w := range added {
+			fmt.Fprintf(&b, "%s: %s\n\n", w.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(w.Text))
+		}
+	}
 	return b.String()
 }
 
 func (a *app) feedbackShow(args []string) error {
-	flags, pos := parse(args, "project")
+	flags, pos, err := parseStrict(args, "project")
+	if err != nil {
+		return err
+	}
 	if len(pos) != 1 {
 		return usageError(feedbackUsage)
 	}
@@ -349,7 +372,7 @@ func (a *app) feedbackShow(args []string) error {
 func (a *app) renderFeedback(f gen.Feedback) {
 	st, out, begun := a.look(), a.Stdout, false
 	st.section(out, "FEEDBACK", &begun)
-	fmt.Fprintf(out, "  %s  %s\n", feedbackName(st, f.Title, f.Code), feedbackState(st, f, 0))
+	fmt.Fprintf(out, "  %s  %s\n", a.kept(feedbackName(st, f.Title, f.Code)), feedbackState(st, f, 0))
 	what := feedbackWhat(f)
 	if f.Frequency != nil {
 		what += ", shows " + string(*f.Frequency)
@@ -357,7 +380,7 @@ func (a *app) renderFeedback(f gen.Feedback) {
 	fmt.Fprintf(out, "  %s\n", what)
 	row := func(name, value string) {
 		if value != "" {
-			fmt.Fprintf(out, "  %s %s\n", st.dim(fmt.Sprintf("%-14s", name)), value)
+			fmt.Fprintf(out, "  %s %s\n", st.dim(fmt.Sprintf("%-14s", name)), a.kept(value))
 		}
 	}
 	row("Part of it", deref(f.Component))
@@ -376,7 +399,13 @@ func (a *app) renderFeedback(f gen.Feedback) {
 		row("The human", *f.StateNote)
 	}
 	st.section(out, "BODY", &begun)
-	fmt.Fprintln(out, indent(strings.TrimSpace(f.Body), "  "))
+	if a.tools() {
+		// As it was written, from the first sign of a line on: an agent that changes it sends
+		// the whole body back, and two signs before every line would make code of its lists.
+		fmt.Fprintln(out, a.kept(strings.Trim(f.Body, "\n")))
+	} else {
+		fmt.Fprintln(out, indent(strings.Trim(f.Body, "\n"), "  "))
+	}
 	if len(f.Words) == 0 {
 		return
 	}
@@ -394,7 +423,7 @@ func (a *app) renderFeedback(f gen.Feedback) {
 		case gen.FeedbackWordChange:
 			did = "changed it"
 		}
-		fmt.Fprintf(out, "  %s\n%s\n", st.dim(fmt.Sprintf("%s %s, %s:", who, did, ago(w.CreatedAt))), indent(strings.TrimSpace(w.Text), "    "))
+		fmt.Fprintf(out, "  %s\n%s\n", st.dim(fmt.Sprintf("%s %s, %s:", who, did, ago(w.CreatedAt))), a.kept(indent(strings.TrimSpace(w.Text), "    ")))
 	}
 	if f.WaitsOn != nil && *f.WaitsOn == gen.FeedbackWaitsOnAgent {
 		if a.tools() {
@@ -459,7 +488,10 @@ func (a *app) feedbackChange(flags map[string][]string) (gen.FeedbackChange, err
 }
 
 func (a *app) feedbackEdit(args []string) error {
-	flags, pos := parse(args, feedbackFlags...)
+	flags, pos, err := parseStrict(args, feedbackFlags...)
+	if err != nil {
+		return err
+	}
 	if len(pos) != 1 {
 		return usageError(feedbackEditUsage)
 	}
@@ -514,7 +546,10 @@ func (a *app) changeFeedback(flags map[string][]string, code string, in gen.Feed
 
 func (a *app) feedbackReply(args []string) error {
 	// --text is for words that begin with a dash, as a list does.
-	flags, pos := parse(args, "project", "text")
+	flags, pos, err := parseStrict(args, "project", "text")
+	if err != nil {
+		return err
+	}
 	if text := first(flags, "text"); text != "" && len(pos) == 1 {
 		pos = append(pos, text)
 	}
@@ -544,7 +579,10 @@ func (a *app) feedbackReply(args []string) error {
 }
 
 func (a *app) feedbackWithdraw(args []string) error {
-	flags, pos := parse(args, "project")
+	flags, pos, err := parseStrict(args, "project")
+	if err != nil {
+		return err
+	}
 	if len(pos) != 1 {
 		return usageError(feedbackUsage)
 	}

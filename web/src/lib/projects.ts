@@ -1,5 +1,6 @@
 import type { Overview, Project, VaultAsk, VaultShut } from "../api/client";
 import { ATTENTION_ORDER } from "./status";
+import { byTime } from "./time";
 
 /**
  * Home order: what needs the human first, then working, idle, offline, no plan, done.
@@ -9,7 +10,7 @@ export function sortProjects(projects: Project[]): Project[] {
   return [...projects].sort(
     (a, b) =>
       ATTENTION_ORDER[a.attention] - ATTENTION_ORDER[b.attention] ||
-      (b.last_activity_at ?? "").localeCompare(a.last_activity_at ?? "") ||
+      byTime(b.last_activity_at, a.last_activity_at) ||
       a.name.localeCompare(b.name),
   );
 }

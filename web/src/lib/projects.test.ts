@@ -22,6 +22,16 @@ describe("sortProjects", () => {
     ]);
   });
 
+  it("orders by the time of the activity and not by its text", () => {
+    // The API cuts the zeros at the end: as text, ".04Z" stands behind ".049Z".
+    const projects = [
+      makeProject({ id: "a", name: "earlier", last_activity_at: "2026-11-19T09:00:00.04Z" }),
+      makeProject({ id: "b", name: "later", last_activity_at: "2026-11-19T09:00:00.049Z" }),
+      makeProject({ id: "c", name: "on the second", last_activity_at: "2026-11-19T09:00:00Z" }),
+    ];
+    expect(sortProjects(projects).map((p) => p.name)).toEqual(["later", "earlier", "on the second"]);
+  });
+
   it("orders a group by most recent activity, then by name", () => {
     const projects = [
       makeProject({ id: "a", name: "zeta", last_activity_at: "2026-11-19T09:00:00Z" }),

@@ -77,7 +77,7 @@ func TestRowsWrittenWithinAMomentKeepTheirOrder(t *testing.T) {
 }
 
 // timeColumns are the columns of the database that hold a time, by their names.
-var timeColumn = regexp.MustCompile(`(^|_)(at|until|since|ts)$|^last_seen$|^(first|last)_used$`)
+var timeColumn = regexp.MustCompile(`(^|_)(at|until|since|ts)$|^last_seen$|^(first|last)_used$|^vault_shut$`)
 
 func textColumns(t *testing.T, db *sql.DB) []string {
 	t.Helper()
@@ -189,6 +189,110 @@ func TestStoredTimesAreBroughtIntoTheSameForm(t *testing.T) {
 	}
 }
 
+// An older version that is used again for a while writes its times the short way into a database
+// that has had the entry. They get their digits at the next start of this one. So does the one
+// column that the entry left out: when a project's vault was shut.
+func TestShortTimesWrittenAfterwardsGetTheirDigitsAtTheNextStart(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
+	open := func() *Service {
+		t.Helper()
+		s, err := Open(Options{DataDir: dir, Version: "test", Now: clock.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	first, second := mustProject(t, s, "/opt/a"), mustProject(t, s, "/opt/b")
+	for _, body := range []string{"first", "second"} {
+		if _, err := s.CreateNote(ctx, first.Handle, gen.NoteCreate{Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != len(migrations) {
+		t.Fatalf("the database is at entry %d of %d: %v", version, len(migrations), err)
+	}
+	// What a version from before the entry writes: the zeros at the end cut off.
+	for _, q := range []string{
+		`UPDATE messages SET created_at = '2026-11-19T10:00:00.04Z' WHERE body = 'first'`,
+		`UPDATE messages SET created_at = '2026-11-19T10:00:00.049Z' WHERE body = 'second'`,
+		`UPDATE projects SET vault_shut = '2026-11-19T10:00:00.04Z', updated_at = '2026-11-19T10:00:00Z' WHERE id = '` + first.Id + `'`,
+		`UPDATE projects SET vault_shut = '2026-11-19T10:00:00.049Z', updated_at = 'no time' WHERE id = '` + second.Id + `'`,
+	} {
+		if res, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		} else if n, _ := res.RowsAffected(); n != 1 {
+			t.Fatalf("%d rows: %s", n, q)
+		}
+	}
+	s.Close()
+
+	s = open()
+	defer s.Close()
+	stored := func(q string) (out []string) {
+		t.Helper()
+		rows, err := s.db.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	if got, want := stored(`SELECT created_at FROM messages ORDER BY created_at DESC`), []string{"2026-11-19T10:00:00.049000000Z", "2026-11-19T10:00:00.040000000Z"}; !slices.Equal(got, want) {
+		t.Errorf("the messages, newest first: %v, want %v", got, want)
+	}
+	if got, want := stored(`SELECT vault_shut FROM projects ORDER BY vault_shut, rowid`), []string{"2026-11-19T10:00:00.040000000Z", "2026-11-19T10:00:00.049000000Z"}; !slices.Equal(got, want) {
+		t.Errorf("when the vaults were shut, in their order: %v, want %v", got, want)
+	}
+	if got, want := stored(`SELECT updated_at FROM projects ORDER BY rowid`), []string{"2026-11-19T10:00:00.000000000Z", "no time"}; !slices.Equal(got, want) {
+		t.Errorf("a whole second gets its digits, and what is no time stays: %v, want %v", got, want)
+	}
+}
+
+// Taking a tick back puts the todo's times back as they were kept before the tick. What an
+// older version kept there has the short form: it is written back in the stored one.
+func TestTakingATickBackWritesTimesInTheStoredForm(t *testing.T) {
+	s, _ := newTestService(t)
+	p := mustProject(t, s, "/opt/shop")
+	human := Caller{Human: true}
+	due := time.Date(2026, 11, 20, 12, 0, 0, 40_000_000, time.UTC)
+	td, err := s.CreateTodo(ctx, p.Handle, gen.TodoCreate{Title: "Renew the certificate", DueAt: &due}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := true
+	if _, err := s.UpdateTodo(ctx, td.Id, gen.TodoPatch{Done: &done}, human); err != nil {
+		t.Fatal(err)
+	}
+	// As a version from before the stored form kept it.
+	res, err := s.db.Exec(`UPDATE todos SET before_tick = json_set(before_tick, '$.due_at', '2026-11-20T12:00:00.04Z') WHERE id = ? AND before_tick IS NOT NULL`, td.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatal("nothing was kept before the tick")
+	}
+	if _, err := s.UndoTodo(ctx, td.Id, human); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := s.db.QueryRow(`SELECT due_at FROM todos WHERE id = ?`, td.Id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != ts(due) {
+		t.Errorf("after taking the tick back, the day it is due is stored as %q, want %q", stored, ts(due))
+	}
+}
+
 // The entry names every column that held a time when it was written. A column that comes later
 // needs none: its times are written in the new form from its first day.
 func TestTheEntryForStoredTimesLeavesNoColumnOut(t *testing.T) {
@@ -215,13 +319,22 @@ func TestTheEntryForStoredTimesLeavesNoColumnOut(t *testing.T) {
 	if len(named) < 70 {
 		t.Fatalf("only %d columns are named like a time: %v", len(named), named)
 	}
+	// The entry left one out, and cannot be changed any more: what is done at every start has it.
+	const leftOut = "projects.vault_shut"
+	atStart := sameFormSQL(timesWrittenShort)
 	for _, column := range named {
 		table, name, _ := strings.Cut(column, ".")
-		if !strings.Contains(migrations[entry-1], "UPDATE "+table+" SET "+name+" = ") {
-			t.Errorf("%s holds a time and is not in the entry", column)
+		if in := strings.Contains(migrations[entry-1], "UPDATE "+table+" SET "+name+" = "); in == (column == leftOut) {
+			t.Errorf("%s holds a time: in the entry %v", column, in)
+		}
+		if !strings.Contains(atStart, "UPDATE "+table+" SET "+name+" = ") {
+			t.Errorf("%s holds a time and is not looked at when the database is opened", column)
 		}
 	}
-	if got := strings.Count(migrations[entry-1], "UPDATE "); got != len(named) {
+	if got := strings.Count(migrations[entry-1], "UPDATE "); got != len(named)-1 {
 		t.Errorf("the entry changes %d columns, %d are named like a time", got, len(named))
+	}
+	if got := strings.Count(atStart, "UPDATE "); got != len(named) {
+		t.Errorf("%d columns are looked at when the database is opened, %d are named like a time", got, len(named))
 	}
 }

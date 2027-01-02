@@ -3,7 +3,7 @@ import { errorMessage, unwrap } from "../api/client";
 import { askConfirm, Fold, Picker } from "../components/kit";
 import { TextField } from "../components/TextField";
 import { Button, Empty, ErrorNote, Loading, Ref, Rows, SectionTitle } from "../components/ui";
-import { Ago, fmtDateTime, fmtDuration, span, useNow } from "../lib/time";
+import { Ago, byTime, fmtDateTime, fmtDuration, span, useNow } from "../lib/time";
 import { useAllAccesses, useOpenAccesses, usePackages, useServices, useStanding, useWaiting, vault, type Access, type Standing, type StandingAdd, type VaultRequest } from "./api";
 import { Choice, HoursPicker, Labelled, TakeAway } from "./fields";
 import { useDo, usePower } from "./Power";
@@ -343,7 +343,7 @@ export function Accesses() {
   const byHand = (a: Access) => (a.needs_owner ? 0 : 1);
   const stays = open.data.filter((a) => a.state === "ended");
   const needed = waiting.data.length + stays.length;
-  const accesses = open.data.filter((a) => a.state !== "ended").sort((a, b) => byHand(a) - byHand(b) || a.ends_at.localeCompare(b.ends_at));
+  const accesses = open.data.filter((a) => a.state !== "ended").sort((a, b) => byHand(a) - byHand(b) || byTime(a.ends_at, b.ends_at));
   const running = accesses.filter((a) => a.state !== "ending").length;
   return (
     <>

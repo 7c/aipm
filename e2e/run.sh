@@ -1132,9 +1132,11 @@ pictures_flow() {
   seer todo add "Look at the invoice ($n)" --for human --why "$WHY" >/dev/null
   local card="document.querySelector('[data-testid=decision-D1][data-project=\"$handle\"]')"
   # What a browser does when a screenshot is pasted: an event with the picture among its files. A red square of 2 by 2.
+  # Firefox gives a made-up paste event a clipboard of its own, which is empty: there the picture is
+  # dropped on the field, which the page takes the same way. A paste by hand is not tried in Firefox.
   local png="iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII="
   paste_into() {
-    js "(el => { const bytes = Uint8Array.from(atob('$png'), c => c.charCodeAt(0)); const data = new DataTransfer(); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' })); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true; })($1)" >/dev/null
+    js "(el => { const bytes = Uint8Array.from(atob('$png'), c => c.charCodeAt(0)); const data = new DataTransfer(); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' })); const pasted = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }); el.dispatchEvent(pasted.clipboardData?.files.length ? pasted : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })); return true; })($1)" >/dev/null
   }
   go "/p/$handle/decisions"
   eventually "an open question can take a picture" "$card?.querySelector('[data-testid=answer-text]') != null && $card.querySelector('[data-testid=picture-add]') != null"
@@ -1324,6 +1326,7 @@ security_flow() {
   fi
 
   # Narrowed down and grouped, and the address keeps it.
+  eventually "the field to find by has a line of its own, wide enough to say what it finds" "(i => i.getBoundingClientRect().width >= Math.min(innerWidth - 48, 560))($(q security-search))" 3
   ab fill '[data-testid="security-search"]' "acme ($n)" >/dev/null 2>&1 || ko "type into the search"
   eventually "words narrow the list down" "$rows === 1 && $(srow "$two") != null && $(q security-count)?.textContent.startsWith('Showing 1 of ') === true"
   tap "security-clear"
@@ -1444,7 +1447,8 @@ feedback_flow() {
   printf '%s\n' '## What happened' '' '`plugkit install ./plugin` printed **done** and left the folder empty. See [its documents](https://tools.example.com/plugkit/docs).' '' \
     '| Case | Today | What would be better for whoever runs it |' '|---|---|---|' '| a relative path | says done and writes nothing at all | installs the plugin, or fails with a message that names the path |' '' \
     '```sh' 'plugkit install ./plugin --target ~/.plugkit/plugins --verbose --no-cache --registry https://registry.example.org' '```' '' \
-    '![a screenshot](https://pictures.example.com/shot.png)' >"$dir/notes.md"
+    '![a screenshot](https://pictures.example.com/shot.png)' '' \
+    "See also [the list of projects](/api/v1/projects) and [the same on this address]($URL/api/v1/projects)." >"$dir/notes.md"
   local out one two
   out=$(giver feedback 2>&1)
   contains "an agent that handed in nothing is told what feedback is for" "$out" "Not about the project you work in"
@@ -1501,6 +1505,7 @@ feedback_flow() {
   local body="$(frow "$one").querySelector('[data-testid=feedback-body]')"
   eventually "a feedback opens with its body as a page: a heading, bold words, a table and code" "(b => b != null && b.querySelector('h2')?.textContent === 'What happened' && b.querySelector('strong')?.textContent === 'done' && b.querySelectorAll('table th').length === 3 && b.querySelector('pre code')?.textContent.includes('plugkit install ./plugin') === true)($body)"
   eventually "a link in it works, and opens beside the board" "(a => a != null && a.getAttribute('href') === 'https://tools.example.com/plugkit/docs' && a.target === '_blank' && a.rel.includes('noopener') && a.rel.includes('noreferrer'))($body.querySelector('a'))"
+  eventually "a link into the board itself is none: it stands there as its words and its address" "[...$body.querySelectorAll('a')].every(a => !a.getAttribute('href').includes('/api/')) && $body.textContent.includes('the list of projects (/api/v1/projects)') === true && $body.textContent.includes('the same on this address ($URL/api/v1/projects)') === true"
   eventually "a picture from elsewhere is not fetched: it stands there as its words and its address" "$body.querySelector('img') === null && $body.textContent.includes('a screenshot (https://pictures.example.com/shot.png)') === true"
   eventually "a table and a line of code wider than the page scroll inside themselves" "(b => [...b.querySelectorAll('table, pre')].every(e => e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1))($body)"
   eventually "it says what it gives, and the rest its agent said of it" "$(frow "$one").querySelector('[data-testid=feedback-benefit]').textContent.includes('loses the same ten minutes') === true && (m => ['install', 'tools.example.com', 'always', 'Gave the absolute path.', '22.3.0'].every(t => m.includes(t)))($(frow "$one").querySelector('[data-testid=feedback-meta]').textContent)"
@@ -1599,10 +1604,17 @@ feedback_flow() {
   eventually "the human still has it, marked as withdrawn" "$(frow "$two")?.querySelector('[data-testid=feedback-state]').textContent === 'Withdrawn'"
   js "$(frow "$two").querySelector('[data-testid=feedback-open]').click(); true" >/dev/null
   eventually "and can put it back" "$(frow "$two").querySelector('[data-testid=feedback-reopen]')?.textContent === 'Put it back'"
+  eventually "what was withdrawn has nobody to ask: a note can be written, a question is not offered" "$(frow "$two").querySelector('[data-testid=feedback-write]') != null && $(frow "$two").querySelector('[data-testid=feedback-ask]') === null"
   js "$(frow "$two").querySelector('[data-testid=feedback-delete]').click(); true" >/dev/null
   eventually "removing a feedback for good asks first" "document.querySelector('[role=alertdialog]')?.textContent.includes('Remove this feedback for good?') === true"
   js "[...document.querySelectorAll('[role=alertdialog] button')].find(b => b.textContent === 'Remove').click(); true" >/dev/null
   eventually "removed, it is gone" "$(frow "$two") === null" 10
+  # Its address still stands in a search hit or a note somewhere: the page says that it is gone.
+  go "/feedback?open=$two"
+  eventually "the address of a feedback that is gone says so, by its code" "$(q feedback-not-there)?.textContent.includes('$two') === true && $(q feedback-not-there).textContent.includes('removed') === true" 10
+  no_sideways_scroll "the Feedback page that names one that is gone"
+  go "/feedback?open=$one&show=all"
+  eventually "the address of one that is there says nothing of that kind" "$(frow "$one")?.querySelector('[data-testid=feedback-body]') != null && $(q feedback-not-there) === null" 10
 
   # The search finds feedback, and leads to it.
   go "/search?q=plugkit+kind:feedback"
@@ -1636,6 +1648,29 @@ feedback_flow() {
   # The activity of its project says that feedback was handed in; the audit log has the requests.
   case "$(seen "events?project=$handle&limit=200" 2>/dev/null)" in *"feedback.given"*) ok "the project's activity says that feedback was handed in" ;; *) ko "the project's activity says that feedback was handed in" ;; esac
   check "the audit log has the requests about feedback" grep -q "/api/v1/projects/$handle/feedback" "$WORK"/logs/audit-*.jsonl
+
+  # A browser takes nothing from an agent's inbox, where reading takes what waits: a link or a
+  # picture in the text of an agent could lead it there.
+  eventually "a browser that is led to an agent's inbox is refused" "fetch('/api/v1/projects/$handle/inbox').then(r => r.status === 403)" 6
+  # An address that is written wrongly on purpose is a path of the board to the browser: it is
+  # no link, and a picture from the board is not fetched. A text nested deeper than a page can be
+  # drawn stands there as it was written, and the page around it goes on.
+  local three scheme=${URL%%:*}
+  printf '%s\n\n%s\n\n%s quoted three hundred times deep, as no page can be drawn.\n' \
+    "See [the board]($scheme:/api/v1/projects/$handle/inbox) and ![its picture](/api/v1/projects/$handle/inbox)." \
+    "Still [the manual](https://tools.example.com/plugkit/manual)." "$(printf '>%.0s' $(seq 1 300))" >"$dir/deep.md"
+  out=$(giver feedback add "A page of quotes within quotes is shown as it was written ($n)" --kind bug --about tool --name plugkit --impact minor --benefit "$gives" --body-file deep.md 2>&1)
+  three=$(echo "$out" | grep -o '(F[0-9]*)' | head -1 | tr -d '()')
+  go "/feedback?open=$three&show=all"
+  eventually "a text nested too deep to draw stands there as it was written" "$(frow "$three")?.querySelector('[data-testid=md-as-written]')?.textContent.includes('cannot be drawn') === true && $(frow "$three").querySelector('[data-testid=md-as-written]').textContent.includes('quoted three hundred times deep') === true" 15
+  eventually "as written, it holds no link and fetches nothing" "$(frow "$three").querySelectorAll('[data-testid=md-as-written] a, [data-testid=md-as-written] img').length === 0"
+  no_sideways_scroll "the Feedback page with a text as it was written"
+  printf '%s\n\n%s\n' "See [the board]($scheme:/api/v1/projects/$handle/inbox) and ![its picture](/api/v1/projects/$handle/inbox)." \
+    "Still [the manual](https://tools.example.com/plugkit/manual)." >"$dir/deep.md"
+  giver feedback edit "$three" --body-file deep.md >/dev/null 2>&1 || ko "the agent changes the body"
+  eventually "changed to what can be drawn, it is drawn: the one link that leads elsewhere works" "(b => b != null && b.querySelector('[data-testid=md-as-written]') === null && [...b.querySelectorAll('a')].map(a => a.getAttribute('href')).join() === 'https://tools.example.com/plugkit/manual')($(frow "$three")?.querySelector('[data-testid=feedback-body]'))" 15
+  eventually "an address written wrongly on purpose leads nowhere, and no picture is fetched" "(b => b.querySelector('img') === null && b.textContent.includes('the board ($scheme:/api/v1/projects/$handle/inbox)') === true)($(frow "$three").querySelector('[data-testid=feedback-body]'))"
+  giver feedback rm "$three" >/dev/null 2>&1 || ko "the agent withdraws it"
 }
 
 run feedback_flow desktop 1280 900 1
@@ -1888,7 +1923,7 @@ versions_flow() {
   eventually "one whose files are older than its command needs only the files renewed" "$(mrow "shed$n")?.dataset.level === '2' && (t => t.includes('aipm install available') && !t.includes('go install'))($(mrow "shed$n").querySelector('[data-testid=version-run]').textContent)"
   eventually "those behind come first, the furthest at the top" "(rows => (at => at('cellar$n') < at('attic$n') && at('attic$n') < at('shed$n') && at('shed$n') < at('laptop$n'))(h => rows.findIndex(r => r.dataset.host === h)))([...document.querySelectorAll('[data-testid=version-row]')])"
   eventually "each row has a cell for each of the last 28 days, and today's says what it runs" "(cells => cells.length === 28 && cells[27].dataset.level === '3' && cells.slice(0, 27).every(c => c.dataset.level === '0'))([...$(mrow "attic$n").querySelectorAll('[data-testid=version-day]')])"
-  eventually "the page asks for the days from midnight to midnight of this browser" "(p => !p.has('until') && !p.has('days') && (e => e.length === 29 && e.every(x => new Date(x).getHours() === 0 && new Date(x).getMinutes() === 0) && new Date(e[28]) > new Date())((p.get('edges') ?? '').split(',')))($(map_query versions))"
+  eventually "the page asks for the days from midnight to midnight of this browser" "(p => !p.has('until') && !p.has('days') && (e => e.length === 29 && e.every(x => (d => d.getTime() === new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime())(new Date(x))) && new Date(e[28]) > new Date())((p.get('edges') ?? '').split(',')))($(map_query versions))"
   contains "asked for a Sunday of 23 hours, the server gives the two days and names their edges" "$(seen "versions?edges=$SUNDAY" | tr -d ' \n')" '"days":2,"edges":["2027-03-26T23:00:00Z","2027-03-27T23:00:00Z","2027-03-28T22:00:00Z"]'
   eventually "it names the project that runs there" "$(mrow "attic$n").querySelector('a[href=\"/p/$handle\"]')?.textContent === '$name'"
   eventually "being behind is not amber: nothing here waits for the human" "[$(mrow "attic$n"), ...$(mrow "attic$n").querySelectorAll('*')].every(e => ![...e.classList].some(c => /(^|:)(bg|text|border)-warn/.test(c)))"
@@ -2961,7 +2996,7 @@ heatmap_flow() {
     no_sideways_scroll "the heatmap of a $range"
   done
   # A day of this browser's clock is from one midnight to the next, which is 23 or 25 hours where the clock is changed.
-  eventually "the days of four weeks are asked for from midnight to midnight here, not as hours counted back" "(p => p.get('step_minutes') === '1440' && !p.has('until') && (e => e.length === 29 && e.every(x => new Date(x).getHours() === 0 && new Date(x).getMinutes() === 0))((p.get('edges') ?? '').split(',')))($(map_query heatmap))"
+  eventually "the days of four weeks are asked for from midnight to midnight here, not as hours counted back" "(p => p.get('step_minutes') === '1440' && !p.has('until') && (e => e.length === 29 && e.every(x => (d => d.getTime() === new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime())(new Date(x))))((p.get('edges') ?? '').split(',')))($(map_query heatmap))"
   contains "asked for a Sunday of 23 hours, the server counts that day and names its edges" "$(seen "heatmap?step_minutes=1440&edges=$SUNDAY" | tr -d ' \n')" '"edges":["2027-03-26T23:00:00Z","2027-03-27T23:00:00Z","2027-03-28T22:00:00Z"]'
   check "an end that no calendar has is refused, not answered with nothing" test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/heatmap?until=9999-12-31T23:00:00-12:00")" = 400
   go "/heatmap?range=week"
@@ -3190,7 +3225,7 @@ alarms_flow() {
   node --no-warnings -e '
     const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
     db.exec("PRAGMA busy_timeout = 5000");
-    const earlier = (s) => new Date(Date.parse(s) - 50 * 60e3).toISOString();
+    const earlier = (s) => new Date(Date.parse(s) - 50 * 60e3).toISOString().replace("Z", "000000Z"); // as times are stored: nine digits
     const m = db.prepare("SELECT delivered_at FROM messages WHERE id = ?").get(process.argv[2]);
     db.prepare("UPDATE messages SET delivered_at = ? WHERE id = ?").run(earlier(m.delivered_at), process.argv[2]);
     db.prepare("UPDATE delivery_attempts SET at = ? WHERE message_id = ?").run(earlier(m.delivered_at), process.argv[2]);
@@ -3243,7 +3278,7 @@ scope_flow() {
   node --no-warnings -e '
     const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
     db.exec("PRAGMA busy_timeout = 5000");
-    const then = new Date(Date.now() - 10 * 24 * 3600e3).toISOString();
+    const then = new Date(Date.now() - 10 * 24 * 3600e3).toISOString().replace("Z", "000000Z"); // as times are stored: nine digits
     const plan = db.prepare("SELECT p.id FROM plans p JOIN projects j ON j.id = p.project_id WHERE j.name = ?").get(process.argv[2]).id;
     db.prepare("UPDATE plans SET created_at = ? WHERE id = ?").run(then, plan);
     db.prepare("UPDATE items SET created_at = ? WHERE plan_id = ?").run(then, plan);

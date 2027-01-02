@@ -674,3 +674,69 @@ func TestAnAnswerAcknowledgesOnlyWhatWasRead(t *testing.T) {
 		t.Errorf("the question is not kept whole: %+v", msgs)
 	}
 }
+
+// An answer that came before the question's message went out answers it: once the message is
+// read too, the finding does not wait for an agent any more.
+func TestAnAnswerBeforeTheQuestionWentOutIsNotOwedAfterItWasRead(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	reportFinding(t, s, shop.Handle, aReport(), asAgentA)
+	if _, err := s.AskSecurity(ctx, "S1", gen.SecurityQuestion{Text: "Does it need a login to reach?"}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerSecurity(ctx, shop.Handle, "S1", gen.SecurityAnswer{Text: "No login."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitsOn(finding(t, s, "S1")); got != "human" {
+		t.Fatalf("after the answer it is new to the human: %q", got)
+	}
+	inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test")
+	if err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("the inbox: %+v %v", inbox, err)
+	}
+	if _, err := s.AckInbox(ctx, shop.Handle, []string{inbox.Messages[0].Id}, "", agentA); err != nil {
+		t.Fatal(err)
+	}
+	var asked bool
+	if err := s.db.QueryRow(`SELECT asked FROM security_findings`).Scan(&asked); err != nil || asked {
+		t.Errorf("answered and read, the finding is still marked as asked: %v %v", asked, err)
+	}
+}
+
+// Only the answer of the project's agent answers a question. What the holder of a token writes
+// on the finding after it, or a line that says what was changed, is no answer: a question that
+// was read and got neither stays owed.
+func TestWhatATokenHolderWritesDoesNotAnswerTheQuestion(t *testing.T) {
+	s, _ := newTestService(t)
+	shop := mustProject(t, s, "/opt/shop")
+	reportFinding(t, s, shop.Handle, aReport(), asAgentA)
+	writer := holderOf(t, s, "The checker", gen.SecurityScopeRead, gen.SecurityScopeWrite)
+	if _, err := s.AskSecurity(ctx, "S1", gen.SecurityQuestion{Text: "Does it need a login to reach?"}, asHuman); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommentSecurity(ctx, "S1", gen.SecurityAnswer{Text: "Confirmed with 2.4.1."}, writer); err != nil {
+		t.Fatal(err)
+	}
+	high := gen.SecurityHigh
+	if _, err := s.UpdateSecurity(ctx, "S1", gen.SecurityPatch{Severity: &high}, writer); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := s.GetInbox(ctx, shop.Handle, agentA, 0, "test")
+	if err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("the inbox: %+v %v", inbox, err)
+	}
+	if _, err := s.AckInbox(ctx, shop.Handle, []string{inbox.Messages[0].Id}, "", agentA); err != nil {
+		t.Fatal(err)
+	}
+	var asked bool
+	if err := s.db.QueryRow(`SELECT asked FROM security_findings`).Scan(&asked); err != nil || !asked {
+		t.Errorf("read and not answered by its agent, the question is no longer owed: asked %v %v", asked, err)
+	}
+	// The agent's answer settles it, as before.
+	if _, err := s.AnswerSecurity(ctx, shop.Handle, "S1", gen.SecurityAnswer{Text: "No login."}, asAgentA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT asked FROM security_findings`).Scan(&asked); err != nil || asked {
+		t.Errorf("answered by its agent, the question is still owed: asked %v %v", asked, err)
+	}
+}

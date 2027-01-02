@@ -12,7 +12,7 @@ import { cx } from "../lib/cx";
 import { edgesBefore, heatLevel, heatRange, hoursWords, limitWords, RANGES, stepWords, ticks, untilFor, workedWords, type HeatRange } from "../lib/heat";
 import { agentLabel, SESSION_STATE } from "../lib/status";
 import { themeScope } from "../lib/themes";
-import { Ago, useNow } from "../lib/time";
+import { Ago, useAnswerTime, useNow } from "../lib/time";
 
 type HeatmapProject = Schemas["HeatmapProject"];
 type Heat = Schemas["Heat"];
@@ -71,6 +71,7 @@ const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: str
   const data = map.data;
   // Each step is named by what was counted: what is shown may still be the answer to the question before.
   const edges = useMemo(() => (data?.edges ?? asked).map((e) => new Date(e)), [data?.edges, asked]);
+  const asOf = useAnswerTime(map);
 
   if (map.isPending) return <Loading />;
   if (!data) return <ErrorNote>{errorMessage(map.error)}</ErrorNote>;
@@ -82,7 +83,7 @@ const Rows = memo(function Rows({ range, until }: { range: HeatRange; until: str
     );
   }
 
-  const strip = { range, edges, asOf: map.dataUpdatedAt };
+  const strip = { range, edges, asOf };
   const shown = data.projects.filter((p) => p.heat.total_minutes > 0 || p.sessions.length > 0);
   const rest = data.projects.filter((p) => !shown.includes(p));
   const working = data.projects.map((p) => p.sessions.filter((s) => s.state === "working").length).filter((n) => n > 0);

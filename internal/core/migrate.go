@@ -3,6 +3,7 @@ package core
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -317,6 +318,13 @@ var timesOfEntry36 = []string{
 	"vault_asks.asked_at", "vault_asks.answered_at", "vault_asks.ends_at", "vault_asks.ended_at",
 	"version_days.first_at", "version_days.last_at",
 }
+
+// timesWrittenShort are the columns into which a version before the stored form wrote its times
+// the short way: those of entry 36, and when a project's vault was shut, which that entry left
+// out. They are brought into the stored form at every start, as an older version that is used
+// again for a while writes them short again. The list is not added to either: no version that
+// knows a later column writes a short time.
+var timesWrittenShort = append(slices.Clone(timesOfEntry36), "projects.vault_shut")
 
 // sameFormSQL writes the times in these columns ("table.column") the way ts writes them: with
 // nine digits behind the second. It changes only what this program wrote itself and wrote

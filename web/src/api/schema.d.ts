@@ -46,7 +46,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * When agents were at work in each project, in equal steps of time
+         * When agents were at work in each project, step by step
          * @description One row for each project that is not archived, with one number for each step: the minutes
          *     in which at least one agent session worked there. A session works from the prompt that
          *     starts a turn to the end of that turn; one that falls silent counts until 15 minutes after
@@ -1302,6 +1302,9 @@ export interface paths {
          * Messages for the agent that are not yet acknowledged; optionally long-poll
          * @description Returned messages are marked delivered to the calling session. With `wait`, the call
          *     blocks until a message is available or the given number of seconds has passed.
+         *
+         *     For the agents of the project: reading here takes, so a browser is refused (403). The
+         *     human's page never reads an inbox; a browser that does was led there by a link.
          */
         get: operations["getInbox"];
         put?: never;
@@ -6715,6 +6718,7 @@ export interface operations {
                     "application/json": components["schemas"]["Inbox"];
                 };
             };
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };

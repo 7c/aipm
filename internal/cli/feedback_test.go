@@ -111,6 +111,8 @@ func TestTheCommandHandsInFeedback(t *testing.T) {
 		t.Fatalf("as markdown: %d %q", code, out)
 	}
 	want(t, "as markdown", out, "- Feedback: bug, slowing", "- About: the tool plugkit 3.2.0, its install", "- What it gives: "+itHelpsOthers, "- Used with: node 22.3.0", "## What happened\n\n`plugkit install`")
+	// A line ends the head, so that a body that begins with a list does not go on with it.
+	want(t, "as markdown", out, "\n- Handed in: ", "\n\n---\n\n## What happened")
 	if strings.Contains(out, "FEEDBACK") || strings.Contains(out, "Shop") || strings.Contains(out, "Labels") {
 		t.Fatalf("the markdown has nothing of the board in it, its labels included:\n%s", out)
 	}
@@ -358,4 +360,63 @@ func TestTheCommandSaysWhatBecameOfFeedback(t *testing.T) {
 		t.Fatalf("withdrawing: %d %s", code, errOut)
 	}
 	want(t, "withdrawing", out, "Withdrawn", `"`+title+`" (F1)`, "The human still sees it")
+}
+
+// Words that begin with a dash are words, not a flag: a title about a flag of a tool is the
+// natural case. And what comes after "--" is never a flag.
+func TestArgumentsThatBeginWithADashAndAreWords(t *testing.T) {
+	flags, pos := parse([]string{"--force is ignored by plugkit install", "--kind", "bug", "--note=a b", "--", "--force", "-x", "--kind"}, "kind")
+	if len(pos) != 4 || pos[0] != "--force is ignored by plugkit install" || pos[1] != "--force" || pos[2] != "-x" || pos[3] != "--kind" {
+		t.Errorf("what is no flag: %q", pos)
+	}
+	if first(flags, "kind") != "bug" || first(flags, "note") != "a b" || len(flags) != 2 {
+		t.Errorf("the flags: %v", flags)
+	}
+	// A flag that takes a value and got none is told apart from one that is set.
+	if _, _, err := parseStrict([]string{"--json", "--version"}, "version"); err == nil || !strings.Contains(err.Error(), "--version") {
+		t.Errorf("a value that was forgotten: %v", err)
+	}
+	if flags, _, err := parseStrict([]string{"--json", "--version", "3"}, "version"); err != nil || first(flags, "version") != "3" || first(flags, "json") != "true" {
+		t.Errorf("all said: %v %v", flags, err)
+	}
+	// A flag in the place of a value is a value that was forgotten, not the value: said with "=",
+	// it is one. Words that begin with dashes are words.
+	if _, _, err := parseStrict([]string{"F1", "--version", "--json"}, "version"); err == nil || !strings.Contains(err.Error(), "--version") || !strings.Contains(err.Error(), "--version=--json") {
+		t.Errorf("a flag where a value belongs: %v", err)
+	}
+	for _, said := range [][]string{{"--workaround=--no-cache"}, {"--workaround", "--force is ignored"}, {"--workaround", "- a list"}, {"--workaround", "-1"}, {"--workaround", "--"}, {"--workaround", "--3"}} {
+		if flags, _, err := parseStrict(said, "workaround"); err != nil || first(flags, "workaround") == "" || first(flags, "workaround") == "true" {
+			t.Errorf("%q: %v %v", said, flags, err)
+		}
+	}
+	// A command that only asks which flags were said sees no more than those.
+	if flags, _ = parse([]string{"--json"}, "json"); len(flags) != 1 || first(flags, "json") != "true" {
+		t.Errorf("a flag said last: %v", flags)
+	}
+
+	f := newFixture(t)
+	if code, _, errOut := f.run("", "project", "--name", "Shop"); code != 0 {
+		t.Fatal(errOut)
+	}
+	code, _, errOut := f.run("", "feedback", "add", "--force is ignored by the install command of plugkit", "--kind", "bug", "--about", "tool", "--name", "plugkit", "--impact", "slowing",
+		"--benefit", itHelpsOthers, "--body", "## What happened\n\n`plugkit install --force` wrote nothing over the old files and said nothing.", "--version", "3.2.0")
+	if code != 0 {
+		t.Fatalf("a title that begins with a dash: %d %s", code, errOut)
+	}
+	if got := feedbackList(t, f); len(got) != 1 || got[0].Title != "--force is ignored by the install command of plugkit" {
+		t.Fatalf("what was handed in: %+v", got)
+	}
+	// A value that was forgotten is said, and nothing is changed: it was stored as "true".
+	for _, args := range [][]string{{"feedback", "edit", "F1", "--version"}, {"feedback", "edit", "F1", "--impact", "blocking", "--name"}, {"feedback", "reply", "F1", "--text"}} {
+		code, out, errOut := f.run("", args...)
+		if code != 2 || !strings.Contains(errOut, "needs a value") || !strings.Contains(errOut, args[len(args)-1]) {
+			t.Errorf("%v: %d %s %s", args, code, out, errOut)
+		}
+	}
+	if got := feedbackList(t, f)[0]; deref(got.Version) != "3.2.0" || got.Name != "plugkit" || got.Impact != gen.FeedbackSlowing || len(got.Words) != 0 {
+		t.Errorf("after flags without their value: %+v", got)
+	}
+	if code, _, errOut = f.run("", "feedback", "reply", "F1", "--", "--force needs a capital F there, as its help says."); code != 0 {
+		t.Errorf("a reply that begins with a dash, after --: %d %s", code, errOut)
+	}
 }

@@ -27,9 +27,13 @@ G=$'\033[32m'; R=$'\033[31m'; M=$'\033[1;35m'; D=$'\033[2m'; N=$'\033[0m'
 
 [ -x "$BIN" ] || { echo "${R}$BIN is missing; run make build${N}"; exit 2; }
 [ -x "$AB_BIN" ] || (cd "$ROOT/e2e" && npm install --no-audit --no-fund >/dev/null 2>&1) || { echo "${R}agent-browser is not installed (cd e2e && npm install)${N}"; exit 2; }
-if [ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ] && [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
-  export AGENT_BROWSER_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+if [ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ]; then
+  for chrome in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" /usr/bin/google-chrome "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome; do
+    [ -x "$chrome" ] && { export AGENT_BROWSER_EXECUTABLE_PATH="$chrome"; break; }
+  done
 fi
+# Chrome refuses to start its sandbox as root on Linux.
+[ "$(uname)" = Linux ] && [ "$(id -u)" = 0 ] && export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox}"
 [ -n "${AIPM_SHOTS_HEADED:-}" ] && export AGENT_BROWSER_HEADED=1
 
 export AIPM_URL="$URL" AIPM_HOME="$WORK/home" NO_COLOR=1 AIPM_COLOR=never
@@ -68,7 +72,17 @@ human() { # human <method> <path> [json]
 # hook <agent> <session id> <event> <user> <host> <path>: what the agent's hooks report.
 hook() {
   curl -fsS -X POST "$URL/api/v1/hooks/$1" -H "Content-Type: application/json" -d \
-    "{\"native\":{\"hook_event_name\":\"$3\",\"session_id\":\"$2\",\"cwd\":\"$6\"},\"ctx\":{\"user\":\"$4\",\"host\":\"$5\",\"cwd\":\"$6\",\"root\":\"$6\",\"attended\":true}}" >/dev/null
+    "{\"native\":{\"hook_event_name\":\"$3\",\"session_id\":\"$2\",\"cwd\":\"$6\"},\"ctx\":{\"user\":\"$4\",\"host\":\"$5\",\"cwd\":\"$6\",\"root\":\"$6\",\"attended\":true$(runs "$5")}}" >/dev/null
+}
+# runs <host>: which AIPM the agents on that machine run, as its hooks say it, for the version map:
+# the studio is up to date, the Mac mini is two versions behind, and on the warehouse the command
+# was updated and the files it installs were not.
+runs() {
+  case $1 in
+    studio) echo ",\"tools\":\"$NEWEST\",\"plugin\":\"$NEWEST\"" ;;
+    macmini) echo ",\"tools\":\"$OLDER\",\"plugin\":\"$OLDER\"" ;;
+    warehouse) echo ",\"tools\":\"$NEWEST\",\"plugin\":\"$OLDER\"" ;;
+  esac
 }
 seen() { curl -fsS -H "Authorization: Bearer $(cat "$WORK/home/token")" "$URL/api/v1/$1"; } # as the human
 handle_of() { seen "projects" | tr '{' '\n' | grep "\"name\":\"$1\"" | sed -E 's/.*"handle":"(0x[0-9a-f]+)".*/\1/' | head -1; }
@@ -81,6 +95,11 @@ SERVER=$!
 for _ in $(seq 1 50); do seen "health" >/dev/null 2>&1 && break; sleep 0.1; done
 seen "health" >/dev/null || die "the demo server did not start (see $WORK/server.out)"
 echo "  $URL"
+# The newest version that this server knows, the one before it, and the one before that.
+NEWEST=$(seen "versions?days=1" | sed -E 's/.*"newest":"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')
+[[ $NEWEST =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || die "the demo server does not say which version is the newest"
+BEFORE="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] > 0 ? BASH_REMATCH[2] - 1 : 0)).0"
+OLDER="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] > 1 ? BASH_REMATCH[2] - 2 : 0)).0"
 
 # ---------------------------------------------------------------------------------------
 section "Demo content"
@@ -212,6 +231,83 @@ for step in "When partial refunds are done, run the full refund test suite and p
   human POST "/api/v1/projects/$SHOP/queue" "{\"body\":\"$step\"}" >/dev/null
 done
 
+# Security: what the agents met in things of third parties while they worked. All of it is made
+# up, the names too: no package, image or service of these names is meant.
+agent "$S1" security report "acme-pdf-kit writes outside its folder when a file name in the archive begins with ../" --project "$SHOP" \
+  --severity high --kind package --ecosystem npm --name acme-pdf-kit --version 3.2.1 --stack node=22.11.0 --stack "alpine=3.20" \
+  --link "https://registry.example.com/package/acme-pdf-kit" \
+  --details "Unpacking an invoice archive with an entry named ../../etc/cron.d/x writes that file outside the folder it was given. Seen while testing refunds with attachments: the test archive came from a fixture, not from a customer.
+
+New: its issues, its changelog up to 3.2.4 and the advisory databases say nothing about entries that leave the folder." >/dev/null
+agent "$S3" security report "The image example/queue-worker starts its admin page without a password" --project "$DATA" \
+  --severity medium --kind image --name example/queue-worker --version 1.8.0 --stack docker=27.3 \
+  --details "The container listens on port 9000 with an admin page that lists and deletes jobs, and asks for nothing. The nightly imports run it on an inner network only, so nothing was exposed here.
+
+New: the image's documents do not mention the page, and no issue or advisory about it was found." >/dev/null
+agent "$S2" security report "Example Push API accepts a device token of another app with our key" --project "$APP" \
+  --severity low --kind service --name "Example Push API" --version "v2" --stack "ios=18.2" \
+  --details "A push sent with our key to a device token that belongs to another app is accepted with 200, and dropped later. It tells a caller that the token exists.
+
+New: nothing about it in the service's status page, its changelog or its forum." >/dev/null
+human PUT "/api/v1/security/S1/tags/report%20upstream" >/dev/null
+human PUT "/api/v1/security/S2/tags/inner%20network" >/dev/null
+human PATCH "/api/v1/security/S3" '{"state":"dismissed","note":"Their documents call it intended: a token is not a secret."}' >/dev/null
+# asked <session> <project> <method> <path> <json>: the human asks, and the agent that gets the
+# question acknowledges it, as one does that read it in its session.
+asked() {
+  local s=$1 project=$2 msg; shift 2
+  msg=$(human "$@" | grep -o 'msg_[a-z0-9]*' | tail -1)
+  [ -n "$msg" ] && agent "$s" ack "$msg" --project "$project" >/dev/null
+}
+asked "$S1" "$SHOP" POST "/api/v1/security/S1/questions" '{"text":"Does it also happen with the streaming unpacker, or only with unpack()?"}'
+agent "$S1" security answer S1 "Only with unpack(). The streaming one refuses the entry with an error." --project "$SHOP" >/dev/null
+
+# Feedback: what would make the things these projects use better for later work. Not about the
+# projects themselves.
+agent "$S1" feedback add "The deploy skill does not say that staging is only reachable through the VPN" --project "$SHOP" \
+  --kind improvement --about skill --name deploy-staging --impact slowing --frequency always --version 1.4 --component "Step 2: push the build" \
+  --benefit "Every agent that deploys to staging for the first time loses the same twenty minutes to a timeout that looks like a broken build." \
+  --workaround "Connected the VPN profile named in the wiki, then the push went through." --label vpn --label "first run" \
+  --body "## What happened
+
+The skill says to run \`make push-staging\`. Without the VPN it waits for **five minutes** and ends with:
+
+\`\`\`
+push: dial tcp staging.example.com:443: i/o timeout
+\`\`\`
+
+Nothing in the skill or in that error says why.
+
+## What would be better
+
+1. A line before step 2: *staging answers only through the VPN*.
+2. A check that fails at once and names the profile:
+
+| Check | Today | Better |
+|---|---|---|
+| Without the VPN | timeout after 5 minutes | an error in a second |
+| What it says | \`i/o timeout\` | which profile to connect |" >/dev/null
+agent "$S3" feedback add "The warehouse server has no alert before its disk is full" --project "$DATA" \
+  --kind request --about server --name warehouse --impact blocking --frequency once --where "warehouse, /var/lib/imports" \
+  --benefit "An import that stops at a full disk leaves half a day of data behind. An alert at 85 percent gives whoever works there next a day to make room." \
+  --body "The nightly import stopped at 03:12 with **no space left on device**. The disk had been above 90 percent for nine days, and nothing said so.
+
+An alert at 85 percent, to the channel where the imports report, would have been early enough." >/dev/null
+agent "$S2" feedback add "The build wrapper hides the first error behind two thousand lines of warnings" --project "$APP" \
+  --kind improvement --about tool --name build-ios --impact slowing --frequency sometimes --version 0.9.2 \
+  --benefit "Agents read the end of a build log first. With the first error at the end, a failed build is understood in one look instead of a search." \
+  --body "When the build fails, \`build-ios\` prints every warning after the error. The line that matters is 2,000 lines up.
+
+Printing the first error once more as the last line would be enough." >/dev/null
+agent "$S4" feedback add "The reference of the search service has no example for going through pages" --project "$DOCS" \
+  --kind bug --about docs --name "Search service API" --impact minor --frequency always --link "https://docs.example.com/search/api#paging" \
+  --benefit "Every client of the search service pages through results. One example saves each of them a round of trying which of the two cursors to send back." \
+  --body "The page names \`cursor\` and \`next\` and does not say which one a client sends back. It is \`next\`." >/dev/null
+human PATCH "/api/v1/feedback/F1" '{"state":"accepted","note":"Right. I will add the line and the check to the skill this week.","labels":["vpn","first run","skills"]}' >/dev/null
+asked "$S3" "$DATA" POST "/api/v1/feedback/F2/words" '{"text":"Which folder grew? If it is the import cache, a cleanup may be the better fix.","ask":true}'
+agent "$S3" feedback reply F2 "The cache: /var/lib/imports/cache holds every file since March. A cleanup after 30 days would do, with the alert as the net below it." --project "$DATA" >/dev/null
+human PATCH "/api/v1/feedback/F4" '{"state":"done","note":"The page has an example now."}' >/dev/null
+
 # House rules: what the human wants of every agent, in two versions; one project keeps them in its
 # repository and is a version behind.
 RULE1='{"title":"Commit after every tested step","text":"Small commits, with a message that says what changed and why."}'
@@ -264,10 +360,13 @@ node --no-warnings -e '
   const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
   const todos = db.prepare("SELECT id FROM todos ORDER BY created_at DESC").all();
   const set = db.prepare("UPDATE todos SET created_at = ? WHERE id = ?");
-  todos.forEach((t, i) => set.run(new Date(Date.now() - (i * 1.7 + 0.3) * 86400e3).toISOString(), t.id));
+  // As the server writes a time: nine digits behind the second.
+  const stored = (ms) => new Date(ms).toISOString().replace("Z", "000000Z");
+  todos.forEach((t, i) => set.run(stored(Date.now() - (i * 1.7 + 0.3) * 86400e3), t.id));
 ' "$WORK/home/aipm.db"
-# Agents worked there before, too: the heatmap shows four weeks of it.
-node --no-warnings "$ROOT/scripts/worklog.cjs" "$WORK/home/aipm.db" >/dev/null
+# Agents worked there before, too: the heatmap shows four weeks of it, and the version map which
+# AIPM their machines ran on each of those days.
+node --no-warnings "$ROOT/scripts/worklog.cjs" "$WORK/home/aipm.db" "$OLDER" "$BEFORE" "$NEWEST" >/dev/null
 
 # --- desktop, light
 view 1280 800 2
@@ -304,6 +403,22 @@ shot board-all
 go "/heatmap?range=week"
 settle "$(has "heat-strip-$SHOP") && $(text 'at work')"
 shot heatmap
+
+go "/heatmap/versions"
+settle "$(has versions-now) && document.querySelectorAll('[data-testid=version-row]').length >= 3"
+shot versions --full
+
+go "/search?q=refund"
+settle "$(text 'Refund flow') && $(text 'Partial refunds')"
+shot search
+
+go "/security?open=S1"
+settle "$(text 'acme-pdf-kit') && $(text 'streaming')"
+shot security --full
+
+go "/feedback?open=F1"
+settle "$(has feedback-body) && $(text 'What would be better')"
+shot feedback --full
 
 go "/p/$SHOP/decisions"
 settle "$(text 'Keep the v1 webhooks') && $(text 'business hours')"
@@ -441,7 +556,7 @@ settle "(b => b && b.getAttribute('aria-disabled') !== 'true')(document.querySel
 shot pairing
 
 section "Result"
-want=32
+want=36
 if [ "$shots" -eq "$want" ]; then
   echo "  ${G}$shots screenshots written to $OUT${N}"
 else

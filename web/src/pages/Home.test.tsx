@@ -641,6 +641,17 @@ describe("home, what an agent did not acknowledge", () => {
     expect(amberIn(section)).toEqual([]);
   });
 
+  it("calls a question about feedback or a finding what it is, not a note", async () => {
+    const asked = (id: string, kind: "feedback" | "security" | "revision", body: string) =>
+      makeMessage({ id, kind, decision_code: null, body, status: "delivered", delivered_to: "codex:0199a213", unheeded: { minutes: 12, turn_ended: true } });
+    open(overview, { "GET /api/v1/unheeded": { json: [asked("m1", "feedback", "Which version was it?"), asked("m2", "security", "Is the fix out?"), asked("m3", "revision", "Name the cost")] } });
+    const rows = within(await screen.findByTestId("unheeded")).getAllByTestId("unheeded-row");
+    expect(rows[0]!.textContent).toContain("without acknowledging your question about feedback:“Which version was it?”");
+    expect(rows[1]!.textContent).toContain("without acknowledging your question about a security finding:“Is the fix out?”");
+    expect(rows[2]!.textContent).toContain("without acknowledging your request to revise a question:“Name the cost”");
+    expect(rows.map((r) => r.textContent).join(" ")).not.toContain("your note");
+  });
+
   it("sends it again, or lets it be", async () => {
     let list = [late];
     const { calls, user } = open(overview, {

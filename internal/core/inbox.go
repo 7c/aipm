@@ -230,6 +230,12 @@ func (s *Service) takeTx(ctx context.Context, t *txn, proj *projectRow, session,
 				what = "What you said to work in review"
 			case gen.MessageKindTodo:
 				what = "What you did with a todo"
+			case gen.MessageKindFeedback:
+				what = "Your question about feedback"
+			case gen.MessageKindSecurity:
+				what = "Your question about a security finding"
+			case gen.MessageKindRevision:
+				what = "Your request to revise a question"
 			}
 			if err := t.emit(ctx, evt{Type: "message.delivered", Project: proj, Decision: deref(m.DecisionId, ""),
 				Session: sessionField(session), Actor: "system",
@@ -344,9 +350,37 @@ func (s *Service) ackTx(ctx context.Context, t *txn, proj *projectRow, id, sessi
 			return err
 		}
 	}
+	if err := questionRead(ctx, t, kind, id); err != nil {
+		return err
+	}
 	return t.emit(ctx, evt{Type: "message.acked", Project: proj, Session: sessionField(session), Actor: actorOf(session),
 		Summary: fmt.Sprintf("%s acknowledged a message from the human", actorOf(session)),
 		Data:    map[string]any{"message_id": id}})
+}
+
+// questionRead settles a question about a feedback or a security finding whose answer came
+// before its message went out: the agent read the question in its list, or answered without it.
+// While its message waited, the question still counted as owed, as nobody had been given it. Now
+// that it was read, it is answered when an agent of its project wrote after it; only a question
+// that was read and has no word of such an agent after it is still owed one. What the holder of
+// a token for the Security list wrote on a finding, and a line that says what was changed, is
+// no answer.
+func questionRead(ctx context.Context, t *txn, kind, message string) error {
+	var q string
+	switch kind {
+	case kindFeedback:
+		q = `UPDATE feedback SET asked = 0 WHERE asked = 1 AND id = (SELECT feedback_id FROM feedback_words WHERE message_id = ?1)
+		     AND NOT EXISTS (SELECT 1 FROM feedback_words q JOIN messages m ON m.id = q.message_id WHERE q.feedback_id = feedback.id
+		       AND (m.status != 'acked' OR NOT EXISTS (SELECT 1 FROM feedback_words a WHERE a.feedback_id = q.feedback_id AND a.human = 0 AND a.kind = 'said' AND a.rowid > q.rowid)))`
+	case kindSecurity:
+		q = `UPDATE security_findings SET asked = 0 WHERE asked = 1 AND id = (SELECT finding_id FROM security_words WHERE message_id = ?1)
+		     AND NOT EXISTS (SELECT 1 FROM security_words q JOIN messages m ON m.id = q.message_id WHERE q.finding_id = security_findings.id
+		       AND (m.status != 'acked' OR NOT EXISTS (SELECT 1 FROM security_words a WHERE a.finding_id = q.finding_id AND a.human = 0 AND a.kind = '' AND a.token_id IS NULL AND a.rowid > q.rowid)))`
+	default:
+		return nil
+	}
+	_, err := t.ExecContext(ctx, q, message)
+	return err
 }
 
 // maxReply is how long an agent's reply to a message may be: one line in the delivery trail.

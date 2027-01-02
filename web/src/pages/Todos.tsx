@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useTyped } from "../lib/typed";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { errorMessage, type Todo } from "../api/client";
 import { useTodoActions } from "../api/queries";
@@ -421,6 +422,8 @@ const ANY = "@any";
 /** Narrows a long list down: by words, by who it is for, by what is the matter with it, and in which order. */
 function Filters({ f, change, owners }: { f: TodoFilter; change: (next: Partial<TodoFilter>) => void; owners: string[] }) {
   const pick = <K extends "owner" | "show" | "order">(key: K) => (value: string) => change({ [key]: value === ANY ? "" : value } as Partial<TodoFilter>);
+  // What is typed shows at once: the address, where it is kept, follows a moment later.
+  const [typed, type] = useTyped(f.q, (q) => change({ q }));
   return (
     <div className="flex flex-col gap-2 lg:flex-row lg:items-center" role="search" aria-label="Narrow the todos down" data-testid="todo-filters">
       {/* The glass tells it from the field above, which adds a todo. */}
@@ -431,8 +434,8 @@ function Filters({ f, change, owners }: { f: TodoFilter; change: (next: Partial<
         </svg>
         <input
           type="search"
-          value={f.q}
-          onChange={(e) => change({ q: e.target.value })}
+          value={typed}
+          onChange={(e) => type(e.target.value)}
           placeholder="Find by words, code or file…"
           aria-label="Find todos by words in their title, code, details or metadata"
           data-testid="todo-search"

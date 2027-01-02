@@ -17,7 +17,15 @@ export function messageName(m: Message): { lead: string; title: string; code?: s
       return { lead: "that you closed", title: m.decision_question ?? "a question", code: m.decision_code ?? undefined };
     case "reviewed":
       return { lead: "your word on", title: m.item_title ?? "work in review", code: m.item_path ?? undefined };
+    case "todo":
+      return { lead: "what you said on a todo:", title: words };
+    case "feedback":
+      return { lead: "your question about feedback:", title: words };
+    case "security":
+      return { lead: "your question about a security finding:", title: words };
+    case "revision":
+      return { lead: "your request to revise a question:", title: words };
     default:
-      return { lead: m.kind === "todo" ? "what you said on a todo:" : "your note", title: words };
+      return { lead: "your note", title: words };
   }
 }

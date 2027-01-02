@@ -128,7 +128,7 @@ func Open(opts Options) (*Service, error) {
 	db.SetMaxOpenConns(1)
 	err = migrate(db)
 	if err == nil {
-		_, err = db.Exec(browserIDsSQL + planRepairSQL)
+		_, err = db.Exec(browserIDsSQL + planRepairSQL + sameFormSQL(timesWrittenShort))
 	}
 	if err != nil {
 		db.Close()

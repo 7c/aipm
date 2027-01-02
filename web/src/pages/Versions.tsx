@@ -9,7 +9,7 @@ import { Button, Code, Empty, ErrorNote, Loading } from "../components/ui";
 import { copyToClipboard } from "../lib/clipboard";
 import { cx } from "../lib/cx";
 import { edgesBefore, heatRange, stepWords, ticks, untilFor } from "../lib/heat";
-import { Ago, useNow } from "../lib/time";
+import { Ago, useAnswerTime, useNow } from "../lib/time";
 import { behindCount, dayWords, levelWords, machineName, olderIsEnough, ranWords, toRun, type Machine } from "../lib/versions";
 
 /** Four weeks, a day each: the same steps as the widest view of when agents were at work. */
@@ -39,6 +39,7 @@ const Rows = memo(function Rows({ until }: { until: string }) {
   // The days of this browser's calendar, which the server cannot know: a day here may have 23 or 25 hours.
   const asked = useMemo(() => edgesBefore(RANGE, new Date(until)).map((e) => e.toISOString()), [until]);
   const map = useVersionMap(asked);
+  const asOf = useAnswerTime(map);
   const data = map.data;
   // Each day is named by what was counted: what is shown may still be the answer to the question before.
   const edges = useMemo(() => (data?.edges ?? asked).map((e) => new Date(e)), [data?.edges, asked]);
@@ -99,7 +100,7 @@ const Rows = memo(function Rows({ until }: { until: string }) {
       </div>
       <div className="divide-y divide-line border-y border-line">
         {data.machines.map((m) => (
-          <MachineLine key={`${m.host}\n${m.user}\n${m.agent}`} machine={m} name={machineName(m, data.machines)} newest={data.newest} edges={edges} asOf={map.dataUpdatedAt} />
+          <MachineLine key={`${m.host}\n${m.user}\n${m.agent}`} machine={m} name={machineName(m, data.machines)} newest={data.newest} edges={edges} asOf={asOf} />
         ))}
       </div>
     </>

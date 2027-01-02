@@ -1,6 +1,33 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Ago, fmtAgo, fmtCountdown, fmtDuration, LiveDuration, secondsSince, Since } from "./time";
+import { Ago, byTime, fmtAgo, fmtCountdown, fmtDuration, LiveDuration, secondsSince, Since } from "./time";
+
+describe("byTime", () => {
+  // The API cuts the zeros at the end of a fraction, so the text of two times does not sort as they do.
+  it("puts times in their order where their text would not", () => {
+    const times = ["2027-01-02T10:00:00.049Z", "2027-01-02T10:00:00.04Z", "2027-01-02T10:00:00.5Z", "2027-01-02T10:00:00Z", "2027-01-02T09:59:59.999999999Z"];
+    expect([...times].sort(byTime)).toEqual([
+      "2027-01-02T09:59:59.999999999Z",
+      "2027-01-02T10:00:00Z",
+      "2027-01-02T10:00:00.04Z",
+      "2027-01-02T10:00:00.049Z",
+      "2027-01-02T10:00:00.5Z",
+    ]);
+    expect([...times].sort()).not.toEqual([...times].sort(byTime));
+  });
+  it("tells two times of the same thousandth of a second apart", () => {
+    expect(byTime("2027-01-02T10:00:00.0490001Z", "2027-01-02T10:00:00.049Z")).toBeGreaterThan(0);
+    expect(byTime("2027-01-02T10:00:00.049Z", "2027-01-02T10:00:00.049000000Z")).toBe(0);
+    expect(byTime("2027-01-02T11:00:00+01:00", "2027-01-02T10:00:00Z")).toBe(0);
+  });
+  it("puts what has no time before what has one, so that newest first ends with it", () => {
+    expect(byTime(null, "2027-01-02T10:00:00Z")).toBeLessThan(0);
+    expect(byTime("2027-01-02T10:00:00Z", undefined)).toBeGreaterThan(0);
+    expect(byTime("", null)).toBe(0);
+    const list = [null, "2027-01-02T10:00:00.04Z", "2027-01-02T10:00:00.049Z"];
+    expect([...list].sort((a, b) => byTime(b, a))).toEqual(["2027-01-02T10:00:00.049Z", "2027-01-02T10:00:00.04Z", null]);
+  });
+});
 
 describe("fmtDuration", () => {
   it.each([

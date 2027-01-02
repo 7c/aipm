@@ -99,6 +99,23 @@ describe("the sessions tab", () => {
     expect(screen.queryByTestId("shared-chip")).toBeNull();
   });
 
+  it("lists messages and sessions by their time and not by the text of it", async () => {
+    // The API cuts the zeros at the end of a fraction: as text, ".04Z" stands behind ".049Z".
+    await open({
+      messages: [
+        makeMessage({ id: "msg_first", created_at: "2026-11-19T10:00:00.04Z" }),
+        makeMessage({ id: "msg_second", created_at: "2026-11-19T10:00:00.049Z" }),
+        makeMessage({ id: "msg_before", created_at: "2026-11-19T10:00:00Z" }),
+      ],
+      sessions: [
+        makeSession({ id: "claude:a", native_id: "aaaaaaaa-1", last_seen: "2026-11-19T10:00:00.04Z" }),
+        makeSession({ id: "claude:b", native_id: "bbbbbbbb-1", last_seen: "2026-11-19T10:00:00.049Z" }),
+      ],
+    });
+    expect(screen.getAllByTestId("message-row").map((r) => r.getAttribute("data-message"))).toEqual(["msg_second", "msg_first", "msg_before"]);
+    expect(screen.getAllByTestId("session-row").map((r) => r.getAttribute("data-session"))).toEqual(["claude:b", "claude:a"]);
+  });
+
   it("offers to make a house rule of a note in the human's words, not of an answer or of what AIPM worded", async () => {
     await open({ messages: [...detail.messages, makeMessage({ id: "msg_3", kind: "note", body: "Bring the house rules in this project's repository up to date" })] });
     const rows = screen.getAllByTestId("message-row");

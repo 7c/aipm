@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -278,31 +279,75 @@ type exitError int
 func (e exitError) Error() string { return "exit " + strconv.Itoa(int(e)) }
 
 // parse splits arguments into flags and positionals, in any order. Flags named in
-// valueFlags take a value; any other flag is a boolean.
+// valueFlags take a value; any other flag is a boolean. What comes after "--" is no flag, and
+// neither is an argument whose name would hold a space: a title may begin with a dash
+// ("--force is ignored"), and no flag is called so.
 func parse(args []string, valueFlags ...string) (map[string][]string, []string) {
+	flags, pos, _ := parseAll(args, valueFlags...)
+	return flags, pos
+}
+
+// parseStrict is parse for a command that stores what its flags say: a flag that takes a value
+// and was given none is an error there. Said as the last word ("--version"), it would be stored
+// as the value "true"; said before another flag ("--version --json"), as that flag. A value that
+// does begin with dashes is said with "=", or is more than one word.
+func parseStrict(args []string, valueFlags ...string) (map[string][]string, []string, error) {
+	flags, pos, missing := parseAll(args, valueFlags...)
+	if len(missing) > 0 {
+		name, took, _ := strings.Cut(missing[0], "\x00")
+		if took != "" {
+			return nil, nil, usageError(fmt.Sprintf("--%s needs a value, and %s stands behind it: say the value there, or leave the flag out. If %s is the value: --%s=%s", name, took, took, name, took))
+		}
+		return nil, nil, usageError("--" + name + " needs a value: say it behind the flag, or leave the flag out")
+	}
+	return flags, pos, nil
+}
+
+// aFlag is how a flag is written when it stands alone: two dashes and a name, with a value
+// behind "=" or without. "--force is ignored" is words, and so are "--" and "-1".
+var aFlag = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9-]*(=.*)?$`)
+
+// parseAll does the work of both, and names the flags that take a value and got none: said
+// last, by their name; with a flag in the place of the value, by their name, a zero byte and
+// that flag.
+func parseAll(args []string, valueFlags ...string) (map[string][]string, []string, []string) {
 	takes := map[string]bool{}
 	for _, f := range valueFlags {
 		takes[f] = true
 	}
-	flags, pos := map[string][]string{}, []string{}
+	flags, pos, missing := map[string][]string{}, []string{}, []string(nil)
+	words := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			pos = append(pos, arg)
+		if arg == "--" && !words {
+			words = true
 			continue
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if words || !strings.HasPrefix(arg, "-") || arg == "-" || strings.ContainsAny(name, " \t\n") {
+			pos = append(pos, arg)
+			continue
+		}
 		switch {
 		case hasValue:
 		case takes[name] && i+1 < len(args):
 			i++
 			value = args[i]
+			if aFlag.MatchString(value) {
+				// Taken as the value, as it always was, and named for a command that asks.
+				missing = append(missing, name+"\x00"+value)
+			}
+		case takes[name]:
+			// Said last, with nothing behind it: it counts as set, as it always did, and is
+			// named for a command that asks (parseStrict).
+			value = "true"
+			missing = append(missing, name)
 		default:
 			value = "true"
 		}
 		flags[name] = append(flags[name], value)
 	}
-	return flags, pos
+	return flags, pos, missing
 }
 
 func first(flags map[string][]string, name string) string {
@@ -1041,7 +1086,7 @@ func (a *app) cmdInbox(args []string) error {
 		fmt.Fprintln(a.Stdout, a.look().dim("No messages from the human."))
 		return nil
 	}
-	fmt.Fprintln(a.Stdout, a.look().messages(inbox.Messages, inbox.Text))
+	fmt.Fprintln(a.Stdout, a.inboxWords(inbox))
 	return nil
 }
 
@@ -1101,7 +1146,7 @@ func (a *app) cmdWait(args []string) error {
 		}
 		downSince = time.Time{}
 		if len(inbox.Messages) > 0 {
-			fmt.Fprintln(a.Stdout, a.look().messages(inbox.Messages, inbox.Text))
+			fmt.Fprintln(a.Stdout, a.inboxWords(inbox))
 			return nil
 		}
 	}

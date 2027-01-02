@@ -653,3 +653,101 @@ func TestAWaitThatSaysNothingIsPointedOut(t *testing.T) {
 		t.Errorf("T1 says what to do: %d %q", code, out)
 	}
 }
+
+// The tools put what the command prints into their own terms: "run aipm ..." becomes the name of
+// a tool. That is for what the program says itself. The words of the human and the texts that
+// agents stored are given as they were written, also where they name a command.
+func TestTheToolsLeaveStoredWordsAsTheyWereWritten(t *testing.T) {
+	f := newFixture(t)
+	cs := connectMCP(t, f, f.dir)
+	if _, isErr := call(t, cs, "project_open", map[string]any{"name": "Shop"}); isErr {
+		t.Fatal("project_open failed")
+	}
+	parts := []string{"(or run: aipm feedback show F9)", "`aipm project --new`", "(run `aipm project`)", "To remove todos on purpose: aipm todo rm <code>..."}
+	body := "Run it like this " + parts[0] + " and then:\n\n    indented code\n\nUse " + parts[1] + " to see it. Also " + parts[2] + " fails.\n\n- " + parts[3] + " is what it prints."
+	if text, isErr := call(t, cs, "feedback_add", map[string]any{"title": "The hints of the command name flags that it does not have", "kind": "bug", "about": "tool", "name": "aipm",
+		"impact": "slowing", "benefit": itHelpsOthers, "body": body, "version": "0.17.0"}); isErr {
+		t.Fatalf("handing in: %s", text)
+	}
+	shown, isErr := call(t, cs, "feedback_list", map[string]any{"feedback": "F1"})
+	if isErr {
+		t.Fatalf("reading it: %s", shown)
+	}
+	if !strings.Contains(shown, body) {
+		t.Errorf("the body is not there as it was written, to be changed and sent back as a whole:\n%s", shown)
+	}
+	// What the program says itself is still in the terms of the tools.
+	if strings.Contains(shown, "aipm feedback reply") || strings.Contains(shown, "aipm feedback edit") {
+		t.Errorf("a hint of the program names the command:\n%s", shown)
+	}
+
+	asked := "Did you try the other way (or run: aipm feedback edit F1 --version 2) first, or `aipm project --new`?"
+	if _, err := f.svc.SayFeedback(context.Background(), "F1", gen.FeedbackSay{Text: asked, Ask: ptrTo(true)}, theHuman); err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := call(t, cs, "feedback_list", nil)
+	if !strings.Contains(listed, "(or run: aipm feedback edit F1 --version 2)") {
+		t.Errorf("the list shows the human's question without a part of it:\n%s", listed)
+	}
+	note := "Before you go on: (run `aipm project`) printed nothing here. To remove todos on purpose: aipm todo rm <code>... is wrong too."
+	if _, err := f.svc.CreateNote(context.Background(), feedbackList(t, f)[0].ProjectHandle, gen.NoteCreate{Body: note}); err != nil {
+		t.Fatal(err)
+	}
+	inbox, _ := call(t, cs, "inbox_check", nil)
+	for _, words := range []string{asked, note} {
+		if !strings.Contains(inbox, words) {
+			t.Errorf("the human's words are not in the inbox as they were written: %q\n%s", words, inbox)
+		}
+	}
+	if strings.Contains(inbox, "aipm ack") {
+		t.Errorf("the program's own hint still names the command:\n%s", inbox)
+	}
+	for name, text := range map[string]string{"one feedback": shown, "the list": listed, "the inbox": inbox} {
+		if strings.ContainsAny(text, "\x02\x03") {
+			t.Errorf("%s holds the marks that were put around stored words: %q", name, text)
+		}
+	}
+}
+
+// The human's words are kept where the server put them, and nowhere else: a note that is one
+// short word ("ack") stands in the program's own hints too, which are still put into the terms
+// of the tools.
+func TestShortWordsOfTheHumanLeaveTheProgramsHintsAsTheToolsSayThem(t *testing.T) {
+	f := newFixture(t)
+	cs := connectMCP(t, f, f.dir)
+	if _, isErr := call(t, cs, "project_open", map[string]any{"name": "Shop"}); isErr {
+		t.Fatal("project_open failed")
+	}
+	if text, isErr := call(t, cs, "feedback_add", map[string]any{"title": "The hints of the command name flags that it does not have", "kind": "bug", "about": "tool", "name": "aipm",
+		"impact": "slowing", "benefit": itHelpsOthers, "body": "## What happened\n\nThe hint names a flag that the command does not have, and so on and on.", "version": "0.17.0"}); isErr {
+		t.Fatalf("handing in: %s", text)
+	}
+	handle := feedbackList(t, f)[0].ProjectHandle
+	for _, note := range []string{"ack", "a", "run it", "aipm"} {
+		if _, err := f.svc.CreateNote(context.Background(), handle, gen.NoteCreate{Body: note}); err != nil {
+			t.Fatal(err)
+		}
+		inbox, _ := call(t, cs, "inbox_check", nil)
+		if strings.Contains(inbox, "aipm ack") || !strings.Contains(inbox, "\n"+note) {
+			t.Errorf("after the note %q, the inbox names the command or lacks the note:\n%s", note, inbox)
+		}
+	}
+	if _, err := f.svc.SayFeedback(context.Background(), "F1", gen.FeedbackSay{Text: "feedback", Ask: ptrTo(true)}, theHuman); err != nil {
+		t.Fatal(err)
+	}
+	inbox, _ := call(t, cs, "inbox_check", nil)
+	if strings.Contains(inbox, "aipm feedback") || !strings.Contains(inbox, "\nfeedback\n") {
+		t.Errorf("after the question \"feedback\", the inbox names the command or lacks the question:\n%s", inbox)
+	}
+	// An answer stands behind "Answer: ", and a comment on a chosen option behind "Comment: ".
+	for _, c := range []struct{ text, body, want string }{
+		{"[AIPM] The human answered decision D4 for project Shop (0x1).\nQuestion: Which way?\nAnswer: ack\nThis unblocks: Billing (M2)", "ack", "Answer: \x02ack\x03\nThis"},
+		{"[AIPM] The human answered decision D4.\nQuestion: ack or not?\nAnswer: Yes (option \"yes\")\nComment: ack\n(or run: aipm ack msg_1)", " ack\n", "Comment: \x02ack\x03\n(or run: aipm ack msg_1)"},
+		{"[AIPM] Note:\nfirst line\nsecond line", "first line\nsecond line", "\n\x02first line\nsecond line\x03"},
+		{"[AIPM] Note from the human:\nbackup", "ack", "[AIPM] Note from the human:\nbackup"},
+	} {
+		if got := keptWhereItStands(c.text, c.body); !strings.Contains(got, c.want) || strings.Count(got, "\x02") > 1 {
+			t.Errorf("the words %q are kept as %q, want %q in it", c.body, got, c.want)
+		}
+	}
+}

@@ -34,6 +34,18 @@ type todoBefore struct {
 	Messages   []string  `json:"messages,omitempty"` // what it told the agents
 }
 
+// sameForm is a time that was kept as it was stored, in the form times are stored in now: what a
+// version before that form kept is written back in it. What is no time stays what it is.
+func sameForm(kept *string) *string {
+	if kept == nil {
+		return nil
+	}
+	if t := parseTS(*kept); !t.IsZero() {
+		return ptr(ts(t))
+	}
+	return kept
+}
+
 func todoBeforeOf(column sql.NullString) *todoBefore {
 	if !column.Valid || column.String == "" {
 		return nil
@@ -95,7 +107,7 @@ func (s *Service) UndoTodo(ctx context.Context, id string, who Caller) (gen.Todo
 		}
 		closed := deref(td.Resolution, "") == gen.TodoResolutionNotNeeded
 		if _, err := t.ExecContext(ctx, `UPDATE todos SET done_at = ?, done_by = ?, done_count = ?, due_at = ?, not_needed = ?, later_until = ?, before_tick = NULL, updated_at = ? WHERE id = ?`,
-			was.DoneAt, was.DoneBy, was.DoneCount, was.DueAt, was.NotNeeded, was.LaterUntil, ts(s.now()), id); err != nil {
+			sameForm(was.DoneAt), was.DoneBy, was.DoneCount, sameForm(was.DueAt), was.NotNeeded, sameForm(was.LaterUntil), ts(s.now()), id); err != nil {
 			return err
 		}
 		gone, err := s.withdrawMessages(ctx, t, was.Messages)

@@ -374,6 +374,37 @@ describe("the Feedback page", () => {
     expect(within(other).queryByRole("alert")).toBeNull();
   });
 
+  it("says so when putting one back or opening it again failed", async () => {
+    const withdrawn = feedback({ state: "withdrawn", state_at: "2026-12-03T10:00:00Z", waits_on: null, seen_at: "2026-12-02T10:00:00Z" });
+    const { user } = open("/feedback?open=F1&show=all", [withdrawn, skill], { "PATCH /api/v1/feedback/fb_1": { status: 409, json: { error: { code: "conflict", message: "its project handed the same in again" } } } });
+    const row = await screen.findByTestId("feedback-F1");
+    await user.click(await within(row).findByTestId("feedback-reopen"));
+    expect(text(await within(row).findByRole("alert"))).toContain("its project handed the same in again");
+    expect(within(screen.getByTestId("feedback-F2")).queryByRole("alert")).toBeNull();
+  });
+
+  it("does not offer to ask the agents of one that was withdrawn: they do not see it", async () => {
+    const withdrawn = feedback({ state: "withdrawn", state_at: "2026-12-03T10:00:00Z", waits_on: null, seen_at: "2026-12-02T10:00:00Z" });
+    open("/feedback?open=F1&show=all", [withdrawn, skill]);
+    const row = await screen.findByTestId("feedback-F1");
+    expect(await within(row).findByTestId("feedback-write")).toBeTruthy();
+    expect(within(row).queryByTestId("feedback-ask")).toBeNull();
+    expect(text(within(row).getByTestId("feedback-reopen"))).toBe("Put it back");
+  });
+
+  it("says that the one the address names is not there", async () => {
+    open("/feedback?open=f7");
+    expect(text(await screen.findByTestId("feedback-not-there"))).toContain("F7");
+    expect(text(screen.getByTestId("feedback-not-there"))).toContain("removed");
+    expect(screen.getByTestId("feedback-F1")).toBeTruthy();
+  });
+
+  it("says nothing of that kind when the one the address names is there", async () => {
+    open("/feedback?open=F1");
+    await screen.findByTestId("feedback-F1");
+    expect(screen.queryByTestId("feedback-not-there")).toBeNull();
+  });
+
   it("is removed for good only after the human said so twice", async () => {
     const { user, calls } = open("/feedback?open=F1");
     const row = await screen.findByTestId("feedback-F1");

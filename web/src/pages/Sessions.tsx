@@ -15,7 +15,7 @@ import { nudgePrompt } from "../lib/projects";
 import { SYNC_ASKED } from "../lib/rules";
 import { serverName } from "../lib/servers";
 import { agentLabel, SESSION_STATE } from "../lib/status";
-import { Ago, fmtDateTime } from "../lib/time";
+import { Ago, byTime, fmtDateTime } from "../lib/time";
 import { useProjectContext } from "./ProjectLayout";
 import { SentPictures } from "../components/Pictures";
 
@@ -296,12 +296,12 @@ export function Sessions() {
     () =>
       [...detail.sessions].sort(
         (a, b) =>
-          Number(a.state === "ended") - Number(b.state === "ended") || b.last_seen.localeCompare(a.last_seen),
+          Number(a.state === "ended") - Number(b.state === "ended") || byTime(b.last_seen, a.last_seen),
       ),
     [detail.sessions],
   );
   const messages = useMemo(
-    () => [...detail.messages].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    () => [...detail.messages].sort((a, b) => byTime(b.created_at, a.created_at)),
     [detail.messages],
   );
   const questions = useMemo(() => new Map(detail.decisions.map((d) => [d.id, d.question])), [detail.decisions]);

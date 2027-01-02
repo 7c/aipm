@@ -15932,6 +15932,7 @@ type GetInboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *Inbox
+	JSON403      *Error
 	JSON404      *Error
 }
 
@@ -21815,6 +21816,13 @@ func ParseGetInboxResponse(rsp *http.Response) (*GetInboxResponse, error) {
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -24980,7 +24988,7 @@ type ServerInterface interface {
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
-	// When agents were at work in each project, in equal steps of time
+	// When agents were at work in each project, step by step
 	// (GET /api/v1/heatmap)
 	GetHeatmap(w http.ResponseWriter, r *http.Request, params GetHeatmapParams)
 	// Receive a native agent hook payload and answer in that agent's hook format
@@ -31765,7 +31773,16 @@ func (response GetInbox200JSONResponse) VisitGetInboxResponse(w http.ResponseWri
 	return json.NewEncoder(w).Encode(response)
 }
 
-type GetInbox404JSONResponse struct{ ErrorJSONResponse }
+type GetInbox403JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetInbox403JSONResponse) VisitGetInboxResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetInbox404JSONResponse Error
 
 func (response GetInbox404JSONResponse) VisitGetInboxResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
@@ -34598,7 +34615,7 @@ type StrictServerInterface interface {
 	// Liveness and version
 	// (GET /api/v1/health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
-	// When agents were at work in each project, in equal steps of time
+	// When agents were at work in each project, step by step
 	// (GET /api/v1/heatmap)
 	GetHeatmap(ctx context.Context, request GetHeatmapRequestObject) (GetHeatmapResponseObject, error)
 	// Receive a native agent hook payload and answer in that agent's hook format

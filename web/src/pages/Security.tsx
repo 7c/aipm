@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useTyped } from "../lib/typed";
 import { errorMessage } from "../api/client";
 import { useSecurity, useSecurityActions } from "../api/queries";
 import { CopyRef } from "../components/CopyRef";
@@ -633,17 +634,20 @@ function Filters({ f, change, projects, tags }: { f: SecurityFilter; change: (ne
     (value: string) =>
       change({ [key]: value === ANY ? "" : value } as Partial<SecurityFilter>);
   const options = (some: { value: string; label: string }[]) => some.map((o) => ({ value: o.value || ANY, label: o.label }));
+  // What is typed shows at once: the address, where it is kept, follows a moment later.
+  const [typed, type] = useTyped(f.q, (q) => change({ q }));
   return (
-    <div className="flex flex-col gap-2 xl:flex-row xl:items-center" role="search" aria-label="Narrow the findings down" data-testid="security-filters">
-      <label className="relative block min-w-0 flex-1">
+    // The field has a line of its own: beside seven choices it was too narrow at 1280 px to say what it finds.
+    <div className="flex flex-col gap-2" role="search" aria-label="Narrow the findings down" data-testid="security-filters">
+      <label className="relative block max-w-2xl min-w-0">
         <svg viewBox="0 0 16 16" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
           <circle cx="7" cy="7" r="4.5" />
           <path d="M10.5 10.5 14 14" />
         </svg>
         <input
           type="search"
-          value={f.q}
-          onChange={(e) => change({ q: e.target.value })}
+          value={typed}
+          onChange={(e) => type(e.target.value)}
           placeholder="Find by words, name, version, tag or code…"
           aria-label="Find findings by words in their title, name, version, details, stack, tags, thread or your notes"
           data-testid="security-search"

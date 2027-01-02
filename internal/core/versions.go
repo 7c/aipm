@@ -142,6 +142,10 @@ func (s *Service) VersionMapBetween(ctx context.Context, edges []time.Time) (gen
 // and what else before when it was updated that day.
 func dayOf(signs []versionSign, start, end time.Time, have wanted) gen.VersionDay {
 	var there []versionSign
+	if !start.Before(end) {
+		// A day without length: what the machine said at that moment is the day's beside it.
+		return gen.VersionDay{Level: gen.VersionNoSign}
+	}
 	for _, sign := range signs {
 		if sign.first.Before(end) && !sign.last.Before(start) {
 			// Within the day: a line of a day in UTC may begin before it or go on after it.

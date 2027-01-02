@@ -277,7 +277,11 @@ export function feedbackMarkdown(x: Feedback): string {
     ...(x.links.length > 0 ? [`- Links: ${x.links.join(", ")}`] : []),
     `- Handed in: ${day(x.created_at)}`,
     "",
-    x.body.trim(),
+    // A line ends the head: a body that begins with a list would else go on with the list above it.
+    "---",
+    "",
+    // The first line keeps the spaces before it: four of them make it code.
+    x.body.replace(/^(?:[ \t]*\n)+/, "").trimEnd(),
     "",
   ];
   const added = x.words.filter((w) => !w.human && w.kind === "said");

@@ -126,6 +126,9 @@ type caller struct {
 	security *core.SecurityAccess
 	// refused is why such a token was not taken: switched off, ended, or not from that address.
 	refused error
+	// byAdminToken says that the human was named by the admin token in the request, as the
+	// command on the board's own machine does it, and not by a cookie or as a page of the board.
+	byAdminToken bool
 }
 
 // Handler returns the complete HTTP handler.
@@ -243,7 +246,7 @@ func (s *Server) identify(r *http.Request) caller {
 	ctx := r.Context()
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
 		if s.opts.AdminToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.opts.AdminToken)) == 1 {
-			return caller{role: gen.MeRoleHuman}
+			return caller{role: gen.MeRoleHuman, byAdminToken: true}
 		}
 		if name, ok := s.svc.AgentTokenName(ctx, token); ok {
 			return caller{role: gen.MeRoleAgent, name: name}
@@ -389,6 +392,26 @@ func refuseNoCredentials(w http.ResponseWriter) {
 		"this AIPM server asks for credentials: sign in in the web UI, or link this machine with aipm connect (scripts: AIPM_TOKEN)")
 }
 
+// takenByAgents are the reading operations that change something: what is read there is taken,
+// and is not handed out again. The human's page never calls them, so a browser that does was led
+// there by a link or a picture, in the text of an agent perhaps, and would take what was meant
+// for another.
+var takenByAgents = map[string]bool{"GetInbox": true}
+
+// fromABrowser says whether a browser sent the request. A browser says so itself: it names
+// where a request comes from (Sec-Fetch-Site and its kin, which a page can neither set nor
+// leave out), and every one of them calls itself Mozilla. The command and the tools do neither.
+// This is no defence against a program that lies about itself: such a program is an agent's,
+// and may read its inbox. It is one against the human's own browser being led.
+func fromABrowser(r *http.Request) bool {
+	for _, says := range []string{"Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest"} {
+		if r.Header.Get(says) != "" {
+			return true
+		}
+	}
+	return strings.HasPrefix(r.Header.Get("User-Agent"), "Mozilla/")
+}
+
 func (s *Server) isHuman(r *http.Request) bool { return callerOf(r.Context()).role == gen.MeRoleHuman }
 
 func (s *Server) humanGate(f gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
@@ -397,6 +420,13 @@ func (s *Server) humanGate(f gen.StrictHandlerFunc, operationID string) gen.Stri
 		// by its scope: the rules below say which.
 		if humanOnly[operationID] && !s.isHuman(r) && !(withSecurityToken[operationID] && callerOf(ctx).security != nil) {
 			return nil, core.Forbidden("only the human can do this, from the AIPM web UI")
+		}
+		// The human in a browser: by a cookie or as a page of the board, whatever else the
+		// browser sends along (the login of a proxy in front, say). And any browser, also one
+		// that is no page of this board to the server: it came by another name of the board.
+		// The command on the board's own machine has the admin token and reads for its agent.
+		if takenByAgents[operationID] && (fromABrowser(r) || (s.isHuman(r) && !callerOf(ctx).byAdminToken)) {
+			return nil, core.Forbidden("an inbox is taken by the agents of its project: what is read there counts as delivered. A browser takes nothing from it; what waits for the agents is on the project's page, under Sessions")
 		}
 		return f(ctx, w, r, request)
 	}

@@ -113,6 +113,13 @@ func TestTheHeatmapOverHTTP(t *testing.T) {
 			t.Errorf("%s: %d", q, code)
 		}
 	}
+	// Nothing between two commas is no time: it is said, and not read as the first moment of the year 1.
+	for _, q := range []string{"/api/v1/heatmap?edges=,", "/api/v1/heatmap?edges=", "/api/v1/heatmap?edges=2027-03-26T23:00:00Z,,2027-03-27T00:00:00Z", "/api/v1/versions?edges=,", "/api/v1/versions?edges=2027-03-26T23:00:00Z,"} {
+		var out struct{ Error struct{ Message string } }
+		if code := e.do("GET", q, nil, &out, asHuman); code != 400 || !strings.Contains(out.Error.Message, "empty") {
+			t.Errorf("%s: %d %q", q, code, out.Error.Message)
+		}
+	}
 	var days struct {
 		Days  int
 		Edges []string

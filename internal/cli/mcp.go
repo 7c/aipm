@@ -269,7 +269,93 @@ func (m *mcpTools) run(ctx context.Context, req *mcp.CallToolRequest, fn func(a 
 	if text == "" {
 		text = "OK"
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: mcpWording.Replace(feedbackRun.ReplaceAllString(text, ""))}}, IsError: isErr}, nil, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: toolWording(text)}}, IsError: isErr}, nil, nil
+}
+
+// The marks around words that are given as they were stored. Nothing that is stored holds
+// them: signs like these are taken out of every text before it is kept.
+const keptOpen, keptClose = '\x02', '\x03'
+
+// kept marks words that somebody wrote and that were stored, in what a command prints for the
+// tools: the human's, or the text of an agent. They may name a command too, or hold a sentence
+// that the program also says. What is put into the terms of the tools is what the program says
+// itself; these words are not its own, and an agent that changes its text sends it back whole.
+func (a *app) kept(words string) string {
+	if !a.tools() || words == "" {
+		return words
+	}
+	return string(keptOpen) + words + string(keptClose)
+}
+
+// inboxWords is what the inbox holds, as it is printed: for the tools with the human's own
+// words kept as they wrote them.
+func (a *app) inboxWords(inbox gen.Inbox) string {
+	if !a.tools() || len(inbox.Messages) == 0 {
+		return a.look().messages(inbox.Messages, inbox.Text)
+	}
+	parts := make([]string, 0, len(inbox.Messages))
+	for _, m := range inbox.Messages {
+		parts = append(parts, keptWhereItStands(m.Text, m.Body))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// keptWhereItStands marks the human's words in the text that the server made around them, at
+// the one place where it put them: they begin a line, or stand behind "Answer: " or
+// "Comment: ", and they end one. Anywhere else the same letters are the program's own: a note
+// that says "ack" is also in the hint that names the command for it.
+func keptWhereItStands(text, words string) string {
+	words = strings.TrimSpace(words)
+	if words == "" {
+		return text
+	}
+	for from := 0; from < len(text); {
+		i := strings.Index(text[from:], words)
+		if i < 0 {
+			break
+		}
+		i += from
+		end := i + len(words)
+		begins := i == 0 || text[i-1] == '\n' || strings.HasSuffix(text[:i], "\nAnswer: ") || strings.HasSuffix(text[:i], "\nComment: ")
+		if begins && (end == len(text) || text[end] == '\n') {
+			return text[:i] + string(keptOpen) + words + string(keptClose) + text[end:]
+		}
+		from = i + 1
+	}
+	return text
+}
+
+// toolWording puts what a command printed into the terms of the tools, and leaves what is
+// marked as kept. A mark that was cut off keeps everything behind it.
+func toolWording(text string) string {
+	reword := func(own string) string { return mcpWording.Replace(feedbackRun.ReplaceAllString(own, "")) }
+	var out strings.Builder
+	depth, from := 0, 0
+	for i, r := range text {
+		switch r {
+		case keptOpen:
+			if depth == 0 {
+				out.WriteString(reword(text[from:i]))
+			} else {
+				out.WriteString(text[from:i])
+			}
+			depth, from = depth+1, i+1
+		case keptClose:
+			if depth > 0 {
+				out.WriteString(text[from:i])
+				depth--
+			} else {
+				out.WriteString(reword(text[from:i]))
+			}
+			from = i + 1
+		}
+	}
+	if depth == 0 {
+		out.WriteString(reword(text[from:]))
+	} else {
+		out.WriteString(text[from:])
+	}
+	return out.String()
 }
 
 // feedbackRun is the command that a text about feedback names beside the tool: whoever reads

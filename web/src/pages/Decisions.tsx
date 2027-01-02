@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Decision } from "../api/client";
+import { byTime } from "../lib/time";
 import { DecisionCard, sentBackForRevision } from "../components/DecisionCard";
 import { Code, Empty, SectionTitle } from "../components/ui";
 import { useProjectContext } from "./ProjectLayout";
@@ -20,11 +21,11 @@ export function Decisions() {
 
   // What was sent back for a revision is open, and the agent has it: it stands apart from what waits on the human.
   const open = useMemo(
-    () => detail.decisions.filter((d) => d.status === "open" && !sentBackForRevision(d)).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    () => detail.decisions.filter((d) => d.status === "open" && !sentBackForRevision(d)).sort((a, b) => byTime(a.created_at, b.created_at)),
     [detail.decisions],
   );
   const revising = useMemo(
-    () => detail.decisions.filter(sentBackForRevision).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    () => detail.decisions.filter(sentBackForRevision).sort((a, b) => byTime(a.created_at, b.created_at)),
     [detail.decisions],
   );
   const past = useMemo(

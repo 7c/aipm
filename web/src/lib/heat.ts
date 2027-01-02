@@ -24,6 +24,9 @@ export const heatRange = (value: string | null): HeatRange => RANGES.find((r) =>
 export function untilFor(range: HeatRange, now: number): Date {
   const d = new Date(now);
   const hours = range.stepMinutes / 60;
+  // An hour ends an hour after it began: also the one that the clock goes through twice, whose
+  // first pass would else end with the second.
+  if (hours === 1) return new Date(now - (d.getMinutes() * 60_000 + d.getSeconds() * 1000 + d.getMilliseconds()) + 3_600_000);
   d.setHours((Math.floor(d.getHours() / hours) + 1) * hours, 0, 0, 0);
   return d;
 }
@@ -41,7 +44,9 @@ export function edgesBefore(range: HeatRange, until: Date): Date[] {
     if (hours === 1) return new Date(until.getTime() - back * 3_600_000);
     const edge = new Date(until);
     // By the clock on the wall: the same hour of an earlier day, however long the days between were.
-    edge.setHours(until.getHours() - back * hours, 0, 0, 0);
+    // Where the clock goes forward at midnight, a day begins at one: when the end is that hour,
+    // the steps before it still begin at their own, so it is counted from the hour that was meant.
+    edge.setHours(Math.floor(until.getHours() / hours) * hours - back * hours, 0, 0, 0);
     return edge;
   });
 }

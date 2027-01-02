@@ -121,6 +121,9 @@ func TestTheEdgesOfAMapAreChecked(t *testing.T) {
 		"a step that is none":             {[]time.Time{at(1), at(2)}, 45, "60, 360 or 1440"},
 		"beyond the calendar":             {[]time.Time{time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}, 60, "calendar"},
 		"before it":                       {[]time.Time{time.Date(-1, 12, 31, 23, 0, 0, 0, time.UTC), time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)}, 60, "calendar"},
+		// What a list with nothing between two commas is read as: no time, not the first moment of the year 1.
+		"edges that are empty":       {[]time.Time{{}, {}}, 60, "empty"},
+		"an empty edge among others": {[]time.Time{at(1), {}, at(2)}, 60, "edge 2 is empty"},
 	} {
 		_, err := s.HeatmapBetween(ctx, c.edges, c.step)
 		if e, ok := err.(*Error); !ok || e.Status != 400 || !strings.Contains(e.Message, c.says) {
@@ -137,6 +140,7 @@ func TestTheEdgesOfAMapAreChecked(t *testing.T) {
 		"an edge before the one before": {[]time.Time{at(0), at(48), at(24)}, "before"},
 		"a day of 49 hours":             {[]time.Time{at(0), at(49)}, "longer"},
 		"beyond the calendar":           {[]time.Time{time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}, "calendar"},
+		"edges that are empty":          {[]time.Time{{}, {}}, "empty"},
 	} {
 		_, err := s.VersionMapBetween(ctx, c.edges)
 		if e, ok := err.(*Error); !ok || e.Status != 400 || !strings.Contains(e.Message, c.says) {
@@ -174,6 +178,27 @@ func TestAStepWithoutLengthIsEmpty(t *testing.T) {
 	}
 	if got := heatOf(t, m, shop).Heat; !slices.Equal(got.Minutes, []int{0, 60, 0, 30}) || !slices.Equal(got.Most, []int{0, 1, 0, 1}) {
 		t.Errorf("around a step without length: %+v", got)
+	}
+}
+
+// A day without length has no sign in it on the version map either, also when the machine gave
+// signs before and after that moment: those are the days' around it.
+func TestADayWithoutLengthOnTheVersionMapIsEmpty(t *testing.T) {
+	s, clock := newTestService(t)
+	s.Version, s.Published = "0.13.0-dev+1a2b3c4", "0.12.0"
+	mustProject(t, s, "ada@mac:/opt/shop")
+	at := func(hour int) time.Time { return time.Date(2027, 3, 27, hour, 0, 0, 0, time.UTC) }
+	clock.goTo(at(8))
+	hookFrom(t, s, "mac", "ada", "claude", "m1", "/opt/shop", "0.12.0", "0.12.0")
+	clock.goTo(at(16))
+	hookFrom(t, s, "mac", "ada", "claude", "m1", "/opt/shop", "0.12.0", "0.12.0")
+	clock.goTo(at(20))
+	m, err := s.VersionMapBetween(ctx, []time.Time{at(0), at(12), at(12), at(24)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := levels(machineOf(t, m, "mac", "claude")), []int{int(gen.VersionUpToDate), 0, int(gen.VersionUpToDate)}; !slices.Equal(got, want) {
+		t.Errorf("day by day: %v, want %v", got, want)
 	}
 }
 
